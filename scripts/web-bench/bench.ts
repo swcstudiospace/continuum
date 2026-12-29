@@ -1,5 +1,4 @@
 import * as fs from "node:fs/promises";
-import * as os from "node:os";
 import * as path from "node:path";
 import {
 	diffLines,
@@ -8,8 +7,8 @@ import {
 	type ReaderResponse,
 	type ReaderStep,
 	renderHtml,
-} from "@oh-my-pi/pi-natives";
-import { isEnoent } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-natives";
+import { getBaseConfigRoot, isEnoent } from "@swcstudio/continuum-utils";
 import { browse } from "../../packages/coding-agent/src/web/browse";
 import { HttpSession } from "../../packages/coding-agent/src/web/http-session";
 import {
@@ -37,9 +36,9 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
-const root = path.join(os.homedir(), ".omp", "web-corpus");
+const root = path.join(getBaseConfigRoot(), "web-corpus");
 const width = 250;
 const timeoutMs = 30_000;
 const modes = ["auto", "full"] as const;
@@ -129,13 +128,13 @@ interface Row {
 }
 
 function openLegacy(): LegacyAddon | undefined {
-	const filename = Bun.env.OMP_WEB_BASELINE_ADDON;
+	const filename = Bun.env.CONTINUUM_WEB_BASELINE_ADDON;
 	if (!filename) return undefined;
 	const addon: { exports: Partial<LegacyAddon> } = { exports: {} };
 	process.dlopen(addon, path.resolve(filename));
 	const { htmlToMarkdown } = addon.exports;
 	if (typeof htmlToMarkdown !== "function") {
-		throw new Error("OMP_WEB_BASELINE_ADDON must point to a pre-cutover .node addon");
+		throw new Error("CONTINUUM_WEB_BASELINE_ADDON must point to a pre-cutover .node addon");
 	}
 	return { htmlToMarkdown };
 }
@@ -849,7 +848,7 @@ async function holdout(sites: Site[], addon?: LegacyAddon): Promise<void> {
 try {
 	const relative = path.relative(path.resolve(import.meta.dir, "../.."), root);
 	if (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`)) {
-		throw new Error("~/.omp/web-corpus must be outside the repository");
+		throw new Error("~/.continuum/web-corpus must be outside the repository");
 	}
 	const [command, ...args] = Bun.argv.slice(2);
 	if (command !== "record" && command !== "score" && command !== "holdout") {

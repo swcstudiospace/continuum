@@ -348,11 +348,11 @@ mod tests {
 		text.encode_utf16().chain(Some(0)).collect()
 	}
 
-	const USER: &str = "omp test: user window";
-	const TARGET: &str = "omp test: takeover target";
-	const OPENED: &str = "omp test: opened window";
+	const USER: &str = "continuum test: user window";
+	const TARGET: &str = "continuum test: takeover target";
+	const OPENED: &str = "continuum test: opened window";
 	/// Set for the copy of this test binary that hosts the windows.
-	const HOST: &str = "OMP_TAKEOVER_TEST_WINDOWS";
+	const HOST: &str = "CONTINUUM_TAKEOVER_TEST_WINDOWS";
 
 	/// Posted to the target window: once its thread reads the next key-down,
 	/// it stops reading messages for `wParam` milliseconds, as a busy app's
@@ -393,7 +393,7 @@ mod tests {
 					"--nocapture",
 				])
 				.env(HOST, "1")
-				.env("OMP_TAKEOVER_TEST_LAYOUT", if editor { "1" } else { "" })
+				.env("CONTINUUM_TAKEOVER_TEST_LAYOUT", if editor { "1" } else { "" })
 				.stdout(Stdio::piped())
 				.spawn()
 				.unwrap();
@@ -417,8 +417,8 @@ mod tests {
 						"--nocapture",
 					])
 					.env(HOST, "1")
-					.env("OMP_TAKEOVER_TEST_LAYOUT", "1")
-					.env("OMP_TAKEOVER_EDITOR_PARENT", target.to_string())
+					.env("CONTINUUM_TAKEOVER_TEST_LAYOUT", "1")
+					.env("CONTINUUM_TAKEOVER_EDITOR_PARENT", target.to_string())
 					.stdout(Stdio::piped())
 					.spawn()
 					.unwrap();
@@ -542,7 +542,7 @@ mod tests {
 			}
 		}
 
-		if let Ok(parent) = std::env::var("OMP_TAKEOVER_EDITOR_PARENT") {
+		if let Ok(parent) = std::env::var("CONTINUUM_TAKEOVER_EDITOR_PARENT") {
 			use windows_sys::Win32::UI::{
 				Input::KeyboardAndMouse::{ActivateKeyboardLayout, LoadKeyboardLayoutW},
 				WindowsAndMessaging::{RegisterClassW, WNDCLASSW, WS_CHILD},
@@ -550,7 +550,7 @@ mod tests {
 			let target = parent.parse::<usize>().unwrap() as HWND;
 			// SAFETY: the class and layout strings outlive their calls.
 			unsafe {
-				let class = wide("omp layout receiver");
+				let class = wide("continuum layout receiver");
 				let definition = WNDCLASSW {
 					lpfnWndProc: Some(layout_receiver),
 					lpszClassName: class.as_ptr(),
@@ -591,7 +591,7 @@ mod tests {
 		let user = receiver.recv().unwrap();
 		let target = create(TARGET);
 		assert!(user != 0 && !target.is_null());
-		if std::env::var("OMP_TAKEOVER_TEST_LAYOUT").as_deref() == Ok("1") {
+		if std::env::var("CONTINUUM_TAKEOVER_TEST_LAYOUT").as_deref() == Ok("1") {
 			use windows_sys::Win32::UI::{
 				Input::KeyboardAndMouse::{ActivateKeyboardLayout, LoadKeyboardLayoutW},
 				WindowsAndMessaging::{GWLP_WNDPROC, SetWindowLongPtrW},
@@ -1040,8 +1040,8 @@ public static class Fixture {
 		DockPanel.SetDock(header, Dock.Top); panel.Children.Add(header);
 		var host = new System.Windows.Forms.Integration.WindowsFormsHost { Width = 120, Child = hosted };
 		DockPanel.SetDock(host, Dock.Right); panel.Children.Add(host); panel.Children.Add(list);
-		var window = new Window { Title = "omp test: wpf list", Left = 40, Top = 40, Width = 420, Height = 240, Content = panel };
-		other = new Window { Title = "omp test: wpf other", Left = 500, Top = 40, Width = 240, Height = 160 };
+		var window = new Window { Title = "continuum test: wpf list", Left = 40, Top = 40, Width = 420, Height = 240, Content = panel };
+		other = new Window { Title = "continuum test: wpf other", Left = 500, Top = 40, Width = 240, Height = 160 };
 		window.SourceInitialized += (sender, e) => HwndSource.FromHwnd(new WindowInteropHelper(window).Handle).AddHook(Hook);
 		window.ContentRendered += (sender, e) => { MarkChildren(new WindowInteropHelper(window).Handle); other.Show(); Console.WriteLine("ready"); Console.Out.Flush(); };
 		window.ShowDialog(); }
@@ -1081,8 +1081,8 @@ public static class Pager {
 		}
 		strip = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Visible, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = pages };
 		strip.ScrollChanged += (sender, e) => { if (e.OriginalSource == strip) across = e.HorizontalOffset; };
-		var window = new Window { Title = "omp test: wpf list", Left = 40, Top = 40, Width = 420, Height = 240, Content = strip };
-		var other = new Window { Title = "omp test: wpf other", Left = 500, Top = 40, Width = 240, Height = 160 };
+		var window = new Window { Title = "continuum test: wpf list", Left = 40, Top = 40, Width = 420, Height = 240, Content = strip };
+		var other = new Window { Title = "continuum test: wpf other", Left = 500, Top = 40, Width = 240, Height = 160 };
 		window.SourceInitialized += (sender, e) => HwndSource.FromHwnd(new WindowInteropHelper(window).Handle).AddHook(Hook);
 		window.ContentRendered += (sender, e) => { other.Show(); Console.WriteLine("ready"); Console.Out.Flush(); };
 		window.ShowDialog(); }
@@ -1113,8 +1113,8 @@ public static class Pager {
 			assert_eq!(list.output.next().unwrap().unwrap(), "ready");
 			// SAFETY: both titles are NUL-terminated and outlive these calls.
 			unsafe {
-				list.window = FindWindowW(std::ptr::null(), wide("omp test: wpf list").as_ptr());
-				list.other = FindWindowW(std::ptr::null(), wide("omp test: wpf other").as_ptr());
+				list.window = FindWindowW(std::ptr::null(), wide("continuum test: wpf list").as_ptr());
+				list.other = FindWindowW(std::ptr::null(), wide("continuum test: wpf other").as_ptr());
 			}
 			assert!(!list.window.is_null() && !list.other.is_null());
 			list

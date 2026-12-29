@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
-import { inceptionModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { resolveProviderModels } from "@swcstudio/continuum-catalog/model-manager";
+import { inceptionModelManagerOptions } from "@swcstudio/continuum-catalog/provider-models/openai-compat";
 import { jsonFetch, listFetch, withTempDir } from "./helpers/ucatalog2";
 
 // /models publishes per-token decimal strings, but omits reasoning support.

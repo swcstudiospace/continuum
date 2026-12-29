@@ -1,5 +1,5 @@
 /**
- * `omp compress` — rewrite text files into the dense prompt register.
+ * `continuum compress` — rewrite text files into the dense prompt register.
  *
  * One agent per file, two tools each. The agent submits a draft with `rewrite`; the
  * command answers with that draft, its measured size, and the losses the agent declared,
@@ -12,7 +12,7 @@
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getProjectDir, prompt, sanitizeText } from "@oh-my-pi/pi-utils";
+import { getProjectDir, prompt, sanitizeText } from "@swcstudio/continuum-utils";
 import { createProgressReporter } from "../cli/progress-reporter";
 import type { AgentSession } from "../session/agent-session";
 import { mapWithConcurrencyLimitAllSettled } from "../task/parallel";
@@ -22,13 +22,13 @@ import reviewPrompt from "./prompts/review.md" with { type: "text" };
 import { CompressProtocol } from "./protocol";
 import { createCompressSession } from "./session";
 import type { CompressDraft, CompressFileResult, CompressResult, CompressStatus } from "./types";
-import { type Break, BREAK, each, eachAsync, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, eachAsync, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_MAX_ROUNDS = 3;
 const DEFAULT_CONCURRENCY = 4;
 const LOSS_PREVIEW = 200;
 
-/** User-facing options for `omp compress`. */
+/** User-facing options for `continuum compress`. */
 export interface CompressCommandOptions {
 	/** Files and glob patterns to compress. */
 	files: string[];
@@ -56,7 +56,7 @@ export async function resolveCompressTargets(patterns: readonly string[], cwd: s
 	const found = new Set<string>();
 	await eachAsync(patterns, async pattern => {
 		if (/[*?[\]{}]/.test(pattern)) {
-			// `dot: true` — prompt corpora live under dot directories such as `.omp/commands`.
+			// `dot: true` — prompt corpora live under dot directories such as `.continuum/commands`.
 			const matches = new Bun.Glob(pattern).scanSync({ cwd, absolute: true, onlyFiles: true, dot: true });
 			let matched = 0;
 			each(matches, match => {
@@ -290,7 +290,7 @@ function renderReview(input: {
 
 /**
  * Print one file's outcome and declared losses on stderr, so the approved text can own
- * stdout for a single-file run (`omp compress f.md > out.md`).
+ * stdout for a single-file run (`continuum compress f.md > out.md`).
  */
 function reportFile(file: CompressFileResult, emitToStdout: boolean): void {
 	const label = shortenPath(file.path);

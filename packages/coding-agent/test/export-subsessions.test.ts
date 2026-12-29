@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { CLI_NAME, removeWithRetries } from "@oh-my-pi/pi-utils";
+import { CLI_NAME, removeWithRetries } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
 import { exportFromFile, exportSessionToHtml, type SessionData } from "../src/export/html";
 import type { SessionHeader } from "../src/session/session-entries";
@@ -52,7 +52,7 @@ describe("collectSubSessions", () => {
 	let mainFile: string;
 
 	beforeEach(async () => {
-		root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-subsessions-"));
+		root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-subsessions-"));
 		mainFile = path.join(root, "main.jsonl");
 		await Bun.write(mainFile, sessionJsonl("main", ["m1"]));
 	});
@@ -367,7 +367,7 @@ describe("HTML export relative output paths", () => {
 	let mainFile: string;
 
 	beforeEach(async () => {
-		root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "omp-export-paths-")));
+		root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "continuum-export-paths-")));
 		mainFile = path.join(root, "main.jsonl");
 		await Bun.write(mainFile, sessionJsonl("main", ["m1"]));
 	});
@@ -384,7 +384,7 @@ describe("HTML export relative output paths", () => {
 		const result = await $`${process.execPath} ${probe} ${mainFile} ${outputPath ?? []}`
 			.cwd(root)
 			// Skip the development viewer asset, which CI does not build.
-			.env({ ...process.env, PI_BUNDLED: "1" })
+			.env({ ...process.env, CONTINUUM_BUNDLED: "1" })
 			.quiet()
 			.nothrow();
 		expect(result.exitCode, result.stderr.toString()).toBe(0);

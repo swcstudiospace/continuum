@@ -1,15 +1,15 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { AgentMessage, AgentTool } from "@oh-my-pi/pi-agent-core";
-import { DEFAULT_SHAKE_CONFIG } from "@oh-my-pi/pi-agent-core/compaction";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
-import { streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { createOpenAIResponsesHistoryPayload } from "@oh-my-pi/pi-ai/utils";
-import type { Context, Model, ModelSpec } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import type { AgentMessage, AgentTool } from "@swcstudio/continuum-agent-core";
+import { DEFAULT_SHAKE_CONFIG } from "@swcstudio/continuum-agent-core/compaction";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
+import { streamOpenAIResponses } from "@swcstudio/continuum-ai/providers/openai-responses";
+import { createOpenAIResponsesHistoryPayload } from "@swcstudio/continuum-ai/utils";
+import type { Context, Model, ModelSpec } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import { assistantMessage, stubTool, useSessionHarness } from "./helpers/agent-session-9";
 
 const NATIVE_REPLAY_BULK = "NATIVE_REPLAY_BULK_SENTINEL ".repeat(1000);

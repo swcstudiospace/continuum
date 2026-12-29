@@ -160,7 +160,7 @@ pub fn family(table: &[ProcInfo], roots: &[ProcInfo]) -> Vec<ProcInfo> {
 			queue.push(i);
 		}
 	});
-	omp_continuum::unfold(|| match queue.pop() {
+	continuum_kernel::unfold(|| match queue.pop() {
 		Some(i) => {
 			let leader = &table[i];
 			let linked = [&by_parent, &by_group, &by_session]

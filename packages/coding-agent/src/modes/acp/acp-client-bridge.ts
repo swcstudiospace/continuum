@@ -7,8 +7,8 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { logger } from "@oh-my-pi/pi-utils";
-import { RequestError } from "@oh-my-pi/pi-utils/acp";
+import { logger } from "@swcstudio/continuum-utils";
+import { RequestError } from "@swcstudio/continuum-utils/acp";
 import type {
 	PermissionOption as AcpPermissionOption,
 	AgentSideConnection,
@@ -16,7 +16,7 @@ import type {
 	RequestPermissionRequest,
 	RequestPermissionResponse,
 	ToolCallUpdate,
-} from "@oh-my-pi/pi-utils/acp";
+} from "@swcstudio/continuum-utils/acp";
 import type {
 	ClientBridge,
 	ClientBridgeCapabilities,
@@ -29,7 +29,7 @@ import type {
 const PROBE_TIMEOUT_MS = 5000;
 
 /**
- * Whether the client reads the same disk as omp: it must return the random content of a file omp just
+ * Whether the client reads the same disk as continuum: it must return the random content of a file continuum just
  * wrote to `cwd`. Matching paths or contents prove nothing, since both machines may hold a checkout.
  */
 async function probeSharedFilesystem(
@@ -37,13 +37,13 @@ async function probeSharedFilesystem(
 	sessionId: string,
 	cwd: string,
 ): Promise<boolean> {
-	const file = path.join(cwd, `.omp-probe-${crypto.randomUUID()}`);
+	const file = path.join(cwd, `.continuum-probe-${crypto.randomUUID()}`);
 	const token = crypto.randomUUID();
 	try {
 		await fs.writeFile(file, token, { flag: "wx" });
 	} catch (error) {
-		// Nothing proves the disks match, and omp's own reads and writes are right either way.
-		logger.debug("ACP filesystem probe not written; using omp's own disk", { cwd, error });
+		// Nothing proves the disks match, and continuum's own reads and writes are right either way.
+		logger.debug("ACP filesystem probe not written; using continuum's own disk", { cwd, error });
 		return false;
 	}
 	let seen: string | undefined;
@@ -57,7 +57,7 @@ async function probeSharedFilesystem(
 		await fs.rm(file, { force: true });
 	}
 	if (seen?.trim() === token) return true;
-	logger.warn("ACP client does not see omp's files; using omp's own disk", { cwd });
+	logger.warn("ACP client does not see continuum's files; using continuum's own disk", { cwd });
 	await connection.sessionUpdate({
 		sessionId,
 		update: {

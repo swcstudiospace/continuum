@@ -577,7 +577,7 @@ describe("pure-JS fallbacks", () => {
 	});
 
 	test("fallback YAML parse and stringify", () => {
-		const source = `name: oh-my-pi
+		const source = `name: continuum
 version: 1.5
 enabled: true
 nothing: null
@@ -600,7 +600,7 @@ derived:
   z: 3
 `;
 		const parsed = fallbackYAML.parse(source) as Record<string, unknown>;
-		expect(parsed.name).toBe("oh-my-pi");
+		expect(parsed.name).toBe("continuum");
 		expect(parsed.version).toBe(1.5);
 		expect(parsed.enabled).toBe(true);
 		expect(parsed.nothing).toBeNull();
@@ -886,7 +886,7 @@ name = "Nail"
 	test("installBunPolyfill installs global Bun on force and no-ops on native Bun", () => {
 		const originalBun = globalThis.Bun;
 		const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, "Bun");
-		const envKey = "PI_UTILS_BUN_POLYFILL_TEST";
+		const envKey = "CONTINUUM_UTILS_BUN_POLYFILL_TEST";
 		const previousEnv = Object.hasOwn(bun.env, envKey) ? bun.env[envKey] : undefined;
 		try {
 			expect(installBunPolyfill()).toBe(false);
@@ -991,19 +991,19 @@ name = "Nail"
 
 	test("bun shims import lazily and polyfill bundles for browsers", async () => {
 		// Dynamic imports intentionally exercise shim module-load boundaries and lazy top-level evaluation.
-		const bunShim = await import("@oh-my-pi/pi-utils/bun/shims/bun");
+		const bunShim = await import("@swcstudio/continuum-utils/bun/shims/bun");
 		expect(typeof bunShim.$).toBe("function");
 		expect(typeof bunShim.SHA256).toBe("function");
 		expect(typeof bunShim.CookieMap).toBe("function");
 		expect(bunShim.default).toBe(bun);
 		expect(bunShim.env).toBe(bun.env);
 
-		const sqliteShim = await import("@oh-my-pi/pi-utils/bun/shims/sqlite");
+		const sqliteShim = await import("@swcstudio/continuum-utils/bun/shims/sqlite");
 		expect(typeof sqliteShim.Database).toBe("function");
 		expect(sqliteShim.SQLiteError.prototype).toBeInstanceOf(Error);
 		expect(sqliteShim.constants.SQLITE_OPEN_READONLY).toBe(1);
 
-		const ffiShim = await import("@oh-my-pi/pi-utils/bun/shims/ffi");
+		const ffiShim = await import("@swcstudio/continuum-utils/bun/shims/ffi");
 		expect(ffiShim.FFIType.i32).toBe(5);
 		expect(ffiShim.FFIType.ptr).toBe(12);
 		expect(typeof ffiShim.dlopen).toBe("function");
@@ -1011,7 +1011,7 @@ name = "Nail"
 		expect(typeof ffiShim.CString).toBe("function");
 		expect(typeof ffiShim.toArrayBuffer).toBe("function");
 
-		const jscShim = await import("@oh-my-pi/pi-utils/bun/shims/jsc");
+		const jscShim = await import("@swcstudio/continuum-utils/bun/shims/jsc");
 		expect(typeof jscShim.serialize).toBe("function");
 		expect(typeof jscShim.deserialize).toBe("function");
 		expect(typeof jscShim.memoryUsage).toBe("function");
@@ -1020,9 +1020,9 @@ name = "Nail"
 		expect(typeof jscShim.startSamplingProfiler).toBe("function");
 		expect(typeof jscShim.samplingProfilerStackTraces).toBe("function");
 
-		const bundler = await import("@oh-my-pi/pi-utils/bun/shims/bundler");
+		const bundler = await import("@swcstudio/continuum-utils/bun/shims/bundler");
 		expect(bundler.BUN_VIRTUAL_MODULES).toEqual(["bun", "bun:sqlite", "bun:ffi", "bun:jsc"]);
-		expect(bundler.bunShimMap.bun).toBe("@oh-my-pi/pi-utils/bun/shims/bun");
+		expect(bundler.bunShimMap.bun).toBe("@swcstudio/continuum-utils/bun/shims/bun");
 		const shimsDir = path.join(import.meta.dir, "../src/bun/shims");
 		const plugin = bundler.createBunWebPlugin();
 		expect(plugin.name.length).toBeGreaterThan(0);
@@ -1052,14 +1052,17 @@ name = "Nail"
 			const polyfillEntry = path.join(dir, "polyfill.ts");
 			const bunEntry = path.join(dir, "bun.ts");
 			const rootEntry = path.join(dir, "root.ts");
-			fs.writeFileSync(polyfillEntry, 'import "@oh-my-pi/pi-utils/bun/polyfill";\nexport const ok = true;\n');
+			fs.writeFileSync(
+				polyfillEntry,
+				'import "@swcstudio/continuum-utils/bun/polyfill";\nexport const ok = true;\n',
+			);
 			fs.writeFileSync(
 				bunEntry,
-				'import { bun } from "@oh-my-pi/pi-utils/bun";\nexport const ok = bun.isAvailable;\n',
+				'import { bun } from "@swcstudio/continuum-utils/bun";\nexport const ok = bun.isAvailable;\n',
 			);
 			fs.writeFileSync(
 				rootEntry,
-				'import * as utils from "@oh-my-pi/pi-utils";\nexport const ok = Boolean(utils);\n',
+				'import * as utils from "@swcstudio/continuum-utils";\nexport const ok = Boolean(utils);\n',
 			);
 
 			const bunPolyfillBuild = await Bun.build({

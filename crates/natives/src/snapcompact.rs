@@ -530,7 +530,7 @@ impl Iterator for Layout<'_> {
 
 	fn next(&mut self) -> Option<LaidCell> {
 		let grid = self.grid;
-		omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 			if !self.doc && self.cursor >= grid.cols * grid.rows {
 				return Some(std::ops::ControlFlow::Break(None));
 			}

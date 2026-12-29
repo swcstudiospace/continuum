@@ -1,5 +1,5 @@
 /** One entry of a `{model substring: value}` setting, pattern lowercased. */
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 export interface ModelPatternEntry<T> {
 	readonly patternLower: string;

@@ -17,8 +17,8 @@ import {
 	sleep,
 	sleepAllSessions,
 	update,
-} from "@oh-my-pi/pi-mnemopi/core/memory";
-import { openDatabase } from "@oh-my-pi/pi-mnemopi/db";
+} from "@swcstudio/continuum-mnemopi/core/memory";
+import { openDatabase } from "@swcstudio/continuum-mnemopi/db";
 import { environment, isolatedDataDir, owned } from "./helpers/Umnemopi1";
 
 afterEach(resetDefaultInstanceForTests);

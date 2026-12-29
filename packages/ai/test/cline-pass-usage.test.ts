@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import type { UsageFetchContext, UsageFetchParams } from "@oh-my-pi/pi-ai/usage";
+import type { UsageFetchContext, UsageFetchParams } from "@swcstudio/continuum-ai/usage";
 import { mockFetch } from "./helpers/fetch-mock";
-import { clinePassUsageProvider } from "@oh-my-pi/pi-ai/usage/cline-pass";
+import { clinePassUsageProvider } from "@swcstudio/continuum-ai/usage/cline-pass";
 
 const CREDENTIAL: UsageFetchParams["credential"] = {
 	type: "api_key",

@@ -1,30 +1,30 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { Context, Model } from "@oh-my-pi/pi-ai";
-import { unregisterCustomApis } from "@oh-my-pi/pi-ai/api-registry";
-import { createMockModel, registerMockApi } from "@oh-my-pi/pi-ai/providers/mock";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import * as sdk from "@oh-my-pi/pi-coding-agent/sdk";
-import { cfgSecretsEnabled } from "@oh-my-pi/pi-coding-agent/secrets/settings";
-import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import type { RawFileEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TaskTool } from "@oh-my-pi/pi-coding-agent/task";
-import * as discovery from "@oh-my-pi/pi-coding-agent/task/discovery";
-import { BashTool } from "@oh-my-pi/pi-coding-agent/tools/bash";
-import * as utils from "@oh-my-pi/pi-utils";
-import { flattenRichText } from "@oh-my-pi/pi-wire";
+import type { Context, Model } from "@swcstudio/continuum-ai";
+import { unregisterCustomApis } from "@swcstudio/continuum-ai/api-registry";
+import { createMockModel, registerMockApi } from "@swcstudio/continuum-ai/providers/mock";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import * as sdk from "@swcstudio/continuum-coding-agent/sdk";
+import { cfgSecretsEnabled } from "@swcstudio/continuum-coding-agent/secrets/settings";
+import type { AgentSession, AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import type { RawFileEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TaskTool } from "@swcstudio/continuum-coding-agent/task";
+import * as discovery from "@swcstudio/continuum-coding-agent/task/discovery";
+import { BashTool } from "@swcstudio/continuum-coding-agent/tools/bash";
+import * as utils from "@swcstudio/continuum-utils";
+import { flattenRichText } from "@swcstudio/continuum-wire";
 import { richTextFromProviderText, richTextToMarkdownView } from "../src/atoms/format";
 import { scanWireReferences } from "../src/atoms/wire-reference";
 import { withBrowserPromiseCombinatorTracking } from "../src/tools/run-scope";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { waitFor } from "./helpers/t-coding-agen-34";
 
-const API_SOURCE = "omp-test/secrets-e2e";
+const API_SOURCE = "continuum-test/secrets-e2e";
 const SECRET = "synthetic-secret-token-999";
 const EPHEMERAL_SECRET = "synthetic-session-only-321";
 const NAMED_ATOM = { type: "secret", id: "api-key" } as const;
@@ -78,7 +78,7 @@ describe("session secret boundaries", () => {
 		extensions?: sdk.CreateAgentSessionOptions["extensions"],
 	): Promise<AgentSession> {
 		if (!dir) {
-			dir = await utils.TempDir.create("omp-secrets-e2e-");
+			dir = await utils.TempDir.create("continuum-secrets-e2e-");
 			registerMockApi(API_SOURCE);
 		}
 		const cwd = dir.path();

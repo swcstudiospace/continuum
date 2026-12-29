@@ -38,7 +38,7 @@ impl State {
 }
 
 pub(super) fn aggregate_sigil(mut expr: &Expr) -> Option<Sigil> {
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		match &group_inner(expr).kind {
 			ExprKind::Variable(s, _) | ExprKind::Deref(s, _) if matches!(s, Sigil::Array | Sigil::Hash) => return Some(Some(*s)),
 			ExprKind::Declare(_, _, inner, _) => expr = inner,

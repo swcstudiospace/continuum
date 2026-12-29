@@ -8,23 +8,23 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { JsStatusEvent } from "@oh-my-pi/pi-coding-agent/eval/js/shared/types";
-import { runEvalShell } from "@oh-my-pi/pi-coding-agent/eval/shell-bridge";
-import { releaseShellSessions } from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { Tool, ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import type { BashToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/bash";
-import { LspTool } from "@oh-my-pi/pi-coding-agent/lsp/tool";
-import { BashTool } from "@oh-my-pi/pi-coding-agent/tools/bash";
-import { resolveToolCommand, type ToolCommandState } from "@oh-my-pi/pi-coding-agent/tools/tool-commands";
-import { wrapToolWithMetaNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
-import { convertImageToPng } from "@oh-my-pi/pi-coding-agent/utils/png-conversion";
-import { ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentTool, AgentToolContext } from "@swcstudio/continuum-agent-core";
+import type { ImageContent } from "@swcstudio/continuum-ai";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { JsStatusEvent } from "@swcstudio/continuum-coding-agent/eval/js/shared/types";
+import { runEvalShell } from "@swcstudio/continuum-coding-agent/eval/shell-bridge";
+import { releaseShellSessions } from "@swcstudio/continuum-coding-agent/exec/bash-executor";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import type { Tool, ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import type { BashToolDetails } from "@swcstudio/continuum-coding-agent/tools/details/bash";
+import { LspTool } from "@swcstudio/continuum-coding-agent/lsp/tool";
+import { BashTool } from "@swcstudio/continuum-coding-agent/tools/bash";
+import { resolveToolCommand, type ToolCommandState } from "@swcstudio/continuum-coding-agent/tools/tool-commands";
+import { wrapToolWithMetaNotice } from "@swcstudio/continuum-coding-agent/tools/output-meta";
+import { convertImageToPng } from "@swcstudio/continuum-coding-agent/utils/png-conversion";
+import { ToolError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
 import { IsolatedDaemon, isAlive, waitFor } from "./fixtures/daemon-harness";
 
 const PNG_1X1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
@@ -34,7 +34,7 @@ const flagSchema = type({ flag: "string" });
 let cwd: string;
 
 beforeEach(async () => {
-	cwd = await fs.mkdtemp(path.join(os.tmpdir(), "omp-bash-tool-commands-"));
+	cwd = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-bash-tool-commands-"));
 });
 
 afterEach(async () => {

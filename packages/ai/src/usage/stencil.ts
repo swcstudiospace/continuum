@@ -4,9 +4,9 @@
  * `304` keeps the previous report. Inference responses carry the same gauges passively as
  * `Stencil-Limit-{5h,7d}-{Used,Reset}` (used fraction, reset in unix seconds).
  */
-import { normalizeStencilCloudOrigin, STENCIL_PROVIDER } from "@oh-my-pi/pi-catalog/wire/stencil-cloud";
-import { CLIENT_IDENTITY } from "@oh-my-pi/pi-utils";
-import { STENCIL_CLIENT_HEADER } from "@oh-my-pi/pi-wire";
+import { normalizeStencilCloudOrigin, STENCIL_PROVIDER } from "@swcstudio/continuum-catalog/wire/stencil-cloud";
+import { CLIENT_IDENTITY, PARTNER_USER_AGENT } from "@swcstudio/continuum-utils";
+import { STENCIL_CLIENT_HEADER } from "@swcstudio/continuum-wire";
 import { ProviderHttpError } from "../error";
 import type {
 	UsageCredential,
@@ -21,7 +21,7 @@ import type {
 } from "../usage";
 import { isRecord } from "../utils";
 import { HOUR_MS, parsePositiveTimestamp, throwOnUsageAuthFailure, usageStatus, WEEK_MS } from "./shared";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Cloud's `pollAfter` (seconds) when a body omits it: the gauges are cached server-side for as long. */
 const DEFAULT_POLL_AFTER_MS = 15_000;
@@ -219,6 +219,7 @@ async function fetchStencilUsage(params: UsageFetchParams, ctx: UsageFetchContex
 			headers: {
 				Accept: "application/json",
 				Authorization: `Bearer ${token}`,
+				"User-Agent": PARTNER_USER_AGENT,
 				[STENCIL_CLIENT_HEADER]: CLIENT_IDENTITY,
 				...(etag && { "If-None-Match": etag }),
 			},

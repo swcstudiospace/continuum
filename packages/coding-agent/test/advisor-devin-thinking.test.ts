@@ -1,12 +1,12 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { Effort, type Model } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { Effort, type Model } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 
 describe("AgentSession advisor effort (#4579)", () => {

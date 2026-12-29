@@ -211,7 +211,7 @@ fn checkglobqual(s: &[u8], nobareglob: bool, o: &Opts) -> Option<(usize, u8)> {
 	let mut nobare = nobareglob;
 	let mut paren = 0i32;
 	let mut i = s.len() - 1;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i == 0 {
 			return Some(());
 		}
@@ -268,7 +268,7 @@ fn qgetnum(s: &[u8], i: &mut usize) -> X<i64> {
 		return Err(gerr("number expected"));
 	}
 	let mut v: i64 = 0;
-	omp_continuum::unfold(|| match s.get(*i).filter(|c| c.is_ascii_digit()) {
+	continuum_kernel::unfold(|| match s.get(*i).filter(|c| c.is_ascii_digit()) {
 		Some(&c) => {
 			v = v.wrapping_mul(10).wrapping_add(i64::from(c - b'0'));
 			*i += 1;
@@ -302,9 +302,9 @@ fn qgetmodespec(s: &[u8], i: &mut usize) -> X<i64> {
 				c => c,
 			}
 		};
-	omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<()>> {
+	continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<()>> {
 		let mut mask = 0;
-		let mut c = omp_continuum::unfold(|| {
+		let mut c = continuum_kernel::unfold(|| {
 			let c = s.get(p).copied().unwrap_or(0);
 			if end == 0 || !matches!(c, b'u' | b'g' | b'o' | b'a') {
 				return Some(c);
@@ -324,7 +324,7 @@ fn qgetmodespec(s: &[u8], i: &mut usize) -> X<i64> {
 		}
 		let mut val: i64 = 0;
 		if mask != 0 {
-			c = omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<u8>> {
+			c = continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<u8>> {
 				let c = s.get(p).copied().unwrap_or(0);
 				p += 1;
 				if c == b',' || c == end {
@@ -353,7 +353,7 @@ fn qgetmodespec(s: &[u8], i: &mut usize) -> X<i64> {
 			}
 		} else if !(end != 0 && c == end) && c != b',' && c != 0 {
 			let mut t: i64 = 0o7777;
-			c = omp_continuum::unfold(|| {
+			c = continuum_kernel::unfold(|| {
 				let c = s.get(p).copied().unwrap_or(0);
 				if c == b'?' || c == QUEST {
 					t = (t << 3) | 7;
@@ -444,7 +444,7 @@ fn parse_spec(ex: &mut Expander<'_, '_>, word: &[u8], o: &Opts) -> X<Spec> {
 	let mut nobareglob = !opt(ex, ZshOpt::Bareglobqual)?;
 	let mut sorted_keys: Vec<(SortKey, bool)> = Vec::new();
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if nobareglob && !o.extended_glob {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
@@ -468,7 +468,7 @@ fn parse_spec(ex: &mut Expander<'_, '_>, word: &[u8], o: &Opts) -> X<Spec> {
 			let mut amc = 0i32;
 			let mut units = 0i32;
 			let mut newcolon = false;
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 				|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 					if i >= q.len() || newcolon {
 						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -827,7 +827,7 @@ fn parsecomplist(
 	};
 	let mut out = Vec::new();
 	let mut s = s;
-	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<Vec<Comp>>> {
+	continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<Vec<Comp>>> {
 		if s.first() == Some(&STAR) && s.get(1) == Some(&STAR) {
 			let three = s.get(2) == Some(&STAR) && s.get(3) == Some(&b'/');
 			if s.get(2) == Some(&b'/') || three || star_short {
@@ -1024,7 +1024,7 @@ impl Run<'_> {
 				if more {
 					if self.approx.errsfound > errssofar {
 						self.approx.forceerrs = self.approx.errsfound - 1;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if self.approx.forceerrs < errssofar {
 								return Some(());
 							}
@@ -1596,7 +1596,7 @@ fn eval_inserts(ex: &mut Expander<'_, '_>) -> X<Option<Vec<Vec<u8>>>> {
 			params::PValue::Scalar(_) => {},
 		}
 	}
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter([&b"reply"[..], b"REPLY"]),
 		|name| -> X<std::ops::ControlFlow<_>> {
 			if let Some(s) = params::getsparam(ex, name)? {
@@ -1663,10 +1663,10 @@ fn glob_words(
 		/// Run the code of a `(e:…:)` qualifier.
 		Hook(BString),
 	}
-	let exit = omp_continuum::unfold(|| {
+	let exit = continuum_kernel::unfold(|| {
 		// Ask every open question first.
 		let mut tcx = Context::from_waker(&k.waker);
-		let pending = omp_continuum::unfold(|| {
+		let pending = continuum_kernel::unfold(|| {
 			let Some(ask) = walk.asking.front() else {
 				return Some(None);
 			};

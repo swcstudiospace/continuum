@@ -1,5 +1,5 @@
 import type { ExtensionDashboardRuntime } from "../../../extensibility/inventory/extension-dashboard";
-import { getMCPConfigPath } from "@oh-my-pi/pi-utils";
+import { getMCPConfigPath } from "@swcstudio/continuum-utils";
 import { parseRuleAgents, parseRuleConditionAndScope } from "../../../capability/rule";
 import type { EffectiveExtensionRoots } from "../../../capability/types";
 import { PROVENANCE_LABELS, type RawSettings, type Settings } from "../../../config/settings";
@@ -16,7 +16,7 @@ import { loadAllExtensions, toggleProvider } from "./state-manager";
 
 import { cfgDisabledExtensionList, cfgDisabledExtensions, cfgEnabledExtensions } from "../../../extensibility/settings";
 import { cfgMcpAllowedServers, cfgMcpEnableProjectConfig } from "../../../mcp/settings";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Bind the dashboard's display-only contract to the live application. */
 export function createExtensionDashboardRuntime(options: {

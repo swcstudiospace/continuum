@@ -9,7 +9,7 @@
  *
  * Discovery is additive: bundled rows for other geos stay listed. The
  * control-plane endpoint and its authenticated fetch come from the
- * `amazon-bedrock` transport's `prepareModelDiscovery` in `@oh-my-pi/pi-ai`.
+ * `amazon-bedrock` transport's `prepareModelDiscovery` in `@swcstudio/continuum-ai`.
  */
 import { isExcludedModel } from "../compat/behavior";
 import type { ModelManagerOptions } from "../model-manager";
@@ -23,7 +23,7 @@ import {
 	bedrockProfileRank,
 } from "./bedrock-profiles";
 import type { ModelManagerConfig } from "./descriptor-types";
-import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Converse origin of bundled rows; the transport re-points AWS's host at the request region. */
 const BEDROCK_RUNTIME_BASE_URL = "https://bedrock-runtime.us-east-1.amazonaws.com";

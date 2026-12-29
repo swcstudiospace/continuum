@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 // Run the supplied CLI, never import the SDK into this driver. Extensions must
 // cross the same package boundary as an installed user's extension.
 const cli = process.argv.slice(2).map(arg => (arg.includes("/") ? path.resolve(arg) : arg));
 assert(cli.length > 0, "Usage: bun scripts/install-tests/settings-session.ts <cli> [cli entrypoint]");
-const work = await fs.mkdtemp(path.join(os.tmpdir(), "omp-settings-session-"));
+const work = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-settings-session-"));
 const cwd = path.join(work, "project");
 const agentDir = path.join(work, "agent");
 const extensionPath = path.join(work, "probe.mjs");
@@ -23,7 +23,7 @@ const server = Bun.serve({
 	hostname: "127.0.0.1",
 	port: 0,
 	async fetch(request) {
-		// omp probes a provider's endpoint type with GETs (/models, /version, …); only chat requests are POSTs.
+		// continuum probes a provider's endpoint type with GETs (/models, /version, …); only chat requests are POSTs.
 		if (request.method !== "POST") return new Response("Not Found", { status: 404 });
 		const body = (await request.json()) as { model: string };
 		if (body.model !== "tiny") requestedModels.push(body.model);
@@ -53,9 +53,9 @@ try {
 			String.raw`
 import assert from "node:assert/strict";
 import { SettingsManager } from "@mariozechner/pi-coding-agent";
-import { cfgExtensions } from "@oh-my-pi/pi-coding-agent/extensibility/settings";
-import { cfgTaskAgentModelOverrides } from "@oh-my-pi/pi-coding-agent/task/settings";
-import { hasMatch } from "@oh-my-pi/pi-natives";
+import { cfgExtensions } from "@swcstudio/continuum-coding-agent/extensibility/settings";
+import { cfgTaskAgentModelOverrides } from "@swcstudio/continuum-coding-agent/task/settings";
+import { hasMatch } from "@swcstudio/continuum-natives";
 
 function registerFixtureProvider(api) {
 	// Same registration shape as sdk-default-role-extension-provider.test.ts.
@@ -188,7 +188,7 @@ export default function (api) {
 				PATH: process.env.PATH,
 				HOME: path.join(work, "home"),
 				XDG_DATA_HOME: path.join(work, "xdg"),
-				PI_CODING_AGENT_DIR: agentDir,
+				CONTINUUM_CODING_AGENT_DIR: agentDir,
 				TMPDIR: work,
 			},
 			stdin: "ignore",

@@ -1,5 +1,5 @@
 /**
- * The overlay's stylesheet, adopted by its closed shadow root. Colors are fixed (omp's dark tokens) on every site so
+ * The overlay's stylesheet, adopted by its closed shadow root. Colors are fixed (continuum's dark tokens) on every site so
  * the overlay never reads as part of the page.
  */
 export const OVERLAY_CSS = `
@@ -62,9 +62,9 @@ button:hover>.tip,button:focus-visible>.tip{opacity:1;transform:translateX(-50%)
 	content:"";position:absolute;inset:0;
 	box-shadow:inset 0 0 22px rgba(255,92,122,.35),inset 0 0 44px rgba(255,92,122,.2),inset 0 0 66px rgba(122,92,255,.1);
 }
-.glow.on::before{animation:omp-pulse 2s ease-in-out infinite}
+.glow.on::before{animation:continuum-pulse 2s ease-in-out infinite}
 .frame{border:3px solid transparent;border-image:linear-gradient(100deg,#ffa53d,#ff5c7a,#7a5cff) 1}
-@keyframes omp-pulse{0%,100%{opacity:.6}50%{opacity:1}}
+@keyframes continuum-pulse{0%,100%{opacity:.6}50%{opacity:1}}
 
 /* ---- working tag ---- */
 .tag{
@@ -96,9 +96,9 @@ button:hover>.tip,button:focus-visible>.tip{opacity:1;transform:translateX(-50%)
 .stop:disabled{cursor:default;background:rgba(255,97,102,.12)}
 .stop:disabled .stop-glyph{
 	width:11px;height:11px;border-radius:50%;background:none;
-	border:1.5px solid rgba(255,138,142,.3);border-top-color:#ff8a8e;animation:omp-spin .7s linear infinite;
+	border:1.5px solid rgba(255,138,142,.3);border-top-color:#ff8a8e;animation:continuum-spin .7s linear infinite;
 }
-@keyframes omp-spin{to{transform:rotate(360deg)}}
+@keyframes continuum-spin{to{transform:rotate(360deg)}}
 
 /* ---- needs-input tag, group pill, toast ---- */
 .ask,.pill,.toast{
@@ -114,10 +114,10 @@ button:hover>.tip,button:focus-visible>.tip{opacity:1;transform:translateX(-50%)
 .ask .open{margin-left:8px}
 .dot{position:relative;width:10px;height:10px;margin:0 2px;border-radius:50%;background:#f5a524;flex:none}
 .dot::after{content:"";position:absolute;inset:0;border-radius:50%;background:#f5a524;opacity:0}
-.on>.dot{animation:omp-beat 1.2s ease-in-out infinite}
-.on>.dot::after{animation:omp-ping 1.2s ease-out infinite}
-@keyframes omp-beat{0%,100%{opacity:1}50%{opacity:.72}}
-@keyframes omp-ping{from{transform:scale(1);opacity:.55}to{transform:scale(2.6);opacity:0}}
+.on>.dot{animation:continuum-beat 1.2s ease-in-out infinite}
+.on>.dot::after{animation:continuum-ping 1.2s ease-out infinite}
+@keyframes continuum-beat{0%,100%{opacity:1}50%{opacity:.72}}
+@keyframes continuum-ping{from{transform:scale(1);opacity:.55}to{transform:scale(2.6);opacity:0}}
 .pill{bottom:16px;padding:6px 6px 6px 14px;gap:4px;border-radius:14px;transform:translateY(8px)}
 .pill-lead{display:flex;flex:none}
 .pill-text{min-width:0;margin:0 10px 0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -138,23 +138,23 @@ button:hover>.tip,button:focus-visible>.tip{opacity:1;transform:translateX(-50%)
 /* A rim added mid-press inherits the exact pose without reading layout or starting another animation. */
 .lean{object-position:0 0}
 .arrow,.grip{object-position:inherit}
-.lean:has(>.pressed){animation:omp-press .06s steps(4) both}
-.lean:has(>.released){animation:omp-release .14s steps(4) both}
-@keyframes omp-press{to{object-position:0 100%}}
-@keyframes omp-release{from{object-position:0 100%}}
+.lean:has(>.pressed){animation:continuum-press .06s steps(4) both}
+.lean:has(>.released){animation:continuum-release .14s steps(4) both}
+@keyframes continuum-press{to{object-position:0 100%}}
+@keyframes continuum-release{from{object-position:0 100%}}
 .cursor.rest .arrow{opacity:.55}
 .signal{position:absolute;left:0;top:0;image-rendering:pixelated;opacity:0;transition:opacity .12s linear}
 .signal.on{opacity:1;transition-duration:.05s}
 .ring{
 	left:-18px;top:-18px;width:36px;height:36px;
-	animation:omp-ring .42s steps(24) both;
+	animation:continuum-ring .42s steps(24) both;
 }
-@keyframes omp-ring{to{object-position:0 100%;opacity:0}}
-@keyframes omp-ring-still{from{opacity:.95}to{opacity:0}}
+@keyframes continuum-ring{to{object-position:0 100%;opacity:0}}
+@keyframes continuum-ring-still{from{opacity:.95}to{opacity:0}}
 
 /* ---- pickers ---- */
-.scrim{position:absolute;inset:0;pointer-events:auto;cursor:crosshair;touch-action:none;animation:omp-fade .12s ease}
-@keyframes omp-fade{from{opacity:0}}
+.scrim{position:absolute;inset:0;pointer-events:auto;cursor:crosshair;touch-action:none;animation:continuum-fade .12s ease}
+@keyframes continuum-fade{from{opacity:0}}
 .outline{
 	position:absolute;left:0;top:0;border:2px solid var(--focus);border-radius:4px;
 	background:rgba(122,92,255,.08);box-shadow:0 0 0 4px rgba(122,92,255,.18);
@@ -190,7 +190,7 @@ kbd{
 }
 @media (prefers-reduced-motion:reduce){
 	.glow.on::before,.on>.dot,.on>.dot::after{animation:none}
-	.ring{animation:omp-ring-still .6s var(--ease) both;object-position:0 50%}
+	.ring{animation:continuum-ring-still .6s var(--ease) both;object-position:0 50%}
 	.lean:has(>.pressed),.lean:has(>.released){animation:none}
 	.lean:has(>.pressed){object-position:0 100%}
 	.comet{display:none}

@@ -215,7 +215,7 @@ mod platform {
 	const SCREENSAVER_PATH: &str = "/org/freedesktop/ScreenSaver";
 	const SCREENSAVER_INTERFACE: &str = "org.freedesktop.ScreenSaver";
 	const INHIBIT_MODE: &str = "block";
-	const INHIBIT_WHO: &str = "omp";
+	const INHIBIT_WHO: &str = "continuum";
 
 	// The connections own their D-Bus transports, while each assertion owns
 	// only its login1 inhibitor fd and ScreenSaver cookie. Reuse healthy
@@ -406,7 +406,7 @@ mod platform {
 		fn fake_bus(respond: impl Fn(&Message) -> Option<fd::OwnedFd> + Send + 'static) -> String {
 			static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 			let name = format!(
-				"omp-power-fake-bus-{}-{}",
+				"continuum-power-fake-bus-{}-{}",
 				std::process::id(),
 				NEXT_ID.fetch_add(1, Ordering::Relaxed)
 			);
@@ -575,7 +575,7 @@ impl PowerAssertion {
 			.as_ref()
 			.and_then(|value| value.reason.as_deref())
 			.filter(|value| !value.trim().is_empty())
-			.unwrap_or("omp agent session");
+			.unwrap_or("continuum agent session");
 		let idle = options.as_ref().and_then(|v| v.idle).unwrap_or(false);
 		let system = options.as_ref().and_then(|v| v.system).unwrap_or(false);
 		let user = options.as_ref().and_then(|v| v.user).unwrap_or(false);

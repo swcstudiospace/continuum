@@ -7,7 +7,7 @@
  */
 
 /** One outline point in font design units. */
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface GlyfPoint {
 	x: number;

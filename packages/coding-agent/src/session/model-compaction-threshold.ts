@@ -1,7 +1,7 @@
-import { promptBudgetTokens, resolveThresholdTokens } from "@oh-my-pi/pi-agent-core/compaction";
-import type { Model } from "@oh-my-pi/pi-ai";
+import { promptBudgetTokens, resolveThresholdTokens } from "@swcstudio/continuum-agent-core/compaction";
+import type { Model } from "@swcstudio/continuum-ai";
 import type { ModelCompactionPoint } from "../modes/view-model/overlays/model-browser";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import {
 	applyCompactionThresholdPair,
 	applyModelCompactionThreshold,

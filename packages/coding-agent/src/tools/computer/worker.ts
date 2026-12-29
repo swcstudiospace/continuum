@@ -36,14 +36,14 @@ import type {
 	DesktopWindow,
 	OpenedApplication,
 	PointerOptions,
-} from "@oh-my-pi/pi-natives";
-import { isEnoent } from "@oh-my-pi/pi-utils/fs-error";
-import { expandTilde } from "@oh-my-pi/pi-utils/path";
-import { truncate } from "@oh-my-pi/pi-utils/format";
-import * as postmortem from "@oh-my-pi/pi-utils/postmortem";
-import { Snowflake } from "@oh-my-pi/pi-utils/snowflake";
-import * as prompt from "@oh-my-pi/pi-utils/prompt";
-import { sanitizeText } from "@oh-my-pi/pi-utils/sanitize-text";
+} from "@swcstudio/continuum-natives";
+import { isEnoent } from "@swcstudio/continuum-utils/fs-error";
+import { expandTilde } from "@swcstudio/continuum-utils/path";
+import { truncate } from "@swcstudio/continuum-utils/format";
+import * as postmortem from "@swcstudio/continuum-utils/postmortem";
+import { Snowflake } from "@swcstudio/continuum-utils/snowflake";
+import * as prompt from "@swcstudio/continuum-utils/prompt";
+import { sanitizeText } from "@swcstudio/continuum-utils/sanitize-text";
 import backgroundMoveNote from "../../prompts/tools/computer-background-move.md" with { type: "text" };
 import openInFrontNote from "../../prompts/tools/computer-open-in-front.md" with { type: "text" };
 import { JsRuntime, type RuntimeHooks } from "../../eval/js/shared/runtime";
@@ -77,7 +77,7 @@ import {
 	type ToolReply,
 } from "./protocol";
 import { describeWindowMiss, matchesRunningApp, matchesWindowApp } from "./window-miss";
-import { BREAK, each, eachAsync, iterateAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, eachAsync, iterateAsync, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** A native input call; resolves to its takeover focus report when it took over. */
 type InputCall = Promise<DesktopFocusReturn | null | void>;
@@ -915,7 +915,7 @@ async function takesOver(
 }
 
 /**
- * Sends one input call with `native` options. Under `computer.takeover` `foreground` and `always` omp decides
+ * Sends one input call with `native` options. Under `computer.takeover` `foreground` and `always` continuum decides
  * takeover, so a model-supplied `takeover` is refused and the mode may take the call over from the start; under
  * `fallback` and `refuse` the model may pass it, though `refuse` refuses `takeover: true`. When the background
  * route throws `BackgroundUnavailable` (raised only before any input was sent; a user who came to the target gets
@@ -1035,7 +1035,7 @@ async function emitScreenshot(
 	frame: DesktopCapture,
 	options?: ScreenshotOptions,
 ): Promise<ScreenshotResult> {
-	const destination = path.join(os.tmpdir(), `omp-computer-${Snowflake.next()}.png`);
+	const destination = path.join(os.tmpdir(), `continuum-computer-${Snowflake.next()}.png`);
 	await Bun.write(destination, frame.data);
 	throwIfAborted(context.signal);
 	const result: ScreenshotResult = {
@@ -2267,7 +2267,7 @@ export class ComputerWorkerCore {
 				// The worker must answer its readiness handshake without loading the native
 				// addon; normal CLI startup and selector pings never execute desktop code.
 				const createSession =
-					this.#createSession ?? (await import("@oh-my-pi/pi-natives/desktop")).createDesktopSession;
+					this.#createSession ?? (await import("@swcstudio/continuum-natives/desktop")).createDesktopSession;
 				const session = await createSession({
 					display: snapshot.display,
 					escapeStopKey: escape.key,
@@ -2766,7 +2766,7 @@ export class ComputerWorkerCore {
 						if (destination) {
 							const dir = path.dirname(destination);
 							if ((await fs.realpath(dir)) !== dir) throw new ToolError("saveTo parent changed after approval");
-							const temp = await fs.mkdtemp(path.join(dir, ".omp-wav-"));
+							const temp = await fs.mkdtemp(path.join(dir, ".continuum-wav-"));
 							const part = path.join(temp, "clip.wav");
 							try {
 								await fs.writeFile(part, wav, { flag: "wx", mode: 0o600, signal });
@@ -2857,7 +2857,7 @@ export class ComputerWorkerCore {
 							"Open the containing folder with apps.open(folder) instead, which opens it behind the user's app.",
 						);
 					}
-					// A relative path names an item in the session's folder, not the omp process's.
+					// A relative path names an item in the session's folder, not the continuum process's.
 					const listed = async (value: string): Promise<boolean> =>
 						(await nativeCall(context.signal, () => session.listApplications())).some(
 							app => app.id === value || app.path === value,

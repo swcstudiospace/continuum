@@ -7,13 +7,21 @@
  * newest one in the session file wins, whatever branch it sits on, so a
  * scheduled prompt follows the session rather than one branch of it.
  */
-import { formatDuration, sanitizeText } from "@oh-my-pi/pi-utils";
-import { resolveUsedFraction, type UsageLimit } from "@oh-my-pi/pi-ai";
+import { formatDuration, sanitizeText } from "@swcstudio/continuum-utils";
+import { resolveUsedFraction, type UsageLimit } from "@swcstudio/continuum-ai";
 import { TRUNCATE_LENGTHS } from "../utils/render-utils";
 import { singleLine, truncateToWidth } from "../utils/text-width";
 import { formatSlowModeResetClock } from "./anthropic-slow-mode";
 import type { SessionEntry } from "./session-entries";
-import { type Break, type Returned, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@swcstudio/continuum-kernel/unfold";
 
 export const SCHEDULED_PROMPTS_CUSTOM_TYPE = "scheduled_prompts";
 
@@ -149,7 +157,7 @@ export class PromptScheduler {
 		this.#changed();
 	}
 
-	/** Arm timers; overdue prompts (due while omp was closed) are sent right away. */
+	/** Arm timers; overdue prompts (due while continuum was closed) are sent right away. */
 	start(): void {
 		this.#started = true;
 		this.#arm();

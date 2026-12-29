@@ -1,5 +1,5 @@
 import type { Protocol } from "devtools-protocol";
-import { untilAborted } from "@oh-my-pi/pi-utils";
+import { untilAborted } from "@swcstudio/continuum-utils";
 import { ToolError } from "../tool-errors";
 import type {
 	BoundingBox,
@@ -46,7 +46,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Options accepted by coordinate-based mouse clicks. */
 export interface ClickAtOptions {
@@ -92,7 +92,7 @@ export interface ScrollOptions {
 /** What an element handle's `click()` takes: Puppeteer's options and {@link ClickElementOptions.waitUnobscured}. */
 export type HandleClickOptions = Readonly<ClickOptions> & Pick<ClickElementOptions, "waitUnobscured">;
 
-/** A browser element handle with omp's additional interaction methods. */
+/** A browser element handle with continuum's additional interaction methods. */
 export type InteractionHandle = Omit<ElementHandle, "select" | "type"> & {
 	click(options?: HandleClickOptions): Promise<void>;
 	dblclick(options?: Pick<ClickElementOptions, "waitUnobscured">): Promise<void>;
@@ -1972,7 +1972,7 @@ export async function highlightElement(
 	const duration = options.duration ?? 2_000;
 	if (!Number.isFinite(duration) || duration < 0)
 		throw new ToolError("highlight duration must be a non-negative number");
-	const id = `omp-highlight-${crypto.randomUUID()}`;
+	const id = `continuum-highlight-${crypto.randomUUID()}`;
 	await untilAborted(signal, () =>
 		handle.evaluate((el, overlayId) => {
 			const element = el as unknown as PageElement;
@@ -1980,7 +1980,7 @@ export async function highlightElement(
 			const rect = element.getBoundingClientRect();
 			const overlay = page.document.createElement("div");
 			overlay.id = overlayId;
-			overlay.dataset.ompHighlightOverlay = "";
+			overlay.dataset.continuumHighlightOverlay = "";
 			overlay.setAttribute("aria-hidden", "true");
 			overlay.setAttribute("role", "presentation");
 			overlay.inert = true;
@@ -2276,7 +2276,7 @@ async function dropRead(
 	drop: (watch: string) => Promise<void>,
 	signal: AbortSignal | undefined,
 ): Promise<boolean> {
-	const type = `omp-upload-drop-${crypto.randomUUID()}`;
+	const type = `continuum-upload-drop-${crypto.randomUUID()}`;
 	const frame = zone.frame;
 	const realm = frame.mainRealm();
 	const target = await untilAbortedOrReleased(signal, realm.adoptHandle(zone), late => late.dispose());
@@ -2388,7 +2388,7 @@ async function deliverToInput(
 	if (route === "paths") {
 		const staged = await staging.stage(sources, signal);
 		// Chrome expands a folder for a `webkitdirectory` input only on the front tab, as when a person picks one; a
-		// tab omp opened in the background is brought forward for this upload alone.
+		// tab continuum opened in the background is brought forward for this upload alone.
 		if (sources.some(source => source.directory)) {
 			await untilAborted(signal, () => input.frame.page().bringToFront());
 		}
@@ -2670,7 +2670,7 @@ async function releaseKeys(page: Page, keys: readonly KeyInput[], signal?: Abort
  * document, however many workers attach.
  */
 const CANCELLED_RELEASE_GUARD = `(() => {
-	const installed = Symbol.for("omp.cancelledReleaseGuard");
+	const installed = Symbol.for("continuum.cancelledReleaseGuard");
 	if (globalThis[installed]) return;
 	Object.defineProperty(globalThis, installed, { value: true });
 	let cancelled = false;
@@ -2836,7 +2836,7 @@ export async function clickAt(
 
 /**
  * Click at viewport coordinates, one press and release per click. puppeteer's `mouse.click` keeps sending its
- * steps after the call gave up, so a click on a page that answers late landed after omp reported it failed;
+ * steps after the call gave up, so a click on a page that answers late landed after continuum reported it failed;
  * here an aborted click sends no further press. `firstDown` runs once the first press is acknowledged, and its
  * release waits for it.
  */

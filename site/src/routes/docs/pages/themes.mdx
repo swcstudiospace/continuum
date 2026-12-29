@@ -21,7 +21,7 @@ Continuum keeps two theme slots and uses the one that matches your terminal back
 | `colorBlindMode` | `false` | Show diff additions in blue instead of green. |
 | `tui.colorfulMarkdown` | `true` | Color headings, bold, italics, and inline code from the terminal palette. |
 
-You can also set them in `~/.omp/agent/config.yml`:
+You can also set them in `~/.continuum/agent/config.yml`:
 
 ```yaml
 theme:
@@ -35,9 +35,9 @@ If Continuum cannot tell whether your terminal is dark or light, it uses the dar
 
 ## Write your own theme
 
-A custom theme is one JSON file in `~/.omp/agent/themes/`. The file name without `.json` is the theme's name. With a named profile, the folder is `~/.omp/profiles/<name>/agent/themes/`.
+A custom theme is one JSON file in `~/.continuum/agent/themes/`. The file name without `.json` is the theme's name. With a named profile, the folder is `~/.continuum/profiles/<name>/agent/themes/`.
 
-Save this as `~/.omp/agent/themes/ink.json`:
+Save this as `~/.continuum/agent/themes/ink.json`:
 
 ```json
 {
@@ -252,7 +252,7 @@ Fix the file, or pick another theme in `/settings`.
 
 | Symptom | Fix |
 |---|---|
-| Your theme is not in the list | Put the file directly in `~/.omp/agent/themes/` with a `.json` extension, then close and reopen `/settings`. Continuum does not read themes from a project folder. |
+| Your theme is not in the list | Put the file directly in `~/.continuum/agent/themes/` with a `.json` extension, then close and reopen `/settings`. Continuum does not read themes from a project folder. |
 | A different theme shows than the one you picked | You set the slot your terminal is not using. Set both **Dark Theme** and **Light Theme**. |
 | The warning lists missing colors | Add every required key from the example above. |
 | The warning reports a bad color or variable | Use `#RRGGBB`, a number from `0` to `255`, `""`, or a name defined in `vars`. Check for variables that point at each other. |

@@ -503,7 +503,7 @@ fn bind(
 	}
 	let mut ret = 0;
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= args.len() {
 			return Some(());
 		}

@@ -204,7 +204,7 @@ impl Keymap {
 				return;
 			};
 			k.bind = None;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				match self.multi.get(buf.as_slice()) {
 					Some(k) if k.prefixct == 0 && k.bind.is_none() => {},
 					_ => return Some(()),
@@ -237,7 +237,7 @@ impl Keymap {
 		self
 			.multi
 			.insert(BString::from(seq), Key { bind: Some(bind), prefixct: 0 });
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			buf.pop();
 			if buf.is_empty() {
 				return Some(());
@@ -301,7 +301,7 @@ impl Keymap {
 	/// zsh `scankeys`' catch-up: the first-byte bindings after `*last` up
 	/// to `upto`.
 	fn scan_first(&self, last: &mut i32, upto: i32, f: &mut dyn FnMut(&[u8], Option<&Bind>)) {
-		let _ = omp_continuum::unfold(|| {
+		let _ = continuum_kernel::unfold(|| {
 			if *last >= upto {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}

@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
-import { type AuthAccountPolicies, AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-storage";
-import * as oauthUtils from "@oh-my-pi/pi-ai/registry/oauth";
-import type { OAuthCredentials } from "@oh-my-pi/pi-ai/registry/oauth/types";
-import type { UsageLimit, UsageProvider, UsageReport } from "@oh-my-pi/pi-ai/usage";
-import { parseClaudeUsagePayload } from "@oh-my-pi/pi-ai/usage/claude";
-import { logger } from "@oh-my-pi/pi-utils";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
+import { type AuthAccountPolicies, AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai/auth-storage";
+import * as oauthUtils from "@swcstudio/continuum-ai/registry/oauth";
+import type { OAuthCredentials } from "@swcstudio/continuum-ai/registry/oauth/types";
+import type { UsageLimit, UsageProvider, UsageReport } from "@swcstudio/continuum-ai/usage";
+import { parseClaudeUsagePayload } from "@swcstudio/continuum-ai/usage/claude";
+import { logger } from "@swcstudio/continuum-utils";
+import { TempDir } from "@swcstudio/continuum-utils/temp";
 import { oauthCredential } from "./helpers/uai1";
 
 // Running sessions with a warm automatic pin and `reclaimAbovePct` on the

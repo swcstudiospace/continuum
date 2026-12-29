@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { controlPathFitsBudget, resolveSshControlDir, sshControlFallbackDir } from "../src/ssh/connection-manager";
 import { assertOwnerPrivateDir, ownerPrivateDirError } from "../src/utils/owner-private-dir";
 
-const canonical = "/Users/arthur/.omp/ssh-control";
-const longProfile = "/Users/arthur/.omp/profiles/upstream/ssh-control";
+const canonical = "/Users/arthur/.continuum/ssh-control";
+const longProfile = "/Users/arthur/.continuum/profiles/upstream/ssh-control";
 
 it.each([
 	["darwin", canonical, true],
@@ -20,7 +20,7 @@ it.each([
 
 it("uses a stable bounded fallback isolated by directory and uid", () => {
 	const fallback = sshControlFallbackDir(longProfile, 501, "/tmp");
-	expect(fallback).toBe("/tmp/omp-5434354bc38f9a50fbbd");
+	expect(fallback).toBe("/tmp/continuum-bf1c3172460d4fc234da");
 	expect(sshControlFallbackDir(longProfile, 501, "/tmp")).toBe(fallback);
 	expect(sshControlFallbackDir(longProfile, 502, "/tmp")).not.toBe(fallback);
 	expect(sshControlFallbackDir(canonical, 501, "/tmp")).not.toBe(fallback);
@@ -33,7 +33,7 @@ it.each([
 	[longProfile, "win32", 501, false],
 	[longProfile, "darwin", undefined, false],
 ] as const)("chooses a control dir for %s on %s with uid %s", (canonicalDir, platform, uid, shared) => {
-	const dir = shared ? "/tmp/omp-5434354bc38f9a50fbbd" : canonicalDir;
+	const dir = shared ? "/tmp/continuum-bf1c3172460d4fc234da" : canonicalDir;
 	expect(resolveSshControlDir({ canonicalDir, platform, uid, tmpBase: "/tmp" })).toEqual({ dir, shared });
 });
 
@@ -60,7 +60,7 @@ describe("assertOwnerPrivateDir", () => {
 	const posixIt = it.skipIf(process.platform === "win32");
 
 	posixIt("normalizes loose permissions on the real directory in place", () => {
-		using root = TempDir.createSync("omp-ssh-guard-");
+		using root = TempDir.createSync("continuum-ssh-guard-");
 		const dir = root.join("ctl");
 		fs.mkdirSync(dir);
 		fs.chmodSync(dir, 0o755);
@@ -69,7 +69,7 @@ describe("assertOwnerPrivateDir", () => {
 	});
 
 	posixIt("refuses a symlinked final component even when its target is valid", () => {
-		using root = TempDir.createSync("omp-ssh-guard-");
+		using root = TempDir.createSync("continuum-ssh-guard-");
 		const victim = root.join("victim");
 		const link = root.join("ctl");
 		fs.mkdirSync(victim, { mode: 0o700 });
@@ -78,7 +78,7 @@ describe("assertOwnerPrivateDir", () => {
 	});
 
 	it("refuses a non-directory", () => {
-		using root = TempDir.createSync("omp-ssh-guard-");
+		using root = TempDir.createSync("continuum-ssh-guard-");
 		const file = root.join("ctl");
 		fs.writeFileSync(file, "");
 		expect(() => assertOwnerPrivateDir(file, "SSH control directory")).toThrow("is not a directory");

@@ -7,14 +7,14 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { chromiumDeviceId } from "@oh-my-pi/pi-natives";
-import { isEnoent, isRecord } from "@oh-my-pi/pi-utils";
+import { chromiumDeviceId } from "@swcstudio/continuum-natives";
+import { isEnoent, isRecord } from "@swcstudio/continuum-utils";
 import { writeFileAtomically } from "../../../../utils/atomic-file";
 import { authenticator, authenticatorSamples, discoverSeed, plainHash } from "./authenticators";
 import type { JsonValue } from "./canonical-json";
 import { encryptString } from "./oscrypt";
 import { type ChromiumBrowser, seedPaks } from "../chromium-profiles";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** How the record was authenticated, for the install report. */
 export type AuthenticatorMode = "hmac+encrypted" | "hmac" | "unauthenticated";
@@ -98,7 +98,7 @@ function encryptedHashesOnly(node: JsonValue): Record<string, JsonValue> {
 }
 
 async function backup(file: string): Promise<void> {
-	await fs.copyFile(file, `${file}.omp-backup`).catch(() => {});
+	await fs.copyFile(file, `${file}.continuum-backup`).catch(() => {});
 }
 
 /**

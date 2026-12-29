@@ -15,7 +15,7 @@
  * work, which is the failure mode this whole feature exists to avoid.
  */
 
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import type { LoopConditionConfig } from "./view-model/status-line/loop";
 import type { BashResult } from "../exec/bash-executor";
 import { executeBash, sessionShellEnv } from "../exec/bash-executor";
@@ -40,7 +40,7 @@ export interface LoopConditionOptions {
 	signal?: AbortSignal;
 	/** Owning session id, so the condition's shell session cannot leak state into (or from) another session's. */
 	sessionId: string;
-	/** Owning session's transcript, for the condition's `PI_SESSION_FILE`; absent when not persisted. */
+	/** Owning session's transcript, for the condition's `CONTINUUM_SESSION_FILE`; absent when not persisted. */
 	sessionFile?: string;
 	/** Asked once the run settles; `false` drops the condition shell if the owning session was left mid-run. */
 	isSessionCurrent?: () => boolean;

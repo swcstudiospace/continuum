@@ -1,15 +1,15 @@
 /**
- * HTTP client for the omp auth-broker server.
+ * HTTP client for the continuum auth-broker server.
  *
  * Used by {@link RemoteAuthCredentialStore} (snapshot pulls) and by
- * `omp auth-broker status` (liveness checks). All endpoints except
+ * `continuum auth-broker status` (liveness checks). All endpoints except
  * `/v1/healthz` require a bearer token.
  */
 
-import { emit } from "@oh-my-pi/pi-continuum/generate";
-import { mapStream } from "@oh-my-pi/pi-utils/stream";
-import { type } from "@oh-my-pi/omptype";
-import { isRecord, logger, readSseEvents, VERSION } from "@oh-my-pi/pi-utils";
+import { emit } from "@swcstudio/continuum-kernel/generate";
+import { mapStream } from "@swcstudio/continuum-utils/stream";
+import { type } from "@swcstudio/continuum-schema";
+import { isRecord, logger, readSseEvents, VERSION } from "@swcstudio/continuum-utils";
 import type { AuthCredential, DisabledCredentialSummary, OAuthRefreshReason } from "../auth-storage";
 import { AuthBrokerError, AuthBrokerStreamUnsupportedError } from "../error";
 import type {
@@ -57,7 +57,7 @@ import {
 	usageResponseSchema,
 	usageStaleResponseSchema,
 } from "./wire-schemas";
-import { type Break, type Returned, BREAK, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, iterateAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Response schema per endpoint, keyed by the name `#request` callers pass. */
 const RESPONSE_SCHEMAS = {
@@ -629,7 +629,7 @@ export class AuthBrokerClient {
 		if (!brokerVersion || brokerVersion === this.#brokerVersion) return;
 		this.#brokerVersion = brokerVersion;
 		if (brokerVersion === VERSION) return;
-		logger.warn("auth-broker runs a different omp version than this client", {
+		logger.warn("auth-broker runs a different continuum version than this client", {
 			url: this.#baseUrl,
 			brokerVersion,
 			clientVersion: VERSION,

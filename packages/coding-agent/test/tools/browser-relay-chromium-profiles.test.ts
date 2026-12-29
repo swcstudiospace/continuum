@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "bun:test";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { findUnpackedInstalls, relayChromiumBrowser } from "../../src/tools/browser/relay/chromium-profiles";
 
 afterEach(() => {
@@ -9,7 +9,7 @@ afterEach(() => {
 const ID = "abcdefghijklmnopabcdefghijklmnop";
 
 it("reports per profile whether the unpacked extension is loaded, switched on, and Developer mode", async () => {
-	await using home = await TempDir.create("omp-chromium-profiles-");
+	await using home = await TempDir.create("continuum-chromium-profiles-");
 	const write = (file: string, data: unknown) =>
 		Bun.write(home.join("Library/Application Support", file), typeof data === "string" ? data : JSON.stringify(data));
 	const extension = (setting: object) => ({ extensions: { settings: { [ID]: setting } } });
@@ -34,7 +34,7 @@ it("reports per profile whether the unpacked extension is loaded, switched on, a
 });
 
 it("scans only the named browser's profiles, so Chrome loading the extension does not satisfy a Helium install", async () => {
-	await using home = await TempDir.create("omp-chromium-scoped-");
+	await using home = await TempDir.create("continuum-chromium-scoped-");
 	const write = (file: string, data: unknown) => Bun.write(home.join(".config", file), JSON.stringify(data));
 	const info_cache = { Default: { name: "Main" } };
 	await write("google-chrome/Local State", { profile: { info_cache } });
@@ -49,7 +49,7 @@ it("scans only the named browser's profiles, so Chrome loading the extension doe
 });
 
 it("selects the browser browser.relayBrowser names and never another one in its place", async () => {
-	await using home = await TempDir.create("omp-chromium-select-");
+	await using home = await TempDir.create("continuum-chromium-select-");
 	for (const dir of ["google-chrome", "BraveSoftware/Brave-Browser", "net.imput.helium"]) {
 		await Bun.write(home.join(".config", dir, "Local State"), "{}");
 	}

@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "bun:test";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { seedModels } from "@oh-my-pi/pi-catalog/compat/providers";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { buildNamedToolChoice } from "@oh-my-pi/pi-coding-agent/utils/tool-choice";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { seedModels } from "@swcstudio/continuum-catalog/compat/providers";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { buildNamedToolChoice } from "@swcstudio/continuum-coding-agent/utils/tool-choice";
 import { stubTool, useSessionHarness } from "../helpers/agent-session-9";
 import { tuiSlash } from "../helpers/codingagen-29";
 

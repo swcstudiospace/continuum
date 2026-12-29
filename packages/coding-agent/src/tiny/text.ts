@@ -1,5 +1,5 @@
 import { cleanTinyMessage, isPreformattedChatContext, stripChatScaffolding } from "./message-preproc";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Greeting / acknowledgement / filler tokens. A first user message composed

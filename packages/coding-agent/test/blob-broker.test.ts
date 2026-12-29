@@ -1,13 +1,13 @@
-import { SentImages } from "@oh-my-pi/pi-coding-agent/session/sent-images";
+import { SentImages } from "@swcstudio/continuum-coding-agent/session/sent-images";
 import { afterAll, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AssistantMessage, AssistantMessageEvent, Context, ImageContent, Model } from "@oh-my-pi/pi-ai";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getProjectDir, TempDir } from "@oh-my-pi/pi-utils";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+import type { AssistantMessage, AssistantMessageEvent, Context, ImageContent, Model } from "@swcstudio/continuum-ai";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getProjectDir, TempDir } from "@swcstudio/continuum-utils";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import { LocalBlobBackend } from "../src/blob-broker/broker";
 import { contextHasImageUrls, supportsRemoteImageUrls } from "../src/blob-broker/context-images";
 import type { ProviderFileManager } from "../src/blob-broker/provider-files";
@@ -119,7 +119,7 @@ describe("LocalBlobBackend (serve mode)", () => {
 
 describe("LocalBlobBackend (upload mode)", () => {
 	it("keeps same-type images apart in a destination that stores by name", async () => {
-		await using dir = TempDir.createSync("omp-blob-shared-folder-");
+		await using dir = TempDir.createSync("continuum-blob-shared-folder-");
 		const backend = new LocalBlobBackend({
 			kind: "shared-folder",
 			options: { root: dir.path(), publicBaseUrl: "https://static.test" },
@@ -175,7 +175,7 @@ describe("BlobRegistry lazy blobs", () => {
 describe("BlobRegistry persistence", () => {
 	let persistSeq = 0;
 	function makePersist(ttlMs: number): BlobPersistence {
-		const dir = path.join(os.tmpdir(), `omp-blob-registry-${process.pid}-${persistSeq++}`);
+		const dir = path.join(os.tmpdir(), `continuum-blob-registry-${process.pid}-${persistSeq++}`);
 		fs.mkdirSync(dir, { recursive: true });
 		cleanups.push(() => void fs.promises.rm(dir, { recursive: true, force: true }));
 		return { blobsDir: dir, indexPath: path.join(dir, "urls-index.json"), ttlMs };
@@ -568,7 +568,7 @@ describe("uploaders", () => {
 	});
 
 	it("runs a command uploader end to end against a stub binary", async () => {
-		const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-test-uploader-"));
+		const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-test-uploader-"));
 		cleanups.push(() => void fs.promises.rm(stubDir, { recursive: true, force: true }));
 		const stub = writeFakeExecutable(
 			stubDir,

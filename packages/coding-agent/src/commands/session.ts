@@ -1,18 +1,18 @@
 /**
  * Hand a session to another machine, or check who owns it.
  *
- * `omp session pack <session> <out.tar>` writes a self-contained archive,
- * `omp session unpack <archive.tar> --cwd <dir>` lands it in `<dir>`'s session
+ * `continuum session pack <session> <out.tar>` writes a self-contained archive,
+ * `continuum session unpack <archive.tar> --cwd <dir>` lands it in `<dir>`'s session
  * directory (printing the session file path as the only stdout line),
- * `omp session import-claude <transcript.jsonl> --cwd <dir>` copies the
+ * `continuum session import-claude <transcript.jsonl> --cwd <dir>` copies the
  * conversation into `<dir>`'s session directory and prints its new path,
- * `omp session moved <session> --to <label>` marks the copy left behind stale
+ * `continuum session moved <session> --to <label>` marks the copy left behind stale
  * so resuming it forks instead of continuing it, and
- * `omp session lease --json -- <id>...` reports which sessions a running omp owns
+ * `continuum session lease --json -- <id>...` reports which sessions a running continuum owns
  * without taking their ownership leases.
  */
-import chalk from "@oh-my-pi/pi-utils/chalk";
-import { Args, CliUsageError, Command, Flags } from "@oh-my-pi/pi-utils/cli";
+import chalk from "@swcstudio/continuum-utils/chalk";
+import { Args, CliUsageError, Command, Flags } from "@swcstudio/continuum-utils/cli";
 import { sessionHelp as commandHelp } from "../cli/command-help";
 import { resolveSessionFileArg } from "../cli/session-arg";
 import { ClaudeSessionStore } from "../session/claude-session-store";
@@ -25,7 +25,7 @@ import {
 	unpackSession,
 	type UnpackMode,
 } from "../session/session-transfer";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const ACTIONS = ["pack", "unpack", "moved", "lease", "import-claude"] as const;
 type SessionAction = (typeof ACTIONS)[number];
@@ -49,7 +49,7 @@ function isSessionAction(value: string): value is SessionAction {
 }
 
 /**
- * Probe each id's ownership lease without taking it. JSON consumers (omp-web)
+ * Probe each id's ownership lease without taking it. JSON consumers (continuum-web)
  * get `{held, unknown}`; ids in neither list are free, including ids that name
  * no session.
  */
@@ -93,7 +93,7 @@ export default class Session extends Command {
 	};
 
 	static examples = [
-		"# Pack a session with its artifacts and image blobs\n  continuum session pack ~/.omp/agent/sessions/<project>/<file>.jsonl /tmp/session.tar",
+		"# Pack a session with its artifacts and image blobs\n  continuum session pack ~/.continuum/agent/sessions/<project>/<file>.jsonl /tmp/session.tar",
 		"# Unpack it on another machine; prints the session file path\n  continuum session unpack /tmp/session.tar --cwd ~/src/project",
 		"# Mark the local copy stale; resuming it later forks it\n  continuum session moved <file>.jsonl --to cloud",
 		"# List which of these sessions a running Continuum owns, without taking ownership (`--` keeps ids starting with `-` from parsing as options)\n  continuum session lease --json -- <id> <id>",

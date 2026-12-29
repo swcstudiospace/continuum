@@ -1,5 +1,5 @@
 import type { SplitCommitGroup } from "./state";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export function computeDependencyOrder(groups: SplitCommitGroup[]): number[] | { error: string } {
 	const total = groups.length;

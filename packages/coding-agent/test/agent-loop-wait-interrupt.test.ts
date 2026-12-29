@@ -1,17 +1,22 @@
 import { afterEach, expect, it, vi } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { agentLoop, agentPauseGate, type AgentTool, TOOL_INTERRUPT_ABORT_REASON } from "@oh-my-pi/pi-agent-core";
-import type { AgentLoopConfig, AgentToolContext } from "@oh-my-pi/pi-agent-core/types";
-import type { Message, ToolResultMessage, UserMessage } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { applyToolProxy } from "@oh-my-pi/pi-coding-agent/extensibility/tool-proxy";
-import { IrcBus } from "@oh-my-pi/pi-coding-agent/irc/bus";
-import type { IrcMessage } from "@oh-my-pi/pi-coding-agent/irc/irc-types";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { WaitTool } from "@oh-my-pi/pi-coding-agent/tools/wait";
+import { type } from "@swcstudio/continuum-schema";
+import {
+	agentLoop,
+	agentPauseGate,
+	type AgentTool,
+	TOOL_INTERRUPT_ABORT_REASON,
+} from "@swcstudio/continuum-agent-core";
+import type { AgentLoopConfig, AgentToolContext } from "@swcstudio/continuum-agent-core/types";
+import type { Message, ToolResultMessage, UserMessage } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async/job-manager";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { applyToolProxy } from "@swcstudio/continuum-coding-agent/extensibility/tool-proxy";
+import { IrcBus } from "@swcstudio/continuum-coding-agent/irc/bus";
+import type { IrcMessage } from "@swcstudio/continuum-coding-agent/irc/irc-types";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { WaitTool } from "@swcstudio/continuum-coding-agent/tools/wait";
 
 const sources = ["background", "peer", "parent"] as const;
 type Source = (typeof sources)[number];

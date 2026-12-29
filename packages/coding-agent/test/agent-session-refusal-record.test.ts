@@ -1,13 +1,16 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { expect, it } from "bun:test";
-import type { StreamFn } from "@oh-my-pi/pi-agent-core";
-import type { Context } from "@oh-my-pi/pi-ai";
-import { createMockModel, type MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
-import { RawSseDebugBuffer } from "@oh-my-pi/pi-coding-agent/debug/raw-sse-buffer";
-import { formatRefusalReport, PROVIDER_REFUSAL_CUSTOM_TYPE } from "@oh-my-pi/pi-coding-agent/session/provider-refusal";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import type { StreamFn } from "@swcstudio/continuum-agent-core";
+import type { Context } from "@swcstudio/continuum-ai";
+import { createMockModel, type MockResponse } from "@swcstudio/continuum-ai/providers/mock";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
+import { RawSseDebugBuffer } from "@swcstudio/continuum-coding-agent/debug/raw-sse-buffer";
+import {
+	formatRefusalReport,
+	PROVIDER_REFUSAL_CUSTOM_TYPE,
+} from "@swcstudio/continuum-coding-agent/session/provider-refusal";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import { assistantMessage, sonnet, useSessionHarness, ZERO_USAGE } from "./helpers/agent-session-9";
 
 const REFUSED_THINKING = "Planning entr.rs around the watcher core";

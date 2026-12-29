@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from "bun:test";
-import { CompactionCancelledError, ManualCompactionNoOpError } from "@oh-my-pi/pi-agent-core/compaction";
-import type { CompactOptions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { buildTuiBuiltinSlashCommands } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-registry";
-import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
+import { CompactionCancelledError, ManualCompactionNoOpError } from "@swcstudio/continuum-agent-core/compaction";
+import type { CompactOptions } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { buildTuiBuiltinSlashCommands } from "@swcstudio/continuum-coding-agent/slash-commands/builtin-registry";
+import { USER_INTERRUPT_LABEL } from "@swcstudio/continuum-coding-agent/session/messages";
 import { acpSlash, tuiSlash } from "../helpers/codingagen-29";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { ArtifactManager } from "@oh-my-pi/pi-coding-agent/session/artifacts";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { ArtifactManager } from "@swcstudio/continuum-coding-agent/session/artifacts";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { assistantMessage, userMessage } from "../helpers/agent-session-8";
 
 const acp = () => {
@@ -18,7 +18,7 @@ const acp = () => {
 };
 
 it("exports an offline recovery brief from the viewed branch without touching the model or the original transcript", async () => {
-	using dir = TempDir.createSync("omp-local-handoff-");
+	using dir = TempDir.createSync("continuum-local-handoff-");
 	const manager = SessionManager.inMemory(dir.path());
 	manager.adoptArtifactManager(new ArtifactManager(dir.path(), null));
 	manager.appendMessage(userMessage("cleared goal"));

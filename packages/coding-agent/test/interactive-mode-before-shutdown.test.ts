@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "bun:test";
-import { ExtensionRuntime } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
+import { ExtensionRuntime } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
 import type {
 	Extension,
 	ExtensionActions,
@@ -9,13 +9,13 @@ import type {
 	ExtensionHandler,
 	SessionBeforeShutdownEvent,
 	SessionBeforeShutdownResult,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { ExtensionUiController } from "@oh-my-pi/pi-coding-agent/modes/controllers/extension-ui-controller";
-import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
-import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { postmortem } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { ExtensionUiController } from "@swcstudio/continuum-coding-agent/modes/controllers/extension-ui-controller";
+import { InputController } from "@swcstudio/continuum-coding-agent/modes/controllers/input-controller";
+import { InteractiveMode } from "@swcstudio/continuum-coding-agent/modes/interactive-mode";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { postmortem } from "@swcstudio/continuum-utils";
 import { useModeHarness } from "./helpers/tcodingagen19";
 
 describe("InteractiveMode pre-quit extension gate", () => {

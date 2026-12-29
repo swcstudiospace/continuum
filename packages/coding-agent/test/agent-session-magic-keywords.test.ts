@@ -1,14 +1,14 @@
 import { beforeAll, describe, expect, it, vi } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { Effort } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import * as autoThinkingClassifier from "@oh-my-pi/pi-coding-agent/auto-thinking/classifier";
-import type { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgMagicKeyword, cfgMagicKeywordsEnabled } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { BTW_INJECT_MESSAGE_TYPE, convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { cfgTaskDisabledAgents } from "@oh-my-pi/pi-coding-agent/task/settings";
-import { AUTO_THINKING } from "@oh-my-pi/pi-coding-agent/thinking/levels";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { Effort } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import * as autoThinkingClassifier from "@swcstudio/continuum-coding-agent/auto-thinking/classifier";
+import type { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgMagicKeyword, cfgMagicKeywordsEnabled } from "@swcstudio/continuum-coding-agent/modes/settings";
+import { BTW_INJECT_MESSAGE_TYPE, convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { cfgTaskDisabledAgents } from "@swcstudio/continuum-coding-agent/task/settings";
+import { AUTO_THINKING } from "@swcstudio/continuum-coding-agent/thinking/levels";
 import { useSessionHarness } from "./helpers/agent-session-8";
 
 describe("AgentSession magic keyword settings", () => {

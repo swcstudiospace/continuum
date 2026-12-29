@@ -53,7 +53,7 @@ import {
 } from "./block-symbols";
 import { AssistantMessageEventStream } from "./event-stream";
 import { generateHealedToolCallId, type MarkupHealingOptions, MarkupHealingScanner } from "./stream-markup-healing";
-import { type Break, BREAK, each, forAwait, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, forAwait, forInKeys, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** What {@link wrapLeakedThinkingStream} heals out of the visible text besides reasoning. */
 export type LeakedMarkupOptions = Pick<

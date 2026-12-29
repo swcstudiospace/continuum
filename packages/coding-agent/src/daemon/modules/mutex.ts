@@ -1,5 +1,5 @@
 /**
- * `mutex` daemon module: named locks shared by every omp process, so work
+ * `mutex` daemon module: named locks shared by every continuum process, so work
  * whose result all of them share (a cached model answer) is done by one.
  *
  * One unit per namespace. A process that takes locks attaches one tunnel
@@ -19,12 +19,12 @@
  *   release();
  * }
  */
-import { isRecord, logger, toError } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, toError } from "@swcstudio/continuum-utils";
 import { lineReader } from "../../irc/mesh-protocol";
 import { daemonClient, openTunnel } from "../client";
 import type { DaemonModule, ModuleTunnel, ModuleUnit } from "../module";
 import { type DaemonClient, type DaemonTunnel, GLOBAL_SCOPE, type UnitPolicy } from "../protocol";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Unit kind and `caps` key. */
 export const MUTEX_KIND = "mutex";
@@ -151,7 +151,7 @@ const unheld = (): void => {};
 
 /**
  * This process's side of one mutex namespace: {@link lock} takes a key that
- * every omp process on the machine contends for. Attaches to the unit on the
+ * every continuum process on the machine contends for. Attaches to the unit on the
  * first lock and detaches when the last one is released.
  */
 export class DaemonMutex {

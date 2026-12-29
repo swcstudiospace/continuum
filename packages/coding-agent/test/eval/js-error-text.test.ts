@@ -1,12 +1,12 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { disposeAllVmContexts } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import { formatCellError } from "@oh-my-pi/pi-coding-agent/eval/js/error-text";
-import { executeJs } from "@oh-my-pi/pi-coding-agent/eval/js/executor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { disposeAllVmContexts } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import { formatCellError } from "@swcstudio/continuum-coding-agent/eval/js/error-text";
+import { executeJs } from "@swcstudio/continuum-coding-agent/eval/js/executor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
 
-/** The checkout this test runs from; every frame under it is omp's own code or one of its dependencies. */
+/** The checkout this test runs from; every frame under it is continuum's own code or one of its dependencies. */
 const REPO_ROOT = path.resolve(import.meta.dir, "../../../..");
 const ERROR_TEXT = path.resolve(import.meta.dir, "../../src/eval/js/error-text.ts");
 
@@ -25,7 +25,7 @@ describe("uncaught JavaScript cell errors", () => {
 
 	const options = { cwd: "/tmp", sessionId: `js-error-text-${crypto.randomUUID()}`, session };
 
-	it("print the message and the cell's own frames, not omp's", async () => {
+	it("print the message and the cell's own frames, not continuum's", async () => {
 		const result = await executeJs(
 			["function inner() {", '  throw new Error("boom");', "}", "inner();"].join("\n"),
 			options,
@@ -41,8 +41,8 @@ describe("uncaught JavaScript cell errors", () => {
 		);
 	});
 
-	it("keep the frames of a cell file that lives inside omp's own tree", async () => {
-		const filename = path.join(REPO_ROOT, "scripts", "cell-under-omp-root.js");
+	it("keep the frames of a cell file that lives inside continuum's own tree", async () => {
+		const filename = path.join(REPO_ROOT, "scripts", "cell-under-continuum-root.js");
 		const result = await executeJs('function inner() {\n  throw new Error("file cell");\n}\ninner();', {
 			...options,
 			filename,
@@ -109,18 +109,18 @@ describe("uncaught JavaScript cell errors", () => {
 		for (const text of lacks) expect(result.output).not.toContain(text);
 	});
 
-	it("take omp's tree from its own code, not from PI_PACKAGE_DIR", async () => {
-		const stack = `Error: x\n    at asset (/opt/omp/lib.ts:1:2)\n    at host (${ERROR_TEXT}:1:2)`;
+	it("take continuum's tree from its own code, not from CONTINUUM_PACKAGE_DIR", async () => {
+		const stack = `Error: x\n    at asset (/opt/continuum/lib.ts:1:2)\n    at host (${ERROR_TEXT}:1:2)`;
 		const script = `import { formatCellError } from ${JSON.stringify(ERROR_TEXT)};
 console.log(formatCellError(${JSON.stringify(stack)}, { filename: "js-cell-1.js", cwd: "/tmp" }));`;
 		const child = Bun.spawn([process.execPath, "-e", script], {
-			env: { ...process.env, PI_PACKAGE_DIR: "/opt/omp" },
+			env: { ...process.env, CONTINUUM_PACKAGE_DIR: "/opt/continuum" },
 			stdout: "pipe",
 			stderr: "pipe",
 		});
 		const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
 		expect(code).toBe(0);
-		expect(stdout).toContain("at asset (/opt/omp/lib.ts:1:2)");
+		expect(stdout).toContain("at asset (/opt/continuum/lib.ts:1:2)");
 		expect(stdout).not.toContain(ERROR_TEXT);
 		expect(stdout).toContain("(1 Continuum frame hidden)");
 	});
@@ -129,9 +129,13 @@ console.log(formatCellError(${JSON.stringify(stack)}, { filename: "js-cell-1.js"
 describe("formatCellError", () => {
 	// Stack frames carry the platform's own paths, so the fixtures build them the same way.
 	const at = (...parts: string[]) => path.join(path.sep, ...parts);
-	const source = { filename: "js-cell-1d89.js", cwd: at("home/me/project"), ompRoot: at("opt/omp/node_modules") };
+	const source = {
+		filename: "js-cell-1d89.js",
+		cwd: at("home/me/project"),
+		continuumRoot: at("opt/continuum/node_modules"),
+	};
 
-	it("hides engine, compiled-omp, prelude and install-tree frames and keeps everything else", () => {
+	it("hides engine, compiled-continuum, prelude and install-tree frames and keeps everything else", () => {
 		const helper = `    at helper (${at("home/me/project/lib/helper.ts")}:3:9)`;
 		const stack = [
 			"TypeError: x is not a function",
@@ -144,12 +148,12 @@ describe("formatCellError", () => {
 			"    at eval (unknown)",
 			"    at processTicksAndRejections (node:internal/process/task_queues:105:5)",
 			"    at open ([eval-prelude:browser]:262:24)",
-			`    at run (${at("opt/omp (copy)/node_modules/@oh-my-pi/pi-coding-agent/src/eval/js/shared/runtime.ts")}:556:14)`,
+			`    at run (${at("opt/continuum (copy)/node_modules/@swcstudio/continuum-coding-agent/src/eval/js/shared/runtime.ts")}:556:14)`,
 			helper,
 			"    at <anonymous> (:0:43)",
 			"    at browser.call (js-cell-1d89.js)",
 		].join("\n");
-		expect(formatCellError(stack, { ...source, ompRoot: at("opt/omp (copy)/node_modules") })).toBe(
+		expect(formatCellError(stack, { ...source, continuumRoot: at("opt/continuum (copy)/node_modules") })).toBe(
 			[
 				"TypeError: x is not a function",
 				"1 | foo()",
@@ -163,28 +167,28 @@ describe("formatCellError", () => {
 		);
 	});
 
-	it("keeps code under a working directory inside omp's tree and hides the rest of the tree", () => {
-		const mine = `    at mine (${at("opt/omp/node_modules/my-project/a.ts")}:1:2)`;
+	it("keeps code under a working directory inside continuum's tree and hides the rest of the tree", () => {
+		const mine = `    at mine (${at("opt/continuum/node_modules/my-project/a.ts")}:1:2)`;
 		const stack = [
 			"Error: x",
 			mine,
-			`    at theirs (${at("opt/omp/node_modules/puppeteer-core/lib/b.js")}:3:4)`,
+			`    at theirs (${at("opt/continuum/node_modules/puppeteer-core/lib/b.js")}:3:4)`,
 		].join("\n");
-		expect(formatCellError(stack, { ...source, cwd: at("opt/omp/node_modules/my-project") })).toBe(
+		expect(formatCellError(stack, { ...source, cwd: at("opt/continuum/node_modules/my-project") })).toBe(
 			["Error: x", mine, "    (1 Continuum frame hidden)"].join("\n"),
 		);
 	});
 
-	it("keeps project dependency frames when omp shares the project's node_modules", () => {
+	it("keeps project dependency frames when continuum shares the project's node_modules", () => {
 		const parse = `at parse (${at("proj/node_modules/zod/lib/x.js")}:1:2)`;
 		const stack = [
 			"Error: x",
 			`    ${parse}`,
 			"    at run (js-cell-1d89.js:1:2)",
 			"    at map (native:1:11)",
-			`    at execute (${at("proj/node_modules/@oh-my-pi/pi-coding-agent/src/eval/js/executor.ts")}:1:2)`,
+			`    at execute (${at("proj/node_modules/@swcstudio/continuum-coding-agent/src/eval/js/executor.ts")}:1:2)`,
 		].join("\n");
-		const output = formatCellError(stack, { ...source, cwd: at("proj"), ompRoot: at("proj/node_modules") });
+		const output = formatCellError(stack, { ...source, cwd: at("proj"), continuumRoot: at("proj/node_modules") });
 		expect(output).toContain(parse);
 		expect(output).toContain("at run (js-cell-1d89.js:1:2)");
 		expect(output).not.toContain("pi-coding-agent");
@@ -201,7 +205,7 @@ describe("formatCellError", () => {
 		const output = formatCellError(stack, {
 			...source,
 			cwd: at("home/me"),
-			ompRoot: at("home/me/.bun/install/global/node_modules"),
+			continuumRoot: at("home/me/.bun/install/global/node_modules"),
 		});
 		expect(output).toContain(helper);
 		expect(output).not.toContain("puppeteer-core");

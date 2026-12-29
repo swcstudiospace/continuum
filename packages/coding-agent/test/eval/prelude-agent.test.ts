@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
 import * as vm from "node:vm";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	registerArtifactsDir,
 	resetRegisteredArtifactDirsForTests,
-} from "@oh-my-pi/pi-coding-agent/internal-urls/registry-helpers";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
+} from "@swcstudio/continuum-coding-agent/internal-urls/registry-helpers";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { TempDir } from "@swcstudio/continuum-utils/temp";
 import { createHelpers } from "../../src/eval/js/shared/helpers";
 import { callSessionTool } from "../../src/eval/js/tool-bridge";
 import { AgentRegistry } from "../../src/registry/agent-registry";
@@ -242,7 +242,7 @@ describe("eval js wait() timeout (issue #12549)", () => {
 describe("eval js read() URI delegation", () => {
 	it("asks delegated URI paths for raw content, with line selectors", async () => {
 		const { sandbox, calls, run } = prelude({ read: () => ({ text: "resource contents" }) });
-		sandbox.__omp_helpers__ = { hasRoot: () => false };
+		sandbox.__continuum_helpers__ = { hasRoot: () => false };
 
 		expect(await run(`read("skill://demo/notes.md", { offset: 10, limit: 5 })`)).toBe("resource contents");
 		await run(`read("skill://demo/notes.md")`);
@@ -255,7 +255,7 @@ describe("eval js read() URI delegation", () => {
 	it("rejects write() when the write tool reports a failed delivery", async () => {
 		const failed = "Failed: Lemmas is not running. ENOENT: no such file or directory";
 		const { sandbox, run } = prelude({ write: () => ({ text: failed, details: {}, isError: true }) });
-		sandbox.__omp_helpers__ = { hasRoot: () => false };
+		sandbox.__continuum_helpers__ = { hasRoot: () => false };
 
 		await expect(run(`write("agent://Lemmas", "resume")`)).rejects.toThrow(
 			`write() to agent://Lemmas failed: ${failed}`,
@@ -270,7 +270,7 @@ describe("eval js read() URI delegation", () => {
 		using tmp = TempDir.createSync("eval-prelude-spill-");
 		await Bun.write(tmp.join("7.log"), largeSpill);
 		const { sandbox, calls, run } = prelude({});
-		sandbox.__omp_helpers__ = createHelpers({
+		sandbox.__continuum_helpers__ = createHelpers({
 			cwd: () => process.cwd(),
 			env: new Map(),
 			localRoots: () => ({ local: tmp.path() }),
@@ -325,7 +325,7 @@ describe("eval js output() options (issue #17455)", () => {
 		session.getToolByName = name => (name === "read" ? (readTool as unknown as AgentTool) : undefined);
 		const bridge: PreludeBridge = (name, args) => callSessionTool(name, args, { session });
 		const sandbox = loadPrelude(bridge);
-		sandbox.__omp_helpers__ = createHelpers({
+		sandbox.__continuum_helpers__ = createHelpers({
 			cwd: () => tmp.path(),
 			env: new Map(),
 			localRoots: () => ({}),

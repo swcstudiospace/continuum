@@ -2,7 +2,7 @@ import { TUNNEL_TURN_HEADERS, tunnelZstdSupported } from "../providers/delta-tun
 import { type DeltaTunnelScope, DeltaTunnelSessions } from "../providers/delta-tunnel-session";
 import type { FetchImpl } from "../types";
 import { toWebSocketUrl } from "./websocket";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Routes whose POST bodies ride the tunnel. */
 const TUNNELED_SUFFIXES = ["/messages", "/responses", "/chat/completions", "/pi/stream"];

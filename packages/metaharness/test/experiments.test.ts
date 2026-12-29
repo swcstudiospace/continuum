@@ -14,7 +14,7 @@ function runRow(overrides: Partial<RunRow>): RunRow {
 		benchmark: "harbor",
 		jobName: "exp-arm",
 		dataset: "d",
-		agent: "omp",
+		agent: "continuum",
 		models: "anthropic/claude-opus-4-8",
 		label: "",
 		prewalk: null,

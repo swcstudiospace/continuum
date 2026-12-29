@@ -1,5 +1,5 @@
 /** Observed wall-clock intervals from the optional Bun development preload, in performance.now() milliseconds. */
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface ModuleLoadEvent {
 	path: string;
@@ -11,7 +11,7 @@ export interface ModuleLoadEvent {
 }
 
 export function timingModeIncludes(option: "full" | "modules" | "x"): boolean {
-	const value = process.env.PI_TIMING;
+	const value = process.env.CONTINUUM_TIMING;
 	if (!value) return false;
 	if (value === option) return true;
 	let start = 0;
@@ -46,13 +46,13 @@ export function timingModeIncludes(option: "full" | "modules" | "x"): boolean {
 }
 
 /** Set only by the optional startup preload. Ending ordinary timing needs no plugin import. */
-export const STOP_MODULE_LOAD_TIMING = Symbol.for("omp.stopModuleLoadTiming");
+export const STOP_MODULE_LOAD_TIMING = Symbol.for("continuum.stopModuleLoadTiming");
 
 export function stopModuleLoadTiming(): void {
 	(globalThis as { [STOP_MODULE_LOAD_TIMING]?: () => void })[STOP_MODULE_LOAD_TIMING]?.();
 }
 
-const KEY = Symbol.for("omp.moduleLoadBuffer");
+const KEY = Symbol.for("continuum.moduleLoadBuffer");
 type Store = { [KEY]?: ModuleLoadEvent[] };
 
 /** Keep the same queue across drains: the preload holds a reference to it. */

@@ -14,8 +14,8 @@
  * shown, and (TUI only) where manual code input comes from.
  */
 import * as path from "node:path";
-import { getMCPConfigPath, getProjectDir, isProjectTrusted, toError } from "@oh-my-pi/pi-utils";
-import type { OAuthController } from "@oh-my-pi/pi-ai/oauth/types";
+import { getMCPConfigPath, getProjectDir, isProjectTrusted, toError } from "@swcstudio/continuum-utils";
+import type { OAuthController } from "@swcstudio/continuum-ai/oauth/types";
 import { expandEnvVarsDeep } from "../discovery/helpers";
 import { connectToServer, disconnectServer } from "./client";
 import { isMcpServerEnabled, mcpServerOverrideLists } from "./config";
@@ -41,7 +41,7 @@ import {
 } from "./oauth-flow";
 import type { AuthStorage } from "../session/auth-storage";
 import type { MCPAuthChallenge, MCPAuthConfig, MCPServerConfig } from "./types";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export function withTimeout<T>(
 	promise: Promise<T>,
@@ -424,7 +424,7 @@ export async function resolveMcpOAuthEndpointsFromServer(
 		cwd?: string;
 	},
 ): Promise<OAuthEndpoints> {
-	// Stdio servers manage credentials inside the child process; OMP's OAuth
+	// Stdio servers manage credentials inside the child process; CONTINUUM's OAuth
 	// flow only applies to http/sse transports. Without this guard the
 	// unauthenticated preflight below spawns the child, which happily reuses
 	// its own cached tokens (e.g. mcp-remote's machine-wide ~/.mcp-auth) and

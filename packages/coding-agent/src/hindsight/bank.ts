@@ -8,7 +8,7 @@
  *                              tag and recall filters on it but still surfaces
  *                              untagged ("global") memories alongside.
  *
- * The base bank id is `bankIdPrefix-bankId` (default `omp`). Per-project mode
+ * The base bank id is `bankIdPrefix-bankId` (default `continuum`). Per-project mode
  * appends `-<project>`; tagged mode leaves the bank untouched and uses tags.
  *
  * Bank existence is idempotent at module level — a banksSet keeps track of
@@ -21,13 +21,15 @@
  */
 
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { logger } from "@oh-my-pi/pi-utils";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { getConfigDirName, LEGACY_CONFIG_DIR_NAME, logger } from "@swcstudio/continuum-utils";
 import type { HindsightClientApi } from "./client";
 import type { HindsightConfig } from "./config";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
-const DEFAULT_BANK_NAME = "omp";
+const DEFAULT_BANK_NAME = "continuum";
+/** Default bank of earlier releases: installs still on their config root keep reaching its memories. */
+const LEGACY_BANK_NAME = "omp"; // rename:keep
 const PROJECT_TAG_PREFIX = "project:";
 const UNKNOWN_PROJECT = "unknown";
 const MISSION_SET_CAP = 10_000;
@@ -58,7 +60,8 @@ export interface BankScope {
 
 /** Compose the prefixed base bank id (no project segment). */
 function baseBankId(config: HindsightConfig): string {
-	const base = config.bankId?.trim() || DEFAULT_BANK_NAME;
+	const base =
+		config.bankId?.trim() || (getConfigDirName() === LEGACY_CONFIG_DIR_NAME ? LEGACY_BANK_NAME : DEFAULT_BANK_NAME);
 	const prefix = config.bankIdPrefix?.trim() || "";
 	return prefix ? `${prefix}-${base}` : base;
 }

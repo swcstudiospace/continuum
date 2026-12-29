@@ -3,9 +3,9 @@
  * settings-panel order; `config/all-settings.ts` registers every domain.
  */
 import { register, effect, operatorValue, type ScopeLike, type SettingValueOf } from "./registry";
-import type { AuthAccountPolicies } from "@oh-my-pi/pi-ai/auth-storage";
-import { setUnpausedProviders } from "@oh-my-pi/pi-ai/oauth";
-import { authProviders, providerDisabledReason } from "@oh-my-pi/pi-catalog/compat/auth";
+import type { AuthAccountPolicies } from "@swcstudio/continuum-ai/auth-storage";
+import { setUnpausedProviders } from "@swcstudio/continuum-ai/oauth";
+import { authProviders, providerDisabledReason } from "@swcstudio/continuum-catalog/compat/auth";
 import type { cfgDefaultThinkingLevel } from "../session/settings";
 
 /** Display metadata for one model tag. */
@@ -54,34 +54,34 @@ const EMPTY_MODEL_TAGS_RECORD: ModelTagsSettings = {};
 const EMPTY_MODEL_PRESETS_RECORD: Record<string, ModelPreset> = {};
 const EMPTY_AUTH_ACCOUNT_POLICIES: AuthAccountPolicies = [];
 
-// Auth broker — credentials proxied through a remote `omp auth-broker serve`
+// Auth broker — credentials proxied through a remote `continuum auth-broker serve`
 // host. Hidden from the UI; populate via env vars or hand-edited config.yml. Env takes
 // precedence so per-machine overrides remain trivial. The connection itself is resolved by
-// `@oh-my-pi/pi-ai/auth-broker/discover` from env + global config.yml only (project layers
+// `@swcstudio/continuum-ai/auth-broker/discover` from env + global config.yml only (project layers
 // never redirect credentials); these definitions own validation, CLI, and `cfg://` display.
 export const cfgAuthBrokerUrl = register({
 	id: "auth.broker.url",
 	type: "string",
 	default: undefined,
-	env: "OMP_AUTH_BROKER_URL",
+	env: "CONTINUUM_AUTH_BROKER_URL",
 });
 
 export const cfgAuthBrokerToken = register({
 	id: "auth.broker.token",
 	type: "string",
 	default: undefined,
-	env: "OMP_AUTH_BROKER_TOKEN",
+	env: "CONTINUUM_AUTH_BROKER_TOKEN",
 	credential: true,
 });
 
-/** Allow `omp auth-broker` (`serve`, `login`, `list`) to discover and execute installed extensions. */
+/** Allow `continuum auth-broker` (`serve`, `login`, `list`) to discover and execute installed extensions. */
 export const cfgAuthBrokerExtensions = register({
 	id: "auth.broker.extensions",
 	type: "boolean",
 	default: false,
 });
 
-/** Allow `omp auth-gateway serve` to discover and execute installed extensions. */
+/** Allow `continuum auth-gateway serve` to discover and execute installed extensions. */
 export const cfgAuthGatewayExtensions = register({
 	id: "auth.gateway.extensions",
 	type: "boolean",
@@ -92,14 +92,14 @@ export const cfgAuthGatewayExtensions = register({
  * Force sealing new credentials in this machine's agent.db under a master key kept in the OS
  * credential vault on or off. Unset, a store keeps its mode: encrypted stays encrypted, plaintext
  * stays plaintext, and a fresh store encrypts when the vault answers without prompting (never on
- * headless hosts). Like the broker connection, read by `@oh-my-pi/pi-ai/auth-broker/discover` from
+ * headless hosts). Like the broker connection, read by `@swcstudio/continuum-ai/auth-broker/discover` from
  * env + global config.yml only; this definition owns validation, CLI, and `cfg://` display.
  */
 export const cfgAuthEncrypt = register({
 	id: "auth.encrypt",
 	type: "boolean",
 	default: undefined,
-	env: "OMP_AUTH_ENCRYPT",
+	env: "CONTINUUM_AUTH_ENCRYPT",
 });
 
 export const cfgAuthAccountPolicies = register({

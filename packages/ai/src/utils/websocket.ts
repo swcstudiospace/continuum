@@ -1,5 +1,5 @@
 /** Convert only the HTTP scheme; preserve the resolved endpoint path and query. */
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export function toWebSocketUrl(url: string): string {
 	const parsed = new URL(url);

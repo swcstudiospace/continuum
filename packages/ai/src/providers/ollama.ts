@@ -1,5 +1,5 @@
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
-import { fetchWithRetry, parseStreamingJson, readJsonl } from "@oh-my-pi/pi-utils";
+import { calculateCost } from "@swcstudio/continuum-catalog/models";
+import { fetchWithRetry, parseStreamingJson, readJsonl } from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
 import { parseToolCallArguments } from "../utils/tool-call-arguments";
 import { getEnvApiKey } from "../env-api-key";
@@ -44,7 +44,7 @@ import {
 	forAwait,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export interface OllamaChatOptions extends StreamOptions {
 	reasoning?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max";

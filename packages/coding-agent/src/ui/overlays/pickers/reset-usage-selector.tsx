@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The account picker for `/usage reset`: provider accounts with their saved
  * rate-limit resets, and the selected account's credits under the list. A
@@ -10,16 +10,16 @@
  * strip's `cancel` drops the pending confirmation; ⎋ with nothing pending (or
  * `close`) cancels the picker.
  */
-import { batch, type JSXNode, type KeyEvent, signal } from "@oh-my-pi/pi-tui";
-import { formatDuration, sanitizeText } from "@oh-my-pi/pi-utils";
-import type { TspPickerAction, TspPickerItem, TspPickerProps, TspSpan } from "@oh-my-pi/pi-wire";
+import { batch, type JSXNode, type KeyEvent, signal } from "@swcstudio/continuum-tui";
+import { formatDuration, sanitizeText } from "@swcstudio/continuum-utils";
+import type { TspPickerAction, TspPickerItem, TspPickerProps, TspSpan } from "@swcstudio/continuum-wire";
 import type { ResetUsageAccount } from "../../../modes/view-model/overlays/reset-usage-selector";
 import { formatUsageResetWindow } from "../../../session/usage-display";
 import { closeAction, PICKER_KEY, pickerAction } from "./select-sheet";
 import { confirmKbd } from "../../keys/hints";
 import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
 import { bindingGlyph, selectNavGlyphs } from "../../styles/panels/common";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export interface ResetUsageSelectorProps {
 	readonly accounts: readonly ResetUsageAccount[];

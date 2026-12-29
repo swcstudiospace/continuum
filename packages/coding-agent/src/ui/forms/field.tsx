@@ -1,11 +1,20 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Form controls: a field frame (label, description, details, preview, the
  * control, error, summary, hint, footer), a text field, a select field and a
  * form of text fields. Looks: `../styles/forms`.
  */
-import { type Accessor, computed, For, type JSXNode, type KeyEvent, type Reactive, read, Show } from "@oh-my-pi/pi-tui";
-import type { TspPickerAction, TspPickerItem, TspSpan } from "@oh-my-pi/pi-wire";
+import {
+	type Accessor,
+	computed,
+	For,
+	type JSXNode,
+	type KeyEvent,
+	type Reactive,
+	read,
+	Show,
+} from "@swcstudio/continuum-tui";
+import type { TspPickerAction, TspPickerItem, TspSpan } from "@swcstudio/continuum-wire";
 import "../styles/forms";
 import { type FieldSlot, type FieldTerm, SELECT_LOOK } from "../styles/forms/field";
 import { applyEdit } from "../overlays/panels/common";
@@ -65,7 +74,7 @@ export function FormField(
 	const preview = computed(() => read(props.preview));
 	return (
 		<col
-			role="omp.form.field"
+			role="continuum.form.field"
 			gap="sm"
 			term={term}
 			onKey={props.onKey}
@@ -148,7 +157,7 @@ export function TextField(
 	);
 }
 
-/** The list of a select field (`omp.select`): options, and the search status once it overflows. */
+/** The list of a select field (`continuum.select`): options, and the search status once it overflows. */
 export function SelectList(props: { readonly model: SelectFieldModel }) {
 	const model = props.model;
 	const status = (): TspSpan[] => {
@@ -156,7 +165,7 @@ export function SelectList(props: { readonly model: SelectFieldModel }) {
 		return [{ s: "muted", t: query ? `Search: ${query}` : "Type to search" }];
 	};
 	return (
-		<col role="omp.select">
+		<col role="continuum.select">
 			<list
 				key="list"
 				empty={() => (model.query() ? "No matching items" : "No items")}
@@ -246,7 +255,7 @@ export function Form(props: {
 	const model = props.model;
 	return (
 		<col
-			role="omp.form"
+			role="continuum.form"
 			gap="md"
 			onKey={key => model.key(key)}
 			onPaste={paste => {

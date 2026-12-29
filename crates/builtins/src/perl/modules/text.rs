@@ -80,7 +80,7 @@ fn unit_end(source: &PStr, at: usize) -> usize {
 fn char_end(source: &PStr, at: usize) -> usize {
 	let mut end = at + 1;
 	if source.utf8 && source.bytes[at] >= 0xc0 {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(source.bytes.get(end).is_some_and(|b| b & 0xc0 == 0x80)) {
 				return Some(());
 			} end += 1;
@@ -114,7 +114,7 @@ fn tabs(input: PStr, width: usize, compress: bool) -> Result<PStr, String> {
 	let mut out = Vec::with_capacity(input.bytes.len());
 	let mut at = 0;
 	let mut col: usize = 0;
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
 		if !(at < input.bytes.len()) {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
@@ -123,7 +123,7 @@ fn tabs(input: PStr, width: usize, compress: bool) -> Result<PStr, String> {
 			b'\n' => { col = 0; at += 1; out.push(b'\n'); },
 			b' ' | b'\t' => {
 				let orig = col;
-				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
+				continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
 					if !(matches!(input.bytes.get(at), Some(b' ' | b'\t'))) {
 						return Ok(std::ops::ControlFlow::Break(()));
 					}
@@ -232,13 +232,13 @@ impl Layout {
 		let input = tabs(input, self.tabstop, false).map_err(|e| interp.die_msg(e))?;
 		let len = input.bytes.len();
 		let mut content_end = len;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(content_end > 0) {
 				return Some(());
 			}
 			let mut start = content_end - 1;
 			if input.utf8 {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(start > 0 && input.bytes[start] & 0xc0 == 0x80) {
 						return Some(());
 					} start -= 1;
@@ -253,7 +253,7 @@ impl Layout {
 		let width = |prefix: &PStr| {
 			let mut at = 0;
 			let mut count = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(at < prefix.bytes.len()) {
 					return Some(());
 				} at = unit_end(prefix, at); count += 1;
@@ -266,7 +266,7 @@ impl Layout {
 		let mut at = 0;
 		let mut first = true;
 		let mut explicit = false;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if !(at < content_end) {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
@@ -278,7 +278,7 @@ impl Layout {
 			first = false;
 			let mut edge = at;
 			let mut boundary = None;
-			let _ = omp_continuum::try_each(0..=width, |column| -> PResult<std::ops::ControlFlow<()>> {
+			let _ = continuum_kernel::try_each(0..=width, |column| -> PResult<std::ops::ControlFlow<()>> {
 				if edge == len { boundary = Some((edge, edge)); return Ok(std::ops::ControlFlow::Break(())); }
 				if let Some(end) = self.break_at(interp, &input, edge)? {
 					if end > edge || edge > at { boundary = Some((edge, end)); }
@@ -292,7 +292,7 @@ impl Layout {
 			else {
 				match self.huge.as_str() {
 					"wrap" => (edge, if edge == at { unit_end(&input, edge) } else if input.bytes.get(edge) == Some(&b'\n') { edge + 1 } else { edge }),
-					"overflow" => omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<(usize, usize)>> {
+					"overflow" => continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<(usize, usize)>> {
 						if edge == len { return Ok(std::ops::ControlFlow::Break((edge, edge))); }
 						if let Some(end) = self.break_at(interp, &input, edge)? {
 							if end > at { return Ok(std::ops::ControlFlow::Break((edge, end))); }
@@ -366,13 +366,13 @@ fn fill(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let mut out = PStr::default();
 	let mut normalized = PStr::new(Vec::new(), input.utf8);
 	let mut at = 0;
-	omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 		if !(at < input.bytes.len()) {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		if space_at(&input, at) {
 			let start = at;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(at < input.bytes.len() && space_at(&input, at)) {
 					return Some(());
 				} at = char_end(&input, at);
@@ -416,7 +416,7 @@ fn abbrev(interp: &mut Interp<'_>, args: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 		let shared_after = words.get(i + 1).map_or(0, |next| common_prefix(word, next));
 		let shared = shared_before.max(shared_after);
 		let mut at = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if at == word.bytes.len() || at > shared {
 				let key = PStr::new(word.bytes[..at].to_vec(), word.utf8);
 				if let Some(hash) = &hash {
@@ -460,7 +460,7 @@ impl Delimiter {
 			Self::Pattern(re) => match_at(interp, re, source, at),
 			Self::Whitespace => {
 				let mut end = at;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(end < source.bytes.len() && space_at(source, end)) {
 						return Some(());
 					}
@@ -475,13 +475,13 @@ impl Delimiter {
 
 fn parse_words(interp: &mut Interp<'_>, source: &PStr, mut at: usize, delimiter: &Delimiter, keep: Keep) -> PResult<Option<Vec<Value>>> {
 	let mut words = Vec::new();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		if !(at < source.bytes.len()) {
 			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
 		let mut word = Vec::new();
 		let mut delim = None;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if !(at < source.bytes.len()) {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
@@ -491,7 +491,7 @@ fn parse_words(interp: &mut Interp<'_>, source: &PStr, mut at: usize, delimiter:
 				let preserve = matches!(keep, Keep::Quotes | Keep::Delimiters);
 				if preserve { word.push(b); }
 				at += 1;
-				match omp_continuum::unfold(|| {
+				match continuum_kernel::unfold(|| {
 					let Some(&c) = source.bytes.get(at) else {
 						if keep == Keep::Old {
 							let quote = if b == b'\'' { "single" } else { "double" };
@@ -563,7 +563,7 @@ fn quote_lines(interp: &mut Interp<'_>, args: &[Sv], cx: Cx, nested: bool) -> PR
 	let delimiter = Delimiter::new(interp, arg(args, 0))?;
 	let keep = Keep::new(arg(args, 1));
 	let mut out = Vec::new();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(args.iter().skip(2), |sv| -> PResult<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(args.iter().skip(2), |sv| -> PResult<std::ops::ControlFlow<_>> {
 		let v = interp.read_sv(sv)?;
 		let s = interp.stringify(&v)?;
 		let Some(words) = parse_words(interp, &s, 0, &delimiter, keep)? else { return Ok(std::ops::ControlFlow::Break(Ok(Ret::empty()))); };
@@ -582,11 +582,11 @@ fn nested_quotewords(interp: &mut Interp<'_>, args: Vec<Sv>, cx: Cx) -> PResult<
 fn shell(interp: &mut Interp<'_>, args: Vec<Sv>, cx: Cx, keep: Keep) -> PResult<Ret> {
 	let re = Delimiter::Whitespace;
 	let mut out = Vec::new();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(args), |sv| -> PResult<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(args), |sv| -> PResult<std::ops::ControlFlow<_>> {
 		let v = interp.read_sv(&sv)?;
 		let s = interp.stringify(&v)?;
 		let mut start = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(start < s.bytes.len() && space_at(&s, start)) {
 				return Some(());
 			} start = char_end(&s, start);
@@ -699,7 +699,7 @@ fn disabled(interp: &mut Interp<'_>) -> bool {
 fn sgr(interp: &mut Interp<'_>, args: &[Sv]) -> PResult<Option<PStr>> {
 	let aliases = interp.hv(ANSI_ALIASES);
 	let mut out = String::new();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(args), |sv| -> PResult<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(args), |sv| -> PResult<std::ops::ControlFlow<_>> {
 		let value = interp.read_sv(sv)?;
 		let pstr = interp.stringify(&value)?;
 		if let std::ops::ControlFlow::Break(value) = pstr.to_string_lossy().split_whitespace().try_for_each(|name| {
@@ -744,7 +744,7 @@ fn colored(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 		if each.utf8 || content.utf8 { each.upgrade(); content.upgrade(); }
 		let mut pos = 0;
 		if each.is_empty() {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(pos < content.bytes.len()) {
 					return Some(());
 				}
@@ -754,7 +754,7 @@ fn colored(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 				None
 			});
 		} else {
-			omp_continuum::unfold(|| match content.bytes[pos..].windows(each.bytes.len()).position(|s| s == each.bytes) {
+			continuum_kernel::unfold(|| match content.bytes[pos..].windows(each.bytes.len()).position(|s| s == each.bytes) {
 				Some(found) => {
 				let end = pos + found;
 				colored_line(&mut out, &start, &content.bytes[pos..end], content.utf8);
@@ -780,7 +780,7 @@ fn colored_line(out: &mut PStr, start: &PStr, line: &[u8], utf8: bool) {
 
 fn uncolor(interp: &mut Interp<'_>, args: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 	let mut names = Vec::new();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(args), |sv| -> PResult<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(args), |sv| -> PResult<std::ops::ControlFlow<_>> {
 		let value = interp.read_sv(&sv)?;
 		let s = interp.stringify(&value)?;
 		let rendered = s.to_string_lossy();
@@ -791,7 +791,7 @@ fn uncolor(interp: &mut Interp<'_>, args: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 			return Ok(std::ops::ControlFlow::Break(Err(interp.die_msg(format!("Bad escape sequence {seq}")))));
 		}
 		let mut codes = seq.split_terminator(';');
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> { match codes.next() {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> { match codes.next() {
 			Some(component) => {
 			let n = component.parse::<u16>().map_err(|_| interp.die_msg(format!("Bad escape sequence {seq}")))?;
 			let name = match n {
@@ -827,13 +827,13 @@ fn uncolor(interp: &mut Interp<'_>, args: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 fn strip_sgr(mut input: PStr) -> PStr {
 	let mut pos = 0;
 	let mut written = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(pos < input.bytes.len()) {
 			return Some(());
 		}
 		if input.bytes[pos..].starts_with(b"\x1b[") {
 			let mut end = pos + 2;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(input.bytes.get(end).is_some_and(|b| b.is_ascii_digit() || *b == b';')) {
 					return Some(());
 				} end += 1;
@@ -864,7 +864,7 @@ fn colorstrip(interp: &mut Interp<'_>, args: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 
 fn colorvalid(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let aliases = interp.hv(ANSI_ALIASES);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(args), |sv| -> PResult<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(args), |sv| -> PResult<std::ops::ControlFlow<_>> {
 		let value = interp.read_sv(&sv)?;
 		let pstr = interp.stringify(&value)?;
 		if let std::ops::ControlFlow::Break(value) = pstr.to_string_lossy().split_whitespace().try_for_each(|name| {
@@ -934,7 +934,7 @@ fn pushcolor(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let out = join_args(interp, &args, b"")?;
 	if !disabled(interp) {
 		let mut end = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(out.bytes[end..].starts_with(b"\x1b[")) {
 				return Some(());
 			}

@@ -757,7 +757,7 @@ fn fast_print_seq(
 	let mut inc_buf = NumBuffer::new();
 	let inc_str = increment.format_into(&mut inc_buf).as_bytes();
 
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(0..loop_cnt, |i| -> std::io::Result<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(0..loop_cnt, |i| -> std::io::Result<std::ops::ControlFlow<_>> {
 		// Poll periodically so shell abort/timeout is observed.
 		if i.is_multiple_of(CANCEL_POLL_INTERVAL) && host.is_cancelled() {
 			return Ok(std::ops::ControlFlow::Break(Ok(())));
@@ -822,7 +822,7 @@ fn print_seq(
 	let mut is_first_iteration = true;
 	let mut iterations: u64 = 0;
 	// Breaks with `false` when cancelled, `true` once the range is printed.
-	let printed = omp_continuum::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<bool>> {
+	let printed = continuum_kernel::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<bool>> {
 		if done_printing(&value, &increment, &last) {
 			return Ok(std::ops::ControlFlow::Break(true));
 		}

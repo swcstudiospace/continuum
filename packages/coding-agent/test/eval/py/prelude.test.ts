@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { runPrelude } from "./run-prelude";
 
 interface BridgeRequest {
@@ -28,11 +28,11 @@ async function withBridge(
 	try {
 		// No inherited local:// root (an Eval cell running these tests has one); tests that want one pass it.
 		const output = await runPrelude(code, {
-			PI_EVAL_LOCAL_ROOTS: "{}",
+			CONTINUUM_EVAL_LOCAL_ROOTS: "{}",
 			...env,
-			PI_TOOL_BRIDGE_URL: server.url.toString(),
-			PI_TOOL_BRIDGE_TOKEN: "test-token",
-			PI_TOOL_BRIDGE_SESSION: "test-session",
+			CONTINUUM_TOOL_BRIDGE_URL: server.url.toString(),
+			CONTINUUM_TOOL_BRIDGE_TOKEN: "test-token",
+			CONTINUUM_TOOL_BRIDGE_SESSION: "test-session",
 		});
 		return { output, requests };
 	} finally {
@@ -51,11 +51,11 @@ describe("python prelude", () => {
 				"def word_count(text: Annotated[str, 'Text to split'], sep: Literal[' ', ','] = ' ', limit: Optional[int] = None) -> dict:",
 				'    """Count words in text."""',
 				"    return {'count': len(text.split(sep))}",
-				"first = __omp_tools__['word_count'].describe()",
+				"first = __continuum_tools__['word_count'].describe()",
 				"@tool(name='word_count', description='Replacement')",
 				"def replacement(text: str) -> dict:",
 				"    return {'count': 1}",
-				"print(json.dumps({'first': first, 'current': __omp_tools__['word_count'].describe(), 'defined': tool.defined()}, sort_keys=True))",
+				"print(json.dumps({'first': first, 'current': __continuum_tools__['word_count'].describe(), 'defined': tool.defined()}, sort_keys=True))",
 				"print(tool.undefine('word_count'), tool.defined())",
 			].join("\n"),
 			{},
@@ -92,7 +92,7 @@ describe("python prelude", () => {
 				"@tool",
 				"def lookup(name: str, limit: Optional[int] = None) -> dict:",
 				"    return {}",
-				"print(json.dumps(__omp_tools__['lookup'].describe()['parameters'], sort_keys=True))",
+				"print(json.dumps(__continuum_tools__['lookup'].describe()['parameters'], sort_keys=True))",
 			].join("\n"),
 			{},
 		);
@@ -295,7 +295,7 @@ describe("python prelude", () => {
 			...Array.from({ length: 3000 }, (_, i) => `row ${i}`),
 			"",
 		].join("\n");
-		using tmp = TempDir.createSync("omp-py-prelude-spill-");
+		using tmp = TempDir.createSync("continuum-py-prelude-spill-");
 		await Bun.write(tmp.join("local", "7.log"), largeArtifact);
 		const out = tmp.join("out.txt");
 		const { output, requests } = await withBridge(
@@ -304,7 +304,7 @@ describe("python prelude", () => {
 				`print(repr(read("local://7.log", offset=3, limit=2)))`,
 			].join("\n"),
 			() => ({ text: "from the read tool" }),
-			{ PI_EVAL_LOCAL_ROOTS: JSON.stringify({ local: tmp.join("local") }) },
+			{ CONTINUUM_EVAL_LOCAL_ROOTS: JSON.stringify({ local: tmp.join("local") }) },
 		);
 		expect(await Bun.file(out).text()).toBe(largeArtifact);
 		expect(output).toBe("'row 0\\nrow 1\\n'\n");

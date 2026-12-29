@@ -1,23 +1,23 @@
 /**
- * `omp.app.git.side`: the git sidebar in the terminal. A scrolling list (the
+ * `continuum.app.git.side`: the git sidebar in the terminal. A scrolling list (the
  * change count and branch, the Path/Tree toggle, the unstaged and staged
  * sections with their files, or the HEAD commit on a clean tree) above the
  * commit form pinned to the bottom (amend, summary with its countdown,
  * description, commit button). The selected row carries an accent bar or,
  * while the sidebar has the keyboard, the selection band.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
-import { padTo, spaces, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { hslToHex } from "@oh-my-pi/pi-utils/color";
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { defineRolePainter } from "@swcstudio/continuum-tui/term/paint";
+import { padTo, spaces, truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { hslToHex } from "@swcstudio/continuum-utils/color";
+import { segmentGraphemes } from "@swcstudio/continuum-utils/graphemes";
 import type { ChangedFile } from "../../../../cli/git-tui/model/state";
 import { type SidebarLayout, type SidebarModel, type SidebarRow, SUMMARY_LIMIT } from "../../../apps/git/sidebar-model";
 import type { LineState } from "../../../overlays/settings/line-edit";
 import type { FileEntry } from "../../../apps/git/tree";
 import { chipFill, fgHex, pill, selectedRow, softPill, tintChip } from "./colors";
-import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Status letter of a change kind. */
 export const KIND_LETTER: Readonly<Record<ChangedFile["kind"], string>> = {
@@ -232,7 +232,7 @@ export function paintSidebar(theme: Theme, layout: SidebarLayout, width: number)
 	return layout.rows.map(row => truncate(rowText(theme, row, width), width, theme.symbols.ellipsis));
 }
 
-defineRolePainter("col", "omp.app.git.side", (node: UiNode, cx) => {
+defineRolePainter("col", "continuum.app.git.side", (node: UiNode, cx) => {
 	const sidebar = (node.props() as { term?: { sidebar?: SidebarModel } }).term?.sidebar;
 	if (!sidebar) return { rows: [] };
 	const height = cx.height ?? 24;

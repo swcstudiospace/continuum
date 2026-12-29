@@ -1,14 +1,14 @@
 import * as path from "node:path";
-import type { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Api, ApiKey, Model } from "@oh-my-pi/pi-ai";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { Api, ApiKey, Model } from "@swcstudio/continuum-ai";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { logger } from "@swcstudio/continuum-utils";
 import { CHANGELOG_CATEGORIES } from "../../commit/types";
 import { renderStat } from "../utils";
 import { detectChangelogBoundaries } from "./detect";
 import { generateChangelogEntries } from "./generate";
 import { parseUnreleasedSection } from "./parse";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const CHANGELOG_SECTIONS = CHANGELOG_CATEGORIES;
 

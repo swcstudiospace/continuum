@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * How to keep a credential the user pasted, asked in one card: a borderless name field first (its
  * placeholder, `ephemeral`, in italics) — Enter on it blank protects the value for this session, a
@@ -7,13 +7,13 @@
  * asking about: its first and last characters around a censored run that stands for the body (noise,
  * never the body itself), then its kind and length.
  *
- * Drawn with the hook selector's card anatomy (`omp.overlay.hook-select`, the field a
- * `omp.hook-select.field` row over the options list) and its terminal look (`omp.hook`), the field
+ * Drawn with the hook selector's card anatomy (`continuum.overlay.hook-select`, the field a
+ * `continuum.hook-select.field` row over the options list) and its terminal look (`continuum.hook`), the field
  * as the first option with a caret.
  */
-import { batch, type JSXNode, type KeyEvent, signal, untrack } from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { isSingleGrapheme } from "@oh-my-pi/pi-utils/graphemes";
+import { batch, type JSXNode, type KeyEvent, signal, untrack } from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { isSingleGrapheme } from "@swcstudio/continuum-utils/graphemes";
 import { getKeybindings } from "../../../config/keybindings/keybindings";
 import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
 import { normalizeSecretId } from "../../../secrets/id";
@@ -22,7 +22,7 @@ import { bindingGlyph, keyTitle, selectNavGlyphs } from "../../styles/panels/com
 import "../../styles/pickers/hook";
 import type { HookLookTerm } from "../../styles/pickers/hook";
 import { ActionButton, applyEdit, type LineValue } from "./common";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** What to do with a pasted secret: protect it (saved as `name` when given, else for this session only), or paste it as text. */
 export type SecretPasteAnswer = { readonly kind: "protect"; readonly name?: string } | { readonly kind: "plain" };
@@ -130,7 +130,7 @@ export function SecretPastePrompt(props: SecretPastePromptProps): JSXNode {
 
 	const glyph = (name: string): string | undefined => currentTheme().symbols.icon(name) || undefined;
 	const term = (): HookLookTerm => ({
-		look: "omp.hook",
+		look: "continuum.hook",
 		title: props.title,
 		details: [`${secret.head}${"▒".repeat(hidden)}${secret.tail}  ${facts}`],
 		outline: false,
@@ -154,27 +154,27 @@ export function SecretPastePrompt(props: SecretPastePromptProps): JSXNode {
 
 	return (
 		<col
-			role="omp.overlay.hook-select"
+			role="continuum.overlay.hook-select"
 			term={term}
 			onKey={onKey}
 			onAction={act => {
 				if (act === "confirm") confirm();
 			}}
 		>
-			<col key="head" role="omp.hook-select.head" gap="xs">
-				<row key="line" role="omp.secret-paste.line" align="center" gap="md">
-					<text key="title" role="omp.hook-select.title" spans={[{ t: props.title }]} />
-					<row key="value" role="omp.secret-paste.value" align="center">
+			<col key="head" role="continuum.hook-select.head" gap="xs">
+				<row key="line" role="continuum.secret-paste.line" align="center" gap="md">
+					<text key="title" role="continuum.hook-select.title" spans={[{ t: props.title }]} />
+					<row key="value" role="continuum.secret-paste.value" align="center">
 						<text key="head" spans={[{ t: secret.head, s: "mono" }]} />
-						<text key="censor" role="omp.secret-paste.censor" spans={[{ t: noise(hidden), s: "mono" }]} />
+						<text key="censor" role="continuum.secret-paste.censor" spans={[{ t: noise(hidden), s: "mono" }]} />
 						<text key="tail" spans={[{ t: secret.tail, s: "mono" }]} />
 					</row>
-					<text key="facts" role="omp.secret-paste.facts" spans={[{ t: facts, s: "muted" }]} />
+					<text key="facts" role="continuum.secret-paste.facts" spans={[{ t: facts, s: "muted" }]} />
 				</row>
 			</col>
 			<row
 				key="field"
-				role="omp.hook-select.field"
+				role="continuum.hook-select.field"
 				align="center"
 				tone={() => (refusal() ? "error" : row() === "field" ? "accent" : undefined)}
 			>
@@ -197,7 +197,7 @@ export function SecretPastePrompt(props: SecretPastePromptProps): JSXNode {
 				/>
 				<text
 					key="detail"
-					role="omp.hook-select.field-detail"
+					role="continuum.hook-select.field-detail"
 					spans={() => [{ t: refusal() ?? fieldDetail(), s: refusal() ? "error" : "muted" }]}
 					truncate="end"
 					lines={1}
@@ -205,14 +205,14 @@ export function SecretPastePrompt(props: SecretPastePromptProps): JSXNode {
 			</row>
 			<list
 				key="list"
-				role="omp.hook-select.options"
+				role="continuum.hook-select.options"
 				selected={() => (row() === "plain" ? "plain" : null)}
 				onSelect={plain}
 				onActivate={plain}
 			>
 				<item key="plain" icon={PLAIN_ICON} label={PLAIN_LABEL} detail={[{ t: PLAIN_DETAIL, s: "muted" }]} />
 			</list>
-			<row key="actions" role="omp.actions" align="center" gap="sm">
+			<row key="actions" role="continuum.actions" align="center" gap="sm">
 				<text
 					key="help"
 					spans={[{ t: `${actionKey("tui.select.cancel")} pastes it as text`, s: "muted" }]}

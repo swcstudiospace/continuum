@@ -5,15 +5,15 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { providerLogo } from "@oh-my-pi/pi-catalog/compat/auth";
-import { signal } from "@oh-my-pi/pi-tui/reactive";
-import { registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
-import { expandTilde, isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { providerLogo } from "@swcstudio/continuum-catalog/compat/auth";
+import { signal } from "@swcstudio/continuum-tui/reactive";
+import { registerBlob } from "@swcstudio/continuum-tui/native/blobs";
+import { expandTilde, isEnoent, logger } from "@swcstudio/continuum-utils";
 import { isMap, isScalar, parseDocument } from "yaml";
 import { writeFileAtomically } from "../utils/atomic-file";
 import { icoLargestImage } from "../utils/ico";
 import { squareImagePng } from "../utils/image-resize";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Edge (px) of the square picture a configured image becomes. */
 export const PROVIDER_ICON_SIDE = 64;

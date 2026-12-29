@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { describe, expect, it } from "bun:test";
-import { createRoot, resolveChildren } from "@oh-my-pi/pi-tui";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { createRoot, resolveChildren } from "@swcstudio/continuum-tui";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { describeTree } from "@swcstudio/continuum-tui/testing/corpus";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 import { PlanReview } from "../../../../src/ui/overlays/panels/plan-review";
 import { PlanReviewModel } from "../../../../src/ui/overlays/panels/plan-review-model";
 

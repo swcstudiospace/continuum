@@ -1,14 +1,14 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { isEnoent, isEnotdir } from "@oh-my-pi/pi-utils";
-import { CliUsageError } from "@oh-my-pi/pi-utils/cli";
+import { isEnoent, isEnotdir } from "@swcstudio/continuum-utils";
+import { CliUsageError } from "@swcstudio/continuum-utils/cli";
 import { Settings } from "../config/settings";
 import type { EffectiveExtensionRoots } from "../capability/types";
 import { initializeWithSettings } from "../discovery";
 import { cfgDisabledExtensions, cfgExtensions, cfgSkills, type SkillsSettings } from "../extensibility/settings";
 import { loadSkills, type SkillWarning } from "../extensibility/skills";
 import { expandTilde } from "../tools/path-utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Public skill listing entry: the fields a machine consumer may rely on. */
 export interface SkillSummary {
@@ -98,7 +98,7 @@ function toTerminalSafe(value: string): string {
 }
 
 /**
- * `omp skill list [dir] [--json]`: report the skills a session in `dir` would
+ * `continuum skill list [dir] [--json]`: report the skills a session in `dir` would
  * resolve. Terminal output is one `name<TAB>description` row per skill on
  * stdout, with notices and warnings on stderr; `--json` emits the full result
  * including discovery warnings.

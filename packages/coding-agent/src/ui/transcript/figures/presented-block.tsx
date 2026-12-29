@@ -1,8 +1,8 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * A transcript block (a message or an event) drawn the way the extension
  * transcript presenters ask: in full (its own face), as one compact tool row
- * (omp's summary, or the presenter's label and rows), or not at all.
+ * (continuum's summary, or the presenter's label and rows), or not at all.
  *
  * The compact form is an inline, collapsed `tool` node: a face that is
  * itself a `tool` lends its props and body to it; any other face becomes its
@@ -11,10 +11,18 @@
  *
  * Terminal look of the compact row: `src/ui/styles/figures/presented.ts`.
  */
-import { sanitizeText } from "@oh-my-pi/pi-utils";
-import { computed, type JSXNode, type Reactive, read, resolveChildren, type UiNode, untrack } from "@oh-my-pi/pi-tui";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import type { TspSpan, TspText, TspToolProps } from "@oh-my-pi/pi-wire";
+import { sanitizeText } from "@swcstudio/continuum-utils";
+import {
+	computed,
+	type JSXNode,
+	type Reactive,
+	read,
+	resolveChildren,
+	type UiNode,
+	untrack,
+} from "@swcstudio/continuum-tui";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import type { TspSpan, TspText, TspToolProps } from "@swcstudio/continuum-wire";
 import type { TranscriptBlock, TranscriptPresentation } from "../../../extensibility/extensions/render-types";
 
 /** What a compact row says about a block. */
@@ -31,19 +39,19 @@ export interface PresentedFacts {
 
 /** Roles a compact presented row can carry (each has the compact terminal look). */
 export const PRESENTED_ROLES = [
-	"omp.presented",
-	"omp.notice.ttsr",
-	"omp.notice.todo",
-	"omp.advisor",
-	"omp.skill",
-	"omp.diagnostics.late",
-	"omp.notice.async",
+	"continuum.presented",
+	"continuum.notice.ttsr",
+	"continuum.notice.todo",
+	"continuum.advisor",
+	"continuum.skill",
+	"continuum.diagnostics.late",
+	"continuum.notice.async",
 ] as const;
 
 /** Terminal facts of a compact presented row. */
 export type PresentedTerm = {
-	readonly role: "omp.presented";
-	/** The summary row (omp's), or undefined when the presenter gave a label. */
+	readonly role: "continuum.presented";
+	/** The summary row (continuum's), or undefined when the presenter gave a label. */
 	readonly summary?: readonly TspSpan[];
 };
 
@@ -81,17 +89,17 @@ function runFacts(
 	return { name, title, target, summary };
 }
 
-/** omp's own compact facts of a block, or undefined for a block type it does not know. */
+/** continuum's own compact facts of a block, or undefined for a block type it does not know. */
 export function presentedFacts(block: TranscriptBlock): PresentedFacts | undefined {
 	if (block.type === "event") {
 		const event = block.event;
 		if (event.type === "ttsr_triggered") {
 			const target = event.rules.map(rule => oneLine(rule.name)).join(", ");
-			return { name: "ttsr", title: "Rule", role: "omp.notice.ttsr", target, summary: titled("Rule", target) };
+			return { name: "ttsr", title: "Rule", role: "continuum.notice.ttsr", target, summary: titled("Rule", target) };
 		}
 		const open = event.todos.filter(todo => todo.status !== "completed").length;
 		const target = `${plural(open, "open todo")} · attempt ${event.attempt}/${event.maxAttempts}`;
-		return { name: "todo", title: "Todos", role: "omp.notice.todo", target, summary: titled("Todos", target) };
+		return { name: "todo", title: "Todos", role: "continuum.notice.todo", target, summary: titled("Todos", target) };
 	}
 	if (block.type !== "message") return undefined;
 	const message = block.message;
@@ -107,24 +115,30 @@ export function presentedFacts(block: TranscriptBlock): PresentedFacts | undefin
 			const target = [plural(notes.length, "note"), ...(blockers > 0 ? [plural(blockers, "blocker")] : [])].join(
 				" · ",
 			);
-			return { name: "advisor", title: "Advisor", role: "omp.advisor", target, summary: titled("Advisor", target) };
+			return {
+				name: "advisor",
+				title: "Advisor",
+				role: "continuum.advisor",
+				target,
+				summary: titled("Advisor", target),
+			};
 		}
 		case "skill-prompt": {
 			const target = oneLine(typeof details.name === "string" ? details.name : "");
-			return { name: "skill", title: "Skill", role: "omp.skill", target, summary: titled("Skill", target) };
+			return { name: "skill", title: "Skill", role: "continuum.skill", target, summary: titled("Skill", target) };
 		}
 		case "lsp-late-diagnostic":
 			return {
 				name: "diagnostics",
 				title: "Diagnostics",
-				role: "omp.diagnostics.late",
+				role: "continuum.diagnostics.late",
 				summary: titled("Diagnostics", undefined),
 			};
 		default:
 			return {
 				name: message.customType,
 				title: message.customType,
-				role: "omp.notice.async",
+				role: "continuum.notice.async",
 				summary: titled(message.customType, undefined),
 			};
 	}
@@ -150,7 +164,7 @@ export function presenterRows(rows: readonly TspText[]): TspSpan[] {
 
 /**
  * How a presented block draws: in full while expanded, when no presenter answered or one said
- * `"full"`, and for a block omp has no compact facts of; else as the presenters answered.
+ * `"full"`, and for a block continuum has no compact facts of; else as the presenters answered.
  */
 export function presentedMode(
 	block: TranscriptBlock,
@@ -203,7 +217,7 @@ function compactNode(
 	onToggle: (collapsed: boolean) => void,
 ): JSXNode {
 	const isTool = face.kind === "tool";
-	// A tool face lends its live head; the presenter's label, else the face's target, else omp's wins the target.
+	// A tool face lends its live head; the presenter's label, else the face's target, else continuum's wins the target.
 	const head = computed(() => {
 		const own = isTool ? (face.props() as Partial<TspToolProps>) : undefined;
 		const target: { target?: TspText; targetKind?: TspToolProps["targetKind"] } =
@@ -220,7 +234,7 @@ function compactNode(
 		};
 	});
 	const term: PresentedTerm = {
-		role: "omp.presented",
+		role: "continuum.presented",
 		...(spec?.label === undefined ? { summary: facts.summary } : {}),
 	};
 	const rows = spec?.rows ?? [];

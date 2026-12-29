@@ -3,11 +3,11 @@
  * left-to-right; the shortest layout that fits the width wins (the authored
  * one on ties), else the narrowest.
  */
-import { type MermaidRenderOptions, renderMermaidAscii } from "@oh-my-pi/pi-natives";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
+import { type MermaidRenderOptions, renderMermaidAscii } from "@swcstudio/continuum-natives";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
 import type { Theme } from "../../theme/contract";
 import { visibleWidth } from "../width";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const renders = new LRUCache<string, string | null>({
 	max: 256,

@@ -1,9 +1,9 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { Message } from "@oh-my-pi/pi-ai";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { Message } from "@swcstudio/continuum-ai";
+import { isRecord } from "@swcstudio/continuum-utils";
+import { INTENT_FIELD } from "@swcstudio/continuum-wire";
 import { type CallContext, CONTEXT_FIELD_CHARS } from "./types";
-import { type Break, BREAK, each, first, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, forInKeys, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Earlier bash commands a {@link CallContext} carries. */
 const CONTEXT_COMMANDS = 3;

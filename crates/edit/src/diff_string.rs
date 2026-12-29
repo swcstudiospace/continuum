@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use omp_ast::block::{EnclosingBoundaryOptions, LineRange, enclosing_block_boundaries};
+use continuum_ast::block::{EnclosingBoundaryOptions, LineRange, enclosing_block_boundaries};
 use stencil_diff::HunkLine;
 
 use crate::{
@@ -130,7 +130,7 @@ fn normalize_diff_gap_rows(rows: &mut Vec<String>) {
 
 fn adjusted_context_insert_index(rows: &[String], index: usize) -> usize {
 	let mut start = index;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(start > 0 && is_diff_change_row(rows.get(start - 1))) {
 			return Some(());
 		}
@@ -138,7 +138,7 @@ fn adjusted_context_insert_index(rows: &[String], index: usize) -> usize {
 		None
 	});
 	let mut end = index;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(end < rows.len() && is_diff_change_row(rows.get(end))) {
 			return Some(());
 		}
@@ -547,7 +547,7 @@ fn lexical_bracket_context(full_lines: &[&str], visible: &BTreeSet<u32>) -> Vec<
 			let line_number = u32::try_from(line_index + 1).unwrap_or(u32::MAX);
 			let line_visible = visible.contains(&line_number);
 			let mut chars = line.char_indices().peekable();
-			omp_continuum::unfold(|| match chars.next() {
+			continuum_kernel::unfold(|| match chars.next() {
 				Some((byte_index, character)) => {
 					let next = chars.peek().map(|(_, value)| *value);
 					if mode == ScannerMode::BlockComment {
@@ -801,7 +801,7 @@ pub fn build_compact_diff_preview(diff: &str, options: &CompactDiffOptions) -> C
 		}
 	});
 	append_added_run(&mut formatted, &added_run, added_run_context);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if formatted
 			.last()
 			.is_none_or(|line| line != PREVIEW_ELISION_MARKER)
@@ -929,7 +929,7 @@ fn is_same_file(name: &str, path: &str) -> bool {
 
 fn normalize_diff_body(diff: &str, dialect: HunkDialect<'_>) -> String {
 	let mut lines = diff.split('\n').collect::<Vec<_>>();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if lines
 			.pop_if(|line| line.is_empty() || (line.trim().is_empty() && !is_diff_content_line(line)))
 			.is_none()
@@ -1192,7 +1192,7 @@ fn parse_one_hunk(
 		));
 	}
 
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if start_index >= lines.len() {
 			return Some(());
 		}
@@ -1374,7 +1374,7 @@ fn parse_hunks(diff: &str, dialect: HunkDialect<'_>) -> Result<Vec<DiffHunk>, Ed
 	let lines = normalized_diff.split('\n').collect::<Vec<_>>();
 	let mut hunks = Vec::new();
 	let mut index = 0_usize;
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, EditError> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, EditError> {
 		if index >= lines.len() {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}

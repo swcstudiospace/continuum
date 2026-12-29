@@ -1,4 +1,4 @@
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { USAGE_REPORT_TTL_MS } from "./sqlite-credential-store";
 import { groupResetCreditsByClears, type UsageReport } from "../usage";
 import { claudeResetClearedBlockScopes, consumeClaudeResetCredit, listClaudeResetCredits } from "../usage/claude-reset";
@@ -22,7 +22,7 @@ import type {
 } from "./types";
 import type { UsageService } from "./usage";
 import type { SpentReset, UsageCache } from "./usage-cache";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Dependencies for listing and redeeming stored-account reset credits. */
 export interface ResetCreditsDeps {

@@ -2,13 +2,13 @@
  * Processes a session's bash tool calls left running after the calls returned.
  *
  * Every bash tool run carries {@link BASH_SESSION_ENV}`=`{@link bashSessionTag}: the session
- * id plus the pid of the omp process that ran the call. Descendants inherit it across
+ * id plus the pid of the continuum process that ran the call. Descendants inherit it across
  * reparenting and `setsid`, so the environment is the membership test (`cmd &`, `(cmd &)`,
  * `nohup cmd &`), together with the externals the session's shells hold (macOS hides the
  * environment of Apple-signed binaries). The pid decides ownership ({@link ownedTagged}):
- * another live omp opening the same session id (`omp render` on a copy of a live session, a
+ * another live continuum opening the same session id (`continuum render` on a copy of a live session, a
  * second resume) never sees, reminds about, or reaps the processes of the one running it,
- * while the orphans of an omp that is gone (crashed or killed before its session-end reap)
+ * while the orphans of an continuum that is gone (crashed or killed before its session-end reap)
  * pass to the process resuming the session. Only roots are reported: a member whose parent is
  * not a member. Their descendants belong to them. A process that detached itself into a session
  * of its own ({@link detachedItself}) only inherited the tag: it and the root above it are left
@@ -20,14 +20,14 @@ import {
 	listProcessesWithEnvPrefix,
 	processInfo,
 	type TaggedProcess,
-} from "@oh-my-pi/pi-natives";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-natives";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Environment variable naming the agent session whose bash tool call started a process. */
-export const BASH_SESSION_ENV = "OMP_BASH_SESSION";
+export const BASH_SESSION_ENV = "CONTINUUM_BASH_SESSION";
 
 /**
- * {@link BASH_SESSION_ENV} value for the processes this omp process's bash calls start under
+ * {@link BASH_SESSION_ENV} value for the processes this continuum process's bash calls start under
  * `sessionId`; empty when there is no session.
  */
 export function bashSessionTag(sessionId: string): string {
@@ -44,7 +44,7 @@ export interface LeftoverProcess {
 }
 
 /**
- * Leftover roots of the processes tagged with `sessionId` that this omp process owns
+ * Leftover roots of the processes tagged with `sessionId` that this continuum process owns
  * ({@link ownedTagged}) plus `held` (externals the session's
  * shells hold: macOS hides the env of platform binaries, so the tag scan misses
  * `/bin/sleep 9 &`), minus the roots holding one of `excludedPids` (running bash calls,
@@ -107,19 +107,19 @@ export function listLeftoverProcesses(
 }
 
 /**
- * Whether `proc`, tagged `ownTag` by this omp process, detached itself from the bash call that
+ * Whether `proc`, tagged `ownTag` by this continuum process, detached itself from the bash call that
  * started it (`setsid`: a daemon such as `ovnfs serve`, `setsid cmd`). The shell makes each
  * external it spawns a session leader that stays this process's child until it exits, so a
  * session leader with another parent started its session itself. Undecidable for the orphans of
- * a gone omp: the shell's own externals lost their parent too, so those stay leftovers.
+ * a gone continuum: the shell's own externals lost their parent too, so those stay leftovers.
  */
 function detachedItself(proc: TaggedProcess, ownTag: string): boolean {
 	return proc.envValue === ownTag && proc.sid === proc.pid && proc.ppid !== process.pid;
 }
 
 /**
- * The processes of `tagged` (scanned for `sessionId`'s tag prefix) this omp process owns: those
- * its own bash calls tagged, and those whose tagging omp is gone. A tag's owner is live while a
+ * The processes of `tagged` (scanned for `sessionId`'s tag prefix) this continuum process owns: those
+ * its own bash calls tagged, and those whose tagging continuum is gone. A tag's owner is live while a
  * process holds its pid that started no later than the tagged process; one started after it took
  * a reused pid. `lookup` resolves the owner pids ({@link processInfo}).
  */

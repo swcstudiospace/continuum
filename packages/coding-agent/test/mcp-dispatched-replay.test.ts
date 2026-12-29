@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import type { CustomToolContext } from "@oh-my-pi/pi-coding-agent/extensibility/custom-tools/types";
-import { connectToServer } from "@oh-my-pi/pi-coding-agent/mcp/client";
-import { MCPTool } from "@oh-my-pi/pi-coding-agent/mcp/tool-bridge";
-import type { MCPServerConnection } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import type { CustomToolContext } from "@swcstudio/continuum-coding-agent/extensibility/custom-tools/types";
+import { connectToServer } from "@swcstudio/continuum-coding-agent/mcp/client";
+import { MCPTool } from "@swcstudio/continuum-coding-agent/mcp/tool-bridge";
+import type { MCPServerConnection } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const TOOL_DEF = { name: "record_effect", inputSchema: { type: "object" as const } };
 const connections: MCPServerConnection[] = [];
@@ -17,7 +17,7 @@ let auth: AuthStorage;
 let context: CustomToolContext;
 
 beforeEach(async () => {
-	dir = TempDir.createSync("omp-mcp-no-replay-");
+	dir = TempDir.createSync("continuum-mcp-no-replay-");
 	effectsPath = dir.join("effects.txt");
 	auth = await AuthStorage.create(":memory:");
 	context = {

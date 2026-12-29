@@ -2,8 +2,8 @@ import * as fs from "node:fs/promises";
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Process, ProcessStatus } from "@oh-my-pi/pi-natives";
-import { getBrowserProfilesDir, isRecord, untilAborted } from "@oh-my-pi/pi-utils";
+import { Process, ProcessStatus } from "@swcstudio/continuum-natives";
+import { getBrowserProfilesDir, isRecord, untilAborted } from "@swcstudio/continuum-utils";
 import type { Socket } from "bun";
 import type { Browser, Page, Target } from "puppeteer-core";
 import { throwIfAborted } from "../tool-errors";
@@ -20,7 +20,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const ATTACH_TARGET_SKIP_PATTERN =
 	/request[\s_-]?handler|devtools|background[\s_-]?(?:page|host)|service[\s_-]?worker/i;
@@ -324,7 +324,7 @@ function defaultChromiumProfile(exe: string): string {
 	return path.join(getBrowserProfilesDir(), `${slug}-${hash}`);
 }
 
-/** The profile omp owns for a spawned Chromium given no `--user-data-dir` of the caller's; null otherwise. */
+/** The profile continuum owns for a spawned Chromium given no `--user-data-dir` of the caller's; null otherwise. */
 export function ownedChromiumProfile(exe: string, appArgs: string[]): string | null {
 	return isChromiumBrowserExecutable(exe) && findUserDataDirInArgs(appArgs) === null
 		? defaultChromiumProfile(exe)
@@ -332,8 +332,8 @@ export function ownedChromiumProfile(exe: string, appArgs: string[]): string | n
 }
 
 /**
- * Caps Chromium's HTTP cache and its compiled-script cache at 100 MB each, in a profile omp keeps between launches.
- * Chromium otherwise sizes them from the free disk space, and omp keeps one profile per project and per `app` browser.
+ * Caps Chromium's HTTP cache and its compiled-script cache at 100 MB each, in a profile continuum keeps between launches.
+ * Chromium otherwise sizes them from the free disk space, and continuum keeps one profile per project and per `app` browser.
  * Cookies and site storage are not caches and stay as they are. None on Windows: Chromium's cache there is emptied at
  * the next start, not trimmed, once it has gone over a cap.
  */
@@ -350,13 +350,13 @@ export function buildSpawnArgs(exe: string, appArgs: string[]): string[] {
 	if (!appArgs.includes("--allow-file-access-from-files")) launchArgs.push("--allow-file-access-from-files");
 	const owned = ownedChromiumProfile(exe, appArgs);
 	if (owned === null) return launchArgs;
-	// Skip first-run tabs and keychain prompts on omp's profile. A caller-supplied profile keeps the
+	// Skip first-run tabs and keychain prompts on continuum's profile. A caller-supplied profile keeps the
 	// real keystore: its existing cookies are encrypted with that key.
 	each(["--no-first-run", "--no-default-browser-check", "--use-mock-keychain"], flag => {
 		if (!appArgs.includes(flag)) launchArgs.push(flag);
 	});
 	if (!appArgs.some(arg => arg.startsWith("--password-store"))) launchArgs.push("--password-store=basic");
-	// `--disk-cache-dir` moves both caches to a folder of the caller's, which is not omp's to trim.
+	// `--disk-cache-dir` moves both caches to a folder of the caller's, which is not continuum's to trim.
 	if (!appArgs.some(arg => CALLER_CACHE_ARG.test(arg))) launchArgs.push(...keptProfileCacheArgs());
 	launchArgs.push(`--user-data-dir=${owned}`);
 	return launchArgs;
@@ -618,7 +618,7 @@ const PAGE_ATTACH_TIMEOUT_MS = 10_000;
 const FRAME_READY_TIMEOUT_MS = 8_000;
 const FRAME_READY_POLL_MS = 120;
 const RELAY_JSON_TIMEOUT_MS = 3_000;
-// A tab opened outside omp reaches the relay's /json, and gets its URL, a few ms after Chrome reports it created.
+// A tab opened outside continuum reaches the relay's /json, and gets its URL, a few ms after Chrome reports it created.
 const RELAY_MATCH_SETTLE_MS = 2_000;
 const RELAY_MATCH_POLL_MS = 100;
 
@@ -734,7 +734,7 @@ export interface CdpTarget {
 	url: string;
 	/** Whether it is the active tab of its Chrome window; only the relay reports it. */
 	shown?: boolean;
-	/** The relay listing the page, when several run: one per Chrome profile with the omp extension. */
+	/** The relay listing the page, when several run: one per Chrome profile with the continuum extension. */
 	relay?: string;
 }
 
@@ -744,7 +744,7 @@ export function cdpTargets(entries: readonly unknown[]): CdpTarget[] {
 }
 
 /**
- * {@link cdpTargets} with each page's target id. The omp relay derives it from the extension's instance, the
+ * {@link cdpTargets} with each page's target id. The continuum relay derives it from the extension's instance, the
  * browser run and Chrome's tab id, so every relay a Chrome profile is linked to names the same tab by the same id.
  */
 function cdpTargetEntries(entries: readonly unknown[]): Array<{ id: string; target: CdpTarget }> {

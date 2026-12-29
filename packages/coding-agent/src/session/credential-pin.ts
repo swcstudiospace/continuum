@@ -19,7 +19,7 @@
 
 import type { AuthStorage } from "./auth-storage";
 import type { SessionManager } from "./session-manager";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Account fields shared by `OAuthAccountIdentity` and `OAuthAccountSummary`. */
 interface CredentialPinIdentity {

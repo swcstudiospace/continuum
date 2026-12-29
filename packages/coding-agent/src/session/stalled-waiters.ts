@@ -4,11 +4,11 @@
  * agent that promised another a later reply, or whose subagent waits for its
  * next message, would otherwise leave the waiter blocked until someone notices.
  */
-import { formatDuration, prompt } from "@oh-my-pi/pi-utils";
+import { formatDuration, prompt } from "@swcstudio/continuum-utils";
 import { IrcBus, type IrcBusApi } from "../irc/bus";
 import stalledWaitersTemplate from "../prompts/system/stalled-waiters.md" with { type: "text" };
 import type { AgentRegistryApi } from "../registry/agent-registry";
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 /** Most (waiter, ask) pairs a {@link StallGuard} remembers noticing; the oldest are forgotten first. */
 const NOTICED_PAIRS_MAX = 256;

@@ -64,10 +64,10 @@ import {
 	StopRequestResponseSchema,
 	SubagentStartRequestResponseSchema,
 	SubagentStopRequestResponseSchema,
-} from "@oh-my-pi/pi-catalog/discovery/cursor-proto";
-import { create } from "@oh-my-pi/pi-catalog/discovery/protobuf";
+} from "@swcstudio/continuum-catalog/discovery/cursor-proto";
+import { create } from "@swcstudio/continuum-catalog/discovery/protobuf";
 import type { ToolResultMessage } from "../../types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * The pure arg translation lives in `../cursor-pi-args` so the legacy pi shim

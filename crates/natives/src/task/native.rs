@@ -34,11 +34,11 @@ use std::{
 	sync::{Arc, LazyLock},
 };
 
+use continuum_shell::cancel as core_cancel;
+pub use continuum_shell::cancel::{AbortReason, AbortToken};
+use continuum_vfs::{BlockingFs, Fs};
 use futures::FutureExt;
 use napi::{Env, Error, Result, Status, Task, bindgen_prelude::*};
-use omp_shell::cancel as core_cancel;
-pub use omp_shell::cancel::{AbortReason, AbortToken};
-use omp_vfs::{BlockingFs, Fs};
 use tokio::task::JoinHandle;
 use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 
@@ -166,9 +166,9 @@ impl CancelToken {
 	}
 }
 
-/// The N-API error for a omp-xfs walk whose root could not be read.
-pub fn walk_failure(err: omp_xfs::walk::WalkError) -> Error {
-	let omp_xfs::walk::WalkError::Root { path, error } = err;
+/// The N-API error for a continuum-xfs walk whose root could not be read.
+pub fn walk_failure(err: continuum_xfs::walk::WalkError) -> Error {
+	let continuum_xfs::walk::WalkError::Root { path, error } = err;
 	Error::from_reason(format!("Native directory scan failed for {}: {error}", path.display()))
 }
 
@@ -529,7 +529,7 @@ where
 ///
 /// Separate from the addon's scheduler pool on purpose, and the separation has
 /// to be a *runtime* rather than a thread: the walkers spawn their own tasks
-/// for directory work (`omp_xfs`'s root scan and per-directory workers,
+/// for directory work (`continuum_xfs`'s root scan and per-directory workers,
 /// grep's executor and feeder), and a spawned task runs on the runtime it was
 /// spawned from. Driving the parent elsewhere — on a blocking thread, say —
 /// moves nothing, because `Handle::current()` inside it is still the host
@@ -586,7 +586,7 @@ where
 	// do for long, so the walks ran on after their callers had timed out.
 	// Every walk the work starts reads this flag at its next directory
 	// instead.
-	let stop = omp_xfs::walk::Stop::new();
+	let stop = continuum_xfs::walk::Stop::new();
 	let _stop_on_exit = stop.clone().on_drop();
 	let spawned = FS_RUNTIME.spawn(async move {
 		let _guard = profile_region(tag);

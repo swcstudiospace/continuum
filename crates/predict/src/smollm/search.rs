@@ -229,7 +229,7 @@ pub fn complete_nbest(
 		}
 	};
 
-	omp_continuum::try_unfold(|| -> anyhow::Result<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> anyhow::Result<std::ops::ControlFlow<_>> {
 		if found.len() >= n {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}

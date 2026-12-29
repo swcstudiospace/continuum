@@ -2,11 +2,11 @@
 // APIs fetch remote images — and its base64 payload stays off the wire.
 // Undecorated blocks keep the inline base64 forms byte-for-byte.
 import { describe, expect, it } from "bun:test";
-import { convertAnthropicMessages } from "@oh-my-pi/pi-ai/providers/anthropic";
-import { convertMessages as convertGoogleMessages } from "@oh-my-pi/pi-ai/providers/google-shared";
-import { convertResponsesInputContent } from "@oh-my-pi/pi-ai/providers/openai-shared";
-import type { ImageContent, Model, ProviderFileReference } from "@oh-my-pi/pi-ai/types";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { convertAnthropicMessages } from "@swcstudio/continuum-ai/providers/anthropic";
+import { convertMessages as convertGoogleMessages } from "@swcstudio/continuum-ai/providers/google-shared";
+import { convertResponsesInputContent } from "@swcstudio/continuum-ai/providers/openai-shared";
+import type { ImageContent, Model, ProviderFileReference } from "@swcstudio/continuum-ai/types";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { assistantMessage, gpt4oMini, toolResult } from "./helpers/tai8";
 import { scriptedChat, userMessage } from "./helpers/uai7";
 

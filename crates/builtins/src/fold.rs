@@ -98,7 +98,7 @@ impl Utility for Fold {
 		};
 		let mut out = host.stdout_writer();
 		let mut failed = false;
-		let flow = omp_continuum::try_each(files, |name| -> std::ops::ControlFlow<Option<i32>> {
+		let flow = continuum_kernel::try_each(files, |name| -> std::ops::ControlFlow<Option<i32>> {
 			if host.is_cancelled() {
 				return std::ops::ControlFlow::Break(None);
 			}
@@ -265,7 +265,7 @@ impl Folder {
 		let mut eof = false;
 		let mut column = 0usize;
 		self.line.clear();
-		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, FoldError> {
+		match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, FoldError> {
 			if end - start < 4 && !eof {
 				buf.copy_within(start..end, 0);
 				end -= start;
@@ -295,7 +295,7 @@ impl Folder {
 				column = 0;
 				return Ok(std::ops::ControlFlow::Continue(()));
 			}
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, FoldError> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, FoldError> {
 				column = self.adjust(column, g);
 				if column <= self.width {
 					return Ok(std::ops::ControlFlow::Break(()));
@@ -306,7 +306,7 @@ impl Folder {
 					self.line.drain(..split);
 					column = 0;
 					let mut at = 0;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(at < self.line.len()) {
 							return Some(());
 						}
@@ -340,7 +340,7 @@ impl Folder {
 	fn last_sep_end(&self) -> Option<usize> {
 		let mut at = 0;
 		let mut found = None;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(at < self.line.len()) {
 				return Some(());
 			}

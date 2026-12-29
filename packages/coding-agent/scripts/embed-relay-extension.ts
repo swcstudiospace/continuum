@@ -14,7 +14,7 @@ const EMBEDDED_RELAY_EXTENSION_ZSTD_LEVEL = 19;
 let generated: Promise<string> | undefined;
 
 /**
- * Bun.build `files` that compile the omp extension into a binary or bundle as a zstd-compressed file asset, read only
+ * Bun.build `files` that compile the continuum extension into a binary or bundle as a zstd-compressed file asset, read only
  * when the extension is installed or synced. Generates it once per process (which also refreshes the checkout's
  * `extension.generated.json`, shipped in the npm package's `src`) and swaps a path to the asset and the extension's
  * build id in for the null placeholder.
@@ -24,7 +24,7 @@ export async function embeddedRelayExtensionFiles(): Promise<Record<string, stri
 	const text = await generated;
 	const bundle: unknown = JSON.parse(text);
 	if (typeof bundle !== "object" || bundle === null || !("build" in bundle) || typeof bundle.build !== "string")
-		throw new Error("The generated omp extension has no build id");
+		throw new Error("The generated continuum extension has no build id");
 	const compressed = await Bun.zstdCompress(Buffer.from(text, "utf8"), { level: EMBEDDED_RELAY_EXTENSION_ZSTD_LEVEL });
 	return {
 		[EMBEDDED_ZST]: compressed,

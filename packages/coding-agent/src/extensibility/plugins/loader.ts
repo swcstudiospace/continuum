@@ -15,14 +15,14 @@ import {
 	isEnoent,
 	logger,
 	normalizePathForComparison,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { getConfigDirPaths } from "../../config";
 import { registerPluginCacheInvalidator, resolveActiveProjectRegistryPath } from "../../discovery/helpers";
 import { findExtensionDirectoryIndex, resolveExtensionDirectory } from "../extensions/directory-resolution";
 import { installLegacyPiSpecifierShim } from "./legacy-pi-compat";
 import { normalizePluginRuntimeConfig } from "./runtime-config";
 import type { InstalledPlugin, PluginManifest, PluginRuntimeConfig, ProjectPluginOverrides } from "./types";
-import { type Returned, each, eachAsync, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, eachAsync, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Installed plugin plus the root scope that supplied its runtime metadata. */
 export interface ScopedInstalledPlugin extends InstalledPlugin {
@@ -50,7 +50,7 @@ registerPluginCacheInvalidator(clearEnabledPluginsCache);
 /**
  * Load plugin runtime config from lock file.
  *
- * `home` controls which `<plugins>/omp-plugins.lock.json` is read — pass it
+ * `home` controls which `<plugins>/omp-plugins.lock.json` is read — pass it // rename:keep
  * through whenever the caller is loading plugins for a tempdir-rooted
  * scenario (tests, discovery sub-surfaces that need to mirror an alternate
  * `LoadContext.home`).
@@ -66,7 +66,7 @@ async function loadRuntimeConfig(home?: string): Promise<PluginRuntimeConfig> {
 }
 
 /**
- * Load project-local plugin overrides (checks .omp and .pi directories).
+ * Load project-local plugin overrides (checks .continuum and .pi directories).
  */
 async function loadProjectOverrides(cwd: string, skipInvalid = false): Promise<ProjectPluginOverrides> {
 	{
@@ -116,7 +116,7 @@ function isUnreadableRoot(err: unknown): err is FsError {
 
 /**
  * Per-root enumeration of plugins from `<root>/node_modules`,
- * `<root>/package.json#dependencies`, and `<root>/omp-plugins.lock.json#plugins`.
+ * `<root>/package.json#dependencies`, and `<root>/omp-plugins.lock.json#plugins`. // rename:keep
  * Honors `projectOverrides.disabled` and `projectOverrides.features`. Returns an
  * empty array when the root has no `node_modules` yet. With `skipInvalid`, a
  * malformed plugin manifest skips that plugin, and a malformed `package.json` or
@@ -148,7 +148,7 @@ async function collectPluginsAtRoot(
 		if (!isEnoent(err)) throw err;
 	}
 
-	const lockPath = path.join(root, "omp-plugins.lock.json");
+	const lockPath = path.join(root, "omp-plugins.lock.json"); // rename:keep
 	let runtimeConfig: PluginRuntimeConfig;
 	try {
 		runtimeConfig = normalizePluginRuntimeConfig(await Bun.file(lockPath).json());
@@ -184,7 +184,7 @@ async function collectPluginsAtRoot(
 	const plugins: ScopedInstalledPlugin[] = [];
 	await eachAsync(names, async name => {
 		// When a package manifest exists, a lockfile-only entry is legitimate
-		// only for linked plugins (`omp plugin link`, marketplace runtime
+		// only for linked plugins (`continuum plugin link`, marketplace runtime
 		// registration), which are symlinks into node_modules. Without a
 		// manifest, retain the established lockfile-only directory layout.
 		if (hasPackageManifest && !depsKeys.includes(name) && !(await isSymlink(path.join(nodeModulesPath, name)))) {
@@ -195,11 +195,11 @@ async function collectPluginsAtRoot(
 			return;
 		}
 		const pluginPkgPath = path.join(nodeModulesPath, name, "package.json");
-		let pluginPkg: { version: string; omp?: PluginManifest; pi?: PluginManifest };
+		let pluginPkg: { version: string; continuum?: PluginManifest; omp?: PluginManifest; pi?: PluginManifest }; // rename:keep
 		let manifest: PluginManifest | undefined;
 		try {
 			pluginPkg = await Bun.file(pluginPkgPath).json();
-			manifest = pluginPkg.omp || pluginPkg.pi;
+			manifest = pluginPkg.continuum || pluginPkg.omp || pluginPkg.pi; // rename:keep
 			if (manifest) manifest.version = pluginPkg.version;
 		} catch (err) {
 			// Lockfile entry without a corresponding node_modules tree means the
@@ -221,7 +221,7 @@ async function collectPluginsAtRoot(
 		}
 
 		if (!manifest) {
-			// Not an omp plugin, skip
+			// Not an continuum plugin, skip
 			return;
 		}
 
@@ -257,10 +257,10 @@ async function collectPluginsAtRoot(
  * Get list of enabled plugins with their resolved configurations.
  *
  * Enumerates two plugin roots in order: the user root
- * (`getPluginsDir(home)`) and, when a project anchor (`.omp/` or `.git/`)
+ * (`getPluginsDir(home)`) and, when a project anchor (`.continuum/` or `.git/`)
  * exists at or above `cwd`, the project root
- * (`<projectAnchor>/.omp/plugins`). Each root contributes the union of its
- * `package.json#dependencies` and `omp-plugins.lock.json#plugins`. Project
+ * (`<projectAnchor>/.continuum/plugins`). Each root contributes the union of its
+ * `package.json#dependencies` and `omp-plugins.lock.json#plugins`. Project // rename:keep
  * entries shadow user entries with the same package name, matching the
  * shadow semantics of `MarketplaceManager.listInstalledPlugins`.
  *
@@ -351,12 +351,12 @@ const PLUGIN_EXTENSION_DIRECTORY_OPTIONS = {
  * - a file entry → that file
  * - a directory:
  *   - when `expandDirectory` (the `extensions` key), resolved by
- *     {@link resolveExtensionDirectory} — its own package.json `omp`/`pi`
+ *     {@link resolveExtensionDirectory} — its own package.json `continuum`/`pi`
  *     `extensions`, then a direct index, then a one-level scan of
  *     sub-extensions — matching the pi `extensions/<name>/index.ts` convention
- *     and OMP's configured-directory (`-e`) extension loader
+ *     and CONTINUUM's configured-directory (`-e`) extension loader
  *   - otherwise (tools/hooks/commands) only a direct index.{ts,js,mjs,cjs}.
- *     The sub-extension scan and the `omp`/`pi` `extensions` manifest are
+ *     The sub-extension scan and the `continuum`/`pi` `extensions` manifest are
  *     extensions-specific and must not hijack a non-extension directory entry
  *     (e.g. a `tools: "."` entry must still resolve `./index.ts`).
  *

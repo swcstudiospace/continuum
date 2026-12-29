@@ -1,5 +1,5 @@
 /** Vertical slices of our native encoder's SIXEL (sixel_codec.rs), without decoding or requantizing pixels. */
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const HEADER = /^(\x1bP9;1;0q"1;1;(\d+);)(\d+)((?:#\d+;2;\d+;\d+;\d+)*)/;
 

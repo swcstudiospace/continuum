@@ -15,7 +15,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_FILE_TOKENS = 50_000;
 const MAP_PHASE_CONCURRENCY = 16;

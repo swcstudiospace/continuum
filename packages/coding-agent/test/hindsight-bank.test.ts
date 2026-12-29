@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { computeBankScope, ensureBankExists } from "@oh-my-pi/pi-coding-agent/hindsight/bank";
-import { HindsightApi } from "@oh-my-pi/pi-coding-agent/hindsight/client";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { computeBankScope, ensureBankExists } from "@swcstudio/continuum-coding-agent/hindsight/bank";
+import { HindsightApi } from "@swcstudio/continuum-coding-agent/hindsight/client";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { hindsightConfig as config } from "./helpers/ucodingagen25";
 
 function runGit(cwd: string, args: string[]): string {
@@ -33,7 +33,7 @@ function runGit(cwd: string, args: string[]): string {
 describe("computeBankScope", () => {
 	it.each([
 		{ opts: { bankId: "team" }, name: "team" },
-		{ opts: {}, name: "omp" },
+		{ opts: {}, name: "continuum" },
 		{ opts: { bankId: "team", bankIdPrefix: "prod" }, name: "prod-team" },
 	])("uses $name for global scoping", ({ opts, name }) => {
 		expect(computeBankScope(config(opts), "/work/proj")).toEqual({ bankId: name });
@@ -48,7 +48,7 @@ describe("computeBankScope", () => {
 			bankId: `prod-team-${label}`,
 		});
 		expect(computeBankScope(config({ scoping: "per-project-tagged" }), cwd)).toEqual({
-			bankId: "omp",
+			bankId: "continuum",
 			retainTags: [`project:${label}`],
 			recallTags: [`project:${label}`],
 			recallTagsMatch: "any",
@@ -77,7 +77,7 @@ describe("computeBankScope", () => {
 			...bareTrees.map(tree => [tree, "barerepo.git"]),
 			[dir.path(), path.basename(dir.path()).toLowerCase()],
 		]) {
-			expect(computeBankScope(config({ scoping: "per-project" }), cwd)).toEqual({ bankId: `omp-${label}` });
+			expect(computeBankScope(config({ scoping: "per-project" }), cwd)).toEqual({ bankId: `continuum-${label}` });
 			expect(computeBankScope(config({ scoping: "per-project-tagged" }), cwd)).toMatchObject({
 				retainTags: [`project:${label}`],
 				recallTags: [`project:${label}`],

@@ -1,6 +1,6 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
- * The welcome card (`omp.welcome`): the lockup — the Continuum mark beside the
+ * The welcome card (`continuum.welcome`): the lockup — the Continuum mark beside the
  * `continuum` wordmark with the version (and any self-update activity) under it —
  * and the session's tip.
  *
@@ -8,10 +8,10 @@
  * half-block wordmark centered, the tip under it. The intro runs a pulse
  * round the mark on the terminal clock for {@link INTRO_MS} from
  * `introStart`; a native terminal draws the mark's SVG (the protocol's only
- * builtin picture is omp's own logo).
+ * builtin picture is continuum's own logo).
  */
-import { type Accessor, computed, type JSXNode, Show, type Signal, signal } from "@oh-my-pi/pi-tui";
-import type { TspSpan, TspText } from "@oh-my-pi/pi-wire";
+import { type Accessor, computed, type JSXNode, Show, type Signal, signal } from "@swcstudio/continuum-tui";
+import type { TspSpan, TspText } from "@swcstudio/continuum-wire";
 import type { VersionUpdate } from "../../modes/view-model/prompt/welcome";
 import "../styles/welcome";
 import { INTRO_MS, MARK_BLOB } from "./logo";
@@ -78,19 +78,19 @@ export function Welcome(props: WelcomeProps): JSXNode {
 		};
 	};
 	return (
-		<card role="omp.welcome" term={look}>
-			<row key="lockup" role="omp.welcome.lockup" align="center" gap="md">
-				<image key="logo" role="omp.welcome.logo" blob={MARK_BLOB} alt="continuum" w={128} />
-				<col key="mark" role="omp.welcome.mark">
+		<card role="continuum.welcome" term={look}>
+			<row key="lockup" role="continuum.welcome.lockup" align="center" gap="md">
+				<image key="logo" role="continuum.welcome.logo" blob={MARK_BLOB} alt="continuum" w={128} />
+				<col key="mark" role="continuum.welcome.mark">
 					<text
-						key="omp.welcome.wordmark"
-						role="omp.welcome.wordmark"
+						key="continuum.welcome.wordmark"
+						role="continuum.welcome.wordmark"
 						spans={[{ t: "continuum", s: "strong" }]}
 						wrap="none"
 					/>
 					<text
-						key="omp.welcome.version"
-						role="omp.welcome.version"
+						key="continuum.welcome.version"
+						role="continuum.welcome.version"
 						spans={() => {
 							const update = props.update();
 							const version: TspSpan = { t: `v${props.version()}`, s: "dim mono" };
@@ -101,10 +101,10 @@ export function Welcome(props: WelcomeProps): JSXNode {
 				</col>
 			</row>
 			<Show when={() => props.tip() !== undefined}>
-				<row key="tip" role="omp.welcome.tip" align="start" gap="sm">
-					<icon role="omp.welcome.tip-icon" name="lightbulb" />
+				<row key="tip" role="continuum.welcome.tip" align="start" gap="sm">
+					<icon role="continuum.welcome.tip-icon" name="lightbulb" />
 					<text
-						role="omp.welcome.tip-text"
+						role="continuum.welcome.tip-text"
 						text={() => {
 							const text = body();
 							return typeof text === "string" ? text : undefined;
@@ -116,7 +116,7 @@ export function Welcome(props: WelcomeProps): JSXNode {
 						wrap="word"
 					/>
 					<Show when={() => isNewTip(props.tip() ?? "")}>
-						<shimmer role="omp.welcome.new" text="New" />
+						<shimmer role="continuum.welcome.new" text="New" />
 					</Show>
 				</row>
 			</Show>

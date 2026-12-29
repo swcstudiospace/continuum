@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import * as AIError from "@oh-my-pi/pi-ai/error";
+import * as AIError from "@swcstudio/continuum-ai/error";
 import { describe, expect, it, vi } from "bun:test";
 import {
 	Effort,
@@ -13,18 +13,24 @@ import {
 	type ProviderSessionState,
 	type FetchImpl,
 	type Message,
-} from "@oh-my-pi/pi-ai";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { ExtensionRuntime, loadExtensionFromFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import { USER_INTERRUPT_LABEL, convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { cfgRetryUsageReservePolicy } from "@oh-my-pi/pi-coding-agent/session/settings";
-import { computerTurnInFlight, registerComputerController } from "@oh-my-pi/pi-coding-agent/tools/computer/supervisor";
-import { editVariantForModel } from "@oh-my-pi/pi-coding-agent/utils/edit-mode";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
+} from "@swcstudio/continuum-ai";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import {
+	ExtensionRuntime,
+	loadExtensionFromFactory,
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import { USER_INTERRUPT_LABEL, convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { cfgRetryUsageReservePolicy } from "@swcstudio/continuum-coding-agent/session/settings";
+import {
+	computerTurnInFlight,
+	registerComputerController,
+} from "@swcstudio/continuum-coding-agent/tools/computer/supervisor";
+import { editVariantForModel } from "@swcstudio/continuum-coding-agent/utils/edit-mode";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
 import {
 	account,
 	applied,
@@ -57,29 +63,32 @@ import {
 	thinkingLoopErrorStream,
 } from "./helpers/retry-fallback-harness";
 import { fixedAdvisorTools } from "./helpers/agent-session-setup";
-import { type } from "@oh-my-pi/omptype";
-import { Agent, type AgentTool } from "@oh-my-pi/pi-agent-core";
-import * as compactionModule from "@oh-my-pi/pi-agent-core/compaction";
-import { buildParams } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { createCodexProviderStreamError } from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
-import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { type MockResponse, createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
+import { type } from "@swcstudio/continuum-schema";
+import { Agent, type AgentTool } from "@swcstudio/continuum-agent-core";
+import * as compactionModule from "@swcstudio/continuum-agent-core/compaction";
+import { buildParams } from "@swcstudio/continuum-ai/providers/openai-responses";
+import { createCodexProviderStreamError } from "@swcstudio/continuum-ai/providers/openai-codex-responses";
+import type { AgentSession, AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { type MockResponse, createMockModel } from "@swcstudio/continuum-ai/providers/mock";
 import { mockSchedulerWaitWithClock } from "./helpers/mock-scheduler-clock";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { parseModelPattern, formatModelStringWithRouting } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import {
+	parseModelPattern,
+	formatModelStringWithRouting,
+} from "@swcstudio/continuum-coding-agent/config/model-resolver";
 import {
 	type ServingModel,
 	validateRetryFallbackChains,
-} from "@oh-my-pi/pi-coding-agent/session/retry-fallback-chains";
-import type { ConfiguredThinkingLevel } from "@oh-my-pi/pi-coding-agent/utils/render-utils";
+} from "@swcstudio/continuum-coding-agent/session/retry-fallback-chains";
+import type { ConfiguredThinkingLevel } from "@swcstudio/continuum-coding-agent/utils/render-utils";
 import { scheduler } from "node:timers/promises";
-import { writeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import type { ModelRefreshStrategy } from "@oh-my-pi/pi-catalog/model-manager";
-import { resolveModelCacheProviderId } from "@oh-my-pi/pi-catalog/provider-models";
-import type { ModelSpec } from "@oh-my-pi/pi-catalog/types";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { TempDir, withTimeout } from "@oh-my-pi/pi-utils";
+import { writeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import type { ModelRefreshStrategy } from "@swcstudio/continuum-catalog/model-manager";
+import { resolveModelCacheProviderId } from "@swcstudio/continuum-catalog/provider-models";
+import type { ModelSpec } from "@swcstudio/continuum-catalog/types";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { TempDir, withTimeout } from "@swcstudio/continuum-utils";
 import { restoreEnvValue } from "./helpers/settings-test-state";
 
 const OVERLOADED_503 = "overloaded_error: provider returned error 503";
@@ -535,7 +544,7 @@ function nextSessionEvent(session: AgentSession, type: AgentSessionEvent["type"]
 
 /** Runs `run` against a throwaway dir and auth DB, isolated from the shared fixture's keys and caches. */
 async function withScratchAuth(run: (dir: TempDir, auth: AuthStorage) => Promise<void>): Promise<void> {
-	using dir = TempDir.createSync("omp-fallback-scratch-");
+	using dir = TempDir.createSync("continuum-fallback-scratch-");
 	const auth = await AuthStorage.create(path.join(dir.path(), "auth.db"));
 	try {
 		await run(dir, auth);

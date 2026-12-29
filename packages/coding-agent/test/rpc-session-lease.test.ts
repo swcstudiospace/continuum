@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { RpcClient } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-client";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { RpcClient } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-client";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { rejectionOf } from "./helpers/rejection";
 
 describe("RPC get_session_lease", () => {
@@ -9,12 +9,12 @@ describe("RPC get_session_lease", () => {
 	let temp: TempDir;
 
 	beforeEach(async () => {
-		temp = TempDir.createSync("omp-rpc-lease-");
+		temp = TempDir.createSync("continuum-rpc-lease-");
 		const directory = temp.path();
 		client = new RpcClient({
 			command: [process.execPath, path.join(import.meta.dir, "fixtures", "fork-rpc-agent.ts"), directory],
 			cwd: directory,
-			env: { PI_CODING_AGENT_DIR: directory, PI_NO_TITLE: "1" },
+			env: { CONTINUUM_CODING_AGENT_DIR: directory, CONTINUUM_NO_TITLE: "1" },
 		});
 		await client.start();
 	});

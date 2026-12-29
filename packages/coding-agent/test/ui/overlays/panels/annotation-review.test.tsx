@@ -1,8 +1,8 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { expect, it } from "bun:test";
-import { cellGrid, plainRows } from "@oh-my-pi/pi-tui/testing/cells";
-import { corpusEnvironment } from "@oh-my-pi/pi-tui/testing/corpus";
-import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
+import { cellGrid, plainRows } from "@swcstudio/continuum-tui/testing/cells";
+import { corpusEnvironment } from "@swcstudio/continuum-tui/testing/corpus";
+import { createTestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
 import type {
 	ReviewDiffFile,
 	TextReviewSource,

@@ -1,9 +1,9 @@
 import type { ReadableStreamDefaultReader } from "node:stream/web";
-import { isFsError, logger, untilAborted } from "@oh-my-pi/pi-utils";
+import { isFsError, logger, untilAborted } from "@swcstudio/continuum-utils";
 import { throwIfAborted, ToolError } from "../../tool-errors";
 import type { RelayKind } from "./kind";
 import { NATIVE_HOST } from "./protocol";
-import { type Returned, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
 const WINDOWS_RECORD = new RegExp(`^([1-9][0-9]{0,4}) (${UUID})(?:\\r?\\n)?$`, "i");

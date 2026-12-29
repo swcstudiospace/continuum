@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { LocalProtocolHandler, parseInternalUrl } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import { TanCommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/tan-command-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import type { CreateAgentSessionOptions } from "@oh-my-pi/pi-coding-agent/sdk";
-import * as sdkModule from "@oh-my-pi/pi-coding-agent/sdk";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { LocalProtocolHandler, parseInternalUrl } from "@swcstudio/continuum-coding-agent/internal-urls";
+import { TanCommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/tan-command-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import type { CreateAgentSessionOptions } from "@swcstudio/continuum-coding-agent/sdk";
+import * as sdkModule from "@swcstudio/continuum-coding-agent/sdk";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
 import { useTempAgentDir } from "../../helpers/session-dirs-3";
 
 interface CapturedRunContext {
@@ -26,7 +26,7 @@ afterEach(async () => {
 	for (const manager of openManagers.splice(0)) await manager.close();
 });
 
-const dirs = useTempAgentDir("omp-tan-artifacts-");
+const dirs = useTempAgentDir("continuum-tan-artifacts-");
 
 /**
  * Dispatch one `/tan` against a real persisted parent session, then hand back

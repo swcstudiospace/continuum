@@ -30,10 +30,10 @@ mkdir -p "$global_bin"
 ln -sfn "$target" "$global_bin/continuum"
 echo "link-continuum: linked $global_bin/continuum -> $target"
 
-# Earlier setups also linked `omp` to this checkout's old wrapper. Remove only
-# that link; any other `omp` (upstream Oh My Pi) is left alone.
-old_link=$global_bin/omp
-if [ -L "$old_link" ] && [ "$(readlink "$old_link")" = "$repo_root/packages/coding-agent/scripts/omp" ]; then
+# Earlier setups also linked `omp` to this checkout's old wrapper. Remove only # rename:keep
+# that link; any other `omp` (upstream Oh My Pi) is left alone. rename:keep
+old_link=$global_bin/omp # rename:keep
+if [ -L "$old_link" ] && [ "$(readlink "$old_link")" = "$repo_root/packages/coding-agent/scripts/omp" ]; then # rename:keep
 	rm "$old_link"
 	echo "link-continuum: removed the old $old_link link"
 fi

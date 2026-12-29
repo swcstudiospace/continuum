@@ -6,7 +6,7 @@ import { assertArchiveMemberSizeField, assertEntryCount, assertIndexSize, assert
 import { assertArchivePathBytes, normalizeArchiveEntryPath, normalizeArchiveLookupPath } from "./paths";
 import { readAllBytes } from "./source";
 import type { ArchiveIndexEntry, FormatReader, FormatReadOptions, MemberSource } from "./types";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const NEWC_HEADER_SIZE = 110;
 const ODC_HEADER_SIZE = 76;

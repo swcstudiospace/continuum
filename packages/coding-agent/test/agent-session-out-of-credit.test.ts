@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "bun:test";
-import * as envApiKey from "@oh-my-pi/pi-ai/env-api-key";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import * as envApiKey from "@swcstudio/continuum-ai/env-api-key";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import { useSessionHarness } from "./helpers/agent-session-9";
 import { mockSchedulerWaitWithClock } from "./helpers/mock-scheduler-clock";
 
@@ -59,7 +59,7 @@ it("surfaces an out-of-credit balance instead of sleeping the quota heuristic", 
 		.flatMap(entry => (entry.type === "message" && entry.message.role === "assistant" ? [entry.message] : []));
 	expect(assistant).toHaveLength(1);
 	expect(assistant[0]).toMatchObject({ stopReason: "error" });
-	// The user fixed the balance, not an omp attempt: never marked as a recovered retry.
+	// The user fixed the balance, not an continuum attempt: never marked as a recovered retry.
 	expect(assistant[0]?.retryRecovery).toBeUndefined();
 
 	// Topped up: the error frame's Retry re-attempts immediately.

@@ -3,12 +3,12 @@
  * and pastes and routed as the terminal backend routes them, the draft read back as lines and a
  * line/column caret.
  */
-import { createRoot, effect } from "@oh-my-pi/pi-tui";
-import { bubbleEvent, pathTo } from "@oh-my-pi/pi-tui/dispatch";
-import { decodeInput } from "@oh-my-pi/pi-tui/driver/input/decoder";
-import type { EditorProps, EditorTerm } from "@oh-my-pi/pi-tui/term/painters/editor";
-import { paintNode } from "@oh-my-pi/pi-tui/term/paint";
-import { corpusEnvironment } from "@oh-my-pi/pi-tui/testing/corpus";
+import { createRoot, effect } from "@swcstudio/continuum-tui";
+import { bubbleEvent, pathTo } from "@swcstudio/continuum-tui/dispatch";
+import { decodeInput } from "@swcstudio/continuum-tui/driver/input/decoder";
+import type { EditorProps, EditorTerm } from "@swcstudio/continuum-tui/term/painters/editor";
+import { paintNode } from "@swcstudio/continuum-tui/term/paint";
+import { corpusEnvironment } from "@swcstudio/continuum-tui/testing/corpus";
 import { type AutocompleteProvider, Composer, type VimMode } from "../../../src/ui/composer";
 import { sendKey, sendPaste } from "./harness";
 

@@ -501,7 +501,7 @@ impl Filters {
 	/// `curr_dir`). Anchored per-directory rules and `/`-modifier rules match against it.
 	pub(crate) fn set_curr_dir(&mut self, dir: &[u8]) {
 		let mut d = dir.to_vec();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(d.len() > 1 && d.last() == Some(&b'/')) {
 				return Some(());
 			}
@@ -583,7 +583,7 @@ impl Filters {
 		read: &dyn Fn(&[u8]) -> io::Result<Option<Vec<u8>>>,
 	) -> Result<(), RsyncError> {
 		let keep = if dir.is_some() { depth } else { 0 };
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.depth_marks.len() > keep) {
 				return Some(());
 			}
@@ -645,7 +645,7 @@ impl Filters {
 		type RuleIter<'r> = Box<dyn Iterator<Item = &'r Rule> + 'r>;
 		let first: (RuleIter<'_>, &[u8]) = (Box::new(self.global.visible()), b"");
 		let mut stack = vec![first];
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			let (next, list_type) = match stack.last_mut() {
 				Some((iter, list_type)) => (iter.next(), *list_type),
 				None => return Some(None),
@@ -741,7 +741,7 @@ impl Filters {
 		let local = self.cfg.local_server;
 		let am_sender = self.cfg.am_sender;
 		if !local && (am_sender || self.receiver_wants_list()) {
-			match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
+			match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 				let len = r.read_int().map_err(RsyncError::from_stream)?;
 				if len == 0 {
 					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -887,7 +887,7 @@ impl Filters {
 	) -> Result<(), RsyncError> {
 		let text = until_nul(text);
 		let mut pos = 0;
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> { match self.parse_rule_tok(text, &mut pos, template, xflags)? {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> { match self.parse_rule_tok(text, &mut pos, template, xflags)? {
 			Some(tok) => {
 			let mut rflags = tok.rflags;
 			let mut pat = text[tok.start..tok.end].to_vec();
@@ -954,7 +954,7 @@ impl Filters {
 		xflags: u32,
 	) -> Result<Option<Tok>, RsyncError> {
 		if template & FILTRULE_WORD_SPLIT != 0 {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(*pos < s.len() && is_c_space(s[*pos])) {
 					return Some(());
 				}
@@ -1048,7 +1048,7 @@ impl Filters {
 				_ => return Err(self.syntax_err("Unknown filter rule", rulestr)),
 			}
 			if ch != b'!' {
-				match omp_continuum::unfold(|| {
+				match continuum_kernel::unfold(|| {
 					i += 1;
 					let m = at(i);
 					if m == 0 || m == b' ' || m == b'_' {
@@ -1293,7 +1293,7 @@ impl Filters {
 	/// Releases rules, deactivating the merge files dir-merge rules among them own.
 	fn free_rules(&mut self, rules: Vec<Rule>) {
 		let mut work = rules;
-		omp_continuum::unfold(|| match work.pop() {
+		continuum_kernel::unfold(|| match work.pop() {
 			Some(rule) => {
 			if rule.rflags & FILTRULE_PERDIR_MERGE == 0 {
 				return None;
@@ -1314,7 +1314,7 @@ impl Filters {
 				.concat();
 				self.info(&msg);
 			}
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(matches!(self.slots.last(), Some(None))) {
 					return Some(());
 				}
@@ -1439,14 +1439,14 @@ impl Filters {
 		let words = template & FILTRULE_WORD_SPLIT != 0;
 		let from0 = self.cfg.from0;
 		let mut pos = 0;
-		return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		return continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			if self.src.line >= 0 {
 				self.src.line += 1;
 			}
 			let mut line = Vec::new();
 			let mut overflow = false;
 			let mut at_eof = false;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				let Some(&ch) = data.get(pos) else {
 					at_eof = true;
 					return Some(());
@@ -1549,7 +1549,7 @@ impl Filters {
 		if d.len() > 1 && d.ends_with(b"/.") {
 			d.truncate(d.len() - 2);
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(d.len() > 1 && d.last() == Some(&b'/')) {
 				return Some(());
 			}
@@ -1583,7 +1583,7 @@ impl Filters {
 			self.slots.iter().map(|s| s.as_ref().map(|s| s.list.state())).collect();
 		// Merge files read below may activate more slots; those are entered too.
 		let mut i = 0;
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			if !(i < self.slots.len()) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -1680,7 +1680,7 @@ impl Filters {
 		let mut y = if common < parent.len() { dirbuf.len() } else { common };
 		self.parent_dirscan = true;
 		let mut result = Ok(());
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(y < dirbuf.len()) {
 				return Some(());
 			}
@@ -1805,7 +1805,7 @@ fn send_rules(
 	ctx: XferCtx,
 	mut out: Option<&mut Vec<u8>>,
 ) -> Result<(), RsyncError> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(list.visible_mut()), |rule| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(list.visible_mut()), |rule| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 		let mut elide = 0;
 		if rule.rflags & FILTRULE_SENDER_SIDE != 0 {
 			elide = if ctx.am_sender { LOCAL_RULE } else { REMOTE_RULE };
@@ -2092,7 +2092,7 @@ impl ImpliedFilters {
 			let mut p = vec![b'/'];
 			slash_cnt = 1;
 			let mut i = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(i < arg.len()) {
 					return Some(());
 				}
@@ -2168,7 +2168,7 @@ impl ImpliedFilters {
 				if self.relative_paths && slash_cnt > 0 {
 					let mut sub = slash_cnt;
 					let mut parent = p.clone();
-					omp_continuum::unfold(|| match parent.iter().rposition(|&b| b == b'/') {
+					continuum_kernel::unfold(|| match parent.iter().rposition(|&b| b == b'/') {
 						Some(cut) => {
 						if cut == 0 {
 							return Some(());
@@ -2227,7 +2227,7 @@ impl ImpliedFilters {
 		let pat = &based_on.pattern;
 		let mut live = 0;
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i < pat.len()) {
 				return Some(());
 			}
@@ -2246,7 +2246,7 @@ impl ImpliedFilters {
 		}
 		let mut escaped = Vec::with_capacity(pat.len() + live);
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i < pat.len()) {
 				return Some(());
 			}

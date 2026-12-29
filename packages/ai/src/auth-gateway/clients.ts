@@ -27,10 +27,10 @@
  * the old restriction until they finish, and only then is it lifted. A
  * version's requests share that session's account pin.
  */
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import type { SessionRestrictionLease, SessionsApi } from "../auth/types";
 import type { Api, Model } from "../types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** One scoped client. */
 export interface AuthGatewayClient {

@@ -8,8 +8,8 @@
  * loop, and a transcript change ends it. The `reset` loop mode, which moves
  * the loop to a new session each time, is not supported over RPC.
  */
-import { ManualCompactionNoOpError } from "@oh-my-pi/pi-agent-core/compaction";
-import { logger } from "@oh-my-pi/pi-utils";
+import { ManualCompactionNoOpError } from "@swcstudio/continuum-agent-core/compaction";
+import { logger } from "@swcstudio/continuum-utils";
 import type { AgentSession, AgentSessionEvent } from "../../session/agent-session";
 import { isSessionSettled } from "../../session/session-settle";
 import type { LoopCommandResult } from "../../slash-commands/types";
@@ -23,7 +23,7 @@ import {
 } from "../loop-limit";
 import { cfgLoopConditionTimeoutMs, cfgLoopMode } from "../settings";
 import type { LoopConditionConfig, LoopLimitRuntime } from "../view-model/status-line/loop";
-import { BREAK, type Returned, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, type Returned, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Loop mode as hosts see it; the prompt text stays out of it. */
 export interface RpcLoopState {

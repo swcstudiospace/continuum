@@ -2,18 +2,18 @@ import { afterEach, expect, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { loadCustomTools } from "@oh-my-pi/pi-coding-agent/extensibility/custom-tools/loader";
-import { initializeExtensions } from "@oh-my-pi/pi-coding-agent/modes/runtime-init";
-import { type CreateAgentSessionOptions, createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { executeAcpBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/acp-builtins";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { loadCustomTools } from "@swcstudio/continuum-coding-agent/extensibility/custom-tools/loader";
+import { initializeExtensions } from "@swcstudio/continuum-coding-agent/modes/runtime-init";
+import { type CreateAgentSessionOptions, createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { executeAcpBuiltinSlashCommand } from "@swcstudio/continuum-coding-agent/slash-commands/acp-builtins";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { bareSessionOptions } from "./helpers/sdk-bare-session";
 
@@ -100,13 +100,13 @@ function extensionSource(version: string): string {
 }
 
 test("reload rebinds live actions, flags and providers and replaces tools and subscriptions", async () => {
-	await using dir = await TempDir.create("@omp-hot-reload-");
+	await using dir = await TempDir.create("@continuum-hot-reload-");
 	const cwd = dir.join("project");
 	vi.spyOn(os, "homedir").mockReturnValue(dir.path());
-	const file = path.join(cwd, ".omp", "extensions", "probe.ts");
+	const file = path.join(cwd, ".continuum", "extensions", "probe.ts");
 	await Bun.write(file, extensionSource("v1"));
 	await Bun.write(
-		path.join(cwd, ".omp", "tools", "probe.ts"),
+		path.join(cwd, ".continuum", "tools", "probe.ts"),
 		`export default api => ({
 			name: "custom_probe", description: "File custom tool", parameters: api.typebox.Type.Object({}),
 			execute: async () => ({ content: [{ type: "text", text: "custom" }] }),
@@ -145,7 +145,7 @@ test("reload rebinds live actions, flags and providers and replaces tools and su
 }, 30_000);
 
 test("reload rebinds prepared inline sources without importing their synthetic paths", async () => {
-	await using dir = await TempDir.create("@omp-inline-reload-");
+	await using dir = await TempDir.create("@continuum-inline-reload-");
 	const sourceId = "<inline-0>";
 	const starts: string[] = [];
 	await using testSession = await createTestSession(dir.path(), {
@@ -163,18 +163,18 @@ test("reload rebinds prepared inline sources without importing their synthetic p
 }, 30_000);
 
 test("reload finds new sources in the current cwd and drops the old cwd's extensions", async () => {
-	await using dir = await TempDir.create("@omp-cwd-reload-");
+	await using dir = await TempDir.create("@continuum-cwd-reload-");
 	vi.spyOn(os, "homedir").mockReturnValue(dir.path());
 	const cwd = dir.join("before");
 	const nextCwd = dir.join("after");
-	await Bun.write(path.join(cwd, ".omp", "extensions", "before.ts"), extensionSource("before"));
+	await Bun.write(path.join(cwd, ".continuum", "extensions", "before.ts"), extensionSource("before"));
 	await fs.mkdir(nextCwd);
 	await using testSession = await createTestSession(cwd, { disableExtensionDiscovery: false });
 	const { session, sessionManager, runner } = testSession;
 	expect(session.getAllToolNames()).toContain("extension_before");
 	await sessionManager.moveTo(nextCwd);
 	await session.refreshProjectScope();
-	await Bun.write(path.join(nextCwd, ".omp", "extensions", "after.ts"), extensionSource("after"));
+	await Bun.write(path.join(nextCwd, ".continuum", "extensions", "after.ts"), extensionSource("after"));
 	expect((await runner.reloadExtensions())?.errors).toEqual([]);
 	expect(session.getAllToolNames()).not.toContain("extension_before");
 	expect(session.getAllToolNames()).toContain("extension_after");
@@ -182,7 +182,7 @@ test("reload finds new sources in the current cwd and drops the old cwd's extens
 }, 30_000);
 
 test("the slash command reports a broken extension and keeps its running version", async () => {
-	await using dir = await TempDir.create("@omp-broken-reload-");
+	await using dir = await TempDir.create("@continuum-broken-reload-");
 	const file = dir.join("broken-edit.ts");
 	await Bun.write(file, extensionSource("good"));
 	await using testSession = await createTestSession(dir.path(), { additionalExtensionPaths: [file] });
@@ -217,7 +217,7 @@ test("the slash command reports a broken extension and keeps its running version
 }, 30_000);
 
 test("a reload during a reply waits for the agent to yield and holds new prompts until it is done", async () => {
-	await using dir = await TempDir.create("@omp-queued-reload-");
+	await using dir = await TempDir.create("@continuum-queued-reload-");
 	const file = dir.join("queued.ts");
 	await Bun.write(file, extensionSource("v1"));
 	await using testSession = await createTestSession(dir.path(), { additionalExtensionPaths: [file] });
@@ -276,14 +276,14 @@ test("a reload during a reply waits for the agent to yield and holds new prompts
 }, 30_000);
 
 test("reload picks up edited, added, broken and removed standalone tools, and later sessions share them", async () => {
-	await using dir = await TempDir.create("@omp-tool-reload-");
+	await using dir = await TempDir.create("@continuum-tool-reload-");
 	const cwd = dir.join("project");
 	vi.spyOn(os, "homedir").mockReturnValue(dir.path());
-	const file = (name: string) => path.join(cwd, ".omp", "tools", `${name}.ts`);
+	const file = (name: string) => path.join(cwd, ".continuum", "tools", `${name}.ts`);
 	const source = (name: string) => `import { text } from "../lib/text";
 		export default api => ({ name: "${name}", description: text, parameters: api.typebox.Type.Object({}),
 			execute: async () => ({ content: [] }) });`;
-	const helper = path.join(cwd, ".omp", "lib", "text.ts");
+	const helper = path.join(cwd, ".continuum", "lib", "text.ts");
 	await Bun.write(helper, `export const text = "v1";`);
 	await Bun.write(file("alpha"), source("alpha"));
 	await using testSession = await createTestSession(cwd, { disableExtensionDiscovery: false });
@@ -308,10 +308,10 @@ test("reload picks up edited, added, broken and removed standalone tools, and la
 }, 30_000);
 
 test("reload follows a symlinked extension to its new target even when file times match", async () => {
-	await using dir = await TempDir.create("@omp-symlink-reload-");
+	await using dir = await TempDir.create("@continuum-symlink-reload-");
 	const cwd = dir.join("project");
 	vi.spyOn(os, "homedir").mockReturnValue(dir.path());
-	const link = path.join(cwd, ".omp", "extensions", "probe");
+	const link = path.join(cwd, ".continuum", "extensions", "probe");
 	await fs.mkdir(path.dirname(link), { recursive: true });
 	// Nix gives every store file the same mtime.
 	const store = async (version: string) => {
@@ -334,7 +334,7 @@ test("reload follows a symlinked extension to its new target even when file time
 }, 30_000);
 
 test("reload clears old timers and distinguishes reload from real shutdown", async () => {
-	await using dir = await TempDir.create("@omp-timer-reload-");
+	await using dir = await TempDir.create("@continuum-timer-reload-");
 	const ticks = vi.fn();
 	const lifecycle: string[] = [];
 	await using testSession = await createTestSession(dir.path(), {

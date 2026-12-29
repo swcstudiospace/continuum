@@ -1,16 +1,24 @@
 import type * as Zlib from "node:zlib";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { ImageContent } from "@swcstudio/continuum-ai";
 
 let zlibCache: typeof Zlib | undefined;
 function inflateSync(buf: Zlib.InputType, options?: Zlib.ZlibOptions): Buffer {
 	if (!zlibCache) zlibCache = require("node:zlib") as typeof Zlib;
 	return zlibCache.inflateSync(buf, options);
 }
-import { decodeSixelToPngAsync } from "@oh-my-pi/pi-natives";
+import { decodeSixelToPngAsync } from "@swcstudio/continuum-natives";
 import { MAX_IMAGE_INPUT_BYTES } from "./image-input";
 import { convertImageToPng } from "./png-conversion";
 import { encodeRawPng, PNG_SIGNATURE } from "./png-encode";
-import { type Break, type Returned, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@swcstudio/continuum-kernel/unfold";
 
 const ESC = "\x1b";
 const KITTY_CHUNK_BYTES = 3072;

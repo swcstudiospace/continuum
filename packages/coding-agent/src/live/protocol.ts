@@ -1,5 +1,5 @@
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { isRecord } from "@swcstudio/continuum-utils";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Frameless Bidi model used by Codex Desktop live calls. */
 export const LIVE_MODEL = "gpt-live-1.1-codex" as const;
@@ -51,7 +51,7 @@ export type LiveSessionUpdate = {
 	initial_items?: LiveInitialItem[];
 };
 
-/** Structured control actions a custom voice server's Thinker can invoke directly on omp. */
+/** Structured control actions a custom voice server's Thinker can invoke directly on continuum. */
 export type LiveControlAction =
 	| { action: "abort"; reason?: string }
 	| { action: "steer"; text: string }

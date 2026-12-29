@@ -40,7 +40,7 @@ function writeFixtureJob(jobsDir: string, jobName: string): string {
 	writeFile(path.join(jobDir, "result.json"), jobResult(1));
 	writeFile(path.join(jobDir, "config.json"), {
 		dataset: "test-dataset@1.0",
-		agents: [{ name: "omp", model_name: "anthropic/claude-opus-4-8" }],
+		agents: [{ name: "continuum", model_name: "anthropic/claude-opus-4-8" }],
 	});
 	writeFile(path.join(jobDir, "alpha__abc", "result.json"), {
 		started_at: "2026-07-12T10:00:00",
@@ -66,7 +66,7 @@ function writeFixtureJob(jobsDir: string, jobName: string): string {
 		},
 		{ role: "toolResult", toolName: "read", isError: false, content: [{ type: "text", text: "file contents" }] },
 	].map(message => JSON.stringify({ type: "message_end", message }));
-	writeFile(path.join(jobDir, "alpha__abc", "agent", "omp.txt"), transcript.join("\n"));
+	writeFile(path.join(jobDir, "alpha__abc", "agent", "continuum.txt"), transcript.join("\n"));
 	return jobDir;
 }
 
@@ -75,7 +75,7 @@ function launch(store: RunStore, jobName: string, extra: Partial<LaunchRecord> =
 		benchmark: "harbor",
 		jobName,
 		dataset: "terminal-bench@2.0",
-		agent: "omp",
+		agent: "continuum",
 		models: ["m/x"],
 		pid: process.pid,
 		...extra,

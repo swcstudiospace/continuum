@@ -2,12 +2,12 @@ import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { buildSkillPromptMessage, type Skill } from "@oh-my-pi/pi-coding-agent/extensibility/skills";
-import { readPipedInput, submitInteractiveInput } from "@oh-my-pi/pi-coding-agent/main";
-import type { SubmittedUserInput } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { SKILL_PROMPT_MESSAGE_TYPE } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { discoverTitleSystemPromptFile } from "@oh-my-pi/pi-coding-agent/system-prompt";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { buildSkillPromptMessage, type Skill } from "@swcstudio/continuum-coding-agent/extensibility/skills";
+import { readPipedInput, submitInteractiveInput } from "@swcstudio/continuum-coding-agent/main";
+import type { SubmittedUserInput } from "@swcstudio/continuum-coding-agent/modes/types";
+import { SKILL_PROMPT_MESSAGE_TYPE } from "@swcstudio/continuum-coding-agent/session/messages";
+import { discoverTitleSystemPromptFile } from "@swcstudio/continuum-coding-agent/system-prompt";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 
 const cleanupDirs: string[] = [];
 
@@ -16,18 +16,18 @@ afterEach(async () => {
 	vi.restoreAllMocks();
 });
 
-/** A temp dir holding `.omp/<file>` with `content`. */
+/** A temp dir holding `.continuum/<file>` with `content`. */
 async function projectWith(file: string, content: string): Promise<string> {
-	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-main-input-"));
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-main-input-"));
 	cleanupDirs.push(dir);
-	await fs.mkdir(path.join(dir, ".omp"));
-	await fs.writeFile(path.join(dir, ".omp", file), content);
+	await fs.mkdir(path.join(dir, ".continuum"));
+	await fs.writeFile(path.join(dir, ".continuum", file), content);
 	return dir;
 }
 
-it("discoverTitleSystemPromptFile finds TITLE_SYSTEM.md in the project omp config directory", async () => {
+it("discoverTitleSystemPromptFile finds TITLE_SYSTEM.md in the project continuum config directory", async () => {
 	const dir = await projectWith("TITLE_SYSTEM.md", "custom title prompt");
-	expect(discoverTitleSystemPromptFile(dir)).toBe(path.join(dir, ".omp", "TITLE_SYSTEM.md"));
+	expect(discoverTitleSystemPromptFile(dir)).toBe(path.join(dir, ".continuum", "TITLE_SYSTEM.md"));
 });
 
 it("readPipedInput reads redirected stdin when Bun reports isTTY as undefined", async () => {
@@ -161,7 +161,7 @@ describe("submitInteractiveInput", () => {
 
 	it("routes a resubmitted /skill: prompt through promptCustomMessage instead of raw text (regression for #8137-style loop resubmit)", async () => {
 		const skillDir = await projectWith("recap.md", "---\nname: recap\n---\nSummarize recent changes.\n");
-		const filePath = path.join(skillDir, ".omp", "recap.md");
+		const filePath = path.join(skillDir, ".continuum", "recap.md");
 		const skill: Skill = { name: "recap", description: "", filePath, baseDir: skillDir, source: "test" };
 		const { mode, session } = await submit(
 			{ text: "/skill:recap what changed" },

@@ -2,11 +2,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { Snowflake } from "@oh-my-pi/pi-utils";
+import { Snowflake } from "@swcstudio/continuum-utils";
 import { ToolError } from "../tool-errors";
 import type { CDPSession, Page } from "puppeteer-core";
 import { resolveToCwd } from "../path-utils";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Options for starting a Chromium performance trace. */
 export interface BrowserTraceStartOptions {
@@ -49,7 +49,7 @@ interface NavigationTiming {
 
 function outputPath(requested: string | undefined, cwd: string, extension: string): string {
 	if (requested) return resolveToCwd(requested, cwd);
-	return path.join(os.tmpdir(), `omp-browser-${Snowflake.next()}.${extension}`);
+	return path.join(os.tmpdir(), `continuum-browser-${Snowflake.next()}.${extension}`);
 }
 
 /** Stateful trace and CPU-profile controller for one Puppeteer page. */

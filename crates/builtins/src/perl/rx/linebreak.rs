@@ -64,7 +64,7 @@ pub(in crate::perl) fn boundaries(text: &str) -> Vec<usize> {
 /// ending at `index`.
 fn previous_unit(absorbed: &[bool], index: usize) -> Option<usize> {
 	let mut u = index;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(absorbed[u]) {
 			return Some(());
 		} u -= 1;
@@ -85,7 +85,7 @@ fn breaks(orig: &[Lb], eff: &[Lb], absorbed: &[bool], k: usize) -> bool {
 	if matches!(after, BK | CR | LF | NL | SP | ZW) { return false; }
 	// LB8: ZW SP* ÷
 	let mut j = k - 1;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(orig[j] == SP && j > 0) {
 			return Some(());
 		} j -= 1;
@@ -99,7 +99,7 @@ fn breaks(orig: &[Lb], eff: &[Lb], absorbed: &[bool], k: usize) -> bool {
 	let b = eff[k].base();
 	// The unit before any spaces preceding the break.
 	let mut s = k - 1;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(eff[s] == SP && s > 0) {
 			return Some(());
 		} s -= 1;
@@ -146,7 +146,7 @@ fn breaks(orig: &[Lb], eff: &[Lb], absorbed: &[bool], k: usize) -> bool {
 	if a == RI && b == RI {
 		let mut count = 0;
 		let mut u = Some(k - 1);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if let Some(i) = u && eff[i] == RI {
 			count += 1;
 			u = previous_unit(absorbed, i);
@@ -171,7 +171,7 @@ fn numeric(eff: &[Lb], absorbed: &[bool], k: usize) -> bool {
 	let b = eff[k].base();
 	let next = || {
 		let mut j = k + 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(j < eff.len() && absorbed[j]) {
 				return Some(());
 			} j += 1;
@@ -184,7 +184,7 @@ fn numeric(eff: &[Lb], absorbed: &[bool], k: usize) -> bool {
 	// Whether the unit ending at `i` closes a run NU (NU|SY|IS)*.
 	let number_run = |i: usize| {
 		let mut u = Some(i);
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if let Some(j) = u && matches!(eff[j].base(), NU | SY | IS) {
 			if eff[j].base() == NU { return Some(std::ops::ControlFlow::Break(true)); }
 			u = previous_unit(absorbed, j);

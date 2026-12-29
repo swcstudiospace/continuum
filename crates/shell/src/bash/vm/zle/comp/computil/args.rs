@@ -339,12 +339,12 @@ fn single_opt(d: &Cadef, pre: u8, c: u8) -> Option<usize> {
 /// `(a b c)`: zsh's exclusion list at the start of `p` (at `(`); the
 /// index after `)`, `None` when unterminated.
 pub(super) fn xor_list(p: &[u8], mut k: usize, list: &mut Vec<BString>) -> Option<usize> {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(k < p.len() && p[k] != b')') {
 			return Some(());
 		}
 		k += 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(inblank(at(p, k))) {
 				return Some(());
 			}
@@ -356,7 +356,7 @@ pub(super) fn xor_list(p: &[u8], mut k: usize, list: &mut Vec<BString>) -> Optio
 		}
 		let q = k;
 		k += 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(k < p.len() && p[k] != b')' && !inblank(p[k])) {
 				return Some(());
 			}
@@ -390,7 +390,7 @@ pub(super) fn parse_caarg(
 	set: Option<&BString>,
 ) -> Caarg {
 	let d = *k;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(*k < p.len() && p[*k] != b':') {
 			return Some(());
 		}
@@ -405,7 +405,7 @@ pub(super) fn parse_caarg(
 		if mult {
 			*k += 1;
 			let d = *k;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(*k < p.len() && p[*k] != b':') {
 					return Some(());
 				}
@@ -478,7 +478,7 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 	let (mut single, mut flags) = (false, 0u8);
 	let mut nonarg: Option<BString> = None;
 	let mut matcher: BString = "r:|[_-]=* r:|=*".into();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if let Some(p) = args.get(i)
 			&& p.len() >= 2
 			&& p[0] == b'-'
@@ -499,7 +499,7 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 			}
 			let mut j = 0;
 			let mut stop = false;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if j >= p.len() {
 					return Some(());
 				}
@@ -554,7 +554,7 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 	let mut pendset: Option<usize> = None;
 	let mut curset: Option<usize> = None;
 	let mut foreignset = false;
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		if i >= args.len() {
 			if pendset.is_none() {
 				return Some(std::ops::ControlFlow::Continue(()));
@@ -642,7 +642,7 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 			// An option; `-+x` and `+-x` define both `+x` and `-x`.
 			let mut again = 0;
 			let mut w: Vec<u8> = p[k..].to_vec();
-			match omp_continuum::unfold(|| {
+			match continuum_kernel::unfold(|| {
 				let mut k = 0;
 				let mut againp = None;
 				let multi = at(&w, 0) == b'*';
@@ -670,7 +670,7 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 				}
 				// The name.
 				k += 1;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					let c = at(&w, k);
 					let n = at(&w, k + 1);
 					if c == 0
@@ -714,7 +714,7 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 				if c == b'[' {
 					k += 1;
 					let d = k;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(k < w.len() && w[k] != b']') {
 							return Some(());
 						}
@@ -744,7 +744,7 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 				let mut oargs: Vec<Caarg> = Vec::new();
 				if c == b':' {
 					let (mut oanum, mut onum) = (1, 0);
-					if omp_continuum::unfold(|| {
+					if continuum_kernel::unfold(|| {
 						if c != b':' {
 							return Some(std::ops::ControlFlow::Continue(()));
 						}
@@ -760,7 +760,7 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 							if at(&w, k) != b':' && at(&w, k) != 0 {
 								let e = k;
 								k += 1;
-								omp_continuum::unfold(|| {
+								continuum_kernel::unfold(|| {
 									if !(k < w.len() && w[k] != b':') {
 										return Some(());
 									}
@@ -880,7 +880,7 @@ fn parse_cadef(args: &[BString]) -> Result<Vec<Cadef>, Option<String>> {
 			let direct = at(p, k).is_ascii_digit();
 			if direct {
 				let mut num: i64 = 0;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(at(p, k).is_ascii_digit()) {
 						return Some(());
 					}
@@ -971,7 +971,7 @@ fn ca_get_sopt(d: &Cadef, line: &[u8]) -> (Option<usize>, Option<usize>, Vec<usi
 	let mut list = Vec::new();
 	let mut pp = None;
 	let mut i = 1;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= line.len() {
 			return Some((pp, pp.map(|_| i), std::mem::take(&mut list)));
 		}
@@ -1013,7 +1013,7 @@ fn ca_get_arg(sets: &[Cadef], set: usize, mut n: i64) -> Option<ArgRef> {
 		return None;
 	}
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if let Some(a) = d.args.get(i)
 			&& (!a.active || n < a.min || n > a.num)
 		{
@@ -1056,7 +1056,7 @@ fn ca_inactive(d: &mut Cadef, xor: Option<&[BString]>, cur: i64, opts: bool, com
 	let single = !opts && cur == compcurrent;
 	let list = xor.unwrap_or_default();
 	let mut n = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let x: &[u8] = if opts {
 			b"-"
 		} else {
@@ -1068,7 +1068,7 @@ fn ca_inactive(d: &mut Cadef, xor: Option<&[BString]>, cur: i64, opts: bool, com
 		n += 1;
 		let mut excludeall = false;
 		let mut sep = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let c = at(x, sep);
 			if matches!(c, b'+' | b'-' | b':' | b'*') || c.is_ascii_digit() {
 				return Some(());
@@ -1146,7 +1146,7 @@ fn ca_inactive(d: &mut Cadef, xor: Option<&[BString]>, cur: i64, opts: bool, com
 fn ca_opt_arg(opt: &Caopt, line: &[u8]) -> BString {
 	let o: &[u8] = &opt.name;
 	let (mut io, mut il) = (0, 0);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if at(o, io) == b'\\' {
 			io += 1;
 		}
@@ -1289,7 +1289,7 @@ impl LineParser<'_> {
 			let mut wasopt: Option<usize> = None;
 			let mut doff: i64 = 0;
 			let mut cur: i64 = 2;
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<bool>, Need> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<bool>, Need> {
 				let Some(line) = words.get((cur - 1) as usize) else {
 					return Ok(std::ops::ControlFlow::Break(false));
 				};
@@ -1699,9 +1699,9 @@ fn ca_set_data(
 	let mut miss = false;
 	let mut oopt: i64 = 1;
 	let mut lopt = false;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let addopt = if opt { 0 } else { head.oopt };
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match arg {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match arg {
 			Some(ar) => {
 				let a = ar.get(sets);
 				if !(opt || a.num < 0 || (a.min <= head.nth + addopt && a.num >= head.nth)) {

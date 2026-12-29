@@ -7,25 +7,25 @@
  * - hook editor: the text in a rounded composer box, or after `> ` in the
  *   prompt style.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK } from "@oh-my-pi/pi-tui/term/paint";
-import { inputLine } from "@oh-my-pi/pi-tui/term/painters/prefs";
-import { visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { TspEditorProps, TspInputProps } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, EMPTY_BLOCK } from "@swcstudio/continuum-tui/term/paint";
+import { inputLine } from "@swcstudio/continuum-tui/term/painters/prefs";
+import { visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { TspEditorProps, TspInputProps } from "@swcstudio/continuum-wire";
 import { type ComposerChromeContext, composerRowLines, composerShape } from "../composer/shapes";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { keyLabel } from "../../keys/hints";
 import { bindingGlyph, boxRows, keyLabels, propsOf, termOf } from "./common";
 import { findNode } from "../../node-tree";
 import { appExternalEditorKeys, appFollowUpKeys, appInterruptKeys } from "../../../config/keybindings/matchers";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** The interrupt key (`app.interrupt`) as hint glyphs. */
 function interruptGlyph(theme: Theme): string {
 	return keyLabel(theme, appInterruptKeys()[0] ?? "escape");
 }
 
-defineRolePainter("col", "omp.overlay.hook-input", (node, cx): Block => {
+defineRolePainter("col", "continuum.overlay.hook-input", (node, cx): Block => {
 	const theme = cx.theme;
 	if (cx.width < 6) return EMPTY_BLOCK;
 	const inner = cx.width - 4;
@@ -66,7 +66,7 @@ function editorRows(editor: UiNode | undefined, width: number, caret: boolean, v
 	return rows.slice(start, start + visible).map(row => row.replace("\u0000", caret ? "▏" : ""));
 }
 
-defineRolePainter("col", "omp.overlay.hook-editor", (node, cx): Block => {
+defineRolePainter("col", "continuum.overlay.hook-editor", (node, cx): Block => {
 	const theme = cx.theme;
 	if (cx.width < 8) return EMPTY_BLOCK;
 	const inner = cx.width - 4;

@@ -1,11 +1,11 @@
 /** The plan-save prompt: a `Save plan` box holding the path field and the keys. */
-import { type Block, defineRolePainter, EMPTY_BLOCK } from "@oh-my-pi/pi-tui/term/paint";
-import { inputLine } from "@oh-my-pi/pi-tui/term/painters/prefs";
-import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import type { TspInputProps } from "@oh-my-pi/pi-wire";
+import { type Block, defineRolePainter, EMPTY_BLOCK } from "@swcstudio/continuum-tui/term/paint";
+import { inputLine } from "@swcstudio/continuum-tui/term/painters/prefs";
+import { truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import type { TspInputProps } from "@swcstudio/continuum-wire";
 import { bindingGlyph, boxRows, propsOf, termOf } from "./common";
 
-defineRolePainter("col", "omp.planSave", (node, cx): Block => {
+defineRolePainter("col", "continuum.planSave", (node, cx): Block => {
 	const theme = cx.theme;
 	if (cx.width < 5) return EMPTY_BLOCK;
 	const inner = cx.width - 4;

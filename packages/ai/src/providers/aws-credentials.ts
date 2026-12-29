@@ -18,7 +18,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { $env, isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { $env, isEnoent, logger } from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
 import type { FetchImpl } from "../types";
 import { raceWithSignal } from "../utils/abort";
@@ -31,7 +31,15 @@ import {
 } from "../utils/aws-profile";
 import { isLocalOrMetadataHost } from "../utils/proxy";
 import { type AwsCredentials, signRequest } from "./aws-sigv4";
-import { type Break, type Returned, BREAK, each, firstAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	firstAsync,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 export interface ResolvedCredentials extends AwsCredentials {
 	/** Absolute expiration timestamp in ms. `undefined` for non-expiring static creds. */
@@ -369,7 +377,7 @@ async function stsAssumeRole(
 		Action: "AssumeRole",
 		Version: "2011-06-15",
 		RoleArn: roleArn,
-		RoleSessionName: opts.sessionName || `omp-${process.pid}`,
+		RoleSessionName: opts.sessionName || `continuum-${process.pid}`,
 	});
 	if (opts.durationSeconds) body.set("DurationSeconds", opts.durationSeconds);
 	if (opts.externalId) body.set("ExternalId", opts.externalId);
@@ -616,7 +624,7 @@ async function refreshSsoToken(
 }
 
 /**
- * Persist a refreshed token so the AWS CLI, other SDKs, and the next OMP process
+ * Persist a refreshed token so the AWS CLI, other SDKs, and the next CONTINUUM process
  * all start from a live token. Written via temp file + rename so a concurrent
  * reader never observes a half-written cache entry; a failure here is logged and
  * ignored, since the in-memory token is still usable for this run.
@@ -982,7 +990,7 @@ async function assumeRoleWithWebIdentity(
 		Action: "AssumeRoleWithWebIdentity",
 		Version: "2011-06-15",
 		RoleArn: params.roleArn,
-		RoleSessionName: params.sessionName || `omp-${process.pid}`,
+		RoleSessionName: params.sessionName || `continuum-${process.pid}`,
 		WebIdentityToken: token,
 	});
 	const response = await fetchImpl(stsEndpoint(region), {

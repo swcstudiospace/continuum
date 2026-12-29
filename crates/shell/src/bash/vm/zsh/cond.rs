@@ -809,7 +809,7 @@ fn eval_primary(
 	line: u32,
 	mut eval: impl FnMut(&mut Ctx<'_, '_>) -> Result<Res, Need>,
 ) -> Flow {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let mut sc = vp
 			.frames
 			.last_mut()
@@ -999,7 +999,7 @@ impl TestParser<'_> {
 	/// chain costs no stack.
 	fn cond(&mut self) -> Result<Node, Perr> {
 		let mut chain = vec![self.cond_1()?];
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Perr> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Perr> {
 			if !(self.tok == Tok::Dbar) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -1013,7 +1013,7 @@ impl TestParser<'_> {
 	/// `par_cond_1`: `cond_2 [ -a cond_1 ]`, folded like [`Self::cond`].
 	fn cond_1(&mut self) -> Result<Node, Perr> {
 		let mut chain = vec![self.cond_2()?];
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Perr> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Perr> {
 			if !(self.tok == Tok::Damper) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -1046,7 +1046,7 @@ impl TestParser<'_> {
 	/// is its own inverse and an even run cancels.
 	fn cond_2(&mut self) -> Result<Node, Perr> {
 		let mut nots = 0usize;
-		let node = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Perr> {
+		let node = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Perr> {
 			let n_testargs = self.args.len() - self.pos + 1;
 			if self.tok == Tok::Null {
 				return Ok(std::ops::ControlFlow::Break(double(b"-n", b"")?));
@@ -1138,7 +1138,7 @@ impl TestParser<'_> {
 			self.lex();
 			if self.tok == Tok::Str {
 				let mut l = vec![s2, s3];
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(self.tok == Tok::Str) {
 						return Some(());
 					}
@@ -1211,7 +1211,7 @@ fn evalcond(ctx: &mut Ctx<'_, '_>, n: &Node) -> Result<Res, Need> {
 			// the chain is one node, so the walk is a loop, not a frame per
 			// operator.
 			let mut last = Res::St(0);
-			let _ = omp_continuum::try_each(
+			let _ = continuum_kernel::try_each(
 				IntoIterator::into_iter(cs),
 				|c| -> Result<std::ops::ControlFlow<_>, Need> {
 					last = evalcond(ctx, c)?;
@@ -1225,7 +1225,7 @@ fn evalcond(ctx: &mut Ctx<'_, '_>, n: &Node) -> Result<Res, Need> {
 		},
 		Node::Or(cs) => {
 			let mut last = Res::St(1);
-			let _ = omp_continuum::try_each(
+			let _ = continuum_kernel::try_each(
 				IntoIterator::into_iter(cs),
 				|c| -> Result<std::ops::ControlFlow<_>, Need> {
 					last = evalcond(ctx, c)?;

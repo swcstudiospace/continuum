@@ -172,7 +172,7 @@ impl<T> Trie<T> {
 		}
 		let mut node = self.root.as_deref()?;
 		let mut level = self.shift;
-		omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 			if level == 0 {
 				return Some(std::ops::ControlFlow::Break(()));
 			}
@@ -345,7 +345,7 @@ impl<T> Vector<T> {
 
 	/// Shorten to `len` elements; does nothing when already shorter.
 	pub fn truncate(&mut self, len: usize) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.len() <= len {
 				return Some(());
 			}

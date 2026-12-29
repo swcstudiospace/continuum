@@ -1,12 +1,12 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import { removeManagedMcpOAuthCredential } from "@oh-my-pi/pi-coding-agent/mcp/oauth-credentials";
-import * as oauthFlow from "@oh-my-pi/pi-coding-agent/mcp/oauth-flow";
-import { mcpOAuthCredentialId } from "@oh-my-pi/pi-coding-agent/mcp/oauth-flow";
-import type { MCPHttpServerConfig, MCPServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { getActiveProfile, setProfile } from "@oh-my-pi/pi-utils/dirs";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import { removeManagedMcpOAuthCredential } from "@swcstudio/continuum-coding-agent/mcp/oauth-credentials";
+import * as oauthFlow from "@swcstudio/continuum-coding-agent/mcp/oauth-flow";
+import { mcpOAuthCredentialId } from "@swcstudio/continuum-coding-agent/mcp/oauth-flow";
+import type { MCPHttpServerConfig, MCPServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { getActiveProfile, setProfile } from "@swcstudio/continuum-utils/dirs";
 
 const SERVER_URL = "https://mcp.example.com/mcp";
 const URL_KEY_ID = mcpOAuthCredentialId(SERVER_URL);

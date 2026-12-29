@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { RpcAgentProcess } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-client";
+import type { RpcAgentProcess } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-client";
 import {
 	CommandExitError,
 	type CommandHandle,
@@ -14,18 +14,18 @@ import {
 import { RelayConnection, type RelayFrame, splitLines } from "./guest-relay";
 import { fetchImageConfig } from "./oci";
 import type { GuestArch, VmonConfig } from "./types";
-import { BREAK, drain, each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, drain, each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Control-plane request deadline; sandbox creates may wait for placement. */
 const API_REQUEST_TIMEOUT_MS = 5 * 60_000;
-/** Deadline of one file upload (the omp binary is ~100 MiB). */
+/** Deadline of one file upload (the continuum binary is ~100 MiB). */
 const UPLOAD_TIMEOUT_MS = 15 * 60_000;
 const RELAY_READY_TIMEOUT_MS = 60_000;
 const STDERR_TAIL_CHARS = 32 * 1024;
 /** Run commands with POSIX `sh` instead of the SDK's login bash, which resets PATH from `/etc/profile`. */
 const GUEST_SHELL = ["/bin/sh", "-c"];
 const RELAY_SOURCE = path.join(import.meta.dir, "guest-relay.ts");
-const RELAY_GUEST_PATH = "/opt/omp/relay.ts";
+const RELAY_GUEST_PATH = "/opt/continuum/relay.ts";
 
 /** A background guest process started with `retainOutput: false`. */
 type GuestProcess = CommandHandle<undefined>;
@@ -201,7 +201,7 @@ interface Tunnels {
 export class TrialVm {
 	/** Name recorded in the sandbox metadata. */
 	readonly name: string;
-	/** Guest CPU architecture selecting the matching omp binary. */
+	/** Guest CPU architecture selecting the matching continuum binary. */
 	readonly arch: GuestArch;
 	/** OCI image working directory. */
 	readonly workdir: string;
@@ -324,7 +324,7 @@ export class TrialVm {
 	/**
 	 * Tunnel one guest loopback port to each of `localUrls` on this host and
 	 * return the guest-side URLs in the same order. `runtime` is the uploaded
-	 * omp binary, which runs the relay as Bun; see `guest-relay.ts`.
+	 * continuum binary, which runs the relay as Bun; see `guest-relay.ts`.
 	 */
 	async startTunnels(localUrls: string[], runtime: string): Promise<string[]> {
 		if (this.#tunnels) throw new Error(`Tunnels already attached to ${this.name}`);

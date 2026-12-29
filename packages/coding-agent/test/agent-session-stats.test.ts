@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Message, Model, ToolResultMessage, Usage } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { computeNonMessageTokens, estimateToolSchemaTokens } from "@oh-my-pi/pi-coding-agent/session/context-usage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { SessionStatsTracker } from "@oh-my-pi/pi-coding-agent/session/session-stats";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, Message, Model, ToolResultMessage, Usage } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import {
+	computeNonMessageTokens,
+	estimateToolSchemaTokens,
+} from "@swcstudio/continuum-coding-agent/session/context-usage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { SessionStatsTracker } from "@swcstudio/continuum-coding-agent/session/session-stats";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { createTestSession, disposeTestSessions, harnessDir, onDispose, sonnet } from "./helpers/t-agent-session-7";
 

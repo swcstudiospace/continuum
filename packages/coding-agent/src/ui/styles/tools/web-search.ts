@@ -6,18 +6,18 @@
  * and the provider metadata, on the status background. A plain-text result
  * is a `⚠ Response` tree of its lines (six while collapsed).
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { renderMarkdown } from "@oh-my-pi/pi-tui/text/markdown/index";
-import { replaceTabs, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { pluralize } from "@oh-my-pi/pi-utils";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { renderMarkdown } from "@swcstudio/continuum-tui/text/markdown/index";
+import { replaceTabs, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { pluralize } from "@swcstudio/continuum-utils";
 import { PREVIEW_LIMITS } from "../../../utils/render-utils";
 import type { WebSearchTerm, WebSearchTermSource } from "../../tools/web-search";
 import { webLink } from "./file-common";
 import { expandHint, type FrameSection, frameInner, frameRows, hangingWrap } from "./frame";
 import { defineToolLook, toolProps } from "./look";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Query characters a pending call shows. */
 const QUERY_CHARS = 80;

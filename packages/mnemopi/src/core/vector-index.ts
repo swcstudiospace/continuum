@@ -1,5 +1,5 @@
-import { vectorIndexTopK } from "@oh-my-pi/pi-natives";
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { vectorIndexTopK } from "@swcstudio/continuum-natives";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface ExactVectorSearchHit<TId> {
 	id: TId;

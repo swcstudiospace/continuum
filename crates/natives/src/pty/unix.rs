@@ -42,7 +42,7 @@ pub(super) fn spawn(slave: OwnedFd, spawn: &Spawn<'_>) -> io::Result<Child> {
 	// reserved before the fork.
 	unsafe {
 		command.pre_exec(move || {
-			omp_builtins::oom::raise_self();
+			continuum_builtins::oom::raise_self();
 			(1..SIGNALS).for_each(|signal| {
 				libc::signal(signal, libc::SIG_DFL);
 			});
@@ -213,7 +213,7 @@ unsafe fn mark_listed() {
 		}
 		// 8-byte aligned, as `linux_dirent64` records are.
 		let mut buf = [0u64; 512];
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let read = libc::syscall(
 				libc::SYS_getdents64,
 				dir,
@@ -232,7 +232,7 @@ unsafe fn mark_listed() {
 			let bytes = std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), read);
 			let mut at = 0;
 			// A record: inode (8), offset (8), length (2), type (1), name.
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if at + 19 >= read {
 					return Some(());
 				}

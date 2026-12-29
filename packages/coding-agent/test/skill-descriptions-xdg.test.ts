@@ -3,9 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, spyOn, vi } from "bun:test
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as agentCore from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { __resetProfileSnapshotForTests, getAgentDir, Snowflake, setAgentDir } from "@oh-my-pi/pi-utils";
+import * as agentCore from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { __resetProfileSnapshotForTests, getAgentDir, Snowflake, setAgentDir } from "@swcstudio/continuum-utils";
 import { cfgOffline } from "../src/config/auxiliary-model-policy";
 import { ModelRegistry } from "../src/config/model-registry";
 import { resolveRoleChain, resolveRoleSelection } from "../src/config/model-resolver";
@@ -24,7 +24,7 @@ import type { AuthStorage } from "../src/session/auth-storage";
 import { CostCapError, type CostGateApi } from "../src/session/cost-gate";
 import { createAssistantMessage, createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 
-const ENV_KEYS = ["PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", "XDG_DATA_HOME"] as const;
+const ENV_KEYS = ["CONTINUUM_CONFIG_DIR", "CONTINUUM_CODING_AGENT_DIR", "XDG_DATA_HOME"] as const;
 
 describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
 	"skill description cache under XDG",
@@ -39,17 +39,17 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
 			originalAgentDir = getAgentDir();
 			originalEnv = {};
 			for (const key of ENV_KEYS) originalEnv[key] = process.env[key];
-			tempRoot = path.join(os.tmpdir(), "omp-skill-descriptions-xdg", Snowflake.next());
+			tempRoot = path.join(os.tmpdir(), "continuum-skill-descriptions-xdg", Snowflake.next());
 			// The legacy database lives under the default agent dir, which resolves from
 			// `os.homedir()`; a temp home keeps the suite off the real (possibly read-only) HOME.
 			const home = path.join(tempRoot, "home");
 			spyOn(os, "homedir").mockReturnValue(home);
-			agentDir = path.join(home, ".omp", "agent");
+			agentDir = path.join(home, ".continuum", "agent");
 			xdgData = path.join(tempRoot, "data");
-			await fs.promises.mkdir(path.join(xdgData, "omp"), { recursive: true });
+			await fs.promises.mkdir(path.join(xdgData, "continuum"), { recursive: true });
 			await fs.promises.mkdir(agentDir, { recursive: true });
-			process.env.PI_CONFIG_DIR = ".omp";
-			delete process.env.PI_CODING_AGENT_DIR;
+			process.env.CONTINUUM_CONFIG_DIR = ".continuum";
+			delete process.env.CONTINUUM_CODING_AGENT_DIR;
 			__resetProfileSnapshotForTests();
 		});
 
@@ -67,7 +67,7 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
 		it.each(["wal", "no hard links", "existing XDG cache"])("selects the XDG cache (%s)", mode => {
 			using legacy = SkillDescriptionStore.open(path.join(agentDir, "skill-descriptions.db"));
 			legacy.put("k", "legacy");
-			const dbPath = path.join(xdgData, "omp", "skill-descriptions.db");
+			const dbPath = path.join(xdgData, "continuum", "skill-descriptions.db");
 			if (mode === "no hard links") {
 				spyOn(fs, "linkSync").mockImplementation(() => {
 					throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
@@ -94,7 +94,7 @@ describe("routing hint failure caching and shutdown", () => {
 	const ACTIVITY = "Optimizing MCP: migrations";
 
 	beforeEach(async () => {
-		tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "omp-routing-hint-failures-"));
+		tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "continuum-routing-hint-failures-"));
 	});
 
 	afterEach(async () => {
@@ -453,9 +453,13 @@ function modelFixture(authStorages: AuthStorage[], modelRoles: Record<string, st
 	authStorages.push(authStorage);
 	authStorage.keys.setRuntime("anthropic", "test-key");
 	const settings = Settings.isolated({ modelRoles });
-	const registry = new ModelRegistry(authStorage, path.join(os.tmpdir(), `omp-skill-models-${Snowflake.next()}.yml`), {
-		settings,
-	});
+	const registry = new ModelRegistry(
+		authStorage,
+		path.join(os.tmpdir(), `continuum-skill-models-${Snowflake.next()}.yml`),
+		{
+			settings,
+		},
+	);
 	return { registry, settings };
 }
 

@@ -3,7 +3,7 @@
 
 use std::ffi::OsString;
 
-use omp_xfs::watch::Backend;
+use continuum_xfs::watch::Backend;
 
 /// The fswatch release this command line follows; `--version` reports it.
 pub(super) const VERSION: &str = "1.22.0";
@@ -431,7 +431,7 @@ fn event_filter(text: &str, accepted: &mut Vec<u32>) -> Result<(), Exit> {
 		accepted.extend((0..15).map(|bit| 1u32 << bit).filter(|&flag| mask & u64::from(flag) != 0));
 		return Ok(());
 	}
-	match omp_xfs::watch::Flags::from_name(text) {
+	match continuum_xfs::watch::Flags::from_name(text) {
 		Some(flag) => {
 			accepted.push(flag.bits());
 			Ok(())
@@ -519,7 +519,7 @@ impl Options {
 /// Whether `format` holds only directives fswatch knows.
 fn format_is_valid(format: &str) -> bool {
 	let mut bytes = format.bytes();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match bytes.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match bytes.next() {
 		Some(byte) => {
 		if byte == b'%'
 			&& !matches!(bytes.next(), Some(b'%' | b'0' | b'c' | b'n' | b'f' | b'K' | b'p' | b'P' | b't'))
@@ -545,7 +545,7 @@ pub(super) fn parse(args: &[OsString]) -> Result<Options, Exit> {
 	let mut options = Options::default();
 	let mut version = false;
 	let mut args = args.iter();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, Exit> { match args.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, Exit> { match args.next() {
 		Some(arg) => {
 		let Some(text) = arg.to_str().filter(|text| text.len() > 1 && text.starts_with('-')) else {
 			// A path, `-` included.
@@ -580,7 +580,7 @@ pub(super) fn parse(args: &[OsString]) -> Result<Options, Exit> {
 			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let cluster = &text[1..];
-		if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(cluster.char_indices(), |(at, option)| -> Result<std::ops::ControlFlow<_>, Exit> {
+		if let std::ops::ControlFlow::Break(Some(value)) = continuum_kernel::try_each(cluster.char_indices(), |(at, option)| -> Result<std::ops::ControlFlow<_>, Exit> {
 			let Some((takes, opt)) = u8::try_from(option).ok().and_then(short) else {
 				return Ok(std::ops::ControlFlow::Break(Some(Err(misuse(format_args!("invalid option -- {}", letter(option)))))));
 			};

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const probe = path.resolve(import.meta.dir, "fixtures/rpc-host-node-probe.ts");
 
@@ -27,14 +27,14 @@ async function bundleForNode(outDir: string): Promise<{ file: string; text: stri
 
 describe("RPC host Node bundle of tiny/text and html-form/data", () => {
 	it("pulls in no Bun builtins or Bun globals", async () => {
-		using outDir = TempDir.createSync("omp-rpc-host-node-bundle-");
+		using outDir = TempDir.createSync("continuum-rpc-host-node-bundle-");
 		const { text } = await bundleForNode(outDir.path());
 		expect(text).not.toMatch(/["']bun(:\w+)?["']/);
 		expect(text).not.toMatch(/\bBun\.\w/);
 	});
 
 	it.skipIf(!Bun.which("node"))("checks a title and answers a form under Node", async () => {
-		using outDir = TempDir.createSync("omp-rpc-host-node-bundle-");
+		using outDir = TempDir.createSync("continuum-rpc-host-node-bundle-");
 		const { file } = await bundleForNode(outDir.path());
 		const proc = Bun.spawn([Bun.which("node")!, file], { stdout: "pipe", stderr: "pipe" });
 		const [exitCode, stdout, stderr] = await Promise.all([

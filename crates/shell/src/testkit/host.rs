@@ -460,7 +460,7 @@ impl FakeHost {
 					}
 					let ctl = shell.control();
 					let mut cx = Context::from_waker(Waker::noop());
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(ctl.poll_runnable(&mut cx).is_pending()) {
 							return Some(());
 						}

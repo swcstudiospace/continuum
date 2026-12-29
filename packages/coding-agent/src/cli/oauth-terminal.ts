@@ -1,6 +1,6 @@
 /**
- * Terminal (readline) OAuth login primitives shared by `omp login` and
- * `omp auth-broker login`: a cancellable line prompt, a numbered provider
+ * Terminal (readline) OAuth login primitives shared by `continuum login` and
+ * `continuum auth-broker login`: a cancellable line prompt, a numbered provider
  * picker, and the stdout-driven OAuth flow itself.
  *
  * Callers own ONE `readline.Interface` for the whole command and pass it to
@@ -14,11 +14,11 @@ import {
 	type OAuthProviderId,
 	type OAuthProviderInfo,
 	PASTE_CODE_LOGIN_PROVIDERS,
-} from "@oh-my-pi/pi-ai";
-import { providerDisplayName, providerLoginNotice, providerManageUrl } from "@oh-my-pi/pi-catalog/compat/auth";
-import { CLI_NAME } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import { providerDisplayName, providerLoginNotice, providerManageUrl } from "@swcstudio/continuum-catalog/compat/auth";
+import { CLI_NAME } from "@swcstudio/continuum-utils";
 import { openPath } from "../utils/open";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Interactive `readline` prompt that cleanly tears down on Ctrl-C / Escape so
@@ -177,12 +177,12 @@ export async function runTerminalOAuthLogin(
 		onAuth({ url, launchUrl, instructions }) {
 			process.stdout.write("\nOpen this URL in your browser:\n");
 			// Full URL first so the CLI works from any machine, including SSH
-			// sessions where a `launchUrl` (loopback `/launch` on the OMP
+			// sessions where a `launchUrl` (loopback `/launch` on the CONTINUUM
 			// host) would resolve against the caller's browser and fail.
 			// Headless capture is unaffected: it reads the first URL line.
 			process.stdout.write(`${url}\n`);
 			if (launchUrl && launchUrl !== url) {
-				// Local shortcut for the machine running OMP. Terminals or
+				// Local shortcut for the machine running CONTINUUM. Terminals or
 				// screen-scrapers narrower than the full URL still get an
 				// unbroken copy target here.
 				process.stdout.write(`Local shortcut (this machine only): ${launchUrl}\n`);
@@ -221,7 +221,7 @@ export function formatLoginIdentity(identity: OAuthLoginIdentity | undefined): s
 }
 
 /**
- * Lines `/login` and `omp login` print under their success line: why the
+ * Lines `/login` and `continuum login` print under their success line: why the
  * provider is off when the sign-in did not grant its `required-scope`, else
  * its `login-notice`; then its `manage-url`. `loginCommand` is how the caller's
  * surface signs in again (`/login acme`).

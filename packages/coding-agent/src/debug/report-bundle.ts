@@ -7,9 +7,10 @@
 import type { Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { WorkProfile } from "@oh-my-pi/pi-natives";
+import type { WorkProfile } from "@swcstudio/continuum-natives";
 import {
 	STORAGE_NAME,
+	LEGACY_STORAGE_NAME,
 	getLogPath,
 	getLogsDir,
 	getReportsDir,
@@ -17,8 +18,8 @@ import {
 	localDay,
 	logger,
 	spillIdOfFileName,
-} from "@oh-my-pi/pi-utils";
-import { writeArchive } from "@oh-my-pi/pi-utils/ar";
+} from "@swcstudio/continuum-utils";
+import { writeArchive } from "@swcstudio/continuum-utils/ar";
 import { JSONL_SUFFIX } from "../advisor/transcript-names";
 import { LOCAL_ROOT_DIR } from "../session/artifacts-dir-entries";
 import { readSessionHeaderId } from "../session/session-loader";
@@ -26,7 +27,7 @@ import { collectSubSessions, isSubSessionTranscriptName } from "../session/sub-s
 import { type AgentDebugSnapshot, formatAgentSnapshots, rawSseFileName } from "./agents";
 import type { CpuProfile, MemoryStats } from "./profiler";
 import { collectSystemInfo, sanitizeEnv } from "./system-info";
-import { each, eachAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Maximum number of log lines to load into memory at once. */
 const MAX_LOG_LINES = 5000;
@@ -108,7 +109,7 @@ export async function createReportBundle(options: ReportBundleOptions): Promise<
 	await fs.mkdir(reportsDir, { recursive: true });
 
 	const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-	const outputPath = path.join(reportsDir, `omp-report-${timestamp}.tar.gz`);
+	const outputPath = path.join(reportsDir, `continuum-report-${timestamp}.tar.gz`);
 
 	const data: Record<string, string | Uint8Array> = {};
 	const files: string[] = [];
@@ -254,7 +255,7 @@ async function collectSessionIds(sessionFile: string | undefined): Promise<Set<s
 
 /**
  * Concatenate the tail of every same-day process log so a report generated
- * after a crash still captures the fatal PID's `omp.<date>.<pid>.log`. Files
+ * after a crash still captures the fatal PID's `continuum.<date>.<pid>.log`. Files
  * are ordered oldest-first by mtime and separated by a filename header.
  * `sessionLines` holds every record of those files whose `sessionId` is in
  * `sessionIds`, in the same file order, capped at the last {@link MAX_LOG_LINES}.
@@ -326,7 +327,9 @@ async function collectSameDayLogs(
 	return { tails: chunks.join("\n\n"), sessionLines: sessionLines.join("\n") };
 }
 
-const LOG_FILE_PATTERN = new RegExp(`^${STORAGE_NAME}\\.(\\d{4}-\\d{2}-\\d{2})\\.\\d+\\.log(?:\\.\\d+)?$`);
+const LOG_FILE_PATTERN = new RegExp(
+	`^(?:${STORAGE_NAME}|${LEGACY_STORAGE_NAME})\\.(\\d{4}-\\d{2}-\\d{2})\\.\\d+\\.log(?:\\.\\d+)?$`,
+);
 
 export async function createDebugLogSource(): Promise<DebugLogSource> {
 	const logsDir = getLogsDir();
@@ -557,7 +560,7 @@ async function pruneEmptySpillDirs(directory: string, pruneBoundary: string): Pr
  * earliest last use among sessions with spills. A session's last use is its newest mtime from its folder, its
  * transcript, or a regular transcript directly in a spill root.
  * Read only the folders of sessions in the sessions folder: read no transcript header and nothing outside the
- * sessions folder. Saved tool outputs in a Windows `%TEMP%/omp-local/<session id>` folder stay: neither counted
+ * sessions folder. Saved tool outputs in a Windows `%TEMP%/continuum-local/<session id>` folder stay: neither counted
  * nor removed.
  */
 export async function getArtifactCacheStats(
@@ -589,7 +592,7 @@ export async function getArtifactCacheStats(
  * Remove and count spills of sessions whose last use is more than `daysOld` days old. A session's last use is
  * the newest mtime of its folder, its transcript, and regular transcripts directly in its spill roots.
  * Read only the folders of sessions in the sessions folder: read no transcript header and nothing outside the
- * sessions folder. Saved tool outputs in a Windows `%TEMP%/omp-local/<session id>` folder stay: neither counted
+ * sessions folder. Saved tool outputs in a Windows `%TEMP%/continuum-local/<session id>` folder stay: neither counted
  * nor removed.
  * Keep other files. Remove only directories the clear leaves empty, up to the session folder.
  */

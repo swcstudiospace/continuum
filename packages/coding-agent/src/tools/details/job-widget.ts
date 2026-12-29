@@ -1,5 +1,5 @@
-import type { TspTone } from "@oh-my-pi/pi-wire";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import type { TspTone } from "@swcstudio/continuum-wire";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Where a widget's view stands. */
 export type JobWidgetState =

@@ -1,5 +1,5 @@
 /**
- * Provider replay data stripping for idle session transcripts (`omp gc --strip`).
+ * Provider replay data stripping for idle session transcripts (`continuum gc --strip`).
  *
  * Assistant turns persist state only their provider can read back, so a
  * resumed turn replays natively: signed or encrypted reasoning, the verbatim
@@ -31,18 +31,29 @@ import * as fsSync from "node:fs";
 import * as fs from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { ProviderPayload } from "@oh-my-pi/pi-ai";
-import { isReplayTurnBoundary, isSurvivingAssistant } from "@oh-my-pi/pi-ai/providers/transform-messages";
-import { isReasoningSourceSignature, parseReasoningDetailsSignature } from "@oh-my-pi/pi-ai/utils/reasoning-source";
-import { isRecord, readLines, tryParseJson } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { ProviderPayload } from "@swcstudio/continuum-ai";
+import { isReplayTurnBoundary, isSurvivingAssistant } from "@swcstudio/continuum-ai/providers/transform-messages";
+import {
+	isReasoningSourceSignature,
+	parseReasoningDetailsSignature,
+} from "@swcstudio/continuum-ai/utils/reasoning-source";
+import { isRecord, readLines, tryParseJson } from "@swcstudio/continuum-utils";
 import { convertMessagesForContextView } from "../session/messages";
 import { buildSessionContext } from "../session/session-context";
 import type { FileEntry, RawFileEntry, SessionEntry } from "../session/session-entries";
 import { migrateToCurrentVersion } from "../session/session-migrations";
 import { type FileSessionStorage, sessionStagingPath } from "../session/session-storage";
-import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
-import { type Break, type Returned, BREAK, each, forAwait, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generateAsync } from "@swcstudio/continuum-kernel/generate";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	forAwait,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 const GZIP_SUFFIX = ".gz";
 /** Keys only replay data uses: a line without one has nothing to strip. */

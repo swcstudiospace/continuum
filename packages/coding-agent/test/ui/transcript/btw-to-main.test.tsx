@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { describe, expect, it } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
 import { type MessageFaceEnv, messageFace } from "../../../src/modes/interactive/messages";
-import { BTW_INJECT_MESSAGE_TYPE } from "@oh-my-pi/pi-coding-agent/session/messages";
-import "@oh-my-pi/pi-coding-agent/ui/styles/messages/index";
+import { BTW_INJECT_MESSAGE_TYPE } from "@swcstudio/continuum-coding-agent/session/messages";
+import "@swcstudio/continuum-coding-agent/ui/styles/messages/index";
 import { nodeText } from "../../helpers/btw-ui";
 import { showInAsideCard } from "../../../src/ui/transcript/btw-aside";
 

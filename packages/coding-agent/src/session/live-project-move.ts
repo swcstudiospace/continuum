@@ -1,5 +1,5 @@
-import { agentPauseGate } from "@oh-my-pi/pi-agent-core";
-import { getProjectDir, logger, setProjectDir } from "@oh-my-pi/pi-utils";
+import { agentPauseGate } from "@swcstudio/continuum-agent-core";
+import { getProjectDir, logger, setProjectDir } from "@swcstudio/continuum-utils";
 import { localAgentSessions } from "../thread/session-directory";
 import type { Settings } from "../config/settings";
 import { AgentRegistry } from "../registry/agent-registry";
@@ -8,7 +8,7 @@ import type { ArtifactManagerApi } from "./artifacts";
 import { rescopeSessionToCwd } from "./cwd-rescope";
 import { type MoveControl, remapMovePath } from "./move-control";
 import { SessionManager } from "./session-manager";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 type MovableArtifacts = Required<Pick<ArtifactManagerApi, "projectMoveWriter" | "adoptProjectPaths">>;
 

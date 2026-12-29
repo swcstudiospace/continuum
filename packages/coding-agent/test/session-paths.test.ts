@@ -9,10 +9,10 @@ import {
 	readCwdIdentity,
 	sessionDirForCwd,
 	writeTerminalBreadcrumb,
-} from "@oh-my-pi/pi-coding-agent/session/session-paths";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { FileSessionStorage, MemorySessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import { getTerminalId } from "@oh-my-pi/pi-coding-agent/utils/ttyid";
+} from "@swcstudio/continuum-coding-agent/session/session-paths";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { FileSessionStorage, MemorySessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
+import { getTerminalId } from "@swcstudio/continuum-coding-agent/utils/ttyid";
 import {
 	getAgentDir,
 	getCustomSessionFilesDir,
@@ -20,9 +20,9 @@ import {
 	getTerminalSessionsDir,
 	hashPath,
 	setAgentDir,
-} from "@oh-my-pi/pi-utils";
-import * as nativePath from "@oh-my-pi/pi-natives/path";
-import { resolveEquivalentPath } from "@oh-my-pi/pi-utils/dirs";
+} from "@swcstudio/continuum-utils";
+import * as nativePath from "@swcstudio/continuum-natives/path";
+import { resolveEquivalentPath } from "@swcstudio/continuum-utils/dirs";
 
 const cleanup: string[] = [];
 const originalAgentDir = getAgentDir();
@@ -36,7 +36,7 @@ function makeTempDir(prefix: string): string {
 }
 
 function useAgentDir(): string {
-	const dir = fs.realpathSync(makeTempDir("omp-agent-"));
+	const dir = fs.realpathSync(makeTempDir("continuum-agent-"));
 	setAgentDir(dir);
 	agentDirChanged = true;
 	return dir;
@@ -74,8 +74,8 @@ afterEach(() => {
 
 describe("legacy session directory migration", () => {
 	test("concurrent startup lookups await one home sweep, including merges in other buckets", async () => {
-		const sessionsRoot = makeTempDir("omp-session-root-");
-		const cwd = makeTempDir("omp-session-cwd-");
+		const sessionsRoot = makeTempDir("continuum-session-root-");
+		const cwd = makeTempDir("continuum-session-cwd-");
 		const oldDir = legacySessionDir(sessionsRoot, path.join(os.homedir(), "other-project"));
 		const newDir = path.join(sessionsRoot, "-other-project");
 		writeFile(path.join(oldDir, "saved.jsonl"), "saved\n");
@@ -98,7 +98,7 @@ describe("legacy session directory migration", () => {
 	});
 
 	test("a synchronous factory can complete an in-flight startup migration", async () => {
-		const root = makeTempDir("omp-session-root-");
+		const root = makeTempDir("continuum-session-root-");
 		const cwd = path.join(os.homedir(), "legacy-project");
 		const legacy = legacySessionDir(root, cwd);
 		writeFile(path.join(legacy, "saved.jsonl"), "saved\n");
@@ -113,7 +113,7 @@ describe("legacy session directory migration", () => {
 	test.each([false, true])(
 		"recovers hashed home-scoped sessions when the temp root is inside home (collision: %s)",
 		async withCollision => {
-			const root = makeTempDir("omp-shadowed-home-");
+			const root = makeTempDir("continuum-shadowed-home-");
 			const home = path.join(root, "home");
 			const tempRoot = path.join(home, "tmp");
 			const cwd = path.join(tempRoot, "project");
@@ -143,8 +143,8 @@ describe("legacy session directory migration", () => {
 
 	// Issue #21783: `\\?\` reached the directory name, and Windows refuses `?` in names.
 	test.skipIf(process.platform !== "win32")("files an extended-length cwd under the plain path's directory", () => {
-		const sessionsRoot = makeTempDir("omp-session-extlen-");
-		const plain = makeTempDir("omp-session-extlen-cwd-");
+		const sessionsRoot = makeTempDir("continuum-session-extlen-");
+		const plain = makeTempDir("continuum-session-extlen-cwd-");
 		expect(sessionDirForCwd(`\\\\?\\${plain}`, sessionsRoot)).toBe(sessionDirForCwd(plain, sessionsRoot));
 		expect(sessionDirForCwd("\\\\?\\UNC\\server\\share\\x", sessionsRoot)).toBe(
 			sessionDirForCwd("\\\\server\\share\\x", sessionsRoot),
@@ -152,7 +152,7 @@ describe("legacy session directory migration", () => {
 	});
 
 	test("keeps normal home and temp session directory names", () => {
-		const root = makeTempDir("omp-session-scopes-");
+		const root = makeTempDir("continuum-session-scopes-");
 		const sessionsRoot = path.join(root, "sessions");
 		const homeCwd = path.join(root, "home", "project");
 		const tempCwd = path.join(root, "tmp", "project");
@@ -164,7 +164,7 @@ describe("legacy session directory migration", () => {
 	});
 
 	test("maps a Windows 8.3 temp root alias and its long form to the same bucket", () => {
-		const root = fs.realpathSync(makeTempDir("omp-session-short-temp-"));
+		const root = fs.realpathSync(makeTempDir("continuum-session-short-temp-"));
 		const home = path.join(root, "home");
 		const longTemp = path.join(home, "AppData", "Local", "Temp");
 		const shortTemp = path.join(home, "APPDAT~1", "Local", "Temp");
@@ -186,8 +186,8 @@ describe("legacy session directory migration", () => {
 	});
 
 	test("keeps a colliding live legacy session reachable through its path", () => {
-		const sessionsRoot = makeTempDir("omp-session-root-");
-		const cwd = makeTempDir("omp-session-cwd-");
+		const sessionsRoot = makeTempDir("continuum-session-root-");
+		const cwd = makeTempDir("continuum-session-cwd-");
 		const storage = new FileSessionStorage();
 		const destination = path.join(computeDefaultSessionDir(cwd, storage, sessionsRoot), "active.jsonl");
 		const source = path.join(legacySessionDir(sessionsRoot, cwd), "active.jsonl");
@@ -205,9 +205,9 @@ describe("legacy session directory migration", () => {
 });
 
 test("hasPositiveMovedProjectEvidence is true only when the continue cwd is the same directory inode", () => {
-	const from = makeTempDir("omp-cwd-from-");
+	const from = makeTempDir("continuum-cwd-from-");
 	const identity = readCwdIdentity(from);
-	expect(hasPositiveMovedProjectEvidence(identity, makeTempDir("omp-cwd-unrelated-"))).toBe(false);
+	expect(hasPositiveMovedProjectEvidence(identity, makeTempDir("continuum-cwd-unrelated-"))).toBe(false);
 
 	const to = `${from}-renamed`;
 	fs.renameSync(from, to);
@@ -219,10 +219,10 @@ test("hasPositiveMovedProjectEvidence is true only when the continue cwd is the 
 describe("custom session-file registry", () => {
 	test("records an exact relocated session file and skips managed JSONL files", () => {
 		const agentDir = useAgentDir();
-		const cwd = makeTempDir("omp-cwd-");
+		const cwd = makeTempDir("continuum-cwd-");
 		// A relative extensionless --session path registers the exact file, not its parent.
-		writeTerminalBreadcrumb(cwd, path.join(".omp-sessions", "work"));
-		const expectedFile = path.join(cwd, ".omp-sessions", "work");
+		writeTerminalBreadcrumb(cwd, path.join(".continuum-sessions", "work"));
+		const expectedFile = path.join(cwd, ".continuum-sessions", "work");
 		expect(readText(markerFor(expectedFile))).toBe(expectedFile);
 
 		// The root glob scan covers managed JSONL but skips dot entries, so those must register.
@@ -238,7 +238,7 @@ describe("custom session-file registry", () => {
 
 	test.skipIf(process.platform === "win32")("classifies linked and missing transcript paths", () => {
 		useAgentDir();
-		const cwd = makeTempDir("omp-cwd-");
+		const cwd = makeTempDir("continuum-cwd-");
 		const root = getSessionsDir();
 		const bucket = path.join(root, "visible");
 		const sibling = `${root}-other`;
@@ -277,7 +277,7 @@ describe("custom session-file registry", () => {
 
 	test("leaves identical breadcrumb and marker files unwritten when the same session is recorded again", () => {
 		const agentDir = useAgentDir();
-		const cwd = makeTempDir("omp-cwd-");
+		const cwd = makeTempDir("continuum-cwd-");
 		process.env.TMUX_PANE = "%pointer-write-test";
 		const terminalId = getTerminalId();
 		if (!terminalId) throw new Error("Expected a terminal id for breadcrumb test");
@@ -300,7 +300,7 @@ describe("custom session-file registry", () => {
 
 	test("records no marker for a session on a non-filesystem storage backend", async () => {
 		const agentDir = useAgentDir();
-		const cwd = makeTempDir("omp-cwd-");
+		const cwd = makeTempDir("continuum-cwd-");
 		// gc reads marker targets from disk, so a marker naming a virtual path could only dangle.
 		await SessionManager.create(cwd, path.join(cwd, "virtual"), new MemorySessionStorage()).close();
 		const registry = getCustomSessionFilesDir(agentDir);
@@ -309,7 +309,7 @@ describe("custom session-file registry", () => {
 });
 
 test("a relative session directory stores the session file under an absolute path", async () => {
-	const cwd = makeTempDir("omp-cwd-");
+	const cwd = makeTempDir("continuum-cwd-");
 	// `--session-dir ./sess` arrives relative to the process cwd.
 	const manager = SessionManager.create(
 		cwd,

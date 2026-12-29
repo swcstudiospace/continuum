@@ -120,7 +120,7 @@ pub(crate) struct Deleter {
 	/// A fatal error (unreadable merge-file rules) met where no `Result` is returned.
 	fatal: Option<RsyncError>,
 	/// Opens absolute merge-file names (operator-file walk).
-	fs: omp_vfs::BlockingFs,
+	fs: continuum_vfs::BlockingFs,
 	insecure_links: bool,
 	/// `--confine-root`: merge files must stay below it.
 	confine: Option<std::path::PathBuf>,
@@ -246,7 +246,7 @@ impl Deleter {
 			return Ok(());
 		}
 		let logger = &ctx.logger;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(0..flists.len(), |seg| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(0..flists.len(), |seg| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			let Some(start) = flists.segment_start(seg) else {
 				return Ok(std::ops::ControlFlow::Continue(()));
 			};
@@ -260,7 +260,7 @@ impl Deleter {
 			}) else {
 				return Ok(std::ops::ControlFlow::Continue(()));
 			};
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(items), |(ndx, entry)| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(items), |(ndx, entry)| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 				ctx.check_cancel()?;
 				let name = entry.name();
 				let depth = usize::try_from(entry.depth()).unwrap_or(0);
@@ -308,7 +308,7 @@ impl Deleter {
 	) -> Result<(), RsyncError> {
 		let queue = std::mem::take(&mut self.delayed);
 		let place = Place { tree: &trees.dest, prefix: b"" };
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(queue), |d| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(queue), |d| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			ctx.check_cancel()?;
 			self.item(ctx, trees, filters, &place, &d.rel, d.mode, d.flags | DEL_RECURSE);
 			if let Some(fatal) = self.take_fatal() {
@@ -429,7 +429,7 @@ impl Deleter {
 		}) else {
 			return Ok(());
 		};
-		let _ = omp_continuum::try_each(items.iter().zip(listed).rev(), |(item, listed)| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		let _ = continuum_kernel::try_each(items.iter().zip(listed).rev(), |(item, listed)| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			ctx.check_cancel()?;
 			let mode = item.entry.mode;
 			if item.mount && mode_is_dir(mode) {
@@ -827,7 +827,7 @@ fn is_not_empty(err: &io::Error) -> bool {
 
 /// upstream link_stat: lstat, or stat with `-L`; with `follow_dirlinks` a symlink to a
 /// directory counts as the directory.
-fn link_stat(ctx: &Ctx, tree: &Tree, path: &Path, follow_dirlinks: bool) -> io::Result<omp_vfs::Metadata> {
+fn link_stat(ctx: &Ctx, tree: &Tree, path: &Path, follow_dirlinks: bool) -> io::Result<continuum_vfs::Metadata> {
 	if ctx.opts.copy_links {
 		return tree.stat(path);
 	}
@@ -844,7 +844,7 @@ fn link_stat(ctx: &Ctx, tree: &Tree, path: &Path, follow_dirlinks: bool) -> io::
 
 /// upstream readlink_stat for a directory scan: link_stat with `-k`, and with
 /// `--copy-unsafe-links` an unsafe symlink is followed.
-fn read_stat(ctx: &Ctx, tree: &Tree, path: &Path, rel: &[u8]) -> io::Result<omp_vfs::Metadata> {
+fn read_stat(ctx: &Ctx, tree: &Tree, path: &Path, rel: &[u8]) -> io::Result<continuum_vfs::Metadata> {
 	let st = link_stat(ctx, tree, path, ctx.opts.copy_dirlinks)?;
 	if st.is_symlink() {
 		let target = tree.read_link(path)?;
@@ -862,7 +862,7 @@ fn read_stat(ctx: &Ctx, tree: &Tree, path: &Path, rel: &[u8]) -> io::Result<omp_
 /// `--confine-root`; a relative name starts at the destination directory `base`.
 fn merge_reader<'a>(
 	base: std::path::PathBuf,
-	fs: &'a omp_vfs::BlockingFs,
+	fs: &'a continuum_vfs::BlockingFs,
 	opts: paths::OperatorOpts<'a>,
 ) -> impl Fn(&[u8]) -> io::Result<Option<Vec<u8>>> + 'a {
 	move |name: &[u8]| {

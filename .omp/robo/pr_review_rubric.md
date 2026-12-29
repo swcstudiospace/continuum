@@ -1,4 +1,4 @@
-oh-my-pi conventions (bar; see `AGENTS.md`). Adherence first-class ranking signal; flag violations:
+continuum conventions (bar; see `AGENTS.md`). Adherence first-class ranking signal; flag violations:
 
 - `CHANGELOG.md` entry under `## [Unreleased]` in every touched package (`packages/*/CHANGELOG.md`).
 - Prompts only `.md`; dynamic content via Handlebars; no code-built prompts.

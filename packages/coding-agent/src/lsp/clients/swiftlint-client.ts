@@ -4,7 +4,7 @@
  */
 import type { Diagnostic, LinterClient, ServerConfig } from "../../lsp/types";
 import { runLinterCli } from "./biome-client";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Shape of a single violation from `swiftlint lint --reporter json`. */
 interface SwiftLintViolation {

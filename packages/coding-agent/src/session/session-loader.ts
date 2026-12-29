@@ -1,4 +1,4 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { setImmediate } from "node:timers/promises";
@@ -13,8 +13,8 @@ import {
 	jsonlWindowEnd,
 	parseJsonlLenient,
 	parseJsonlLenientAsync,
-} from "@oh-my-pi/pi-utils";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+} from "@swcstudio/continuum-utils";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import { Semaphore } from "../task/parallel";
 import {
 	BlobStore,
@@ -49,7 +49,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const LF = new Uint8Array([0x0a]);
 

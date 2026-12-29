@@ -1,8 +1,8 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /** The bash card's shell inspector in Tern: `inspect` opens it as a page; Escape, `q` or close bring the session back. */
 import { describe, expect, it } from "bun:test";
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { ShellVizPresentation } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { ShellVizPresentation } from "@swcstudio/continuum-wire";
 import { presentShellInspector } from "../../../../src/ui/apps/shell-visualizer";
 import { Shell } from "../../../../src/ui/shell/shell";
 import "../../../../src/ui/tools";
@@ -55,7 +55,7 @@ describe("the bash card's shell inspector in Tern", () => {
 		act("inspect");
 
 		const page = ui.surface();
-		expect(page).toMatchObject({ mode: "screen", role: "omp.session", focus: null, dock: [], layer: [] });
+		expect(page).toMatchObject({ mode: "screen", role: "continuum.session", focus: null, dock: [], layer: [] });
 		expect(page.main.map(node => node.k)).toEqual(["shell"]);
 		expect(page.main[0]!.p).toMatchObject({ lang: "bash", inspector: true, replayEpoch: 0, liveOrigin: false });
 		// A second inspect while it is open changes nothing.

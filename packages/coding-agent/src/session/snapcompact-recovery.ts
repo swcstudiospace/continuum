@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { splitPathAndSel } from "@oh-my-pi/pi-utils";
+import { splitPathAndSel } from "@swcstudio/continuum-utils";
 import {
 	type SnapcompactArchiveSpan,
 	snapcompactArchiveItems,
@@ -10,7 +10,7 @@ import { normalizePathLikeInput } from "../tools/path-utils";
 import type { ToolSession } from "../tools/registry";
 import { splitTopLevelDelimitedPath } from "../utils/render-utils";
 import { readColdTransiently } from "./cold-store";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 function mentionsMissingPath(span: SnapcompactArchiveSpan, paths: readonly string[], cwd: string): boolean {
 	const missing = new Set(paths.map(file => path.resolve(cwd, file)));

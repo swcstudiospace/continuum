@@ -1,10 +1,13 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { readSessionHeaderId } from "@oh-my-pi/pi-coding-agent/session/session-loader";
-import { SessionManager, type SessionPersistenceNotice } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { FileSessionStorage, tryAcquireSessionLease } from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { readSessionHeaderId } from "@swcstudio/continuum-coding-agent/session/session-loader";
+import {
+	SessionManager,
+	type SessionPersistenceNotice,
+} from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { FileSessionStorage, tryAcquireSessionLease } from "@swcstudio/continuum-coding-agent/session/session-storage";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { IsolatedDaemon } from "../fixtures/daemon-harness";
 
 const SESSION_MANAGER_MODULE = path.join(import.meta.dir, "../../src/session/session-manager.ts");
@@ -32,7 +35,7 @@ process.on("message", async command => {
 report();`;
 
 /**
- * A second omp-like process that resumes `sessionFile` (which writes nothing) and then runs one
+ * A second continuum-like process that resumes `sessionFile` (which writes nothing) and then runs one
  * command at a time: `append <text>`, `rewrite`, or `close`.
  */
 async function resumeElsewhere(sessionFile: string) {
@@ -116,12 +119,12 @@ afterAll(() => daemon.dispose());
 let tempDir: TempDir;
 let original: string;
 beforeEach(async () => {
-	tempDir = TempDir.createSync("omp-shared-session-file-");
+	tempDir = TempDir.createSync("continuum-shared-session-file-");
 	original = await createSession();
 });
 afterEach(() => tempDir.removeSync());
 
-describe("SessionManager on a session file another omp process writes", () => {
+describe("SessionManager on a session file another continuum process writes", () => {
 	it("keeps the file with the process that wrote it first and moves the other to one sibling", async () => {
 		const owner = await open(original);
 		owner.appendMessage(userTurn("owner 1"));
@@ -151,7 +154,7 @@ describe("SessionManager on a session file another omp process writes", () => {
 		expect(await userTurnsIn(sibling)).toEqual(["before", "owner 1", "other 1", "other 2"]);
 	});
 
-	// `omp share`, `--export`, and `render` open a session the same way and never write it; a crashed
+	// `continuum share`, `--export`, and `render` open a session the same way and never write it; a crashed
 	// writer never releases its claim itself.
 	it.each([false, true])(
 		"hands the file to the next writer when the other process only opened it or crashed after writing (crash: %p)",

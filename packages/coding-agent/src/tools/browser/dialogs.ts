@@ -1,6 +1,6 @@
 import type { Dialog, Frame, Page } from "puppeteer-core";
 import { ToolError } from "../tool-errors";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Automatic JavaScript-dialog policy. */
 export type DialogPolicy = "accept" | "dismiss";

@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
-import { streamBedrock } from "@oh-my-pi/pi-ai/providers/amazon-bedrock";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
-import { USER_AGENT } from "@oh-my-pi/pi-utils";
+import { streamBedrock } from "@swcstudio/continuum-ai/providers/amazon-bedrock";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
+import { USER_AGENT } from "@swcstudio/continuum-utils";
 import {
 	bedrockTestModel,
 	BEDROCK_TEST_CONTEXT,

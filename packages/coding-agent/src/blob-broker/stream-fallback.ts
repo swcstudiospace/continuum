@@ -4,15 +4,15 @@
  * consumer-facing stream single and ordered.
  */
 
-import type { StreamFn } from "@oh-my-pi/pi-agent-core";
-import type { Context } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { StreamFn } from "@swcstudio/continuum-agent-core";
+import type { Context } from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { logger } from "@swcstudio/continuum-utils";
 import { clampProviderContextImageBytes } from "../session/provider-image-budget";
 import { contextHasImageUrls, contextHasProviderFiles } from "./context-images";
 import type { ImageUrlService } from "./service";
-import { BREAK, forAwait, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, forAwait, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 type ImageSource = "provider-file" | "url" | "inline";
 

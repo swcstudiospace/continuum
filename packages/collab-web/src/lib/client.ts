@@ -26,8 +26,8 @@ import type {
 	SessionState,
 	SubagentLifecyclePayload,
 	SubagentProgressPayload,
-} from "@oh-my-pi/pi-wire";
-import { takeAutoRejoin } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-wire";
+import { takeAutoRejoin } from "@swcstudio/continuum-wire";
 import {
 	IDLE_COMPACTION_MARKER_MESSAGE_TYPE,
 	type IdleCompactionMarkerInfo,
@@ -37,7 +37,7 @@ import { importRoomKey } from "./codec";
 import { compactionNotice } from "./compaction";
 import { COLLAB_PROTO, encodeBase64Url, parseCollabLink } from "./link";
 import { CollabSocket } from "./socket";
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 export type ConnectionPhase = "connecting" | "waiting" | "live" | "reconnecting" | "ended";
 

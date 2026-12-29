@@ -6,16 +6,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { Database } from "bun:sqlite";
 import * as path from "node:path";
-import * as vault from "@oh-my-pi/pi-ai/auth/credential-cipher";
+import * as vault from "@swcstudio/continuum-ai/auth/credential-cipher";
 import {
 	SqliteAuthCredentialStore,
 	type SqliteAuthCredentialStoreOptions,
 	serializeCredential,
-} from "@oh-my-pi/pi-ai/auth/sqlite-credential-store";
-import type { AuthCredential } from "@oh-my-pi/pi-ai/auth/types";
-import { AuthStorage } from "@oh-my-pi/pi-ai/auth-storage";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { logger, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/auth/sqlite-credential-store";
+import type { AuthCredential } from "@swcstudio/continuum-ai/auth/types";
+import { AuthStorage } from "@swcstudio/continuum-ai/auth-storage";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { logger, TempDir } from "@swcstudio/continuum-utils";
 
 const PROVIDER = "anthropic";
 const login: AuthCredential = {

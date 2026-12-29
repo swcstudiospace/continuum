@@ -1,11 +1,11 @@
 /**
- * Client for Stencil's build service, the source of omp's standalone binaries
- * ({@link OMP_BUILD}) and of the WebKit browser engine (ABKit).
+ * Client for Stencil's build service, the source of continuum's standalone binaries
+ * ({@link CONTINUUM_BUILD}) and of the WebKit browser engine (ABKit).
  *
  * - `GET {origin}/api/products/{product}/latest/{target}?channel=stable|canary`: newest build on a channel;
  * - `GET {origin}/api/products/{product}/versions/{version}/{target}`: one exact version.
  *
- * Both products are public, so no token is sent. The origin is `PI_BUILD_URL`
+ * Both products are public, so no token is sent. The origin is `CONTINUUM_BUILD_URL`
  * ({@link DEFAULT_BUILD_URL} when unset); `{target}` comes from {@link resolveBuildHost}.
  * `User-Agent: omp/<version>` feeds the service's update-check statistics.
  * `from_version=<installed>` makes the answer carry an HDiffPatch patch from that
@@ -19,7 +19,7 @@
 import * as fs from "node:fs";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { $env, CLI_NAME, isEnoent, isRecord, ptree, VERSION } from "@oh-my-pi/pi-utils";
+import { $env, CLI_NAME, isEnoent, isRecord, ptree, VERSION } from "@swcstudio/continuum-utils";
 import {
 	isTimeoutError,
 	isUnsupportedProxyError,
@@ -34,13 +34,13 @@ import {
 	STENCIL_RELEASE_KEYS,
 	verifyBuildManifest,
 } from "./build-manifest";
-import { forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 export type UpdateChannel = "stable" | "canary";
 
 export type Fetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
-/** Build service origin used when `PI_BUILD_URL` is unset. */
+/** Build service origin used when `CONTINUUM_BUILD_URL` is unset. */
 export const DEFAULT_BUILD_URL = "https://build.stencil.so";
 
 const BUILD_CHECK_TIMEOUT_MS = 30_000;
@@ -48,9 +48,9 @@ const BUILD_CHECK_TIMEOUT_MS = 30_000;
 /** Ceiling of one build file download ({@link downloadBuildFile}); a temp file older than this is abandoned. */
 export const BUILD_DOWNLOAD_TIMEOUT_MS = 15 * 60_000;
 
-/** Build service origin: `PI_BUILD_URL` without trailing slashes, else {@link DEFAULT_BUILD_URL}. */
+/** Build service origin: `CONTINUUM_BUILD_URL` without trailing slashes, else {@link DEFAULT_BUILD_URL}. */
 export function buildServiceUrl(): string {
-	return ($env.PI_BUILD_URL ?? "").trim().replace(/\/+$/, "") || DEFAULT_BUILD_URL;
+	return ($env.CONTINUUM_BUILD_URL ?? "").trim().replace(/\/+$/, "") || DEFAULT_BUILD_URL;
 }
 
 /** Where this host's builds live on the build service. */
@@ -65,7 +65,7 @@ export interface BuildHost {
 
 /** A product the build service publishes, and what its file for a host is called. */
 export interface BuildProduct {
-	/** Product id in the service's routes, e.g. `omp`. */
+	/** Product id in the service's routes, e.g. `continuum`. */
 	id: string;
 	/** The file name a build of `version` has for `host`; an answer naming another file is refused. */
 	fileName(host: BuildHost, version: string): string;
@@ -77,8 +77,8 @@ export interface BuildProduct {
 	trustedKeys?: readonly string[];
 }
 
-/** omp's standalone binary, named like its GitHub release asset: `omp-darwin-arm64`, `omp-windows-x64.exe`. */
-export const OMP_BUILD: BuildProduct = {
+/** continuum's standalone binary, named like its GitHub release asset: `omp-darwin-arm64`, `omp-windows-x64.exe`. */
+export const CONTINUUM_BUILD: BuildProduct = {
 	id: "omp",
 	fileName: host => `omp-${host.asset}${host.windows ? ".exe" : ""}`,
 	trustedKeys: STENCIL_RELEASE_KEYS,
@@ -122,7 +122,7 @@ export { isMuslLinux as isMuslLinuxForTest };
 /**
  * `ldd --version` output, empty when `ldd` cannot run. It runs in its own session:
  * the startup update check calls this while the TUI reads the terminal, and an `ldd`
- * wrapper on PATH that took the terminal's foreground would get omp stopped by SIGTTIN.
+ * wrapper on PATH that took the terminal's foreground would get continuum stopped by SIGTTIN.
  */
 async function detectLddOutput(): Promise<string> {
 	try {
@@ -244,7 +244,7 @@ function parseBuildPatch(patch: unknown, fromVersion: string | undefined): Build
 export type BuildSelector = { channel: UpdateChannel } | { version: string };
 
 export interface FetchBuildOptions {
-	/** Defaults to {@link OMP_BUILD}. */
+	/** Defaults to {@link CONTINUUM_BUILD}. */
 	product?: BuildProduct;
 	/** Installed version to ask a patch from (`from_version`). */
 	fromVersion?: string;
@@ -263,7 +263,7 @@ function mapFetchError(err: unknown, timeoutMessage: string): unknown {
 
 /** Ask the build service for a build of this host's target ({@link BuildSelector}). */
 export async function fetchBuild(selector: BuildSelector, options: FetchBuildOptions = {}): Promise<BuildAnswer> {
-	const product = options.product ?? OMP_BUILD;
+	const product = options.product ?? CONTINUUM_BUILD;
 	const host = options.host ?? (await currentBuildHost());
 	const origin = buildServiceUrl();
 	const timeoutMs = options.timeoutMs ?? BUILD_CHECK_TIMEOUT_MS;
@@ -295,7 +295,7 @@ export async function fetchBuild(selector: BuildSelector, options: FetchBuildOpt
 	}
 
 	if (response.status === 404 && isRecord(body) && body.error === "no_build") {
-		const hint = product === OMP_BUILD && channel === "canary" ? ` Try \`${CLI_NAME} update --stable\`.` : "";
+		const hint = product === CONTINUUM_BUILD && channel === "canary" ? ` Try \`${CLI_NAME} update --stable\`.` : "";
 		throw new Error(`No ${what} is published on ${origin} yet.${hint}`);
 	}
 	if (!response.ok) throw new Error(`${origin} answered ${response.status} ${response.statusText} for the ${what}`);

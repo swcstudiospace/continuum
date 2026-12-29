@@ -1,16 +1,16 @@
 /**
  * Stats activity worker thread. Spawned by `activity-client.ts` as a Bun
  * `Worker` (re-entered through the agent CLI's hidden
- * `__omp_worker_stats_activity` selector, or loaded directly outside a CLI
+ * `__continuum_worker_stats_activity` selector, or loaded directly outside a CLI
  * host). Owns the stats DB handle for the `/usage` heatmap load so the
  * synchronous SQLite work never runs on the TUI thread; the parent terminates
  * the worker once `done` arrives.
  */
 import { parentPort } from "node:worker_threads";
-import { syncAllSessions } from "@oh-my-pi/omp-stats/aggregator";
-import { getDailyActivity, readDailyActivity } from "@oh-my-pi/omp-stats/db";
-import type { DailyActivityPoint } from "@oh-my-pi/omp-stats/shared-types";
-import { consumeWorkerInbox } from "@oh-my-pi/pi-utils/worker-host";
+import { syncAllSessions } from "@swcstudio/continuum-stats/aggregator";
+import { getDailyActivity, readDailyActivity } from "@swcstudio/continuum-stats/db";
+import type { DailyActivityPoint } from "@swcstudio/continuum-stats/shared-types";
+import { consumeWorkerInbox } from "@swcstudio/continuum-utils/worker-host";
 import type { StatsActivityWorkerInbound, StatsActivityWorkerOutbound } from "./activity-protocol";
 
 if (!parentPort) throw new Error("stats activity worker: missing parentPort");

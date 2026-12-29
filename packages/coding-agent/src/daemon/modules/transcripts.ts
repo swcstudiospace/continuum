@@ -1,6 +1,6 @@
 /**
  * `transcripts` daemon module: keeps the full-text transcript index of every
- * omp process current (`session/transcript-index.ts`), so no process indexes
+ * continuum process current (`session/transcript-index.ts`), so no process indexes
  * on its own thread and concurrent searches share one sync.
  *
  * Call-only: {@link TRANSCRIPTS_SYNC_METHOD} syncs the store a client names
@@ -13,9 +13,9 @@
  * contract stay in one file. It falls back to a worker thread of the calling
  * process when the daemon cannot serve it.
  */
-import { type } from "@oh-my-pi/omptype";
-import { getSessionsDir, getTranscriptIndexDbPath, logger, untilAborted } from "@oh-my-pi/pi-utils";
-import { isBunTestRuntime } from "@oh-my-pi/pi-utils/env";
+import { type } from "@swcstudio/continuum-schema";
+import { getSessionsDir, getTranscriptIndexDbPath, logger, untilAborted } from "@swcstudio/continuum-utils";
+import { isBunTestRuntime } from "@swcstudio/continuum-utils/env";
 import type { TranscriptSyncResult } from "../../session/transcript-index";
 import { TranscriptIndexer } from "../../session/transcript-index-client";
 import { daemonClient } from "../client";
@@ -39,7 +39,7 @@ function noUnits(): never {
 	throw new Error("the transcripts module serves calls only");
 }
 
-/** Syncs transcript index stores for every omp process on one shared worker thread. */
+/** Syncs transcript index stores for every continuum process on one shared worker thread. */
 export const transcriptsModule: DaemonModule = {
 	kind: TRANSCRIPTS_KIND,
 	version: TRANSCRIPTS_VERSION,

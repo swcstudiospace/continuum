@@ -171,7 +171,7 @@ impl<'de> Visitor<'de> for NodesSeed<'_> {
 		if let Some(n) = seq.size_hint() {
 			self.0.nodes.reserve(n);
 		}
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, A::Error> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, A::Error> {
 			if seq.next_element_seed(NodeSeed(&mut *self.0))?.is_none() {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -255,7 +255,7 @@ impl<'de> Visitor<'de> for KidsSeed<'_> {
 	}
 
 	fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, A::Error> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, A::Error> {
 			match seq.next_element::<u64>()? {
 				Some(code) => {
 					let kid = kid_of(self.at, code).ok_or_else(|| {

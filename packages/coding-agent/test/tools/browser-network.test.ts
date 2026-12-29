@@ -35,7 +35,7 @@ const server = Bun.serve({
 	},
 });
 const baseUrl = `http://127.0.0.1:${server.port}`;
-const harPath = path.join(os.tmpdir(), `omp-browser-network-${process.pid}-${Date.now()}.har`);
+const harPath = path.join(os.tmpdir(), `continuum-browser-network-${process.pid}-${Date.now()}.har`);
 const FETCH_API = `return await tab.evaluate(async url => await (await fetch(url)).json(), ${JSON.stringify(`${baseUrl}/api`)})`;
 const fetchAll = (urls: string[]) =>
 	`await tab.evaluate(async urls => { for (const url of urls) await fetch(url); }, ${JSON.stringify(urls)});`;

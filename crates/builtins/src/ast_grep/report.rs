@@ -2,7 +2,7 @@
 //!
 //! `ast-grep` prints rule violations with a rich terminal diagnostic renderer.
 //! This module reproduces that renderer's observable (uncolored) output so
-//! `omp-builtins` no longer depends on the original crate: [`emit`] writes a
+//! `continuum-builtins` no longer depends on the original crate: [`emit`] writes a
 //! header, source snippets with carets and multi-line underlines, and notes for
 //! a single file.
 
@@ -688,7 +688,7 @@ fn render_rich(out: &mut String, report: &Report<'_>) -> fmt::Result {
 		render_snippet_empty(out, outer_padding, num_multi, &[])?;
 
 		let mut iter = lines.iter().filter(|(_, line)| line.must_render).peekable();
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, std::fmt::Error> { match iter.next() {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, std::fmt::Error> { match iter.next() {
 			Some((index, line)) => {
 			let index = *index;
 			render_snippet_source(

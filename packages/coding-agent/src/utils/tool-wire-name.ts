@@ -1,5 +1,5 @@
-import type { Tool } from "@oh-my-pi/pi-ai";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import type { Tool } from "@swcstudio/continuum-ai";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Exact registry names shadow wire aliases; an alias must have exactly one claimant.

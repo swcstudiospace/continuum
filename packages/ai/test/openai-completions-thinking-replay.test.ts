@@ -10,10 +10,10 @@
  * turn so the chat template re-renders `<think>…</think>` and the KV-cache prefix stays valid.
  */
 import { describe, expect, it } from "bun:test";
-import { renderDemotedThinking } from "@oh-my-pi/pi-ai/dialect";
-import { convertMessages } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import type { AssistantMessage, Model } from "@oh-my-pi/pi-ai/types";
-import type { ResolvedOpenAICompat } from "@oh-my-pi/pi-catalog/types";
+import { renderDemotedThinking } from "@swcstudio/continuum-ai/dialect";
+import { convertMessages } from "@swcstudio/continuum-ai/providers/openai-completions";
+import type { AssistantMessage, Model } from "@swcstudio/continuum-ai/types";
+import type { ResolvedOpenAICompat } from "@swcstudio/continuum-catalog/types";
 import { assistantMessage, completionsModel, expectFields, gpt4oMini } from "./helpers/tai8";
 
 const SIGNATURE = "Ev0CCkYIBhgCKkArbase64sigfromzai==";

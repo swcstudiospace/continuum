@@ -224,7 +224,7 @@ fn jaccard_sorted(a: &[Box<str>], b: &[Box<str>]) -> f64 {
 	}
 	let mut intersection = 0usize;
 	let (mut i, mut j) = (0usize, 0usize);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < a.len() && j < b.len()) {
 			return Some(());
 		}
@@ -308,7 +308,7 @@ fn mmr_select_indices(
 	let mut remaining: Vec<(u32, f64)> = (1..count as u32).map(|i| (i, 0.0)).collect();
 	let mut last_picked = 0usize;
 
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if remaining.is_empty() || selected.len() >= limit {
 			return Some(());
 		}

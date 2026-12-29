@@ -1,11 +1,11 @@
-/** Deferred command preview (`col` `omp.hud.deferred`): the queued panels capped to a row budget, then a dim note. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { truncate } from "@oh-my-pi/pi-tui/text/width";
+/** Deferred command preview (`col` `continuum.hud.deferred`): the queued panels capped to a row budget, then a dim note. */
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { truncate } from "@swcstudio/continuum-tui/text/width";
 import { keyLabel } from "../../keys/hints";
 import { type DeferredCommandModel, queuedOutputs } from "../../dock/deferred";
 import { termOf } from "../messages/fill";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 function paintDeferred(node: UiNode, cx: PaintContext): Block {
 	const model = termOf<{ deferred: DeferredCommandModel }>(node).deferred;
@@ -30,4 +30,4 @@ function paintDeferred(node: UiNode, cx: PaintContext): Block {
 	};
 }
 
-defineRolePainter("col", "omp.hud.deferred", paintDeferred);
+defineRolePainter("col", "continuum.hud.deferred", paintDeferred);

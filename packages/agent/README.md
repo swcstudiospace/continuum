@@ -1,18 +1,18 @@
 <p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
 
-# @oh-my-pi/pi-agent-core
+# @swcstudio/continuum-agent-core
 
-Stateful agent with tool execution and event streaming. Built on `@oh-my-pi/pi-ai`.
+Stateful agent with tool execution and event streaming. Built on `@swcstudio/continuum-ai`.
 
 ## Installation
 
-Continuum does not publish to npm: `@oh-my-pi/pi-agent-core`, `@oh-my-pi/pi-catalog` on the npm registry are upstream Oh My Pi's. Use these packages from a Continuum checkout (see the [install steps](https://github.com/swcstudiospace/continuum#readme), ending in `bun setup`), where a workspace package under `packages/` depends on them through the root catalog:
+Continuum does not publish to npm. Use these packages from a Continuum checkout (see the [install steps](https://github.com/swcstudiospace/continuum#readme), ending in `bun setup`), where a workspace package under `packages/` depends on them through the root catalog:
 
 ```json
 {
 	"dependencies": {
-		"@oh-my-pi/pi-agent-core": "catalog:",
-		"@oh-my-pi/pi-catalog": "catalog:"
+		"@swcstudio/continuum-agent-core": "catalog:",
+		"@swcstudio/continuum-catalog": "catalog:"
 	}
 }
 ```
@@ -20,8 +20,8 @@ Continuum does not publish to npm: `@oh-my-pi/pi-agent-core`, `@oh-my-pi/pi-cata
 ## Quick Start
 
 ```typescript
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 
 const agent = new Agent({
 	initialState: {
@@ -269,7 +269,7 @@ remain separate. `replaceQueue("steering" | "followUp", messages)` replaces only
 Extend `AgentMessage` via declaration merging:
 
 ```typescript
-declare module "@oh-my-pi/pi-agent-core" {
+declare module "@swcstudio/continuum-agent-core" {
 	interface CustomAgentMessages {
 		notification: { role: "notification"; text: string; timestamp: number };
 	}
@@ -293,10 +293,10 @@ const agent = new Agent({
 
 ## Tools
 
-Define tools using `AgentTool` with an omptype parameter schema.
+Define tools using `AgentTool` with an continuum-schema parameter schema.
 
 ```typescript
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 
 const readFileTool: AgentTool = {
 	name: "read_file",
@@ -342,7 +342,7 @@ Thrown errors are caught by the agent and reported to the LLM as tool errors wit
 For browser apps that proxy through a backend:
 
 ```typescript
-import { Agent, streamProxy } from "@oh-my-pi/pi-agent-core";
+import { Agent, streamProxy } from "@swcstudio/continuum-agent-core";
 
 const agent = new Agent({
 	streamFn: (model, context, options) =>
@@ -359,7 +359,7 @@ const agent = new Agent({
 For direct control without the Agent class:
 
 ```typescript
-import { agentLoop, agentLoopContinue, type AgentContext, type AgentLoopConfig } from "@oh-my-pi/pi-agent-core";
+import { agentLoop, agentLoopContinue, type AgentContext, type AgentLoopConfig } from "@swcstudio/continuum-agent-core";
 
 const context: AgentContext = {
 	systemPrompt: ["You are helpful."],
@@ -457,7 +457,7 @@ Callers that drive the loop multiple times (verify pass, benchmark harness)
 fold N summaries with `aggregateAgentRunSummaries` / `aggregateAgentRunCoverage`:
 
 ```typescript
-import { aggregateAgentRunSummaries, aggregateAgentRunCoverage } from "@oh-my-pi/pi-agent-core";
+import { aggregateAgentRunSummaries, aggregateAgentRunCoverage } from "@swcstudio/continuum-agent-core";
 
 const summaries: AgentRunSummary[] = [];
 const coverages: AgentRunCoverage[] = [];
@@ -473,7 +473,7 @@ const runCoverage = aggregateAgentRunCoverage(coverages);
 
 ### Tool status reporting
 
-`execute_tool` spans carry `omp.gen_ai.tool.status` ∈
+`execute_tool` spans carry `continuum.gen_ai.tool.status` ∈
 `"ok" | "error" | "skipped" | "blocked" | "timeout" | "aborted"`.
 `beforeToolCall` blocks throw a distinguishable `ToolCallBlockedError`
 internally; the catch path reports `status: "blocked"` instead of conflating

@@ -1,15 +1,19 @@
 import { vi } from "bun:test";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { LoadExtensionsResult } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import type { CreateAgentSessionOptions, CreateAgentSessionResult } from "@oh-my-pi/pi-coding-agent/sdk";
-import * as sdkModule from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession, AgentSessionEvent, PromptOptions } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { type ExecutorOptions, runSubprocess } from "@oh-my-pi/pi-coding-agent/task/executor";
-import type { AgentDefinition } from "@oh-my-pi/pi-coding-agent/task/types";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
+import type { Model } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import type { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { LoadExtensionsResult } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import type { CreateAgentSessionOptions, CreateAgentSessionResult } from "@swcstudio/continuum-coding-agent/sdk";
+import * as sdkModule from "@swcstudio/continuum-coding-agent/sdk";
+import type {
+	AgentSession,
+	AgentSessionEvent,
+	PromptOptions,
+} from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { type ExecutorOptions, runSubprocess } from "@swcstudio/continuum-coding-agent/task/executor";
+import type { AgentDefinition } from "@swcstudio/continuum-coding-agent/task/types";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
 import { createSessionDefaults } from "./session-defaults";
 
 export const taskAgent: AgentDefinition = {

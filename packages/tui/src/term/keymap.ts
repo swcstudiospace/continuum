@@ -12,7 +12,7 @@
  * a new line in an editor.
  */
 import type { KeyEvent } from "../events";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Every rebindable widget action and its native keys. */
 export const DEFAULT_WIDGET_KEYMAP = {

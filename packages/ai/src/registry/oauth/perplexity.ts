@@ -3,11 +3,11 @@
  * or HTTP email OTP (including authenticator challenges).
  */
 import * as os from "node:os";
-import { $env } from "@oh-my-pi/pi-utils";
+import { $env } from "@swcstudio/continuum-utils";
 import { $, Cookie, CookieMap } from "bun";
 import * as AIError from "../../error";
 import type { OAuthController, OAuthCredentials } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const API_VERSION = "2.18";
 const NATIVE_APP_BUNDLE = "ai.perplexity.mac";
@@ -344,7 +344,7 @@ export async function loginPerplexity(ctrl: OAuthController): Promise<OAuthCrede
 	if (!ctrl.onPrompt) throw new AIError.OnPromptRequiredError("Perplexity");
 	if (ctrl.signal?.aborted) throw new AIError.LoginCancelledError();
 
-	if (!$env.PI_AUTH_NO_BORROW) {
+	if (!$env.CONTINUUM_AUTH_NO_BORROW) {
 		ctrl.onProgress?.("Checking for Perplexity desktop app...");
 		const nativeJwt = await extractFromNativeApp();
 		if (ctrl.signal?.aborted) throw new AIError.LoginCancelledError();

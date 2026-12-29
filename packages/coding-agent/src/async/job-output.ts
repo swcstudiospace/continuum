@@ -1,5 +1,5 @@
-import type { PipeStreamInfo, PipeStreams, Shell } from "@oh-my-pi/pi-natives";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import type { PipeStreamInfo, PipeStreams, Shell } from "@swcstudio/continuum-natives";
+import { sanitizeText } from "@swcstudio/continuum-utils";
 import { replaceTabs } from "../utils/text-width";
 import type { AsyncJob } from "./job-manager";
 import {
@@ -9,7 +9,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export type JobOutputKind = "output" | "pipe" | "file";
 

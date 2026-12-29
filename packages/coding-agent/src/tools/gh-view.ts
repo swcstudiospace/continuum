@@ -1,4 +1,4 @@
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
 import type { Settings } from "../config/settings";
 import { type GhCommandOptions, github } from "../utils/github";
 import type { ToolSession } from ".";
@@ -33,7 +33,7 @@ import type {
 } from "./gh-types";
 import { type CacheStatus, getOrFetchView, resolveGithubCacheAuthKey } from "./github-cache";
 import { ToolError } from "./tool-errors";
-import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export const GH_REPO_FIELDS = [
 	"nameWithOwner",

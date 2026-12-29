@@ -5,12 +5,20 @@
  * and whole-text notes on top), then the review mode and the actions, then
  * the key hints, the note editor or the note chooser.
  */
-import { renderSpans } from "@oh-my-pi/pi-tui/text/highlight";
-import { padTo, replaceTabs, sliceColumns, truncate, visibleWidth, wrap, wrapChars } from "@oh-my-pi/pi-tui/text/width";
-import { BG_DEFAULT, bgSgr } from "@oh-my-pi/pi-tui/theme/color";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
-import { mixHex } from "@oh-my-pi/pi-utils/color";
+import { renderSpans } from "@swcstudio/continuum-tui/text/highlight";
+import {
+	padTo,
+	replaceTabs,
+	sliceColumns,
+	truncate,
+	visibleWidth,
+	wrap,
+	wrapChars,
+} from "@swcstudio/continuum-tui/text/width";
+import { BG_DEFAULT, bgSgr } from "@swcstudio/continuum-tui/theme/color";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { sanitizeText } from "@swcstudio/continuum-utils";
+import { mixHex } from "@swcstudio/continuum-utils/color";
 import type { ReviewDiffFile } from "../../../extensibility/custom-commands/bundled/annotate/annotation-types";
 import { canvasHex, withBg } from "../../styles/apps/git/colors";
 import {
@@ -29,7 +37,7 @@ import {
 	scrolledBody,
 	windowStart,
 } from "./review-frame";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The face at one width. */
 export interface AnnotationFrame {

@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import type { SourceMeta } from "../src/capability/types";
 import { readMCPConfigFile, updateMCPServer } from "../src/mcp/config-writer";
 import { MCPManager } from "../src/mcp/manager";
@@ -8,7 +8,7 @@ import type { MCPHttpServerConfig, MCPStdioServerConfig } from "../src/mcp/types
 const name = "cloudflare:cloudflare-api";
 
 it("retains the discovered config and source for reauth even after connection fails", async () => {
-	using dir = TempDir.createSync("omp-mcp-discovered-");
+	using dir = TempDir.createSync("continuum-mcp-discovered-");
 	const manager = new MCPManager(dir.path());
 	const config: MCPStdioServerConfig = { type: "stdio", command: process.execPath, args: ["-e", "process.exit(0)"] };
 	const source: SourceMeta = {
@@ -30,7 +30,7 @@ it("retains the discovered config and source for reauth even after connection fa
 }, 15_000);
 
 it("persists the reauth OAuth override under a colon-namespaced server name", async () => {
-	using dir = TempDir.createSync("omp-mcp-persist-");
+	using dir = TempDir.createSync("continuum-mcp-persist-");
 	const file = dir.join("mcp.json");
 	const config: MCPHttpServerConfig = {
 		type: "http",

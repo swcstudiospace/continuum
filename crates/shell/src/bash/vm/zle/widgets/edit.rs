@@ -71,7 +71,7 @@ pub fn pound_insert(ed: &mut Editor) -> i32 {
 	if ed.line.get(ed.cs) == Some(&'#') {
 		utils::foredel(ed, 1, 0);
 		ed.cs = utils::findeol(ed);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ed.cs == ed.line.len() {
 				return Some(());
 			}
@@ -87,7 +87,7 @@ pub fn pound_insert(ed: &mut Editor) -> i32 {
 		utils::insert_at_cs(ed, &['#']);
 		ed.cs -= 1;
 		ed.cs = utils::findeol(ed);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ed.cs == ed.line.len() {
 				return Some(());
 			}
@@ -117,9 +117,9 @@ pub fn copy_prev_word(ed: &mut Editor, wc: &WordChars) -> i32 {
 	}
 	let mut count = ed.zmod.mult;
 	let mut t0 = ed.cs;
-	let t1 = match omp_continuum::unfold(|| {
+	let t1 = match continuum_kernel::unfold(|| {
 		let t1 = t0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if t0 == 0 {
 				return Some(());
 			}
@@ -131,7 +131,7 @@ pub fn copy_prev_word(ed: &mut Editor, wc: &WordChars) -> i32 {
 			t0 = prev;
 			None
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if t0 == 0 {
 				return Some(());
 			}

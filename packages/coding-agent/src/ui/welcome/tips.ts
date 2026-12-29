@@ -7,10 +7,10 @@
  *   keys, formatted through the symbol preset.
  * - `[label](url)`: a link.
  */
-import { formatKey, formatKeys, formatKeyTwice, type KeyStyle } from "@oh-my-pi/pi-tui/theme/keys";
-import type { TspSpan, TspText } from "@oh-my-pi/pi-wire";
+import { formatKey, formatKeys, formatKeyTwice, type KeyStyle } from "@swcstudio/continuum-tui/theme/keys";
+import type { TspSpan, TspText } from "@swcstudio/continuum-wire";
 import tipsText from "./tips.txt" with { type: "text" };
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const NEW = /\s*\[NEW\]\s*$/;
 /** Pick weight of a `[NEW]` tip; others weigh 1. */

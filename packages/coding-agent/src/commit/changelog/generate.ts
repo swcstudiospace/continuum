@@ -1,14 +1,14 @@
-import { type } from "@oh-my-pi/omptype";
-import type { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Api, ApiKey, AssistantMessage, Model } from "@oh-my-pi/pi-ai";
-import { completeSimple, retryTransientCompletion, validateToolCall } from "@oh-my-pi/pi-ai";
-import { prompt } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import type { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { Api, ApiKey, AssistantMessage, Model } from "@swcstudio/continuum-ai";
+import { completeSimple, retryTransientCompletion, validateToolCall } from "@swcstudio/continuum-ai";
+import { prompt } from "@swcstudio/continuum-utils";
 import changelogSystemPrompt from "../../commit/prompts/changelog-system.md" with { type: "text" };
 import changelogUserPrompt from "../../commit/prompts/changelog-user.md" with { type: "text" };
 import type { ChangelogGenerationResult } from "../../commit/types";
 import { toReasoningEffort } from "../../thinking/levels";
 import { extractTextContent, extractToolCall, parseJsonPayload } from "../utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 // Build the changelog entry schema with arktype
 // Each category maps to an optional array of strings

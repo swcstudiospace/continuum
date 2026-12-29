@@ -7,8 +7,8 @@ import { afterEach, beforeEach, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as piUtils from "@oh-my-pi/pi-utils";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import * as piUtils from "@swcstudio/continuum-utils";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 import type { Subprocess } from "bun";
 
 export interface PluginEnv {
@@ -23,11 +23,11 @@ export interface PluginEnv {
 export function usePluginEnv(): PluginEnv {
 	const env: PluginEnv = { root: "", dir: "", nodeModules: "", pkgJson: "", lockfile: "" };
 	beforeEach(async () => {
-		env.root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-plugin-install-"));
+		env.root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-plugin-install-"));
 		env.dir = path.join(env.root, "plugins");
 		env.nodeModules = path.join(env.dir, "node_modules");
 		env.pkgJson = path.join(env.dir, "package.json");
-		env.lockfile = path.join(env.root, "omp-plugins.lock.json");
+		env.lockfile = path.join(env.root, "omp-plugins.lock.json"); // rename:keep
 		await fs.mkdir(env.nodeModules, { recursive: true });
 		vi.spyOn(piUtils, "getPluginsDir").mockReturnValue(env.dir);
 		vi.spyOn(piUtils, "getPluginsNodeModules").mockReturnValue(env.nodeModules);

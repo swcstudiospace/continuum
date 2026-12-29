@@ -13,12 +13,12 @@
  * revived subagent sends its earlier turns with the reminders they were sent
  * with instead of today's.
  */
-import type { Context, Message, UserMessage } from "@oh-my-pi/pi-ai";
-import { isPerCallContextMessage, markPerCallContextMessage } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { isRecord, prompt } from "@oh-my-pi/pi-utils";
+import type { Context, Message, UserMessage } from "@swcstudio/continuum-ai";
+import { isPerCallContextMessage, markPerCallContextMessage } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { isRecord, prompt } from "@swcstudio/continuum-utils";
 import dateCwdReminderTemplate from "../prompts/system/date-cwd-reminder.md" with { type: "text" };
 import type { SessionEntry } from "./session-entries";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Renders the reminder text for the given local calendar date and cwd. */
 export function renderDateCwdReminder(date: string, cwd: string): string {

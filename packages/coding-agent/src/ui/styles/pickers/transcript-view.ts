@@ -12,15 +12,15 @@
  *   and the wheel scrolls three rows a notch up to its edges. A scrollbar
  *   takes the last column while the body overflows.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { nodeState } from "@oh-my-pi/pi-tui/term/widgets";
-import { SgrState } from "@oh-my-pi/pi-tui/text/ansi";
-import { padTo, sliceCells, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { nodeState } from "@swcstudio/continuum-tui/term/widgets";
+import { SgrState } from "@swcstudio/continuum-tui/text/ansi";
+import { padTo, sliceCells, truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
 import "../messages";
 import "../tools";
 import "../transcript/read-group";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** One turn (or a piece of one) in a lane. */
 export type LaneItem = {

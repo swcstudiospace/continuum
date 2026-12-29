@@ -774,7 +774,7 @@ impl<'a> Bp<'a> {
 	fn cond(&mut self, e: CondExpr<'_>) {
 		let mut e = e.get();
 		let mut invert = false;
-		omp_continuum::unfold(|| match e {
+		continuum_kernel::unfold(|| match e {
 			Cond::Not(inner) => {
 				invert = !invert;
 				e = inner.get();
@@ -1223,7 +1223,7 @@ fn part_text(p: WordPart<'_>, out: &mut Vec<u8>, ctx: Ctx) {
 /// `Nularg` is dropped. Used by both printers and the JSON export.
 pub fn zsh_text(raw: &[u8], out: &mut Vec<u8>) {
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= raw.len() {
 			return Some(());
 		}

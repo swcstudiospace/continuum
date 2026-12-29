@@ -1,6 +1,6 @@
 /**
  * Regression tests for issue #10022: the project-shared broker-owned Chromium retained page targets of
- * omp processes that ended abnormally. `orphan-registry` records ownership durably and reaps targets
+ * continuum processes that ended abnormally. `orphan-registry` records ownership durably and reaps targets
  * whose owning process is gone.
  */
 import { afterEach, describe, expect, it } from "bun:test";
@@ -17,15 +17,15 @@ import {
 	resetOrphanRegistryForTest,
 	retryUnclosedSharedTargets,
 	type SharedTargetScope,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/orphan-registry";
-import { getDaemonRuntimeDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/browser/orphan-registry";
+import { getDaemonRuntimeDir } from "@swcstudio/continuum-utils";
 import type { Browser } from "puppeteer-core";
 
 /** Unique per-test scope so registry dirs never collide across the suite. */
 function makeScope(): SharedTargetScope {
 	const scope = {
-		projectDir: path.join("/tmp", `omp-orphan-test-${crypto.randomUUID()}`),
-		daemonName: "omp.browser.headless",
+		projectDir: path.join("/tmp", `continuum-orphan-test-${crypto.randomUUID()}`),
+		daemonName: "continuum.browser.headless",
 	};
 	scopes.push(scope);
 	return scope;
@@ -327,7 +327,7 @@ describe("orphan-registry — retryUnclosedSharedTargets", () => {
 
 describe("orphan-registry — reap", () => {
 	it("closes a dead owner's targets, even after puppeteer lost the browser target, and deletes its file", async () => {
-		// The reap runs unawaited on attach: a browser-target session here rejected and exited omp.
+		// The reap runs unawaited on attach: a browser-target session here rejected and exited continuum.
 		const scope = makeScope();
 		const dead = await deadPid();
 		await writeOwnershipFile(scope, { pid: dead, updatedAt: Date.now() - 60_000, targets: ["orphan-1", "orphan-2"] });

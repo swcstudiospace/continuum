@@ -21,7 +21,7 @@ import {
 	type TspTrayMain,
 	type TspTrayStatus,
 	toolIntentLabel,
-} from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-wire";
 import { hubModel } from "../ui/overlays/pickers/agent-hub-model";
 import {
 	isActive,
@@ -55,7 +55,7 @@ import { replaceTabs } from "../utils/text-width";
 import { tapeHighlight, traceCommands } from "../tools/shell-commands";
 import { jobDisplayLabel } from "../async/job-label";
 import { type AgentProgress, isWaitingOnOwnWork } from "../task/task-details";
-import { formatCount, formatDuration, formatNumber, sanitizeText, tryParseJson } from "@oh-my-pi/pi-utils";
+import { formatCount, formatDuration, formatNumber, sanitizeText, tryParseJson } from "@swcstudio/continuum-utils";
 import type { AsyncJob, AsyncJobManagerApi } from "../async";
 import { agentRunOf } from "../async/job-control";
 import type { IrcBusApi } from "../irc/bus";
@@ -69,7 +69,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** A running call earns an elapsed marker in the closer look once it outlasts this (as the ANSI live preview's). */
 const TRAY_CALL_ELAPSED_MIN_MS = 5000;

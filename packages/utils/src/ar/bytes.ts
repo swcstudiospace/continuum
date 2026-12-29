@@ -1,5 +1,5 @@
 import { ArchiveError } from "./error";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Shared UTF-8 decoder for archive member names and text payloads. */
 export const UTF8_DECODER = new TextDecoder();

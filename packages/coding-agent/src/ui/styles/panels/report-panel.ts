@@ -1,6 +1,6 @@
 /** The report panel: a titled box with its scrolled body and key hint, cut to the panel's rows. */
-import { type Block, defineRolePainter, EMPTY_BLOCK } from "@oh-my-pi/pi-tui/term/paint";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+import { type Block, defineRolePainter, EMPTY_BLOCK } from "@swcstudio/continuum-tui/term/paint";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
 import { boxRows, termOf } from "./common";
 
 /** How far the report body scrolls: written by each terminal paint, read by the panel's scroll keys. */
@@ -20,7 +20,7 @@ interface ReportTerm {
 /** Rows around the body: top border, blank, blank, hint, bottom border. */
 const CHROME = 5;
 
-defineRolePainter("col", "omp.report", (node, cx): Block => {
+defineRolePainter("col", "continuum.report", (node, cx): Block => {
 	const theme = cx.theme;
 	if (cx.width < 6) return EMPTY_BLOCK;
 	const term = termOf<ReportTerm>(node);

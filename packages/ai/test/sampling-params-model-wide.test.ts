@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { clearCustomApis, registerCustomApi } from "@oh-my-pi/pi-ai/api-registry";
-import { stream, streamSimple } from "@oh-my-pi/pi-ai/stream";
-import type { Api, Context, Model, OptionsForApi, SimpleStreamOptions } from "@oh-my-pi/pi-ai/types";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { type GeneratedProvider, getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { fetchOpenRouterChatModels } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
+import { clearCustomApis, registerCustomApi } from "@swcstudio/continuum-ai/api-registry";
+import { stream, streamSimple } from "@swcstudio/continuum-ai/stream";
+import type { Api, Context, Model, OptionsForApi, SimpleStreamOptions } from "@swcstudio/continuum-ai/types";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { type GeneratedProvider, getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { fetchOpenRouterChatModels } from "@swcstudio/continuum-catalog/provider-models/openai-compat";
 import { simplePayload as captureSimple } from "./helpers/uai4";
 import { userMessage, testModel } from "./helpers/uai7";
 import { capturePayload } from "./helpers/uai8";

@@ -2,16 +2,16 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { IsolatedDaemon } from "./fixtures/daemon-harness";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EVAL_STATE_CONTEXT_TYPE } from "@oh-my-pi/pi-coding-agent/eval/state";
-import { createSessionTeardown } from "@oh-my-pi/pi-coding-agent/modes/session-teardown";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EVAL_STATE_CONTEXT_TYPE } from "@swcstudio/continuum-coding-agent/eval/state";
+import { createSessionTeardown } from "@swcstudio/continuum-coding-agent/modes/session-teardown";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
 import {
 	collectPendingToolCalls,
 	createInterruptedToolResults,
@@ -22,10 +22,10 @@ import {
 	SESSION_EXIT_CUSTOM_TYPE,
 	sessionExitFollowsLastMessage,
 	TOOL_EXECUTION_START_CUSTOM_TYPE,
-} from "@oh-my-pi/pi-coding-agent/session/exit-diagnostics";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { postmortem, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/exit-diagnostics";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { postmortem, TempDir } from "@swcstudio/continuum-utils";
 
 const SESSION_MANAGER_MODULE = path.join(import.meta.dir, "../src/session/session-manager.ts");
 const ARGS = { command: "bun run check:ts" };
@@ -209,7 +209,7 @@ describe("session exit diagnostics", () => {
 		if (!sessionFile) throw new Error("Expected a persisted session file");
 		await creator.close();
 
-		// Another live omp process writes the session, so it holds the ownership lease.
+		// Another live continuum process writes the session, so it holds the ownership lease.
 		const ownerScript = dir.join("owner.ts");
 		await Bun.write(
 			ownerScript,
@@ -386,14 +386,14 @@ describe("session exit diagnostics", () => {
 	it("treats a command the user ran as no turn: after an answer it leaves nothing to restore, mid-turn the turn goes on", () => {
 		const userCommand = {
 			role: "bashExecution" as const,
-			command: "omp update",
+			command: "continuum update",
 			output: "updated",
 			exitCode: 0,
 			cancelled: false,
 			truncated: false,
 			timestamp: Date.now(),
 		};
-		// `!omp update` after a finished answer, then `/restart` (a process exit): nothing to rerun.
+		// `!continuum update` after a finished answer, then `/restart` (a process exit): nothing to rerun.
 		const answered = turn({ ...pendingAssistant, content: [{ type: "text", text: "done" }], stopReason: "stop" });
 		answered.appendMessage(userCommand);
 		appendExit(answered);

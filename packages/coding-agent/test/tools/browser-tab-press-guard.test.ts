@@ -1,8 +1,8 @@
 import { expect, it } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { acquireBrowser, releaseBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
-import { acquireTab, releaseTab, runInTab } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { acquireBrowser, releaseBrowser } from "@swcstudio/continuum-coding-agent/tools/browser/registry";
+import { acquireTab, releaseTab, runInTab } from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();

@@ -24,7 +24,7 @@ export interface NativeEmbedTarget {
 
 /** Inputs for {@link embeddedAddonFiles}. */
 export interface EmbedOptions extends NativeEmbedTarget {
-	/** Directory holding the built `pi_natives.*.node` addons; defaults to this package's `native/`. */
+	/** Directory holding the built `continuum_natives.*.node` addons; defaults to this package's `native/`. */
 	readonly nativeDir?: string;
 	/** Release the embedded addon must be stamped with; defaults to this package's version. */
 	readonly version?: string;
@@ -38,11 +38,11 @@ export interface EmbedOptions extends NativeEmbedTarget {
  * container), which keeps release-to-release binary patches small.
  *
  * Nothing is written to disk. Bun.build shares the runtime's directory cache
- * and never re-reads it on a miss, so a process that imported omp-natives before
+ * and never re-reads it on a miss, so a process that imported continuum-natives before
  * writing the frame cannot resolve it; in-memory files bypass that lookup.
  *
  * @throws when the target's addon is missing, or when it lacks the
- * `@oh-my-pi/pi-natives@<version>` version stamp and legacy sentinel.
+ * `@swcstudio/continuum-natives@<version>` version stamp and legacy sentinel.
  */
 export async function embeddedAddonFiles({
 	platform,
@@ -51,7 +51,7 @@ export async function embeddedAddonFiles({
 	version = packageJson.version,
 }: EmbedOptions): Promise<Record<string, string | Uint8Array>> {
 	const platformTag = `${platform}-${arch}`;
-	const filename = `pi_natives.${platformTag}.node`;
+	const filename = `continuum_natives.${platformTag}.node`;
 
 	// Override keys must equal the bundler's symlink-resolved module paths.
 	const dir = await fs.realpath(nativeDir);
@@ -67,9 +67,9 @@ export async function embeddedAddonFiles({
 	// identify their release by the legacy export, which the loader accepts.
 	if (!containsVersionStamp(bytes, version) && !containsLegacyVersionSentinel(bytes, version)) {
 		throw new Error(
-			`Native addon ${addonPath} does not carry the @oh-my-pi/pi-natives@${version} version stamp ` +
+			`Native addon ${addonPath} does not carry the @swcstudio/continuum-natives@${version} version stamp ` +
 				`\`${VERSION_STAMP_MAGIC}${version}\`. Rebuild it (installs stamp automatically), run ` +
-				`\`bun scripts/stamp-native-version.ts ${addonPath}\`, or fetch @oh-my-pi/pi-natives-${platformTag}@${version} before embedding.`,
+				`\`bun scripts/stamp-native-version.ts ${addonPath}\`, or fetch @swcstudio/continuum-natives-${platformTag}@${version} before embedding.`,
 		);
 	}
 

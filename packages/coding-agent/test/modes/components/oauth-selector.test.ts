@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, it, spyOn } from "bun:test";
-import { getOAuthProviders } from "@oh-my-pi/pi-ai/oauth";
-import type { OAuthProviderInfo } from "@oh-my-pi/pi-ai/oauth/types";
-import * as authRules from "@oh-my-pi/pi-catalog/compat/auth";
+import { getOAuthProviders } from "@swcstudio/continuum-ai/oauth";
+import type { OAuthProviderInfo } from "@swcstudio/continuum-ai/oauth/types";
+import * as authRules from "@swcstudio/continuum-catalog/compat/auth";
 import { OAuthSelector, type OAuthSelectorAuthSource } from "../../../src/ui/overlays/pickers/oauth-selector";
 import { mountOverlay } from "../../helpers/overlay-terminal";
 
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 
 const restoreTheme = currentTheme();
 afterAll(() => setCurrentTheme(restoreTheme));

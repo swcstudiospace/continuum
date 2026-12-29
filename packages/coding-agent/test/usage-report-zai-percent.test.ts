@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
-import { zaiUsageProvider } from "@oh-my-pi/pi-ai/usage/zai";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { buildUsageReportText } from "@oh-my-pi/pi-coding-agent/slash-commands/helpers/usage-report";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
+import { zaiUsageProvider } from "@swcstudio/continuum-ai/usage/zai";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { buildUsageReportText } from "@swcstudio/continuum-coding-agent/slash-commands/helpers/usage-report";
 
 describe("/usage with Z.AI credit quotas", () => {
 	it("prints a percentage-only credit meter as a percentage, not as credits", async () => {

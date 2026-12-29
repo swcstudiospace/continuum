@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { CURRENT_SESSION_VERSION } from "@oh-my-pi/pi-coding-agent/session/session-entries";
+import { CURRENT_SESSION_VERSION } from "@swcstudio/continuum-coding-agent/session/session-entries";
 import {
 	findSessionFiles,
 	listAllSessions,
@@ -10,9 +10,9 @@ import {
 	listRecentSessions,
 	listSessions,
 	resolveResumableSession,
-} from "@oh-my-pi/pi-coding-agent/session/session-listing";
-import { FileSessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/session-listing";
+import { FileSessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { writeJsonl } from "./helpers/session-dirs-3";
 import { SYMLINKS_USABLE } from "./helpers/symlink-support";
 
@@ -27,7 +27,7 @@ describe.skipIf(!SYMLINKS_USABLE)("a transcript that is a symlink", () => {
 	let real = "";
 
 	beforeEach(async () => {
-		root = TempDir.createSync("omp-session-symlink-");
+		root = TempDir.createSync("continuum-session-symlink-");
 		sessionsDir = root.join("sessions");
 		await fs.mkdir(sessionsDir);
 		real = await writeJsonl(root.join("src", "transcript.jsonl"), [

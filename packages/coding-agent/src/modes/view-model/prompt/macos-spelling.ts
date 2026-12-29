@@ -1,9 +1,9 @@
-import * as native from "@oh-my-pi/pi-natives";
-import { logger, withTimeout } from "@oh-my-pi/pi-utils";
+import * as native from "@swcstudio/continuum-natives";
+import { logger, withTimeout } from "@swcstudio/continuum-utils";
 import { isMagicKeyword } from "../../../session/magic-keywords";
 import { maskNonProse } from "./markdown-prose";
 import { isProseWord, lineContext, ProseSource, type SpellingDecorationContext } from "./prose-gate";
-import { type Break, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Apple's spelling service for the composer: misspelled prose ranges (typo

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { smokeTestSyncWorker, syncAllSessions } from "@oh-my-pi/omp-stats/aggregator";
-import { getOverallStats } from "@oh-my-pi/omp-stats/rollup";
-import { getSessionsDir } from "@oh-my-pi/pi-utils";
+import { smokeTestSyncWorker, syncAllSessions } from "@swcstudio/continuum-stats/aggregator";
+import { getOverallStats } from "@swcstudio/continuum-stats/rollup";
+import { getSessionsDir } from "@swcstudio/continuum-utils";
 import { installStatsTestIsolation } from "./helpers/temp-agent";
 
 installStatsTestIsolation("pi-stats-sync-serial-");
@@ -54,7 +54,7 @@ describe("stats sync serial mode", () => {
 
 		expect((await syncAllSessions()).files).toBe(1);
 		expect(getOverallStats().totalRequests).toBe(1);
-		// Keeps omp --smoke-test off the macOS abort surface.
+		// Keeps continuum --smoke-test off the macOS abort surface.
 		await expect(smokeTestSyncWorker()).resolves.toBeUndefined();
 		expect(workerSpy).not.toHaveBeenCalled();
 	});

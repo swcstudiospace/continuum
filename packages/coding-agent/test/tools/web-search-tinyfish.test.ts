@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it, vi } from "bun:test";
-import type { AuthStorage } from "@oh-my-pi/pi-ai";
-import { searchTinyFish } from "@oh-my-pi/pi-coding-agent/web/search/providers/tinyfish";
-import { SearchProviderError } from "@oh-my-pi/pi-coding-agent/web/search/types";
+import type { AuthStorage } from "@swcstudio/continuum-ai";
+import { searchTinyFish } from "@swcstudio/continuum-coding-agent/web/search/providers/tinyfish";
+import { SearchProviderError } from "@swcstudio/continuum-coding-agent/web/search/types";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { recordingFetch, webSearchParams } from "../helpers/Ucodingagen4";
 

@@ -1,23 +1,23 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { cfgSystemPromptTemplates } from "@oh-my-pi/pi-coding-agent/session/settings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { cfgSystemPromptTemplates } from "@swcstudio/continuum-coding-agent/session/settings";
 import {
 	type BuildSystemPromptOptions,
 	buildSystemPrompt,
 	discoverSystemPromptOverride,
 	loadSystemPromptFiles,
-} from "@oh-my-pi/pi-coding-agent/system-prompt";
-import { compileModelPatterns } from "@oh-my-pi/pi-coding-agent/utils/model-patterns";
-import { createSourceMeta } from "@oh-my-pi/pi-coding-agent/discovery/helpers";
+} from "@swcstudio/continuum-coding-agent/system-prompt";
+import { compileModelPatterns } from "@swcstudio/continuum-coding-agent/utils/model-patterns";
+import { createSourceMeta } from "@swcstudio/continuum-coding-agent/discovery/helpers";
 import {
 	compileModelInstructions,
 	parseModelInstructionFile,
 	resolveModelInstructions,
-} from "@oh-my-pi/pi-coding-agent/session/model-instructions";
-import { __resetDirsFromEnvForTests, CONFIG_DIR_NAME, getAgentDir, logger, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/model-instructions";
+import { __resetDirsFromEnvForTests, CONFIG_DIR_NAME, getAgentDir, logger, TempDir } from "@swcstudio/continuum-utils";
 import { YAML } from "bun";
 import eagerTasksTemplate from "./fixtures/system-prompt-template/eager-tasks.md" with { type: "text" };
 import literalDataTemplate from "./fixtures/system-prompt-template/literal-data.md" with { type: "text" };
@@ -35,17 +35,17 @@ interface DiscoveryPaths {
 
 /** Runs `fn` with HOME, the user config dir, and a project dir isolated under a temp root. */
 async function withDiscoveryHome<T>(fn: (paths: DiscoveryPaths) => Promise<T>): Promise<T> {
-	using tempDir = TempDir.createSync("omp-system-prompt-template-discovery-");
+	using tempDir = TempDir.createSync("continuum-system-prompt-template-discovery-");
 	const home = tempDir.join("home");
 	const homedirSpy = spyOn(os, "homedir").mockReturnValue(home);
 	const previous = {
 		HOME: process.env.HOME,
 		USERPROFILE: process.env.USERPROFILE,
-		PI: process.env.PI_CODING_AGENT_DIR,
+		PI: process.env.CONTINUUM_CODING_AGENT_DIR,
 	};
 	process.env.HOME = home;
 	process.env.USERPROFILE = home;
-	restoreEnvValue("PI_CODING_AGENT_DIR", undefined);
+	restoreEnvValue("CONTINUUM_CODING_AGENT_DIR", undefined);
 	__resetDirsFromEnvForTests();
 	try {
 		const cwd = tempDir.join("project");
@@ -54,7 +54,7 @@ async function withDiscoveryHome<T>(fn: (paths: DiscoveryPaths) => Promise<T>): 
 		homedirSpy.mockRestore();
 		restoreEnvValue("HOME", previous.HOME);
 		restoreEnvValue("USERPROFILE", previous.USERPROFILE);
-		restoreEnvValue("PI_CODING_AGENT_DIR", previous.PI);
+		restoreEnvValue("CONTINUUM_CODING_AGENT_DIR", previous.PI);
 		__resetDirsFromEnvForTests();
 	}
 }
@@ -180,7 +180,7 @@ describe("system prompt templates", () => {
 	});
 
 	it("uses the current eager-task flags to select the rendered branch", async () => {
-		using tempDir = TempDir.createSync("omp-system-prompt-template-branches-");
+		using tempDir = TempDir.createSync("continuum-system-prompt-template-branches-");
 		const branch = async (flags: Partial<BuildSystemPromptOptions>) =>
 			(await render(tempDir.path(), { systemPromptTemplate: eagerTasksTemplate, ...flags })).text.match(
 				/TASK_BRANCH=\w+/g,
@@ -192,7 +192,7 @@ describe("system prompt templates", () => {
 	});
 
 	it("refreshes live tools and command docs while retaining the footer and prelude guidance", async () => {
-		using tempDir = TempDir.createSync("omp-system-prompt-template-live-");
+		using tempDir = TempDir.createSync("continuum-system-prompt-template-live-");
 		const live = (tool: string, command: string, summary: string, docs: string) =>
 			render(tempDir.path(), {
 				systemPromptTemplate: liveDataTemplate,
@@ -221,7 +221,7 @@ describe("system prompt templates", () => {
 	});
 
 	it("claims the tool command catalog when a template renders the docs", async () => {
-		using tempDir = TempDir.createSync("omp-system-prompt-template-tool-command-");
+		using tempDir = TempDir.createSync("continuum-system-prompt-template-tool-command-");
 		const result = await render(tempDir.path(), {
 			systemPromptTemplate: "commands:\n{{toolCommandDocs}}\nrun fetch as a command",
 			mountedCommands: [{ name: "fetch", summary: "fetches a source" }],
@@ -232,7 +232,7 @@ describe("system prompt templates", () => {
 	});
 
 	it("never expands template syntax in inserted data or a literal custom prompt", async () => {
-		using tempDir = TempDir.createSync("omp-system-prompt-template-literal-");
+		using tempDir = TempDir.createSync("continuum-system-prompt-template-literal-");
 		const inserted = "literal data {{eagerTasks}}";
 		const templated = await render(tempDir.path(), {
 			systemPromptTemplate: literalDataTemplate,
@@ -260,7 +260,7 @@ describe("system prompt templates", () => {
 		{ options: { systemPromptTemplate: "" }, error: "System prompt template must not be empty" },
 		{ options: { systemPromptTemplate: " \n\t" }, error: "System prompt template must not be empty" },
 	])("rejects an explicit template: $error", async ({ options, error }) => {
-		using tempDir = TempDir.createSync("omp-system-prompt-template-invalid-");
+		using tempDir = TempDir.createSync("continuum-system-prompt-template-invalid-");
 		await expect(render(tempDir.path(), options)).rejects.toThrow(error);
 	});
 });
@@ -401,7 +401,7 @@ describe("per-model instructions", () => {
 
 describe("systemPromptTemplates config validation", () => {
 	async function loadConfig(systemPromptTemplates: Record<string, unknown>): Promise<Settings> {
-		using tempDir = TempDir.createSync("omp-system-prompt-templates-config-");
+		using tempDir = TempDir.createSync("continuum-system-prompt-templates-config-");
 		const agentDir = tempDir.join("agent");
 		await Bun.write(path.join(agentDir, "config.yml"), YAML.stringify({ systemPromptTemplates }));
 		const state = beginSettingsTest();

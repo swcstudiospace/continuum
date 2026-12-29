@@ -1,5 +1,5 @@
 /**
- * `mcp` daemon module: the MCP host shared by every omp session.
+ * `mcp` daemon module: the MCP host shared by every continuum session.
  *
  * One unit is one upstream MCP server ({@link McpEndpoint}), keyed by
  * `mcpUnitKey`: a modern server and a handshake-era stdio server are a single
@@ -8,8 +8,8 @@
  * a tunnel speaking newline-delimited MCP 2026-07-28. The store with era
  * records and cached results lives in the module's state directory.
  */
-import { type } from "@oh-my-pi/omptype";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { normalizeMCPTransportError } from "../../mcp/errors";
 import {
 	encodeHostError,

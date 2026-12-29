@@ -1,9 +1,9 @@
 import type { Stats } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { errorMessage, getDocumentConversionCacheDir, isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { errorMessage, getDocumentConversionCacheDir, isEnoent, logger } from "@swcstudio/continuum-utils";
 import packageJson from "../../package.json" with { type: "json" };
-import { BREAK, eachAsync, firstAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, eachAsync, firstAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Cache schema/format revision. Bumping it changes the on-disk key prefix

@@ -4,25 +4,25 @@
  * the stored session onto a model with no effort at or below the live ceiling fails, as the spawn does.
  */
 import { expect, it, vi } from "bun:test";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { runSubprocess } from "@oh-my-pi/pi-coding-agent/task/executor";
-import { createPersistedSubagentReviverFactory } from "@oh-my-pi/pi-coding-agent/task/persisted-revive";
-import { cfgTaskMaxEffort } from "@oh-my-pi/pi-coding-agent/task/settings";
-import type { TaskEffort } from "@oh-my-pi/pi-coding-agent/thinking/levels";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { runSubprocess } from "@swcstudio/continuum-coding-agent/task/executor";
+import { createPersistedSubagentReviverFactory } from "@swcstudio/continuum-coding-agent/task/persisted-revive";
+import { cfgTaskMaxEffort } from "@swcstudio/continuum-coding-agent/task/settings";
+import type { TaskEffort } from "@swcstudio/continuum-coding-agent/thinking/levels";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { localSession } from "../helpers/local-session";
 import { quietWorkerSettings, useMockWorkspace } from "../helpers/Ucodingagen10";
 
 const MOCK_API_SOURCE = "test/effort-hint-revive-ceiling";
 const OVERLOADED = "overloaded_error: provider returned error 503";
-const workspace = useMockWorkspace("omp-effort-ceiling-revive-", MOCK_API_SOURCE, { headless: true });
+const workspace = useMockWorkspace("continuum-effort-ceiling-revive-", MOCK_API_SOURCE, { headless: true });
 const lowToHigh = { mode: "effort", efforts: [Effort.Low, Effort.Medium, Effort.High] } as const;
 
 /** Which session a test changes: the spawned one, or the one a revive rebuilt. */

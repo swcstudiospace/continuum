@@ -169,7 +169,7 @@ fn open_socket_out(
 
 	let mut failures: Vec<(usize, io::Error)> = Vec::new();
 	let mut connected = None;
-	if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(addrs.iter().enumerate(), |(index, addr)| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+	if let std::ops::ControlFlow::Break(Some(value)) = continuum_kernel::try_each(addrs.iter().enumerate(), |(index, addr)| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 		let Ok(socket) = sock::Socket::new(addr) else { return Ok(std::ops::ControlFlow::Continue(())) };
 		if let Some(bind) = cfg.bind_address
 			&& !bind_local(&socket, addr, bind, logger)
@@ -246,7 +246,7 @@ fn connect_polled(
 		Ok(false) => {}
 		Err(err) => return Err(Abort::Failed(err)),
 	}
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		if cancel.load(Ordering::Relaxed) {
 			return Some(Err(Abort::Cancelled));
 		}
@@ -407,7 +407,7 @@ enum ProxyLine {
 /// consumed.
 fn read_proxy_line(reader: &mut dyn Read) -> Result<ProxyLine, RsyncError> {
 	let mut line = Vec::new();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if line.len() >= PROXY_BUF_SIZE - 1 {
 			return Some(Ok(ProxyLine::TooLong));
 		}
@@ -470,7 +470,7 @@ fn establish_proxy(
 	if !proxy_status_ok(status) {
 		return error(format!("bad response from proxy -- {}", String::from_utf8_lossy(status)));
 	}
-	return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+	return continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 		match read_proxy_line(reader)? {
 			ProxyLine::Line(line) => {
 				if line == b"\n" || line == b"\r\n" {
@@ -518,7 +518,7 @@ fn posix_quote(s: &str) -> String {
 fn expand_connect_prog(prog: &str, host: &str) -> String {
 	let mut out = String::with_capacity(prog.len() + host.len());
 	let mut chars = prog.chars().peekable();
-	omp_continuum::unfold(|| match chars.next() {
+	continuum_kernel::unfold(|| match chars.next() {
 		Some(c) => {
 		if c == '%'
 			&& let Some(expansion) = chars.next_if_map(|next| match next {
@@ -628,7 +628,7 @@ fn socketpair_tcp(
 	let connector = TcpStream::connect(target)?;
 	listener.set_nonblocking(true)?;
 	let deadline = Instant::now() + SOCKETPAIR_ACCEPT_TIMEOUT;
-	let accepted = match omp_continuum::unfold(|| {
+	let accepted = match continuum_kernel::unfold(|| {
 		match listener.accept() {
 			Ok((stream, _)) => return Some(std::ops::ControlFlow::Continue(stream)),
 			Err(err) if matches!(err.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => {

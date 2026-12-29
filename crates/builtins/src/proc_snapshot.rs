@@ -4,8 +4,8 @@
 //! One `ProcInfo` per platform, each exposing the same accessors so the
 //! builtins above stay platform-agnostic. The platform queries themselves —
 //! procfs parsing, pidfds, libproc, Toolhelp, process handles — live in
-//! [`sys`], which `omp-shell`'s identity-pinned process references
-//! (`omp_shell::proctree`) are built on too, so each query has one
+//! [`sys`], which `continuum-shell`'s identity-pinned process references
+//! (`continuum_shell::proctree`) are built on too, so each query has one
 //! implementation and a platform fix lands once.
 
 // Consumers (`ps`, `top`, `pgrep`, `pkill`, `pidwait`, `kill`) are each
@@ -17,7 +17,7 @@ use std::time::Duration;
 
 /// Whether a process reference is still live.
 ///
-/// Shared by the process-table snapshots here and by `omp-shell`'s own
+/// Shared by the process-table snapshots here and by `continuum-shell`'s own
 /// session/teardown process management, which re-exports this type.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProcessStatus {
@@ -99,7 +99,7 @@ pub(crate) async fn process_test_output(argv: &[&str]) -> String {
 	let mut invocation = Invocation::new(
 		argv.iter().map(OsString::from).collect(),
 		std::env::current_dir().expect("current dir"),
-		omp_vfs::Fs::native(),
+		continuum_vfs::Fs::native(),
 	);
 	invocation.stdio = [Fd::Closed, Fd::from(out), Fd::from(err)];
 	let code = run(invocation).await;
@@ -1190,7 +1190,7 @@ mod proc_snapshot {
 		let mut capacity = process
 			.thread_count()
 			.map_or(64, |count| count as usize + 8);
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			let mut handles = vec![0u64; capacity];
 			// SAFETY: handles is writable for the supplied byte size.
 			let bytes = unsafe {
@@ -1725,7 +1725,7 @@ pub mod sys {
 			.map(|&arg| {
 				let mut len = 0usize;
 				// SAFETY: each argument is NUL-terminated inside the argv block.
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(unsafe { *arg.add(len) } != 0) {
 						return Some(());
 					}
@@ -2031,7 +2031,7 @@ mod proc_snapshot {
 		entry.size = size_of::<ThreadEntry32>() as u32;
 		// SAFETY: snapshot and entry are valid.
 		let mut ok = unsafe { Thread32First(snapshot.as_raw_handle(), &raw mut entry) };
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(ok != 0) {
 				return Some(());
 			}
@@ -2223,7 +2223,7 @@ impl HostProcesses {
 		// We always protect ourselves, whether or not the snapshot lists us.
 		pids.push(self_pid);
 		let mut node = lookup(self_pid);
-		omp_continuum::unfold(|| match node {
+		continuum_kernel::unfold(|| match node {
 			Some(current) => {
 			if let Some(pgid) = current.pgid
 				&& !pgids.contains(&pgid)
@@ -2290,10 +2290,10 @@ mod tests {
 	fn procargs2_env_skips_argv_and_stops_before_apple_strings() {
 		let buffer = [
 			&3i32.to_ne_bytes()[..],
-			b"/bin/sh\0\0\0sh\0\0-c\0A=1\0OMP_X=y\0\0\0executable_path=/bin/sh\0",
+			b"/bin/sh\0\0\0sh\0\0-c\0A=1\0CONTINUUM_X=y\0\0\0executable_path=/bin/sh\0",
 		]
 		.concat();
-		assert_eq!(procargs2_env(&buffer).collect::<Vec<_>>(), [&b"A=1"[..], b"OMP_X=y"]);
+		assert_eq!(procargs2_env(&buffer).collect::<Vec<_>>(), [&b"A=1"[..], b"CONTINUUM_X=y"]);
 		let negative = [&(-1i32).to_ne_bytes()[..], b"/bin/sh\0sh\0A=1\0"].concat();
 		assert_eq!(procargs2_env(&negative).count(), 0);
 		assert_eq!(procargs2_env(&[1, 0]).count(), 0);
@@ -2318,7 +2318,7 @@ mod tests {
 			command
 				.args([SLEEPER_TEST, "--exact", "--ignored"])
 				.env(SLEEPER, "1")
-				.env("OMP_PROC_SYS_TEST", "tagged")
+				.env("CONTINUUM_PROC_SYS_TEST", "tagged")
 				.stdin(Stdio::null())
 				.stdout(stdout)
 				.stderr(Stdio::null());
@@ -2338,8 +2338,8 @@ mod tests {
 		let default = spawn(libc::SIG_DFL, Stdio::piped());
 		let (ignoring_pid, default_pid) = (ignoring.0.id() as i32, default.0.id() as i32);
 
-		assert_eq!(sys::env_value(ignoring_pid, b"OMP_PROC_SYS_TEST").as_deref(), Some(&b"tagged"[..]));
-		assert_eq!(sys::env_value(ignoring_pid, b"OMP_PROC_SYS_TES"), None, "a name prefix is no name");
+		assert_eq!(sys::env_value(ignoring_pid, b"CONTINUUM_PROC_SYS_TEST").as_deref(), Some(&b"tagged"[..]));
+		assert_eq!(sys::env_value(ignoring_pid, b"CONTINUUM_PROC_SYS_TES"), None, "a name prefix is no name");
 		assert_eq!(sys::ignores_hangup(ignoring_pid), Some(true));
 		assert_eq!(sys::ignores_hangup(default_pid), Some(false));
 		assert_eq!(
@@ -2349,11 +2349,11 @@ mod tests {
 		assert_eq!(sys::output_file(default_pid, 1), None, "a pipe is no output file");
 		drop(ignoring);
 		drop(default);
-		assert_eq!(sys::env_value(ignoring_pid, b"OMP_PROC_SYS_TEST"), None, "reaped");
+		assert_eq!(sys::env_value(ignoring_pid, b"CONTINUUM_PROC_SYS_TEST"), None, "reaped");
 	}
 
 	/// Set in [`sleeper`]'s environment when a test spawns it.
-	const SLEEPER: &str = "OMP_PROC_SYS_TEST_SLEEPER";
+	const SLEEPER: &str = "CONTINUUM_PROC_SYS_TEST_SLEEPER";
 	/// [`sleeper`]'s libtest name.
 	const SLEEPER_TEST: &str = "proc_snapshot::tests::sleeper";
 

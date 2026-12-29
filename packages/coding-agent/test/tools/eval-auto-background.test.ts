@@ -1,18 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as evalIndex from "@oh-my-pi/pi-coding-agent/eval";
-import { resetVmContext } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import { resolveJsKernelIdentity } from "@oh-my-pi/pi-coding-agent/eval/js/index";
-import { buildAsyncResultBatchMessage } from "@oh-my-pi/pi-coding-agent/session/async-job-delivery";
-import type { CustomMessage } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import type { EvalToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/eval";
-import { EvalTool } from "@oh-my-pi/pi-coding-agent/tools/eval";
-import { WaitTool } from "@oh-my-pi/pi-coding-agent/tools/wait";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { AgentToolContext } from "@swcstudio/continuum-agent-core";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as evalIndex from "@swcstudio/continuum-coding-agent/eval";
+import { resetVmContext } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import { resolveJsKernelIdentity } from "@swcstudio/continuum-coding-agent/eval/js/index";
+import { buildAsyncResultBatchMessage } from "@swcstudio/continuum-coding-agent/session/async-job-delivery";
+import type { CustomMessage } from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import type { EvalToolDetails } from "@swcstudio/continuum-coding-agent/tools/details/eval";
+import { EvalTool } from "@swcstudio/continuum-coding-agent/tools/eval";
+import { WaitTool } from "@swcstudio/continuum-coding-agent/tools/wait";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 function evalTool(asyncJobManager: AsyncJobManager, maxTimeout = 0): EvalTool {
 	return new EvalTool({

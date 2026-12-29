@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { expect, test } from "bun:test";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 import { SpokenTurnBlock } from "../../../../src/ui/transcript/messages/frame";
 import { single } from "./harness";
 

@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import {
 	buildTransformedCodexRequestBody,
 	convertCodexResponsesMessages,
-} from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
-import { type OpenAIResponsesOptions, streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { openAIResponsesReplaysNativeHistory } from "@oh-my-pi/pi-ai/providers/openai-responses-state";
+} from "@swcstudio/continuum-ai/providers/openai-codex-responses";
+import { type OpenAIResponsesOptions, streamOpenAIResponses } from "@swcstudio/continuum-ai/providers/openai-responses";
+import { openAIResponsesReplaysNativeHistory } from "@swcstudio/continuum-ai/providers/openai-responses-state";
 import {
 	type BuildResponsesInputOptions,
 	buildResponsesInput,
 	convertResponsesAssistantMessage,
-} from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { SYNTHETIC_REASONING_REPLAY_PLACEHOLDER } from "@oh-my-pi/pi-ai/utils/reasoning-source";
+} from "@swcstudio/continuum-ai/providers/openai-shared";
+import { SYNTHETIC_REASONING_REPLAY_PLACEHOLDER } from "@swcstudio/continuum-ai/utils/reasoning-source";
 import type {
 	AssistantMessage,
 	Context,
@@ -23,16 +23,16 @@ import type {
 	Tool,
 	ToolResultMessage,
 	UserMessage,
-} from "@oh-my-pi/pi-ai/types";
+} from "@swcstudio/continuum-ai/types";
 import {
 	createOpenAIResponsesHistoryPayload as historyPayload,
 	sanitizeOpenAIResponsesHistoryItemsForReplay,
 	syncOpenAIResponsesHistoryTexts,
-} from "@oh-my-pi/pi-ai/utils";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { type GeneratedProvider, getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import * as piUtils from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/utils";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { type GeneratedProvider, getBundledModel } from "@swcstudio/continuum-catalog/models";
+import * as piUtils from "@swcstudio/continuum-utils";
 import { createCodexModel } from "./helpers";
 
 beforeEach(() => {

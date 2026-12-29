@@ -309,10 +309,10 @@ const MAX_SPEC_LEN: usize = 32 - 8;
 /// log_format_has: does `format` use escape `esc` (`b` in `%9b`)?
 pub(crate) fn log_format_has(format: &[u8], esc: u8) -> bool {
 	let mut pos = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match memchr::memchr(b'%', &format[pos..]) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match memchr::memchr(b'%', &format[pos..]) {
 		Some(offset) => {
 		let mut p = pos + offset + 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(format.get(p) == Some(&b'\'')) {
 				return Some(());
 			}
@@ -324,7 +324,7 @@ pub(crate) fn log_format_has(format: &[u8], esc: u8) -> bool {
 			p += 1;
 			spec_len += 1;
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(format.get(p).is_some_and(u8::is_ascii_digit) && spec_len < MAX_SPEC_LEN) {
 				return Some(());
 			}
@@ -332,7 +332,7 @@ pub(crate) fn log_format_has(format: &[u8], esc: u8) -> bool {
 			spec_len += 1;
 			None
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(format.get(p) == Some(&b'\'')) {
 				return Some(());
 			}
@@ -381,7 +381,7 @@ pub(super) fn expand(
 	let line_cap = MAXPATHLEN + 1024;
 	let mut out = Vec::with_capacity(format.len() + 64);
 	let mut pos = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(pos < format.len()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -394,7 +394,7 @@ pub(super) fn expand(
 		let mut p = start + 1;
 		let mut humanize: u8 = 0;
 		let mut spec = Spec::default();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(format.get(p) == Some(&b'\'')) {
 				return Some(());
 			}
@@ -410,7 +410,7 @@ pub(super) fn expand(
 			p += 1;
 		}
 		let mut first_digit = true;
-		omp_continuum::unfold(|| match format.get(p).filter(|b| b.is_ascii_digit()) {
+		continuum_kernel::unfold(|| match format.get(p).filter(|b| b.is_ascii_digit()) {
 			Some(&digit) => {
 			if spec_len >= MAX_SPEC_LEN {
 				return Some(());
@@ -427,7 +427,7 @@ pub(super) fn expand(
 		}
 			_ => Some(()),
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(format.get(p) == Some(&b'\'')) {
 				return Some(());
 			}

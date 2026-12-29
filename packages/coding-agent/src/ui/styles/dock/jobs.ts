@@ -1,5 +1,5 @@
 /**
- * Terminal look of the job lines (`col` `omp.hud.jobs`): one row per job, one
+ * Terminal look of the job lines (`col` `continuum.hud.jobs`): one row per job, one
  * cell in — under a working row a dim tree branch (`├─`, the last row's
  * `└─`), then the running mark in accent (the pending mark, muted, while the
  * job is queued), the name, its dim `▸ tail`, and its clock dim at the right
@@ -7,15 +7,21 @@
  * nothing drawn above, a blank row leads. Every row is cut to the width. A
  * click on a job's row sends `jobs.open=<id>`, on the count `jobs.open`.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { formatDuration } from "@oh-my-pi/pi-utils";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import {
+	type Block,
+	defineRolePainter,
+	EMPTY_BLOCK,
+	type Hit,
+	type PaintContext,
+} from "@swcstudio/continuum-tui/term/paint";
+import { truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { formatDuration } from "@swcstudio/continuum-utils";
 import { type JobLine, type JobLinesModel, jobLinesLayout } from "../../dock/jobs";
 import { termOf } from "../messages/fill";
 import { terminalPaddingX } from "../terminal-padding";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Narrowest tail worth showing after a name. */
 const MIN_TAIL = 8;
@@ -69,4 +75,4 @@ function paintJobs(node: UiNode, cx: PaintContext): Block {
 	return { rows, hits };
 }
 
-defineRolePainter("col", "omp.hud.jobs", paintJobs);
+defineRolePainter("col", "continuum.hud.jobs", paintJobs);

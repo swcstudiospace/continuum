@@ -1,13 +1,13 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
- * The completion popup's list (`omp.autocomplete`): the composer's `/command`
+ * The completion popup's list (`continuum.autocomplete`): the composer's `/command`
  * and path rows, and the `@` paths of dialog fields (ask answers and notes).
  */
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import { stripControl } from "@oh-my-pi/pi-tui/text/sanitize";
-import { joinText } from "@oh-my-pi/pi-tui/text/spans";
-import { flattenLine } from "@oh-my-pi/pi-utils";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import { stripControl } from "@swcstudio/continuum-tui/text/sanitize";
+import { joinText } from "@swcstudio/continuum-tui/text/spans";
+import { flattenLine } from "@swcstudio/continuum-utils";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import type { PopupItemTerm, PopupTerm } from "../styles/composer/popup";
 import "../styles/composer/popup";
 import type { AutocompleteItem } from "./autocomplete";
@@ -46,8 +46,8 @@ export function CompletionPopup(props: CompletionPopupProps): JSXNode {
 		if (index !== -1) (props.onRun ?? props.onPick)(index);
 	};
 	return (
-		<overlay key="complete" role="omp.autocomplete" anchor={{ caret: props.caret }} term={props.term}>
-			<col role="omp.select">
+		<overlay key="complete" role="continuum.autocomplete" anchor={{ caret: props.caret }} term={props.term}>
+			<col role="continuum.select">
 				<list
 					key="list"
 					empty="No items"

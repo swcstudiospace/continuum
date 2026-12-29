@@ -2,10 +2,10 @@
  * The browser blocks of a Tern window (Tern's `blocks` op) and how
  * `target` picks the one an open adopts.
  */
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { ToolError } from "../../tool-errors";
 import type { TernSocketClient } from "./wire";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * One browser block of the window. Terns before block adoption list only the
@@ -36,7 +36,7 @@ export interface TernTarget {
 	docked: boolean;
 	/** Whether scripts drive it; omitted by Terns before block adoption. */
 	driven?: boolean;
-	/** The omp tab of this process holding it, if any. */
+	/** The continuum tab of this process holding it, if any. */
 	tab?: string;
 }
 
@@ -55,7 +55,7 @@ function oldTernNote(blocks: readonly TernBlockEntry[]): string {
 	return "";
 }
 
-/** The window's blocks as targets, naming the omp tab (`taken`) holding each. */
+/** The window's blocks as targets, naming the continuum tab (`taken`) holding each. */
 export function ternTargets(blocks: readonly TernBlockEntry[], taken: ReadonlyMap<number, string>): TernTarget[] {
 	return blocks.map(entry => {
 		const target: TernTarget = {
@@ -106,7 +106,7 @@ export async function listTernBlocks(
  * The block `target` names: the block whose id it is (all digits), else the
  * blocks whose URL or title contain it (case-insensitive). Among several,
  * one on screen wins, then one scripts do not drive (the user's own), then
- * the first listed. Blocks in `taken` (other omp tabs drive them) never match.
+ * the first listed. Blocks in `taken` (other continuum tabs drive them) never match.
  */
 export function pickTernBlock(
 	blocks: readonly TernBlockEntry[],

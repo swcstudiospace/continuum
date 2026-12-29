@@ -8,26 +8,30 @@
  * settle correctly across transitions, demotions, and reconnects.
  *
  * Publication is redirected into a temp dir by a spy on `publishCollabHost`,
- * so the registry's real Unix-socket IPC runs without touching ~/.omp.
+ * so the registry's real Unix-socket IPC runs without touching ~/.continuum.
  */
 import { afterEach, beforeEach, describe, expect, it, type Mock, spyOn, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { setImmediate } from "node:timers/promises";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { type CollabGuestUiResult, CollabHost, type CollabHostOptions } from "@oh-my-pi/pi-coding-agent/collab/host";
-import { COLLAB_PROTO, type CollabFrame } from "@oh-my-pi/pi-coding-agent/collab/protocol";
-import * as registry from "@oh-my-pi/pi-coding-agent/collab/registry";
-import { CollabSocket } from "@oh-my-pi/pi-coding-agent/collab/relay-client";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import {
+	type CollabGuestUiResult,
+	CollabHost,
+	type CollabHostOptions,
+} from "@swcstudio/continuum-coding-agent/collab/host";
+import { COLLAB_PROTO, type CollabFrame } from "@swcstudio/continuum-coding-agent/collab/protocol";
+import * as registry from "@swcstudio/continuum-coding-agent/collab/registry";
+import { CollabSocket } from "@swcstudio/continuum-coding-agent/collab/relay-client";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import {
 	hostContext,
 	joinRawGuest,
@@ -116,7 +120,7 @@ let capturedSockets: FakeWebSocket[] = [];
 let host: CollabHost | undefined;
 
 beforeEach(async () => {
-	tmp = await fs.mkdtemp(path.join(os.tmpdir(), "omp-hostreg-"));
+	tmp = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-hostreg-"));
 	installInMemoryRelay();
 	capturedSockets = [];
 	globalThis.WebSocket = class extends FakeWebSocket {

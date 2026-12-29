@@ -272,8 +272,8 @@ ACP delivers retry progress through JSON-RPC extension notifications.
 
 | Method             | Params                                                           |
 | ------------------ | ---------------------------------------------------------------- |
-| `_omp/retry/start` | `sessionId`, `attempt`, `maxAttempts`, `delayMs`, `errorMessage` |
-| `_omp/retry/end`   | `sessionId`, `attempt`, `success`, optional `finalError`         |
+| `_continuum/retry/start` | `sessionId`, `attempt`, `maxAttempts`, `delayMs`, `errorMessage` |
+| `_continuum/retry/end`   | `sessionId`, `attempt`, `success`, optional `finalError`         |
 
 `sessionId` is the ACP session handle. A start reports the scheduled retry attempt and its wait in milliseconds. An end reports the result of the retry sequence. `success: false` covers failure and cancellation. For a cancelled prompt, the `session/prompt` response carries `stopReason: "cancelled"`.
 

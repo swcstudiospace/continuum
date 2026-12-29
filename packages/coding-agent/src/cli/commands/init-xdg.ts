@@ -1,8 +1,8 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
-import { STORAGE_NAME } from "@oh-my-pi/pi-utils";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
+import { resolveStorageRoot } from "@swcstudio/continuum-utils";
 
 export async function initXdg(): Promise<void> {
 	if (process.platform !== "linux" && process.platform !== "darwin") {
@@ -14,11 +14,7 @@ export async function initXdg(): Promise<void> {
 	const stateHome = process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local/state");
 	const cacheHome = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
 
-	const dirs = [
-		path.join(dataHome, STORAGE_NAME),
-		path.join(stateHome, STORAGE_NAME),
-		path.join(cacheHome, STORAGE_NAME),
-	];
+	const dirs = [resolveStorageRoot(dataHome), resolveStorageRoot(stateHome), resolveStorageRoot(cacheHome)];
 
 	await eachAsync(dirs, async dir => {
 		await fs.mkdir(dir, { recursive: true });

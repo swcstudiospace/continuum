@@ -1,10 +1,10 @@
 /**
- * Probe for the OMP-owned OTEL_* design, run as a subprocess by
+ * Probe for the CONTINUUM-owned OTEL_* design, run as a subprocess by
  * otel-env-window.test.ts with an agent dir whose `.env` carries the OTLP
  * configuration. The loader keeps those values out of `process.env`, so this
  * proves what the design depends on:
  *
- * - `exporter`: an `OTLPTraceExporter` constructed inside `withOmpOtelEnv`
+ * - `exporter`: an `OTLPTraceExporter` constructed inside `withContinuumOtelEnv`
  *   still sends to the endpoint, with the headers, from the agent `.env` at
  *   export time, i.e. the SDK reads its env only at construction. The span
  *   pipeline is built outside the window on purpose.
@@ -12,15 +12,15 @@
  *   metric with each signal's `.env` endpoint and headers plus the resource
  *   attributes, and leaves no `OTEL_*` behind in `process.env`.
  * - `init-log-none` / `init-disabled`: the same path with `OTEL_LOG_LEVEL=none`
- *   or `OTEL_SDK_DISABLED=true` in the agent `.env`, which omp itself must
+ *   or `OTEL_SDK_DISABLED=true` in the agent `.env`, which continuum itself must
  *   honor through `$otelEnv`.
  */
 import {
 	flushTelemetryExport,
 	initTelemetryExport,
 	isTelemetryExportEnabled,
-} from "@oh-my-pi/pi-coding-agent/telemetry-export";
-import { logger, withOmpOtelEnv } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/telemetry-export";
+import { logger, withContinuumOtelEnv } from "@swcstudio/continuum-utils";
 import { metrics, trace } from "@opentelemetry/api";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-proto";
 import { SimpleSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
@@ -32,7 +32,7 @@ function leakedOtelNames(): string[] {
 }
 
 if (mode === "exporter") {
-	const exporter = withOmpOtelEnv(() => new OTLPTraceExporter());
+	const exporter = withContinuumOtelEnv(() => new OTLPTraceExporter());
 	const afterWindow = leakedOtelNames();
 	const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
 	provider.getTracer("otel-env-window-probe").startSpan("probe-span").end();

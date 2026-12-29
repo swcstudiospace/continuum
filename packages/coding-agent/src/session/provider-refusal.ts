@@ -8,10 +8,10 @@
  * later request.
  */
 import { basename } from "node:path";
-import type { AssistantMessage, Usage } from "@oh-my-pi/pi-ai";
-import { rawHttpRequestDumpPath } from "@oh-my-pi/pi-ai/utils/http-inspector";
+import type { AssistantMessage, Usage } from "@swcstudio/continuum-ai";
+import { rawHttpRequestDumpPath } from "@swcstudio/continuum-ai/utils/http-inspector";
 import type { SessionEntry } from "./session-entries";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export const PROVIDER_REFUSAL_CUSTOM_TYPE = "provider_refusal";
 

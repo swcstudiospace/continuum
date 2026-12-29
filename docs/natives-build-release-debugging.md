@@ -2,7 +2,7 @@
 
 # Natives Build, Release, and Debugging Runbook
 
-This runbook describes how `@oh-my-pi/pi-natives` produces `.node` addons, generated declarations, and compiled-binary embedded payloads, and how to debug loader/build failures.
+This runbook describes how `@swcstudio/continuum-natives` produces `.node` addons, generated declarations, and compiled-binary embedded payloads, and how to debug loader/build failures.
 
 Every release addon is built by Bazel (`rules_rust` + `crate_universe` + hermetic cc toolchains); both Windows addons cross-build from Linux. The cargo workspace stays authoritative for local Rust iteration (rust-analyzer, `cargo nextest`) and host builds. Runtime loading and embedding are unchanged.
 
@@ -41,14 +41,14 @@ Root `BUILD.bazel` instantiates one `native_addon` per Bazel-built `(platform, a
 
 | Target                               | Platform                                    | Canonical output                      |
 | ------------------------------------ | ------------------------------------------- | ------------------------------------- |
-| `//:natives-linux-x64`      | `//bazel/platforms:linux-x64`      | `pi_natives.linux-x64.node`  |
-| `//:natives-linux-arm64`             | `//bazel/platforms:linux-arm64`             | `pi_natives.linux-arm64.node`         |
-| `//:natives-linux-musl-x64` | `//bazel/platforms:linux-musl-x64` | `pi_natives.linux-x64.node`  |
-| `//:natives-linux-musl-arm64`        | `//bazel/platforms:linux-musl-arm64`        | `pi_natives.linux-arm64.node`         |
-| `//:natives-darwin-x64`     | `//bazel/platforms:darwin-x64`     | `pi_natives.darwin-x64.node` |
-| `//:natives-darwin-arm64`            | `//bazel/platforms:darwin-arm64`            | `pi_natives.darwin-arm64.node`        |
-| `//:natives-win32-x64`      | `//bazel/platforms:win32-x64`      | `pi_natives.win32-x64.node`  |
-| `//:natives-win32-arm64`             | `//bazel/platforms:win32-arm64`             | `pi_natives.win32-arm64.node`         |
+| `//:natives-linux-x64`      | `//bazel/platforms:linux-x64`      | `continuum_natives.linux-x64.node`  |
+| `//:natives-linux-arm64`             | `//bazel/platforms:linux-arm64`             | `continuum_natives.linux-arm64.node`         |
+| `//:natives-linux-musl-x64` | `//bazel/platforms:linux-musl-x64` | `continuum_natives.linux-x64.node`  |
+| `//:natives-linux-musl-arm64`        | `//bazel/platforms:linux-musl-arm64`        | `continuum_natives.linux-arm64.node`         |
+| `//:natives-darwin-x64`     | `//bazel/platforms:darwin-x64`     | `continuum_natives.darwin-x64.node` |
+| `//:natives-darwin-arm64`            | `//bazel/platforms:darwin-arm64`            | `continuum_natives.darwin-arm64.node`        |
+| `//:natives-win32-x64`      | `//bazel/platforms:win32-x64`      | `continuum_natives.win32-x64.node`  |
+| `//:natives-win32-arm64`             | `//bazel/platforms:win32-arm64`             | `continuum_natives.win32-arm64.node`         |
 
 Notes:
 
@@ -59,14 +59,14 @@ Notes:
 
 ### 2) `native_addon` rule (`bazel/defs.bzl`)
 
-`native_addon` wraps `//crates/natives:pi_natives` (a `rust_shared_library`) in a configuration transition that pins, per target:
+`native_addon` wraps `//crates/natives:continuum_natives` (a `rust_shared_library`) in a configuration transition that pins, per target:
 
 - `--platforms=<the addon's platform>`
 - `--compilation_mode=opt`
 - `@rules_rust//rust/settings:lto=thin`
 - extra rustc flag `-Ccodegen-units=16`; non-Darwin builds use `-Cstrip=symbols`, while Darwin uses `-Cstrip=none` and linker stripping (`-Wl,-x,-S`) to avoid rust-objcopy corrupting newer Mach-O dylibs.
 
-This mirrors the old cargo `ci` profile. Because the profile lives **in the transition**, a bare `bazel build //:natives-<t>` is always release-grade regardless of `-c`, and every addon shares one cache entry per (platform, source) pair. The rule then symlinks the produced shared library to the loader's canonical `pi_natives.<platform>-<arch>.node` name, scoped under the rule name (`bazel-bin/natives-<t>/…`) so gnu/musl outputs with identical basenames cannot collide at the package level.
+This mirrors the old cargo `ci` profile. Because the profile lives **in the transition**, a bare `bazel build //:natives-<t>` is always release-grade regardless of `-c`, and every addon shares one cache entry per (platform, source) pair. The rule then symlinks the produced shared library to the loader's canonical `continuum_natives.<platform>-<arch>.node` name, scoped under the rule name (`bazel-bin/natives-<t>/…`) so gnu/musl outputs with identical basenames cannot collide at the package level.
 
 Per-target codegen that is not part of the transition lives in `crates/natives/BUILD.bazel` `rustc_flags` selects: `-Ctarget-cpu=x86-64-v2` for x64 (`@platforms//cpu:x86_64`), the napi link args (`-Wl,-undefined,dynamic_lookup` on macOS, `-Wl,-z,nodelete` on linux — `build.rs`/`napi_build::setup()` is deliberately not wired in), `-Ctarget-feature=-crt-static` for musl, and `-Ctarget-feature=+crt-static` for win32 msvc, x64 and arm64 (paired with the `static_link_msvcrt` cc feature enabled in the `native_addon` transition so the C deps compile `/MT` in lock-step — the shipped `.node` then imports no `VCRUNTIME140.dll` from the VC++ Redistributable). The Cargo host path applies the same `+crt-static` policy to local Windows ARM64 builds in `build-bindings.ts`.
 
@@ -82,7 +82,7 @@ Per-target codegen that is not part of the transition lives in `crates/natives/B
 
 Rust toolchains are nightly (pinned in `MODULE.bazel`), with repo-local musl re-registrations in `//bazel/toolchains` carrying an explicit `@zig_sdk//libc:musl` constraint (rules_rust's generated gnu and musl toolchains otherwise share (os, cpu) constraints).
 
-The darwin-arm64 addon embeds the Apple Foundation Models bridge (`crates/natives/src/applefm/bridge.swift`, Swift 6.4 against the macOS 27 SDK), built by the `applefm_bridge` rule with the `//bazel/toolchains/swift` toolchain: on mac exec hosts the host-detected Xcode/Command Line Tools Swift (`@applefm_swift`), on linux exec hosts the pinned swift.org Swift 6.4.0 for Ubuntu 22.04 (`@swift_linux`) against `@macos_sdk`, linked by `@llvm_darwin_tools`' ld64.lld. The open-source compiler reads the SDK's `.swiftinterface`s as long as the versions match; it needs `-resource-dir` pointed away from the Linux corelibs module maps and `-I <sdk>/usr/lib/swift/shims` (see `bazel/toolchains/swift/linux.bzl`). Without a toolchain (x86_64, or a mac without Swift 6.4 + SDK 27) the bridge is an empty file the addon reports as not built. A set `OMP_APPLEFM_SWIFTC` is the only candidate on mac hosts, and an unusable one fails the build (cargo and Bazel) instead of falling back to Xcode/CLT or the empty file; `OMP_APPLEFM_DISABLE=1` skips detection entirely (no bridge, no host toolchain probing) and conflicts with `OMP_APPLEFM_SWIFTC`. The Nix build sets one of the two on Darwin: nixpkgs' wrapped Swift, or `DISABLE` for `withAppleFm = false`. The AppKit/ScreenCaptureKit helpers (`darwin_helper`) compile with whichever darwin cc toolchain resolved.
+The darwin-arm64 addon embeds the Apple Foundation Models bridge (`crates/natives/src/applefm/bridge.swift`, Swift 6.4 against the macOS 27 SDK), built by the `applefm_bridge` rule with the `//bazel/toolchains/swift` toolchain: on mac exec hosts the host-detected Xcode/Command Line Tools Swift (`@applefm_swift`), on linux exec hosts the pinned swift.org Swift 6.4.0 for Ubuntu 22.04 (`@swift_linux`) against `@macos_sdk`, linked by `@llvm_darwin_tools`' ld64.lld. The open-source compiler reads the SDK's `.swiftinterface`s as long as the versions match; it needs `-resource-dir` pointed away from the Linux corelibs module maps and `-I <sdk>/usr/lib/swift/shims` (see `bazel/toolchains/swift/linux.bzl`). Without a toolchain (x86_64, or a mac without Swift 6.4 + SDK 27) the bridge is an empty file the addon reports as not built. A set `CONTINUUM_APPLEFM_SWIFTC` is the only candidate on mac hosts, and an unusable one fails the build (cargo and Bazel) instead of falling back to Xcode/CLT or the empty file; `CONTINUUM_APPLEFM_DISABLE=1` skips detection entirely (no bridge, no host toolchain probing) and conflicts with `CONTINUUM_APPLEFM_SWIFTC`. The Nix build sets one of the two on Darwin: nixpkgs' wrapped Swift, or `DISABLE` for `withAppleFm = false`. The AppKit/ScreenCaptureKit helpers (`darwin_helper`) compile with whichever darwin cc toolchain resolved.
 
 Linux-hosted Darwin Rust links receive `SDKROOT` from `//bazel/toolchains/darwin:rustc_sdk_env`; native macOS links retain Xcode discovery. Swift's `@swift_darwin_resources` overlay exposes the compiler's Clang headers and the SDK's real Swift runtime directory without Linux module maps. Only this small cross-repository symlink overlay is uncached; the compiler and SDK downloads remain independently cached.
 
@@ -106,7 +106,7 @@ bun scripts/gen-bazel-lock.ts --check   # bazel fetch --repo=@crates --lockfile_
 ```bash
 # Addon for the current host, installed into packages/natives/native/. The host target builds
 # through the local cargo/napi-rs backend by default; set
-# OMP_NATIVE_BUILD_BACKEND=bazel (or pass bazel args after `--`) for bazel:
+# CONTINUUM_NATIVE_BUILD_BACKEND=bazel (or pass bazel args after `--`) for bazel:
 bun --cwd=packages/natives run build          # = bun ../../scripts/bazel-natives.ts host --dest native
 # same, from the repo root:
 bun run build:native
@@ -122,7 +122,7 @@ bazelisk build //:natives-darwin-arm64
 bazelisk build //:natives-all
 ```
 
-The driver builds `host` through the local cargo/napi-rs path (`packages/natives/scripts/build-bindings.ts`) unless Bazel is requested via `OMP_NATIVE_BUILD_BACKEND=bazel` or extra Bazel args. The Cargo path also regenerates declarations and ESM/enum exports. `OMP_NATIVE_BUILD_BACKEND=cargo` forces that host-only path; Windows hosts always use it and cannot build explicit Bazel cross targets. `OMP_NATIVE_CARGO_PROFILE` selects the Cargo profile (default `local`; `ci` is stripped). For explicit targets it runs one `bazel build` for all requested targets, locates outputs via `bazel cquery --output=files` (falling back to the `bazel-bin/natives-<t>/<canonical>.node` path convention), and copies them dereferenced into `--dest` (default `packages/natives/native`). Extra args after `--` go to bazel verbatim. It resolves `bazelisk` (or `bazel`) from `PATH` and honors an `OMP_BAZEL_RC` env var as a `--bazelrc=` startup option (that's how CI injects cache wiring).
+The driver builds `host` through the local cargo/napi-rs path (`packages/natives/scripts/build-bindings.ts`) unless Bazel is requested via `CONTINUUM_NATIVE_BUILD_BACKEND=bazel` or extra Bazel args. The Cargo path also regenerates declarations and ESM/enum exports. `CONTINUUM_NATIVE_BUILD_BACKEND=cargo` forces that host-only path; Windows hosts always use it and cannot build explicit Bazel cross targets. `CONTINUUM_NATIVE_CARGO_PROFILE` selects the Cargo profile (default `local`; `ci` is stripped). For explicit targets it runs one `bazel build` for all requested targets, locates outputs via `bazel cquery --output=files` (falling back to the `bazel-bin/natives-<t>/<canonical>.node` path convention), and copies them dereferenced into `--dest` (default `packages/natives/native`). Extra args after `--` go to bazel verbatim. It resolves `bazelisk` (or `bazel`) from `PATH` and honors an `CONTINUUM_BAZEL_RC` env var as a `--bazelrc=` startup option (that's how CI injects cache wiring).
 
 Building `all` into one dest would clobber gnu addons with musl ones (shared basenames) — the driver refuses; use separate invocations with separate `--dest` dirs.
 
@@ -162,13 +162,13 @@ build --disk_cache=~/.cache/bazel-disk
 
 `.github/workflows/ci.yml` separates `rust_validate` from the addon jobs: `native_addons` produces the linux-x64 pair and `native_addons_cross` (non-PR only) every other target, darwin included — every addon is built on Linux. TypeScript jobs depend only on `native_addons`.
 
-**Pull requests never build or validate Rust.** Native-affecting PRs are rare enough that they don't warrant a PR-side bazel build: `rust_validate` is skipped entirely (`if: github.event_name != 'pull_request'`), and `native_addons` restores the linux-x64 addon main built for the same native sources from actions/cache (`natives-linux-x64-v1-<hash>`, hashed over every native build input: Cargo/Bazel/toolchain settings plus `crates/**` and root `BUILD.bazel`). Without an exact entry (the PR changes native inputs, or main has not built that state yet) it takes main's newest entry, and without any entry the latest `@oh-my-pi/pi-natives-linux-x64` npm release. It smoke-loads the pair, uploads it as the `natives-linux-x64` workflow artifact, and emits a notice whenever the addons are not source-matched. The loader skips its version sentinel for workspace loads, so any of these load fine under a newer checkout; a symbol added after that build is a throwing stub that names the addon and the rebuild command, rather than `undefined`. A PR whose TypeScript tests depend on its own native changes fails visibly; the Rust side is validated post-merge on main and again at release. Only main saves the cache entry (other refs' entries are unreadable elsewhere but still count against the 10 GB repo quota) and prunes all but the newest two.
+**Pull requests never build or validate Rust.** Native-affecting PRs are rare enough that they don't warrant a PR-side bazel build: `rust_validate` is skipped entirely (`if: github.event_name != 'pull_request'`), and `native_addons` restores the linux-x64 addon main built for the same native sources from actions/cache (`natives-linux-x64-v1-<hash>`, hashed over every native build input: Cargo/Bazel/toolchain settings plus `crates/**` and root `BUILD.bazel`). Without an exact entry (the PR changes native inputs, or main has not built that state yet) it takes main's newest entry, and without any entry the latest `@swcstudio/continuum-natives-linux-x64` npm release. It smoke-loads the pair, uploads it as the `natives-linux-x64` workflow artifact, and emits a notice whenever the addons are not source-matched. The loader skips its version sentinel for workspace loads, so any of these load fine under a newer checkout; a symbol added after that build is a throwing stub that names the addon and the rebuild command, rather than `undefined`. A PR whose TypeScript tests depend on its own native changes fails visibly; the Rust side is validated post-merge on main and again at release. Only main saves the cache entry (other refs' entries are unreadable elsewhere but still count against the 10 GB repo quota) and prunes all but the newest two.
 
-On non-PR events all three jobs run on vmon sandboxes (`vmon-large/from=omp-ci`) against the shared remote cache. `rust_validate` runs:
+On non-PR events all three jobs run on vmon sandboxes (`vmon-large/from=continuum-ci`) against the shared remote cache. `rust_validate` runs:
 
 ```bash
 bazelisk --bazelrc="$rc" test //crates/...                 # full Rust suite
-# clippy scope mirrors `cargo clippy --workspace` (libraries, plus omp-shell's
+# clippy scope mirrors `cargo clippy --workspace` (libraries, plus continuum-shell's
 # `obash` binary in the strict set), split by
 # lint policy via a query kind filter:
 bazelisk query "kind('rust_library|rust_shared_library|rust_binary', //crates/ast/... + //crates/edit/... + //crates/iso/... + //crates/natives/... + //crates/shell/... + //crates/vcs/... + //crates/voice/... + //crates/xfs/...)" \
@@ -182,12 +182,12 @@ bazelisk --bazelrc="$rc" build --config=rustfmt //crates/...
 
 - `--config=clippy` = rules_rust clippy aspect + `-Dwarnings`; `--config=clippy-strict` layers the generated `bazel/clippy.bazelrc` for crates with `[lints] workspace = true`.
 - Opted-in crates also set `lint_config = "//bazel/lints:workspace_lints"`. The clippy aspect applies that policy before `-Dwarnings`, so `--config=clippy` enforces workspace lints on any scheduled target even when the strict query omits a crate. `bun scripts/gen-clippy-bazelrc.ts --check` fails if a `crates/*/Cargo.toml` with `[lints] workspace = true` is missing `lint_config` or defines a target (such as a `rust_binary` outside the strict list) that `.github/workflows/ci.yml` does not schedule for Clippy.
-- `--config=clippy-ported` retains zero rustc warnings while allowing the clippy groups permitted by the ported `omp-builtins` manifest.
+- `--config=clippy-ported` retains zero rustc warnings while allowing the clippy groups permitted by the ported `continuum-builtins` manifest.
 - `--config=rustfmt` = rustfmt aspect against the workspace `rustfmt.toml`.
 
 On main, `native_addons` builds `NATIVES_X64_TARGETS` and `native_addons_cross` builds `NATIVES_CROSS_TARGETS` in parallel, each one target per invocation to avoid concurrent-link OOMs; the cross job then checks that the two lists together equal the `//:natives-all` srcs, and that the darwin-arm64 addon embeds the Apple Foundation Models bridge dylib while linking neither the Swift runtime nor FoundationModels (the addon dlopens the bridge only on macOS 27+). The TS fan-out waits only for the pair. `native_addons` uploads the pair as `natives-linux-x64`; `native_addons_cross` uploads everything else as `native-addons`. Downstream jobs use `.github/actions/native-artifacts`: it downloads `natives-linux-x64`, adds `native-addons` only when a requested target is outside that pair, and installs the requested target set without invoking Bazel.
 
-Bazel native jobs need no toolchain setup: bazelisk, Bazel and a warm repository cache are baked into the vmon `omp-ci` template (`infra/vmon/omp_ci_template.py`), while Bazel fetches Rust/zig/LLVM/xwin/Swift and the macOS SDK hermetically (the SDK unpack needs the template's python3). `macos-15` and `windows-11-arm` only run the release smoke tests; they build nothing.
+Bazel native jobs need no toolchain setup: bazelisk, Bazel and a warm repository cache are baked into the vmon `continuum-ci` template (`infra/vmon/continuum_ci_template.py`), while Bazel fetches Rust/zig/LLVM/xwin/Swift and the macOS SDK hermetically (the SDK unpack needs the template's python3). `macos-15` and `windows-11-arm` only run the release smoke tests; they build nothing.
 
 ### Bun store warmer
 
@@ -195,7 +195,7 @@ Bazel native jobs need no toolchain setup: bazelisk, Bazel and a warm repository
 
 ### `bazel-cache` action (`.github/actions/bazel-cache`)
 
-Single source of truth for cache wiring, emitted as a bazelrc fragment (its `rc` output) that consumers pass via `bazelisk --bazelrc=...` or `OMP_BAZEL_RC`. Every Bazel job runs on a vmon runner (`VMON_CI=1`), which selects `--config=ci` plus the template-baked repository/xwin caches (`/opt/bazel-repo-cache`); when the node serves a Bazel cache (`VMON_CACHE_URL` set) it adds `--remote_cache=$VMON_CACHE_URL/bazel` with `--config=cache-rw` on branch/tag events or `--config=cache-ro` on pull requests. Off vmon the fragment carries only `--config=ci` and the build runs uncached.
+Single source of truth for cache wiring, emitted as a bazelrc fragment (its `rc` output) that consumers pass via `bazelisk --bazelrc=...` or `CONTINUUM_BAZEL_RC`. Every Bazel job runs on a vmon runner (`VMON_CI=1`), which selects `--config=ci` plus the template-baked repository/xwin caches (`/opt/bazel-repo-cache`); when the node serves a Bazel cache (`VMON_CACHE_URL` set) it adds `--remote_cache=$VMON_CACHE_URL/bazel` with `--config=cache-rw` on branch/tag events or `--config=cache-ro` on pull requests. Off vmon the fragment carries only `--config=ci` and the build runs uncached.
 
 ### Native artifact actions
 
@@ -205,7 +205,7 @@ Single source of truth for cache wiring, emitted as a bazelrc fragment (its `rc`
 
 This pipeline is inherited from upstream: signing depends on Stencil Labs' certificate, Cloud KMS key and signing service, and a Continuum source install (`bun setup`) uses none of it.
 
-When `release_metadata.is-release` is true (including a main push with its release tag), CI signs on Linux with `scripts/codesign.ts` as Stencil Labs, Inc.: the certificate chain is `scripts/codesign-chain.pem`, its private key stays in Cloud KMS (HSM, project `stencil-base`), and only the `codesign` service (`stencil-hq/platform`, `apps/codesign`) may use it. The job reaches that service as the `codesign-ci` service account by exchanging its GitHub OIDC token (workload identity federation, limited to release workflows run by a maintainer), so no signing secret is stored in Actions, and the service signs only when a maintainer whose GPG key it pins signed the commit the job runs at. The script checks every signature before it writes a file: the certificate's validity, the key's signature against it, and the timestamp's signature and chain. Each Windows `release_binary` leg Authenticode-signs its stamped `pi_natives.win32-*.node` before embedding it, then the final `omp-windows-x64.exe` or `omp-windows-arm64.exe`; `release_native_leaves` publishes those signed addons in the win32 npm leaves; `release_github` writes `SHA256SUMS.txt.p7s`, a detached, timestamped CMS signature over the checksum manifest. That is five KMS signatures per release: two executables, two addons, one manifest. At renewal, replace `codesign-chain.pem` (a reissue onto a new key also changes `keyVersion` in `codesign.ts`). The release's signing mode decides what a failed signature does: `best-effort` (the default) ships that file unsigned (or the release without `SHA256SUMS.txt.p7s`) when Cloud KMS or the timestamp authority fails it, the step showing as failed in the run; `required` fails the release, and smoke then also fails an unsigned Windows file; `skip` signs nothing. `bun scripts/release.ts patch --signing required` writes it into the release commit (a `Signing:` line in its message, which `release_metadata` reads); a manual dispatch takes its `signing` input instead. A file is replaced atomically only after those checks pass, so it is either verifiably signed or left as built. Tagged canary releases use the same signing flow; PRs and non-release pushes do not sign. Native Windows smoke checks the publisher and timestamp of a signed executable before launch and of the addon it extracts; an unsigned one only warns. The GitHub release also attests `SHA256SUMS.txt` using Actions OIDC. See [Install](../README.md#install) for verification.
+When `release_metadata.is-release` is true (including a main push with its release tag), CI signs on Linux with `scripts/codesign.ts` as Stencil Labs, Inc.: the certificate chain is `scripts/codesign-chain.pem`, its private key stays in Cloud KMS (HSM, project `stencil-base`), and only the `codesign` service (`stencil-hq/platform`, `apps/codesign`) may use it. The job reaches that service as the `codesign-ci` service account by exchanging its GitHub OIDC token (workload identity federation, limited to release workflows run by a maintainer), so no signing secret is stored in Actions, and the service signs only when a maintainer whose GPG key it pins signed the commit the job runs at. The script checks every signature before it writes a file: the certificate's validity, the key's signature against it, and the timestamp's signature and chain. Each Windows `release_binary` leg Authenticode-signs its stamped `continuum_natives.win32-*.node` before embedding it, then the final `omp-windows-x64.exe` or `omp-windows-arm64.exe`; `release_native_leaves` publishes those signed addons in the win32 npm leaves; `release_github` writes `SHA256SUMS.txt.p7s`, a detached, timestamped CMS signature over the checksum manifest. That is five KMS signatures per release: two executables, two addons, one manifest. At renewal, replace `codesign-chain.pem` (a reissue onto a new key also changes `keyVersion` in `codesign.ts`). The release's signing mode decides what a failed signature does: `best-effort` (the default) ships that file unsigned (or the release without `SHA256SUMS.txt.p7s`) when Cloud KMS or the timestamp authority fails it, the step showing as failed in the run; `required` fails the release, and smoke then also fails an unsigned Windows file; `skip` signs nothing. `bun scripts/release.ts patch --signing required` writes it into the release commit (a `Signing:` line in its message, which `release_metadata` reads); a manual dispatch takes its `signing` input instead. A file is replaced atomically only after those checks pass, so it is either verifiably signed or left as built. Tagged canary releases use the same signing flow; PRs and non-release pushes do not sign. Native Windows smoke checks the publisher and timestamp of a signed executable before launch and of the addon it extracts; an unsigned one only warns. The GitHub release also attests `SHA256SUMS.txt` using Actions OIDC. See [Install](../README.md#install) for verification.
 
 Binary builds are build-only and run in parallel with the test fan-out. `release_binary` builds every binary on one `ubuntu-22.04` image (bun cross-compiles every target) and needs only the two addon jobs, whose workflow artifacts supply its addons. The darwin legs then sign with `scripts/ci-macos-sign.sh` (rcodesign: Developer ID + notarization when the `APPLE_*` secrets exist, ad hoc otherwise; see `docs/macos-signing-notarization.md`). Before publishing, the `release_smoke` matrix downloads each binary on its own platform and runs `--version` and `--smoke-test`: `ubuntu-22.04` / `ubuntu-24.04-arm` for linux (musl inside an Alpine container), `macos-15-intel` / `macos-15` for darwin (after `codesign --verify --strict`, plus a not-ad-hoc assertion when the `APPLE_*` secrets exist), `windows-2025` / `windows-11-arm` for win32.
 
@@ -214,12 +214,12 @@ Binary builds are build-only and run in parallel with the test fan-out. `release
 ### Where things land / how to inspect
 
 ```bash
-# Outputs (workspace-relative): bazel-bin/natives-<target>/pi_natives.<...>.node
+# Outputs (workspace-relative): bazel-bin/natives-<target>/continuum_natives.<...>.node
 bazelisk cquery --output=files //:natives-linux-x64
 
 # What actions/flags a target produces (add the same --config flags as the build):
 bazelisk aquery 'outputs(".*\.node", deps(//:natives-linux-arm64))'
-bazelisk aquery 'mnemonic("Rustc", deps(//crates/natives:pi_natives))'
+bazelisk aquery 'mnemonic("Rustc", deps(//crates/natives:continuum_natives))'
 
 # Which toolchain resolved (e.g. confirm @msvc_cc, not host cc, for win32):
 bazelisk cquery 'deps(//:natives-win32-x64)' | grep msvc_cc
@@ -251,7 +251,7 @@ bazelisk build --nobuild //:natives-win32-x64
 - **vmon:** the node's per-repository Bazel HTTP cache (`$VMON_CACHE_URL/bazel`; branch and tag jobs write, pull requests read). `--remote_local_fallback` plus retries make an outage degrade to local execution rather than fail the build.
 - **GitHub-hosted:** no remote cache and no Bazel builds; PR runs restore main's linux-x64 pair from actions/cache.
 - **darwin repos:** `@llvm_darwin_tools` (~2 GiB LLVM 23.1.3), `@swift_linux` (~1.1 GiB Swift 6.4.0) and `@macos_sdk` (~70 MiB Command Line Tools package) are sha256-pinned, repository-cache backed and opt into the repo contents cache. The SDK input set is ~50k files, staged into every darwin compile/link sandbox.
-- **msvc repos:** the ~2 GiB LLVM download is sha256-pinned and repository-cache backed; the ~1 GiB xwin CRT/SDK splat is fetched from the Microsoft CDN inside the repo rule and is **not** repo-cache backed — a cold output base re-downloads it unless `OMP_XWIN_CACHE_DIR` and the repo contents cache hold it (CI: both baked into the `omp-ci` template). Microsoft advances the VS channel payload over time, so remote-cache hit rates for win32 actions degrade gracefully after an MS bump (same property the previous cross toolchain had). Win32 link actions also don't share cache entries across host OSes (linux vs mac clang binaries).
+- **msvc repos:** the ~2 GiB LLVM download is sha256-pinned and repository-cache backed; the ~1 GiB xwin CRT/SDK splat is fetched from the Microsoft CDN inside the repo rule and is **not** repo-cache backed — a cold output base re-downloads it unless `CONTINUUM_XWIN_CACHE_DIR` and the repo contents cache hold it (CI: both baked into the `continuum-ci` template). Microsoft advances the VS channel payload over time, so remote-cache hit rates for win32 actions degrade gracefully after an MS bump (same property the previous cross toolchain had). Win32 link actions also don't share cache entries across host OSes (linux vs mac clang binaries).
 - Cache layout, policies and poisoning boundary: `infra/docs/03-caching.md`.
 
 ## Target model and naming conventions
@@ -268,14 +268,14 @@ Every x64 target ships one addon built for the x86-64-v2 floor: `crates/natives/
 
 ### Output filenames
 
-Every target: `pi_natives.<platform>-<arch>.node`. musl addons reuse the gnu filename (`linux-musl-x64` → `pi_natives.linux-x64.node`).
+Every target: `continuum_natives.<platform>-<arch>.node`. musl addons reuse the gnu filename (`linux-musl-x64` → `continuum_natives.linux-x64.node`).
 
 ## Runtime flags
 
-- `PI_NATIVES_DIR`: overrides the native addon extraction/staging root before XDG/default paths; the loader appends the package version. Values are trimmed, `~`-expanded, and normalized; empty or relative values are ignored. Downloaded tree-sitter grammars live in its `grammars/` subdirectory, which the loader passes to the addon and version cleanup leaves alone; other application data stays at its usual location. The directory must be writable only by the user(s) running `continuum`: reuse checks only the file size, and the version sentinel is read after the addon is loaded, so a same-sized file planted by another user would be loaded.
+- `CONTINUUM_NATIVES_DIR`: overrides the native addon extraction/staging root before XDG/default paths; the loader appends the package version. Values are trimmed, `~`-expanded, and normalized; empty or relative values are ignored. Downloaded tree-sitter grammars live in its `grammars/` subdirectory, which the loader passes to the addon and version cleanup leaves alone; other application data stays at its usual location. The directory must be writable only by the user(s) running `continuum`: reuse checks only the file size, and the version sentinel is read after the addon is loaded, so a same-sized file planted by another user would be loaded.
   A directory shared by several `continuum` versions is subject to the normal stale-version cleanup: a newer version's successful load removes older version directories idle for ten minutes that no running process of the same user still uses. Processes of other users cannot be inspected, so in a directory shared between users an older-version run of another user can lose its directory and re-extract on its next fresh process start.
-- `PI_DEBUG_STARTUP`: writes synchronous `[startup] native:…` markers to stderr around loader entry, embedded extraction, candidate loads, and native Tokio runtime installation; use it to localize startup hangs.
-- `PI_COMPILED`: compiled-mode signal. Release compilation constant-folds `process.env.PI_COMPILED` to `"true"`; a populated embedded-addon manifest and Bun embedded URL markers also signal compiled mode.
+- `CONTINUUM_DEBUG_STARTUP`: writes synchronous `[startup] native:…` markers to stderr around loader entry, embedded extraction, candidate loads, and native Tokio runtime installation; use it to localize startup hangs.
+- `CONTINUUM_COMPILED`: compiled-mode signal. Release compilation constant-folds `process.env.CONTINUUM_COMPILED` to `"true"`; a populated embedded-addon manifest and Bun embedded URL markers also signal compiled mode.
 
 ## Embed lifecycle (`embed-native.ts`)
 
@@ -283,14 +283,14 @@ Every target: `pi_natives.<platform>-<arch>.node`. musl addons reuse the gnu fil
 
 1. **Init**: the platform tag comes from the compile target (`CROSS_TARGET` for local builds, the release matrix entry for release builds, else the host).
 2. **Candidate set**:
-   - every platform looks for one `pi_natives.<tag>.node` file.
+   - every platform looks for one `continuum_natives.<tag>.node` file.
 3. **Validate availability**: that file must exist in `packages/natives/native`.
 4. **Validate release and generate frames + manifest**: the addon must contain the current version stamp or legacy version sentinel. Compress it into an in-memory `native/<addon>.node.zst` zstd frame (level 19) and build an in-memory `native/embedded-addon.js` replacement with platform tag, package version, and one `file` entry (filename, decompressed size, content hash, frame path).
 5. **Runtime extraction ready** for compiled mode.
 
 The frames are a pure function of the addon bytes: no container, file names, or timestamps. A release whose addon only changes its version stamp therefore embeds nearly identical bytes, so consecutive binaries differ only where the addon did. Do not reintroduce tar/gzip or per-build metadata into the embedded data.
 
-The overrides stay in memory on purpose: `Bun.build` shares the runtime's directory cache and does not re-read it on a miss, so a build process that imported omp-natives before writing frames to `native/` could not resolve them.
+The overrides stay in memory on purpose: `Bun.build` shares the runtime's directory cache and does not re-read it on a miss, so a build process that imported continuum-natives before writing frames to `native/` could not resolve them.
 
 ## Dev workflow vs shipped/compiled behavior
 
@@ -306,14 +306,14 @@ Typical local loop:
 
 ## Shipped/compiled binary workflow
 
-In compiled mode (`PI_COMPILED`, Bun embedded URL markers, or populated embedded manifest):
+In compiled mode (`CONTINUUM_COMPILED`, Bun embedded URL markers, or populated embedded manifest):
 
-1. Loader computes versioned cache dir: `<getNativesDir()>/<packageVersion>`. The root is `PI_NATIVES_DIR` first (trimmed, `~`-expanded, and normalized; empty or relative values are ignored), then `$XDG_DATA_HOME/omp/natives` when `$XDG_DATA_HOME/omp` already exists, otherwise `~/.omp/natives`.
+1. Loader computes versioned cache dir: `<getNativesDir()>/<packageVersion>`. The root is `CONTINUUM_NATIVES_DIR` first (trimmed, `~`-expanded, and normalized; empty or relative values are ignored), then `$XDG_DATA_HOME/continuum/natives` when `$XDG_DATA_HOME/continuum` already exists, otherwise `~/.continuum/natives`.
 2. If the embedded manifest matches platform+version and has a selectable file, loader decompresses all missing or wrong-sized manifest files from their embedded `<addon>.node.zst` frames into that versioned directory.
 3. Runtime candidate order includes:
    - extracted versioned cache path, if available,
    - versioned cache dir,
-   - legacy compiled-binary dir (`%LOCALAPPDATA%/omp` on Windows, `~/.local/bin` elsewhere),
+   - legacy compiled-binary dir (`%LOCALAPPDATA%/continuum` on Windows, `~/.local/bin` elsewhere),
    - package/executable directories.
 4. The first successfully loaded addon that passes release validation (including legacy identity/compatibility rules) is returned.
 
@@ -325,7 +325,7 @@ Generated declarations currently include exports from these Rust modules:
 
 | Area                   | Representative JS exports                                                                                                          | Rust source                                                                  |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Search/workspace       | `grep`, `search`, `hasMatch`, `fuzzyFind`, `glob`, `listWorkspace`                                                                 | `grep.rs`, `fd.rs`, `glob.rs`, `workspace.rs` (walk/search in `omp-xfs`)   |
+| Search/workspace       | `grep`, `search`, `hasMatch`, `fuzzyFind`, `glob`, `listWorkspace`                                                                 | `grep.rs`, `fd.rs`, `glob.rs`, `workspace.rs` (walk/search in `continuum-xfs`)   |
 | AST/block/summary      | `astGrep`, `astEdit`, `blockRangeAt`, `summarizeCode`                                                                              | `ast.rs`, `block.rs`, `summary.rs`                                           |
 | Text/highlight/tokens  | `visibleWidth`, `truncateToWidth`, `highlightCode`, `countTokens`                                                                  | `text.rs`, `highlight.rs`, `tokens.rs`                                       |
 | Shell/PTY/process/keys | `executeShell`, `Shell`, `PtySession`, `Process`, `parseKey`                                                                       | `shell.rs`, `pty.rs`, `ps.rs`, `keys.rs`                                     |
@@ -367,7 +367,7 @@ bun --cwd=packages/natives run build
 # Explicit targets
 bun scripts/bazel-natives.ts linux-x64 linux-arm64 --dest packages/natives/native
 
-# Raw bazel (output: bazel-bin/natives-<t>/pi_natives.<...>.node)
+# Raw bazel (output: bazel-bin/natives-<t>/continuum_natives.<...>.node)
 bazelisk build //:natives-darwin-arm64
 
 # Regenerate TS typedefs + enum exports (napi CLI, only on Rust API changes)
@@ -379,4 +379,4 @@ bun --cwd=packages/coding-agent run build
 
 ## Orchestrator-side artifact caching
 
-Orchestrator-side artifact caching for `omp-natives` now lives in the standalone `robomp` repository: see its `examples/oh-my-pi/robomp.toml` (`[[artifact_caches]]`).
+Orchestrator-side artifact caching for `continuum-natives` now lives in the standalone `robomp` repository: see its `examples/oh-my-pi/robomp.toml` (`[[artifact_caches]]`).

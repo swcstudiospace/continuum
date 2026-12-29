@@ -49,7 +49,7 @@ pub(super) fn count(text: &str) -> u32 {
 	let mut n = 0;
 	let mut start = 0;
 	let mut chars = text.char_indices().peekable();
-	omp_continuum::unfold(|| match chars.next() {
+	continuum_kernel::unfold(|| match chars.next() {
 		Some((i, ch)) => {
 			if ch == MARKER {
 				n += segment(&text[start..i]) + 3;
@@ -63,7 +63,7 @@ pub(super) fn count(text: &str) -> u32 {
 					.count();
 				n += segment(&text[start..i]) + u32::try_from(pairs.div_ceil(RUN)).unwrap_or(u32::MAX);
 				start = i + 2 * pairs;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if chars.next_if(|&(j, _)| j < start).is_none() {
 						return Some(());
 					}

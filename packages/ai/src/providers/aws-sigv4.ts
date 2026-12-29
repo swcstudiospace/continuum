@@ -11,11 +11,11 @@
  *  - `x-amz-security-token` (only when credentials carry a sessionToken)
  *  - `authorization`
  */
-import { asStrictBytes } from "@oh-my-pi/pi-utils/bytes";
-import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { asStrictBytes } from "@swcstudio/continuum-utils/bytes";
+import { type Break, BREAK, each, forInKeys, unfold } from "@swcstudio/continuum-kernel/unfold";
 
-/** @deprecated Use `asStrictBytes` from `@oh-my-pi/pi-utils`. */
-export { asStrictBytes as asStrict } from "@oh-my-pi/pi-utils/bytes";
+/** @deprecated Use `asStrictBytes` from `@swcstudio/continuum-utils`. */
+export { asStrictBytes as asStrict } from "@swcstudio/continuum-utils/bytes";
 
 export interface AwsCredentials {
 	accessKeyId: string;

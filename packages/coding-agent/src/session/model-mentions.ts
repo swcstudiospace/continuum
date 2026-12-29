@@ -1,6 +1,6 @@
-import type { Model } from "@oh-my-pi/pi-ai";
-import { resolveServedEffortForModel } from "@oh-my-pi/pi-catalog/model-thinking";
-import { isRecord, prompt } from "@oh-my-pi/pi-utils";
+import type { Model } from "@swcstudio/continuum-ai";
+import { resolveServedEffortForModel } from "@swcstudio/continuum-catalog/model-thinking";
+import { isRecord, prompt } from "@swcstudio/continuum-utils";
 import type { ModelRegistry } from "../config/model-registry";
 import { formatModelString } from "../config/model-resolver";
 import modelMentionDescription from "../prompts/agents/model-mention.md" with { type: "text" };
@@ -19,7 +19,7 @@ import {
 } from "./model-mention-syntax";
 import type { SessionEntry } from "./session-entries";
 import type { SessionManager } from "./session-manager";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Journal entry identifying a model the user authorized for delegation. */
 export const MODEL_MENTION_ENTRY_TYPE = "model_mention";

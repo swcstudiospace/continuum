@@ -20,11 +20,11 @@ use std::{
 	},
 };
 
+use continuum_vcs::git::GitRepo;
+use continuum_vfs::{ChangeCollector, ChangeSink, FileAccess, Fs, TouchRoute};
 use ignore::gitignore::{Gitignore, GitignoreBuilder, gitconfig_excludes_path};
 use napi::{bindgen_prelude::Buffer, threadsafe_function::ThreadsafeFunctionCallMode};
 use napi_derive::napi;
-use omp_vcs::git::GitRepo;
-use omp_vfs::{ChangeCollector, ChangeSink, FileAccess, Fs, TouchRoute};
 use parking_lot::Mutex;
 
 use super::{
@@ -78,7 +78,7 @@ struct Rules {
 impl Rules {
 	fn ignores(&self, path: &Path, is_dir: bool) -> bool {
 		let mut layer = Some(self);
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match layer {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match layer {
 			Some(rules) => {
 				if !rules.matcher.is_empty() {
 					let matched = rules.matcher.matched(path, is_dir);
@@ -171,7 +171,7 @@ impl Tracked {
 			if let Some(known) = self.dirs.get(ancestor) {
 				return std::ops::ControlFlow::Break(Some(known.clone()));
 			}
-			match omp_vcs::git::worktree_common_dir_at(ancestor) {
+			match continuum_vcs::git::worktree_common_dir_at(ancestor) {
 				Err(_) => return std::ops::ControlFlow::Break(None),
 				Ok(Some(common)) => {
 					let state = Directory::root(ancestor, &common);
@@ -550,12 +550,12 @@ impl TouchSession {
 /// hook injection for bash runs.
 #[napi]
 pub fn has_seccomp_tracking() -> bool {
-	omp_shell::has_seccomp_tracking()
+	continuum_shell::has_seccomp_tracking()
 }
 
 #[cfg(test)]
 mod tests {
-	use omp_vfs::{canonical_host_path as real_path, change_path};
+	use continuum_vfs::{canonical_host_path as real_path, change_path};
 
 	use super::*;
 
@@ -741,16 +741,16 @@ mod tests {
 
 		let id = "eval-test-tracked-changes";
 		let session = TouchSession::open(id.to_owned(), None).expect("touch session");
-		use omp_vfs::TouchDisposition::{Handled, SkipParent};
+		use continuum_vfs::TouchDisposition::{Handled, SkipParent};
 		let canonical = real_path(&root).unwrap();
-		let filtered = |path: PathBuf| omp_vfs::report_filtered_touch(id, &path);
+		let filtered = |path: PathBuf| continuum_vfs::report_filtered_touch(id, &path);
 		assert_eq!(filtered(canonical.join("build/ignored")), SkipParent);
 		assert_eq!(filtered(canonical.join("skip.out")), Handled);
 		assert_eq!(filtered(canonical.join("build")), Handled);
 		assert_eq!(filtered(real_path(temp.path()).unwrap().join("outside")), SkipParent);
-		let send = |name: &str| omp_vfs::report_touch(id, &root.join(name));
+		let send = |name: &str| continuum_vfs::report_touch(id, &root.join(name));
 		let splice = |name: &str, old, new| {
-			omp_vfs::report_splice(id, &root.join(name), omp_vfs::TouchSplice {
+			continuum_vfs::report_splice(id, &root.join(name), continuum_vfs::TouchSplice {
 				prefix: 0,
 				suffix: 0,
 				old:    Some(old),
@@ -934,7 +934,7 @@ mod tests {
 		)
 		.unwrap();
 		let splice = |p: &Path| {
-			assert!(omp_vfs::report_splice(id, p, omp_vfs::TouchSplice {
+			assert!(continuum_vfs::report_splice(id, p, continuum_vfs::TouchSplice {
 				prefix: 0,
 				suffix: 0,
 				old:    Some(b"a"),

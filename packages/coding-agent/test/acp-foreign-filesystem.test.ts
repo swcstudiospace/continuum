@@ -1,26 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createAcpClientBridge } from "@oh-my-pi/pi-coding-agent/modes/acp/acp-client-bridge";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import type { AgentSideConnection, SessionNotification } from "@oh-my-pi/pi-utils/acp";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createAcpClientBridge } from "@swcstudio/continuum-coding-agent/modes/acp/acp-client-bridge";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { WriteTool } from "@swcstudio/continuum-coding-agent/tools/write";
+import { TempDir } from "@swcstudio/continuum-utils";
+import type { AgentSideConnection, SessionNotification } from "@swcstudio/continuum-utils/acp";
 
 let root: TempDir;
 let cwd: string;
 
 beforeEach(async () => {
-	root = await TempDir.create("omp-acp-foreign-");
-	cwd = root.join("omp");
+	root = await TempDir.create("continuum-acp-foreign-");
+	cwd = root.join("continuum");
 	await fs.mkdir(cwd);
 	await fs.mkdir(root.join("editor"));
 });
 afterEach(() => root.remove());
 
-/** An editor serving `disk`, asked for paths in omp's `cwd` as an ACP client is. */
+/** An editor serving `disk`, asked for paths in continuum's `cwd` as an ACP client is. */
 function connect(disk: string) {
 	const updates: SessionNotification[] = [];
 	const local = (file: string) => path.join(disk, path.relative(cwd, file));
@@ -53,15 +53,15 @@ function connect(disk: string) {
 }
 
 describe("ACP editor file access", () => {
-	it("keeps reads and writes on omp's disk when the editor is on another machine, and says so once", async () => {
+	it("keeps reads and writes on continuum's disk when the editor is on another machine, and says so once", async () => {
 		const editor = root.join("editor");
 		// Both machines hold a checkout at the same path, so nothing but the probe tells them apart.
-		await Bun.write(path.join(cwd, "a.txt"), "omp's copy\n");
+		await Bun.write(path.join(cwd, "a.txt"), "continuum's copy\n");
 		await Bun.write(path.join(editor, "a.txt"), "editor's copy\n");
 		const { session, updates } = connect(editor);
 
 		const read = await new ReadTool(session).execute("r", { path: path.join(cwd, "a.txt") });
-		expect(JSON.stringify(read.content)).toContain("omp's copy");
+		expect(JSON.stringify(read.content)).toContain("continuum's copy");
 		await new WriteTool(session).execute("w", { path: path.join(cwd, "new.txt"), content: "hi\n" });
 
 		expect(await Bun.file(path.join(cwd, "new.txt")).text()).toBe("hi\n");
@@ -70,7 +70,7 @@ describe("ACP editor file access", () => {
 		expect(updates).toHaveLength(1);
 	});
 
-	it("still goes through an editor that shares omp's disk, leaving no probe file", async () => {
+	it("still goes through an editor that shares continuum's disk, leaving no probe file", async () => {
 		const { session, updates } = connect(cwd);
 		const bridge = session.getClientBridge!()!;
 		let written: string | undefined;

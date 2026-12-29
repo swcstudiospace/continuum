@@ -1,5 +1,5 @@
 import * as os from "node:os";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { daemonClient } from "../daemon/client";
 import {
 	decodeMessage,
@@ -15,11 +15,11 @@ import { type DaemonClient, type DaemonTunnel, GLOBAL_SCOPE } from "../daemon/pr
 import { ModelDownloadActivity, type ModelLoadProgressEvent } from "../downloads/model-downloads";
 import { tinyWorkerEnv } from "../tiny/title-client";
 import { resolveWorkerSpawnCmd } from "./worker-client";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Client-side plumbing for the warm model workers (speech-to-text and
- * text-to-speech). The worker process lives in the omp daemon's `speech`
+ * text-to-speech). The worker process lives in the continuum daemon's `speech`
  * module, keyed on the tiny-model device/dtype env and shared by every
  * session; this host opens (find-or-start) that unit, attaches a tunnel, and
  * speaks the binary frame protocol over it. It owns pending-request

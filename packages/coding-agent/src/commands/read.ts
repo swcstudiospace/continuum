@@ -2,7 +2,7 @@
  * Show what the read tool will return for a path, URL, or internal URI.
  */
 
-import { Args, Command } from "@oh-my-pi/pi-utils/cli";
+import { Args, Command } from "@swcstudio/continuum-utils/cli";
 import { readHelp as commandHelp } from "../cli/command-help";
 import { type ReadCommandArgs, runReadCommand } from "../cli/read-cli";
 import { initTheme } from "../ui/theme/service";
@@ -22,7 +22,7 @@ export default class Read extends Command {
 		"continuum read src/foo.ts:50-100",
 		"continuum read src/foo.ts:raw",
 		"continuum read https://example.com",
-		"continuum read omp://",
+		"continuum read continuum://",
 		"continuum read issue://123",
 		"continuum read path/to/archive.zip:dir/file.ts",
 		"continuum read path/to/db.sqlite:users:42",

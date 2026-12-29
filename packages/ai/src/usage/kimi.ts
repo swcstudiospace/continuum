@@ -1,6 +1,6 @@
-import { providerBaseUrl, providerBaseUrlEnv } from "@oh-my-pi/pi-catalog/compat/providers";
-import { toNumber } from "@oh-my-pi/pi-catalog/utils";
-import { $env } from "@oh-my-pi/pi-utils";
+import { providerBaseUrl, providerBaseUrlEnv } from "@swcstudio/continuum-catalog/compat/providers";
+import { toNumber } from "@swcstudio/continuum-catalog/utils";
+import { $env } from "@swcstudio/continuum-utils";
 import { getKimiCommonHeaders } from "../registry/oauth/kimi";
 import type {
 	CredentialRankingStrategy,
@@ -15,7 +15,7 @@ import type {
 } from "../usage";
 import { isRecord } from "../utils";
 import { parseIsoTimestamp, usageStatus } from "./shared";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 // (Refresh is the sole responsibility of AuthStorage; no provider-direct refresh here.)
 
@@ -183,7 +183,7 @@ function buildUsageAmount(row: KimiUsageRow): UsageAmount {
 function toUsageLimit(row: KimiUsageRow, provider: string, index: number, accountId?: string): UsageLimit {
 	// Kimi puts `resetTime` on the limit `detail`, not on `window`, so a
 	// window built from `duration`/`timeUnit` alone carries no resetsAt.
-	// Fall back to the row-level reset so `omp usage` can render
+	// Fall back to the row-level reset so `continuum usage` can render
 	// "resets in …" for the 5h window too.
 	const window: UsageWindow | undefined = row.window
 		? row.window.resetsAt !== undefined || row.resetsAt === undefined

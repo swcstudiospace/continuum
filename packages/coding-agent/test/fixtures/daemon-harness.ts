@@ -1,15 +1,15 @@
 /**
- * Runs a real omp daemon in a private runtime dir for one test.
+ * Runs a real continuum daemon in a private runtime dir for one test.
  *
- * `OMP_DAEMON_DIR` is the only seam the client and server share, so it is set
- * (and `OMP_DAEMON_TCP` cleared) for the duration of one test and restored by
+ * `CONTINUUM_DAEMON_DIR` is the only seam the client and server share, so it is set
+ * (and `CONTINUUM_DAEMON_TCP` cleared) for the duration of one test and restored by
  * `dispose()`, which also shuts the daemon down, kills any process the test
  * tracked, and removes the dir.
  */
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { FileLock } from "@oh-my-pi/pi-natives";
+import { FileLock } from "@swcstudio/continuum-natives";
 import { closeDaemonClient, daemonClient, probeDaemon } from "../../src/daemon/client";
 import { daemonLockPath } from "../../src/daemon/paths";
 import { DAEMON_DIR_ENV, DAEMON_TCP_ENV } from "../../src/daemon/protocol";
@@ -60,7 +60,7 @@ export class IsolatedDaemon {
 
 	static async create(): Promise<IsolatedDaemon> {
 		// Short base: the endpoint is a Unix socket under this dir.
-		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-dmn-"));
+		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-dmn-"));
 		const previousDir = process.env[DAEMON_DIR_ENV];
 		const previousTcp = process.env[DAEMON_TCP_ENV];
 		await closeDaemonClient();

@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { clearCache } from "@oh-my-pi/pi-coding-agent/capability/fs";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { __resetDirsFromEnvForTests, setAgentDir } from "@oh-my-pi/pi-utils";
+import { clearCache } from "@swcstudio/continuum-coding-agent/capability/fs";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { __resetDirsFromEnvForTests, setAgentDir } from "@swcstudio/continuum-utils";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
-const ENV_KEYS = ["PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE"] as const;
+const ENV_KEYS = ["CONTINUUM_CODING_AGENT_DIR", "CONTINUUM_PROFILE", "CONTINUUM_PROFILE"] as const;
 const originalEnv = ENV_KEYS.map(key => [key, process.env[key]] as const);
 const toolSource = (name: string) => `export default api => ({
 	name: ${JSON.stringify(name)},

@@ -1,6 +1,6 @@
 /**
  * Wire types for local mnemopi embeddings. The onnxruntime worker
- * (`embed-worker.ts`) is a child of the omp daemon's `infer` module and reads
+ * (`embed-worker.ts`) is a child of the continuum daemon's `infer` module and reads
  * {@link MnemopiEmbedWorkerInbound} lines on stdin, writing
  * {@link MnemopiEmbedWorkerOutbound} lines on stdout; clients speak the same
  * lines over their daemon tunnel. The daemon SIGKILLs the worker (on wedge,
@@ -13,9 +13,9 @@
  * Hidden subcommand on the main CLI that boots the onnxruntime embeddings
  * worker. Kept in sync with the dispatch in `cli.ts`.
  */
-export const MNEMOPI_EMBED_WORKER_ARG = "__omp_worker_mnemopi_embed";
+export const MNEMOPI_EMBED_WORKER_ARG = "__continuum_worker_mnemopi_embed";
 /** Env var overriding the unit's idle grace (milliseconds); for tests. */
-export const MNEMOPI_EMBED_IDLE_MS_ENV = "OMP_MNEMOPI_EMBED_IDLE_MS";
+export const MNEMOPI_EMBED_IDLE_MS_ENV = "CONTINUUM_MNEMOPI_EMBED_IDLE_MS";
 
 /** Identifier of the fastembed model the worker should load (e.g. `fast-bge-base-en-v1.5`). */
 export type MnemopiEmbedModelId = string;

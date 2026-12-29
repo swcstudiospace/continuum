@@ -1,5 +1,5 @@
-import { createRoot, isUiNode, type JSXNode } from "@oh-my-pi/pi-tui";
-import { paintNode, type StaticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
+import { createRoot, isUiNode, type JSXNode } from "@swcstudio/continuum-tui";
+import { paintNode, type StaticEnvironment } from "@swcstudio/continuum-tui/term/paint";
 
 /** Paint an app once and return only the visible row text. */
 export function paintAppRows(view: () => JSXNode, env: StaticEnvironment, width: number): string[] {

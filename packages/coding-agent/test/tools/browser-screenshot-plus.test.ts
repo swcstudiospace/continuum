@@ -1,12 +1,12 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { disposeAllVmContexts } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
-import { releaseAllTabs } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import { EvalTool } from "@oh-my-pi/pi-coding-agent/tools/eval";
-import type { ScreenshotResult } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-protocol";
+import type { Model } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { disposeAllVmContexts } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import { createBrowserPrelude } from "@swcstudio/continuum-coding-agent/tools/browser";
+import { releaseAllTabs } from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import { EvalTool } from "@swcstudio/continuum-coding-agent/tools/eval";
+import type { ScreenshotResult } from "@swcstudio/continuum-coding-agent/tools/browser/tab-protocol";
 import { browserHarness, browserSession, resultText, browserValue, htmlUrl } from "../helpers/Ucodingagen5";
 import { chromiumAvailable } from "./chromium-probe";
 
@@ -182,7 +182,8 @@ body { margin: 0; }
 	/** Run `body` with opens going to headless Chromium: backend overrides would send them to a relay or cmux surface. */
 	async function withoutBackendOverrides(body: () => Promise<void>): Promise<void> {
 		const savedEnv = { ...process.env };
-		for (const key of ["PI_BROWSER_RELAY", "PI_BROWSER_CMUX", "PI_BROWSER_TERN"]) delete process.env[key];
+		for (const key of ["CONTINUUM_BROWSER_RELAY", "CONTINUUM_BROWSER_CMUX", "CONTINUUM_BROWSER_TERN"])
+			delete process.env[key];
 		try {
 			await body();
 		} finally {

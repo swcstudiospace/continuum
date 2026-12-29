@@ -1,6 +1,6 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { expect, test } from "bun:test";
-import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
+import { createTestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
 import { reportSheetView } from "../../../../src/modes/controllers/command-views";
 import { nativeShell } from "../../../helpers/native-shell";
 import type { ContextViewData } from "../../../../src/session/context-view-model";

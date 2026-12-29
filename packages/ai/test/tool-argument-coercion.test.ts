@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { ToolCall } from "@oh-my-pi/pi-ai/types";
-import { type ValidateToolArgumentsOptions, validateToolArguments } from "@oh-my-pi/pi-ai/utils/validation";
+import { type } from "@swcstudio/continuum-schema";
+import type { ToolCall } from "@swcstudio/continuum-ai/types";
+import { type ValidateToolArgumentsOptions, validateToolArguments } from "@swcstudio/continuum-ai/utils/validation";
 
 type Props = Record<string, unknown>;
 type Case = [title: string, schema: unknown, args: unknown, expected: unknown];

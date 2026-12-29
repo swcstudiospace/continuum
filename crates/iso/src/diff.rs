@@ -118,7 +118,7 @@ async fn git_diff(merged: &Path) -> IsoResult<Diff> {
 	untracked_paths.sort_unstable();
 
 	let state = (untracked_paths.into_iter(), files);
-	let mut files = omp_continuum::drive(state, |(mut paths, mut files)| async move {
+	let mut files = continuum_kernel::drive(state, |(mut paths, mut files)| async move {
 		let Some(path_bytes) = paths.next() else {
 			return std::ops::ControlFlow::Break(Ok::<_, IsoError>(files));
 		};

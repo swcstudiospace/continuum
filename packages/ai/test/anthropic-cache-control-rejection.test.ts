@@ -13,19 +13,22 @@
  * Both latches are written on success, so an unrelated 400 costs one request.
  */
 import { describe, expect, it } from "bun:test";
-import { isCacheControlUnsupported } from "@oh-my-pi/pi-ai/error";
-import { resetAccountScopedProviderSessionState } from "@oh-my-pi/pi-ai/provider-session-state";
+import { isCacheControlUnsupported } from "@swcstudio/continuum-ai/error";
+import { resetAccountScopedProviderSessionState } from "@swcstudio/continuum-ai/provider-session-state";
 import {
 	buildAnthropicClientOptions,
 	clearAnthropicFastModeFallback,
 	type AnthropicOptions,
 	streamAnthropic,
-} from "@oh-my-pi/pi-ai/providers/anthropic";
-import { AnthropicMessagesClient, type AnthropicMessagesClientLike } from "@oh-my-pi/pi-ai/providers/anthropic-client";
-import type { CacheControlEphemeral, MessageCreateParams } from "@oh-my-pi/pi-ai/providers/anthropic-wire";
-import type { AssistantMessage, Context, FetchImpl, Model, ProviderSessionState } from "@oh-my-pi/pi-ai/types";
-import { requestBodyText } from "@oh-my-pi/pi-ai/utils/request-body";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+} from "@swcstudio/continuum-ai/providers/anthropic";
+import {
+	AnthropicMessagesClient,
+	type AnthropicMessagesClientLike,
+} from "@swcstudio/continuum-ai/providers/anthropic-client";
+import type { CacheControlEphemeral, MessageCreateParams } from "@swcstudio/continuum-ai/providers/anthropic-wire";
+import type { AssistantMessage, Context, FetchImpl, Model, ProviderSessionState } from "@swcstudio/continuum-ai/types";
+import { requestBodyText } from "@swcstudio/continuum-ai/utils/request-body";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import { withOfficialAnthropicEndpoint } from "./helpers";
 
 const EXT_TTL = "extended-cache-ttl-2025-04-11";

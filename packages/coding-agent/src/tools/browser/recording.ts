@@ -2,9 +2,9 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
 import { ToolError } from "../tool-errors";
-import { untilAborted } from "@oh-my-pi/pi-utils/abortable";
-import type { HTMLElement } from "@oh-my-pi/pi-utils/dom";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
+import { untilAborted } from "@swcstudio/continuum-utils/abortable";
+import type { HTMLElement } from "@swcstudio/continuum-utils/dom";
+import { TempDir } from "@swcstudio/continuum-utils/temp";
 import type { Protocol } from "devtools-protocol";
 import type { CDPSession, Page } from "puppeteer-core";
 import { resizeImage } from "../../utils/image-resize";
@@ -12,7 +12,7 @@ import { buildChangedFrameContactSheetPng, requireMediaBinary, runFfmpeg } from 
 import { resolveToCwd } from "../path-utils";
 import { readPageViewport } from "./launch";
 import type { RunOutput } from "./run-output";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_FPS = 30;
 const DEFAULT_QUALITY = 80;
@@ -52,7 +52,7 @@ interface CursorPageGlobal {
 	readonly document: CursorDocument;
 	readonly innerWidth: number;
 	readonly innerHeight: number;
-	__ompRecordingCursorCleanup?: () => void;
+	__continuumRecordingCursorCleanup?: () => void;
 	addEventListener(type: string, listener: (event: CursorMouseEvent) => void, capture: boolean): void;
 	removeEventListener(type: string, listener: (event: CursorMouseEvent) => void, capture: boolean): void;
 }
@@ -227,7 +227,7 @@ function recordingError(error: unknown, action: string): BrowserRecordingError {
 export function installCursorOverlay(): void {
 	const state = globalThis as unknown as CursorPageGlobal;
 	const document = state.document;
-	state.__ompRecordingCursorCleanup?.();
+	state.__continuumRecordingCursorCleanup?.();
 	let root: CursorElement | undefined;
 	let pointer: CursorElement | undefined;
 	const onMove = (event: CursorMouseEvent): void => {
@@ -243,9 +243,9 @@ export function installCursorOverlay(): void {
 		ripple.addEventListener("animationend", () => ripple.remove(), { once: true });
 	};
 	const mount = (): void => {
-		if (document.getElementById("__omp_recording_cursor__")) return;
+		if (document.getElementById("__continuum_recording_cursor__")) return;
 		root = document.createElement("div");
-		root.id = "__omp_recording_cursor__";
+		root.id = "__continuum_recording_cursor__";
 		root.setAttribute("aria-label", "Continuum recording cursor overlay");
 		root.setAttribute("aria-hidden", "true");
 		root.setAttribute("inert", "");
@@ -253,7 +253,7 @@ export function installCursorOverlay(): void {
 		const shadow = root.attachShadow({ mode: "open" });
 		const style = document.createElement("style");
 		style.textContent =
-			".pointer{position:absolute;left:0;top:0;width:0;height:0;border-left:8px solid white;border-top:14px solid black;border-right:4px solid transparent;filter:drop-shadow(0 0 1px white);transform:translate(-100px,-100px);transform-origin:0 0}.ripple{position:absolute;width:8px;height:8px;margin:-4px;border:2px solid #fff;border-radius:999px;box-shadow:0 0 0 1px #000;animation:omp-recording-ripple .45s ease-out forwards}@keyframes omp-recording-ripple{to{width:34px;height:34px;margin:-17px;opacity:0}}";
+			".pointer{position:absolute;left:0;top:0;width:0;height:0;border-left:8px solid white;border-top:14px solid black;border-right:4px solid transparent;filter:drop-shadow(0 0 1px white);transform:translate(-100px,-100px);transform-origin:0 0}.ripple{position:absolute;width:8px;height:8px;margin:-4px;border:2px solid #fff;border-radius:999px;box-shadow:0 0 0 1px #000;animation:continuum-recording-ripple .45s ease-out forwards}@keyframes continuum-recording-ripple{to{width:34px;height:34px;margin:-17px;opacity:0}}";
 		pointer = document.createElement("div");
 		pointer.className = "pointer";
 		shadow.append(style, pointer);
@@ -263,21 +263,21 @@ export function installCursorOverlay(): void {
 	else document.addEventListener("DOMContentLoaded", mount, { once: true });
 	state.addEventListener("mousemove", onMove, true);
 	state.addEventListener("mousedown", onDown, true);
-	state.__ompRecordingCursorCleanup = () => {
+	state.__continuumRecordingCursorCleanup = () => {
 		document.removeEventListener("DOMContentLoaded", mount);
 		state.removeEventListener("mousemove", onMove, true);
 		state.removeEventListener("mousedown", onDown, true);
 		root?.remove();
-		document.getElementById("__omp_recording_cursor__")?.remove();
-		delete state.__ompRecordingCursorCleanup;
+		document.getElementById("__continuum_recording_cursor__")?.remove();
+		delete state.__continuumRecordingCursorCleanup;
 	};
 }
 
 /** Page function removing the cursor overlay `installCursorOverlay` drew, and its listeners. */
 export function removeCursorOverlay(): void {
 	const state = globalThis as unknown as CursorPageGlobal;
-	state.__ompRecordingCursorCleanup?.();
-	state.document.getElementById("__omp_recording_cursor__")?.remove();
+	state.__continuumRecordingCursorCleanup?.();
+	state.document.getElementById("__continuum_recording_cursor__")?.remove();
 }
 
 class CdpRecordingSource implements RecordingFrameSource {
@@ -503,7 +503,7 @@ export class RecordingController {
 		this.#starting = true;
 		let spool: TempDir | undefined;
 		try {
-			spool = await TempDir.create("omp-browser-recording-");
+			spool = await TempDir.create("continuum-browser-recording-");
 			if (validated.cursor) await source.installCursor(signal);
 			const viewport = await source.viewport(signal);
 			const active: ActiveRecording = {

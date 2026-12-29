@@ -1,5 +1,5 @@
-import { type } from "@oh-my-pi/omptype";
-import { logger, VERSION } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import { logger, VERSION } from "@swcstudio/continuum-utils";
 import { buildModel } from "./build";
 import { collapseBuiltVariants } from "./compat/collapse";
 import { isRosterManagedModel } from "./compat/providers";
@@ -22,7 +22,7 @@ import {
 	type Provider,
 } from "./types";
 import { isRecord } from "./utils";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Cache age after which a discovered roster is stale, unless a manager sets `cacheTtlMs`. */
 export const DEFAULT_CACHE_TTL_MS = 2 * 60 * 60 * 1000;

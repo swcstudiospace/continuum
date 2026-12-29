@@ -8,9 +8,9 @@ import {
 	type JsonSchemaValidationIssue,
 	type JsonSchemaValidationResult,
 	validateJsonSchemaValue,
-} from "@oh-my-pi/pi-ai/utils/schema";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
+} from "@swcstudio/continuum-ai/utils/schema";
+import { isRecord } from "@swcstudio/continuum-utils";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
 import { jtdToJsonSchema, normalizeSchema } from "./jtd-to-json-schema";
 import {
 	type Break,
@@ -21,7 +21,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 type SchemaRecord = Record<string, unknown>;
 

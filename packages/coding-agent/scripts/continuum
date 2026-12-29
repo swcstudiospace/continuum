@@ -30,30 +30,33 @@ cli=$scripts_dir/../src/cli.ts
 preload=$scripts_dir/continuum.ts
 timing_preload=$scripts_dir/../../utils/src/module-timer.ts
 
-launch_dir=${OMP_DEV_LAUNCH_DIR:-${HOME}/.omp/.dev-cwd}
+config_dir=${HOME}/.continuum
+# An existing legacy root stays in use: creating the current one would hide its data.
+[ -d "$config_dir" ] || [ ! -d "${HOME}/.omp" ] || config_dir=${HOME}/.omp # rename:keep
+launch_dir=${CONTINUUM_DEV_LAUNCH_DIR:-${OMP_DEV_LAUNCH_DIR:-${config_dir}/.dev-cwd}} # rename:keep
 [ -d "$launch_dir" ] || mkdir -p "$launch_dir"
 
-# OMP_JITDUMP=1: JavaScriptCore logs every JIT compilation to
-# ~/.omp/jitdump/jit-*-<pid>.dump so native profilers (`sample`, perf) can name
-# JIT frames. Bun reads the options only at startup; omp unsets them before
+# CONTINUUM_JITDUMP=1: JavaScriptCore logs every JIT compilation to
+# ~/.continuum/jitdump/jit-*-<pid>.dump so native profilers (`sample`, perf) can name
+# JIT frames. Bun reads the options only at startup; continuum unsets them before
 # spawning anything and deletes dumps of exited processes. Dumps grow by
 # megabytes per second while code compiles.
-if [ "${OMP_JITDUMP:-}" = 1 ]; then
+if [ "${CONTINUUM_JITDUMP:-${OMP_JITDUMP:-}}" = 1 ]; then # rename:keep
 	BUN_JSC_useJITDump=1
-	BUN_JSC_jitDumpDirectory=${HOME}/.omp/jitdump
+	BUN_JSC_jitDumpDirectory=${config_dir}/jitdump
 	[ -d "$BUN_JSC_jitDumpDirectory" ] || mkdir -p "$BUN_JSC_jitDumpDirectory"
 	export BUN_JSC_useJITDump BUN_JSC_jitDumpDirectory
 fi
 
-OMP_LAUNCH_CWD=$PWD
-export OMP_LAUNCH_CWD
+CONTINUUM_LAUNCH_CWD=$PWD
+export CONTINUUM_LAUNCH_CWD
 cd "$launch_dir"
 # Herdr 0.7.5 validates the foreground process name and only recognizes this
-# agent as `omp`. The macOS shell can present that name while running the
+# agent as `omp`. The macOS shell can present that name while running the # rename:keep
 # development CLI through Bun.
 run_bun() {
 	if [ "${HERDR_ENV:-}" = 1 ] && [ "$(uname -s)" = Darwin ]; then
-		exec -a omp bun "$@"
+		exec -a omp bun "$@" # rename:keep
 	fi
 	exec bun "$@"
 }
@@ -61,7 +64,7 @@ run_bun() {
 # Plain timing measures startup without source instrumentation. Match whole
 # tokens, using the same option separators as the timing report.
 sep='[,:;+[:space:]]'
-case ",${PI_TIMING:-}," in
+case ",${CONTINUUM_TIMING:-${OMP_TIMING:-${PI_TIMING:-}}}," in # rename:keep
 	*${sep}modules${sep}* | *${sep}full${sep}*)
 		run_bun --preload "$preload" --preload "$timing_preload" "$cli" "$@" ;;
 esac

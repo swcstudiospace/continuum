@@ -133,7 +133,7 @@ class "kimi" {
 			}
 		}
 	}
-	// K3 reasoning reaches omp as its plaintext trace on every host, and K3 was
+	// K3 reasoning reaches continuum as its plaintext trace on every host, and K3 was
 	// trained to read all of its earlier reasoning back (preserved thinking).
 	// A recall probe showed the reasoning slot of moonshot, openrouter and devin
 	// reaches the model, so K3 reasoning moves between those hosts natively

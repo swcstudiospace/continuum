@@ -6,7 +6,7 @@
  * catalog not loaded yet is fetched in the async pass (never waiting on
  * servers still connecting). URI templates are skipped: they need arguments.
  */
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { MENTIONABLE_PRELUDES, preludeMentionUrl } from "../../../eval/mentionable-preludes";
 import { MCPManager, type MCPManagerApi } from "../../../mcp/manager";
 import { FuzzyQuery, FuzzyText } from "../../../utils/fuzzy";
@@ -20,7 +20,7 @@ import {
 	type MentionSourceResult,
 	rankedSourceResult,
 } from "../types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_INTEGRATION_ITEMS = 25;
 

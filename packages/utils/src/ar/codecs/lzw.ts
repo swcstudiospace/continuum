@@ -1,6 +1,6 @@
 import { ArchiveError, toArchiveError } from "../error";
 import { BoundedOutput } from "./bounded-output";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const CLEAR_CODE = 256;
 const FIRST_BLOCK_CODE = 257;

@@ -1,4 +1,4 @@
-//! `top` builtin, moved from `omp-shell`.
+//! `top` builtin, moved from `continuum-shell`.
 
 use std::{
 	borrow::Cow,
@@ -12,7 +12,7 @@ use std::{
 };
 
 use clap::Parser;
-use omp_continuum::drive;
+use continuum_kernel::drive;
 use tokio::time;
 
 use crate::{

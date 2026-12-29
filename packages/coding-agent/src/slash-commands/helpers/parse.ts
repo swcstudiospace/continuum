@@ -1,6 +1,6 @@
-import { slashCommandName } from "@oh-my-pi/pi-utils/slash-command";
+import { slashCommandName } from "@swcstudio/continuum-utils/slash-command";
 import type { ParsedSlashCommand, SlashCommandResult, SlashCommandRuntime } from "../types";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface ParsedSubcommand {
 	verb: string;
@@ -37,7 +37,7 @@ export function parseSlashCommand(text: string): ParsedSlashCommand | null {
  *
  * Pass `failed` when the command consumed the input but did not accomplish
  * what was asked (usage error, unknown server, refused operation): interactive
- * hosts ignore it, print mode turns it into a nonzero exit code so `omp -p`
+ * hosts ignore it, print mode turns it into a nonzero exit code so `continuum -p`
  * automation does not treat a failed builtin as success.
  */
 export function commandConsumed(options?: { agentInvoked?: boolean; failed?: boolean }): {
@@ -55,7 +55,7 @@ export function commandConsumed(options?: { agentInvoked?: boolean; failed?: boo
 /**
  * Emit a usage/error message and consume the command as failed: the command
  * consumed the input but did not accomplish what was asked. Interactive hosts
- * ignore the marker; print mode turns it into a nonzero exit code so `omp -p`
+ * ignore the marker; print mode turns it into a nonzero exit code so `continuum -p`
  * automation does not treat a failed builtin as success.
  */
 export async function usage(text: string, runtime: SlashCommandRuntime): Promise<SlashCommandResult> {

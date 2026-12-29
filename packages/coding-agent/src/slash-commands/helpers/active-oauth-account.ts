@@ -1,8 +1,8 @@
-import type { UsageLimit, UsageReport } from "@oh-my-pi/pi-ai";
-import { matchesUsageAccount } from "@oh-my-pi/pi-ai/auth/usage-report";
+import type { UsageLimit, UsageReport } from "@swcstudio/continuum-ai";
+import { matchesUsageAccount } from "@swcstudio/continuum-ai/auth/usage-report";
 import type { AuthStorage, OAuthAccountIdentity } from "../../session/auth-storage";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { sanitizeText } from "@swcstudio/continuum-utils";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Codex's orgName is the login-time plan, not a workspace name. */
 export function codexUsagePlan(report: UsageReport): string | undefined {

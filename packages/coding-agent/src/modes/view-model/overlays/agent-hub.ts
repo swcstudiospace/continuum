@@ -1,4 +1,4 @@
-import type { TranscriptFileIdentity } from "@oh-my-pi/pi-wire";
+import type { TranscriptFileIdentity } from "@swcstudio/continuum-wire";
 
 /** Result of one host-backed transcript read for the Agent Hub viewer. */
 export interface AgentHubRemoteTranscript {

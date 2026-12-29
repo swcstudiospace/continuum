@@ -1,17 +1,17 @@
 import { describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { syncAllSessions } from "@oh-my-pi/omp-stats/aggregator";
-import { closeDb, initDb } from "@oh-my-pi/omp-stats/db";
-import { handleApi, startServer } from "@oh-my-pi/omp-stats/server";
-import type { SpotlightAgentScope, SpotlightDashboardStats } from "@oh-my-pi/omp-stats/shared-types";
+import { syncAllSessions } from "@swcstudio/continuum-stats/aggregator";
+import { closeDb, initDb } from "@swcstudio/continuum-stats/db";
+import { handleApi, startServer } from "@swcstudio/continuum-stats/server";
+import type { SpotlightAgentScope, SpotlightDashboardStats } from "@swcstudio/continuum-stats/shared-types";
 import {
 	buildSpotlightDashboard,
 	getSpotlightDashboardStats,
 	getSpotlightSessionContext,
-} from "@oh-my-pi/omp-stats/spotlight-aggregator";
-import { argumentTokens } from "@oh-my-pi/omp-stats/spotlight-ingest";
-import { getSessionsDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-stats/spotlight-aggregator";
+import { argumentTokens } from "@swcstudio/continuum-stats/spotlight-ingest";
+import { getSessionsDir } from "@swcstudio/continuum-utils";
 import { type ShapeSpec, SpotlightSessionBuilder } from "./helpers/spotlight-session";
 import { installStatsTestIsolation } from "./helpers/temp-agent";
 

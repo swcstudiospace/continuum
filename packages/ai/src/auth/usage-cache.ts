@@ -1,4 +1,4 @@
-import { normalizeStencilCloudOrigin, STENCIL_PROVIDER } from "@oh-my-pi/pi-catalog/wire/stencil-cloud";
+import { normalizeStencilCloudOrigin, STENCIL_PROVIDER } from "@swcstudio/continuum-catalog/wire/stencil-cloud";
 import type { AuthCredentialStore } from "./store";
 import type { AuthCredential, OAuthCredential } from "./types";
 import type { CredentialPool } from "./pool";
@@ -6,7 +6,7 @@ import type { Provider } from "../types";
 import type { UsageCredential, UsageProvider, UsageReport } from "../usage";
 import { DEFAULT_CLAUDE_API_BASE_URL, normalizeClaudeApiBaseUrl } from "../usage/claude-api";
 import { isRecord } from "../utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const USAGE_CACHE_PREFIX = "usage_cache:";
 const USAGE_FORCE_REFRESH_CACHE_PREFIX = "force-refresh:";

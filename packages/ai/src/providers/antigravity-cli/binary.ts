@@ -1,9 +1,9 @@
 /** Managed agy releases, installed from Google's manifest without running its shell-profile installer. */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { $env, formatBytes, getAntigravityCliDir, isEnoent, logger, withFileLock } from "@oh-my-pi/pi-utils";
+import { $env, formatBytes, getAntigravityCliDir, isEnoent, logger, withFileLock } from "@swcstudio/continuum-utils";
 import type { FetchImpl } from "../../types";
-import { eachAsync, forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync, forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 const MANIFEST_BASE_URL = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests";
 const UPDATE_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -29,7 +29,7 @@ export function agyGeminiDir(): string {
 
 /** Resolves an existing override or installs agy; subsequent calls check for updates at most daily. */
 export async function resolveAgyBinary(fetchImpl: FetchImpl = fetch): Promise<string> {
-	const override = $env.PI_AGY_PATH;
+	const override = $env.CONTINUUM_AGY_PATH;
 	if (override) return override;
 	return ensureAgyInstalled(path.join(getAntigravityCliDir(), "bin"), fetchImpl);
 }

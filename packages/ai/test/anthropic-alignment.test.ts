@@ -3,11 +3,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as tls from "node:tls";
-import { type as arkType } from "@oh-my-pi/omptype";
-import { Effort } from "@oh-my-pi/pi-ai";
-import { NO_AUTH_SENTINEL } from "@oh-my-pi/pi-ai/auth-retry";
-import { getEnvApiKey } from "@oh-my-pi/pi-ai/env-api-key";
-import { streamBedrock } from "@oh-my-pi/pi-ai/providers/amazon-bedrock";
+import { type as arkType } from "@swcstudio/continuum-schema";
+import { Effort } from "@swcstudio/continuum-ai";
+import { NO_AUTH_SENTINEL } from "@swcstudio/continuum-ai/auth-retry";
+import { getEnvApiKey } from "@swcstudio/continuum-ai/env-api-key";
+import { streamBedrock } from "@swcstudio/continuum-ai/providers/amazon-bedrock";
 import {
 	type AnthropicClientOptionsArgs,
 	type AnthropicOptions,
@@ -20,16 +20,16 @@ import {
 	isClaudeCloakingUserId,
 	streamAnthropic,
 	stripClaudeToolPrefix,
-} from "@oh-my-pi/pi-ai/providers/anthropic";
+} from "@swcstudio/continuum-ai/providers/anthropic";
 import {
 	type AnthropicHeaderOptions,
 	buildAnthropicHeaders,
 	mapStainlessArch,
 	mapStainlessOs,
-} from "@oh-my-pi/pi-ai/providers/anthropic-headers";
-import type { MessageCreateParams } from "@oh-my-pi/pi-ai/providers/anthropic-wire";
-import { getClaudeCodeVersion } from "@oh-my-pi/pi-ai/providers/claude-code-fingerprint";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
+} from "@swcstudio/continuum-ai/providers/anthropic-headers";
+import type { MessageCreateParams } from "@swcstudio/continuum-ai/providers/anthropic-wire";
+import { getClaudeCodeVersion } from "@swcstudio/continuum-ai/providers/claude-code-fingerprint";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
 import type {
 	AssistantMessage,
 	Context,
@@ -38,11 +38,11 @@ import type {
 	ThinkingConfig,
 	TJsonSchema,
 	Tool,
-} from "@oh-my-pi/pi-ai/types";
-import { resolveClaudeCodeTurn } from "@oh-my-pi/pi-ai/providers/claude-code-turn";
-import { requestBodyText } from "@oh-my-pi/pi-ai/utils/request-body";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { removeSyncWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/types";
+import { resolveClaudeCodeTurn } from "@swcstudio/continuum-ai/providers/claude-code-turn";
+import { requestBodyText } from "@swcstudio/continuum-ai/utils/request-body";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { removeSyncWithRetries } from "@swcstudio/continuum-utils";
 import { withEnv, withOfficialAnthropicEndpoint } from "./helpers";
 import { bedrockAnthropicChunkEvent } from "./helpers/bedrock-stream";
 
@@ -105,7 +105,7 @@ const OPUS_55 = model({ id: "claude-opus-5-5", thinking: ADAPTIVE });
 const OPUS_56 = model({ id: "claude-opus-5-6" });
 const SONNET_56 = model({ id: "claude-sonnet-5-6" });
 /**
- * Claude Code 2.1.336's captured main-request betas for Opus 5.5 with a 1h cache, plus omp's
+ * Claude Code 2.1.336's captured main-request betas for Opus 5.5 with a 1h cache, plus continuum's
  * fallback credit. Deferred tools add `advanced-tool-use-2025-11-20` per request.
  */
 const CC_OAUTH_BETAS =

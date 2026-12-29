@@ -1,18 +1,18 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { executeBash } from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
-import { loadExtensions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import type { ExtensionAgentIdentity } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import { __resetShellConfigCacheForTests, getShellConfig } from "@oh-my-pi/pi-utils/procmgr";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { executeBash } from "@swcstudio/continuum-coding-agent/exec/bash-executor";
+import { loadExtensions } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import type { ExtensionAgentIdentity } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
+import { __resetShellConfigCacheForTests, getShellConfig } from "@swcstudio/continuum-utils/procmgr";
 
 const SUBAGENT: ExtensionAgentIdentity = { kind: "sub", id: "0-Task", name: "task", depth: 1, parentId: "Main" };
 
-const ENV_KEY = "PI_TEST_SESSION_SCOPED_ENV";
+const ENV_KEY = "CONTINUUM_TEST_SESSION_SCOPED_ENV";
 
 // Exports the current session id, the way an extension attributes child
 // processes (commit trailers, audit logs) to the session that ran them.
@@ -104,9 +104,9 @@ describe("session lifecycle environment reaches bash commands", () => {
 
 	it("keeps persistent shell state when a lifecycle event changes no environment variables", async () => {
 		const { emitStart, id } = await start();
-		await run("export PI_TEST_PERSISTENT_MARK=kept", id);
+		await run("export CONTINUUM_TEST_PERSISTENT_MARK=kept", id);
 		await emitStart();
-		expect(await run(`printf '%s' "$PI_TEST_PERSISTENT_MARK"`, id)).toBe("kept");
+		expect(await run(`printf '%s' "$CONTINUUM_TEST_PERSISTENT_MARK"`, id)).toBe("kept");
 	});
 
 	it("isolates a parent's spawn environment from an in-process subagent's session start", async () => {

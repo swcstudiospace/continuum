@@ -4,12 +4,12 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import * as natives from "@oh-my-pi/pi-natives";
-import { formatBytes, pluralize } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
-import { Args, CliUsageError, Command, Flags } from "@oh-my-pi/pi-utils/cli";
+import * as natives from "@swcstudio/continuum-natives";
+import { formatBytes, pluralize } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
+import { Args, CliUsageError, Command, Flags } from "@swcstudio/continuum-utils/cli";
 import { toksHelp as commandHelp } from "../cli/command-help";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Display name and served model lines per native encoding; `Record` keeps it exhaustive. */
 const ENCODINGS: Record<natives.Encoding, { name: string; models: string }> = {

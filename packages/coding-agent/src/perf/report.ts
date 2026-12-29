@@ -6,10 +6,10 @@
  * terminal); `ui/overlays/panels/perf-report.tsx` draws it natively.
  */
 import { Database } from "bun:sqlite";
-import { formatDuration, formatPercent, getPerfDir, isRecord } from "@oh-my-pi/pi-utils";
+import { formatDuration, formatPercent, getPerfDir, isRecord } from "@swcstudio/continuum-utils";
 import { aggregatePerfDir, perfDbPath } from "./aggregate";
 import { OTHER_STACK } from "./protocol";
-import { type Break, BREAK, each, first as firstKernel, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first as firstKernel, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Default and largest report span, in days (the store keeps 30). */
 export const PERF_REPORT_DAYS = 7;

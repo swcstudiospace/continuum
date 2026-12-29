@@ -104,7 +104,7 @@ impl Interp<'_> {
 		};
 		if direct && let Some(source) = open(self, name) { return Ok(Some(source)); }
 		let dirs = self.av("main::INC").elems().clone();
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(dirs), |dir| -> PResult<std::ops::ControlFlow<_>> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(dirs), |dir| -> PResult<std::ops::ControlFlow<_>> {
 			self.poll()?;
 			let value = read_sv(&dir);
 			if matches!(value, Value::Ref(_)) {
@@ -162,7 +162,7 @@ impl Interp<'_> {
 			let state = returned.get(1).cloned().unwrap_or(Value::Undef);
 			let sep = RecordSep::default();
 			let topic = new_sv(Value::Undef);
-			omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 				self.poll()?;
 				let line = if let Some(io) = &io {
 					let line = io.borrow_mut().read_record(&sep);

@@ -1,24 +1,24 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { Agent, type AgentMessage, type AgentTool, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import { type Api, type Context, Effort, type Model } from "@oh-my-pi/pi-ai";
-import { createMockModel, type MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { parseModelPattern } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { CustomToolAdapter } from "@oh-my-pi/pi-coding-agent/extensibility/custom-tools/wrapper";
-import { IrcBus } from "@oh-my-pi/pi-coding-agent/irc/bus";
-import { MCPTool } from "@oh-my-pi/pi-coding-agent/mcp/tool-bridge";
-import type { MCPServerConnection } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { getRestorableSessionModels } from "@oh-my-pi/pi-coding-agent/session/session-context";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { type } from "@swcstudio/continuum-schema";
+import { Agent, type AgentMessage, type AgentTool, ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import { type Api, type Context, Effort, type Model } from "@swcstudio/continuum-ai";
+import { createMockModel, type MockResponse } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { parseModelPattern } from "@swcstudio/continuum-coding-agent/config/model-resolver";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { CustomToolAdapter } from "@swcstudio/continuum-coding-agent/extensibility/custom-tools/wrapper";
+import { IrcBus } from "@swcstudio/continuum-coding-agent/irc/bus";
+import { MCPTool } from "@swcstudio/continuum-coding-agent/mcp/tool-bridge";
+import type { MCPServerConnection } from "@swcstudio/continuum-coding-agent/mcp/types";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { getRestorableSessionModels } from "@swcstudio/continuum-coding-agent/session/session-context";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import {
 	cfgPrewalkEnabled,
 	cfgPrewalkFrom,
@@ -26,19 +26,19 @@ import {
 	cfgRetryBaseDelayMs,
 	cfgRetryFallbackChains,
 	cfgRetryFallbackRevertPolicy,
-} from "@oh-my-pi/pi-coding-agent/session/settings";
-import { executeBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-registry";
-import type { TuiSlashCommandRuntime } from "@oh-my-pi/pi-coding-agent/slash-commands/types";
-import { AUTO_THINKING } from "@oh-my-pi/pi-coding-agent/thinking/levels";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+} from "@swcstudio/continuum-coding-agent/session/settings";
+import { executeBuiltinSlashCommand } from "@swcstudio/continuum-coding-agent/slash-commands/builtin-registry";
+import type { TuiSlashCommandRuntime } from "@swcstudio/continuum-coding-agent/slash-commands/types";
+import { AUTO_THINKING } from "@swcstudio/continuum-coding-agent/thinking/levels";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
 import {
 	dispatchToolCommand,
 	type ToolCommandDispatch,
 	type ToolCommandState,
-} from "@oh-my-pi/pi-coding-agent/tools/tool-commands";
-import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
-import type { ConfiguredThinkingLevel } from "@oh-my-pi/pi-coding-agent/utils/render-utils";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/tool-commands";
+import { WriteTool } from "@swcstudio/continuum-coding-agent/tools/write";
+import type { ConfiguredThinkingLevel } from "@swcstudio/continuum-coding-agent/utils/render-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { mockSchedulerWaitWithClock } from "./helpers/mock-scheduler-clock";
 
@@ -861,7 +861,7 @@ describe("AgentSession prewalk", () => {
 		const sessionManager = SessionManager.inMemory();
 		sessionManager.appendCustomMessageEntry(
 			"prewalk-plan",
-			"legacy plan nudge written by an older OMP version",
+			"legacy plan nudge written by an older CONTINUUM version",
 			false,
 			undefined,
 			"agent",

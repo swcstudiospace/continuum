@@ -245,7 +245,7 @@ impl Scene {
 			return Err(invalid("hit-test point is outside this canvas"));
 		}
 		let mut pixel = Pixmap::new(1, 1).ok_or_else(|| invalid("cannot allocate hit-test pixel"))?;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			self.marks.iter().rev(),
 			|m| -> CoreResult<std::ops::ControlFlow<_>> {
 				let (dx, dy) = (m.dx - x.floor(), m.dy - y.floor());

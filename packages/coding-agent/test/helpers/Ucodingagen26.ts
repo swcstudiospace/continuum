@@ -1,6 +1,6 @@
 import { vi } from "bun:test";
 import * as path from "node:path";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
 import { resultText as textOutput, toolSession } from "./ucodingagen7";
 
 export { textOutput };

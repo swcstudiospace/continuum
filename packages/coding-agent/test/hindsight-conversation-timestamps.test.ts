@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { HindsightApi } from "@oh-my-pi/pi-coding-agent/hindsight/client";
-import { loadHindsightConfig } from "@oh-my-pi/pi-coding-agent/hindsight/config";
-import { HindsightSessionState } from "@oh-my-pi/pi-coding-agent/hindsight/state";
-import { extractMessages } from "@oh-my-pi/pi-coding-agent/hindsight/transcript";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { HindsightApi } from "@swcstudio/continuum-coding-agent/hindsight/client";
+import { loadHindsightConfig } from "@swcstudio/continuum-coding-agent/hindsight/config";
+import { HindsightSessionState } from "@swcstudio/continuum-coding-agent/hindsight/state";
+import { extractMessages } from "@swcstudio/continuum-coding-agent/hindsight/transcript";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { SessionEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
 
 import { asGlobalFetch } from "./helpers/fetch-mock";
 import { hindsightConfig } from "./helpers/Ucodingagen27";
@@ -170,11 +170,11 @@ describe("Hindsight conversation tags", () => {
 
 	it("trims and deduplicates configured tags against project and conversation tags", async () => {
 		const settings = Settings.isolated({
-			"hindsight.conversationTags": [" source:chat", "harness:omp ", " project:pi ", "source:chat"],
+			"hindsight.conversationTags": [" source:chat", "harness:continuum ", " project:pi ", "source:chat"],
 		});
 		const { items, retain } = retainHarness(SESSION_START, settings, ["project:pi"]);
 		await retain();
-		expect(items[0].tags).toEqual(["project:pi", "source:chat", "harness:omp"]);
+		expect(items[0].tags).toEqual(["project:pi", "source:chat", "harness:continuum"]);
 	});
 
 	it("preserves the original tags when no conversation tags are configured", async () => {
@@ -184,9 +184,9 @@ describe("Hindsight conversation tags", () => {
 	});
 
 	it("uses configured tags without a project tag and skips invalid entries", async () => {
-		const settings = Settings.isolated({ "hindsight.conversationTags": ["harness:omp", 42, " "] });
+		const settings = Settings.isolated({ "hindsight.conversationTags": ["harness:continuum", 42, " "] });
 		const { items, retain } = retainHarness(SESSION_START, settings);
 		await retain();
-		expect(items[0].tags).toEqual(["harness:omp"]);
+		expect(items[0].tags).toEqual(["harness:continuum"]);
 	});
 });

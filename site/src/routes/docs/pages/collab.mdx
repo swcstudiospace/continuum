@@ -123,10 +123,10 @@ The stream terminal is a chat console. Type a message and press `Enter` to chat 
 Run `/record` in any interactive session to start capturing the screen. The status line shows **● REC**. Run `/record` again to stop. Continuum prints where the file was saved:
 
 ```text
-Saved 4m12s recording to /tmp/omp-recordings/2026-09-22T10-00-00-1a2b3c4d.ompcast · replay: continuum play · share: continuum clip
+Saved 4m12s recording to /tmp/continuum-recordings/2026-09-22T10-00-00-1a2b3c4d.ompcast · replay: continuum play · share: continuum clip
 ```
 
-Recordings are saved in an `omp-recordings` folder inside your system's temporary directory. Recording needs no account and works alongside a live stream.
+Recordings are saved in an `continuum-recordings` folder inside your system's temporary directory. Recording needs no account and works alongside a live stream.
 
 Replay it in your terminal:
 
@@ -157,7 +157,7 @@ continuum clip -t "Streaming the lexer" -d "Rewrote the tokenizer live"
 **Streaming and recording.** Viewers get the rendered screen, not the session data. Before a row leaves the session, Continuum masks secrets with `••••••`:
 
 - values of environment variables with secret-looking names, and every value in the directory's `.env` file;
-- entries in `.omp/secrets.yml` and `~/.omp/agent/secrets.yml`;
+- entries in `.continuum/secrets.yml` and `~/.continuum/agent/secrets.yml`;
 - common credential formats, such as provider API keys, JWTs, and private key blocks;
 - anything matching a pattern you add to `stream.redactPatterns`.
 

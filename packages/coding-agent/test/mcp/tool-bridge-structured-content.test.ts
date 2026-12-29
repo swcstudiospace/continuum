@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import type { AgentTool, AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import type { MCPToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/mcp";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { AgentTool, AgentToolContext } from "@swcstudio/continuum-agent-core";
+import type { MCPToolDetails } from "@swcstudio/continuum-coding-agent/tools/details/mcp";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { resetSettingsForTest, Settings } from "../../src/config/settings";
 import { bridgeValueFromToolResult } from "../../src/eval/js/tool-bridge";
 import type { CustomToolContext, CustomToolResult } from "../../src/extensibility/custom-tools/types";

@@ -4,9 +4,9 @@
  * cursor movement, `\r` progress lines and colors come out as a terminal
  * drew them.
  */
-import { sanitizeText } from "@oh-my-pi/pi-utils";
-import type { BufferCell, Terminal } from "@oh-my-pi/pi-utils/vterm";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { sanitizeText } from "@swcstudio/continuum-utils";
+import type { BufferCell, Terminal } from "@swcstudio/continuum-utils/vterm";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const RESET = "\x1b[0m";
 const SGR = /\x1b\[([0-9;]*)m/g;
@@ -19,7 +19,7 @@ let vterm: Promise<typeof Terminal> | undefined;
 
 /** The headless terminal, loaded on the first replay so startup never evaluates it. */
 function loadTerminal(): Promise<typeof Terminal> {
-	vterm ??= import("@oh-my-pi/pi-utils/vterm").then(module => module.Terminal);
+	vterm ??= import("@swcstudio/continuum-utils/vterm").then(module => module.Terminal);
 	return vterm;
 }
 

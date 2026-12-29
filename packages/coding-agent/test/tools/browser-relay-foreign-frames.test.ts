@@ -3,8 +3,8 @@ import {
 	closeLaunchedBrowser,
 	ensureChromiumExecutable,
 	RENDERER_PRIORITY_ARGS,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
-import { type HiddenFrame, isHiddenFrame } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/protocol";
+} from "@swcstudio/continuum-coding-agent/tools/browser/launch";
+import { type HiddenFrame, isHiddenFrame } from "@swcstudio/continuum-coding-agent/tools/browser/relay/protocol";
 import puppeteer from "puppeteer-core";
 import { onForeignFramesHidden, pastForeignFrames } from "../../../browser-relay/extension/foreign-frames";
 import { rejectionOf } from "../helpers/rejection";
@@ -26,7 +26,8 @@ const RELAY_ID = "ponmlkjihgfedcbaponmlkjihgfedcba";
  * world may load it, under the URL Chrome normalises), or nothing.
  */
 function loadInPage(url: string): { url: string; title?: string } | null {
-	if (url.toLowerCase().startsWith(`chrome-extension://${RELAY_ID}/`)) return { url: url.toLowerCase(), title: "omp" };
+	if (url.toLowerCase().startsWith(`chrome-extension://${RELAY_ID}/`))
+		return { url: url.toLowerCase(), title: "continuum" };
 	return url.startsWith(`chrome-extension://${OTHER_ID}/inline/`) ? { url, title: OTHER_TITLE } : null;
 }
 

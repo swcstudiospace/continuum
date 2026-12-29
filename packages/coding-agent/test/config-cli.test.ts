@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { getProjectDir, setProjectDir, TempDir } from "@oh-my-pi/pi-utils";
+import { getProjectDir, setProjectDir, TempDir } from "@swcstudio/continuum-utils";
 import { expectConfigExit, runConfig, runConfigJson, useTempAgentDir } from "./helpers/ucodingagen22";
 
-const agentDir = useTempAgentDir("omp-config-cli-");
+const agentDir = useTempAgentDir("continuum-config-cli-");
 const cliEntry = path.join(import.meta.dir, "..", "src", "cli.ts");
 
 async function runCliProcess(args: string[], env: Record<string, string>) {
@@ -11,7 +11,13 @@ async function runCliProcess(args: string[], env: Record<string, string>) {
 		stdout: "pipe",
 		stderr: "pipe",
 		// A lone delimiter names no overlay yet stays set, so `.env` files cannot fill it at startup.
-		env: { ...process.env, NO_COLOR: "1", PI_CODING_AGENT_DIR: agentDir(), PI_CONFIG_FILES: path.delimiter, ...env },
+		env: {
+			...process.env,
+			NO_COLOR: "1",
+			CONTINUUM_CODING_AGENT_DIR: agentDir(),
+			CONTINUUM_CONFIG_FILES: path.delimiter,
+			...env,
+		},
 	});
 	const [exitCode, output, error] = await Promise.all([
 		proc.exited,
@@ -65,8 +71,8 @@ describe("config CLI schema coverage", () => {
 	it("reports the value written to config.yml and the layer that still overrides it", async () => {
 		const overlayPath = path.join(agentDir(), "overlay.yml");
 		await Bun.write(overlayPath, "compaction:\n  enabled: false\n");
-		const previousConfigFiles = process.env.PI_CONFIG_FILES;
-		process.env.PI_CONFIG_FILES = overlayPath;
+		const previousConfigFiles = process.env.CONTINUUM_CONFIG_FILES;
+		process.env.CONTINUUM_CONFIG_FILES = overlayPath;
 		try {
 			expect(await runConfigJson({ action: "set", key: "compaction.enabled", value: "true", flags: {} })).toEqual({
 				key: "compaction.enabled",
@@ -74,18 +80,18 @@ describe("config CLI schema coverage", () => {
 				overriddenBy: "overlay",
 			});
 		} finally {
-			if (previousConfigFiles === undefined) delete process.env.PI_CONFIG_FILES;
-			else process.env.PI_CONFIG_FILES = previousConfigFiles;
+			if (previousConfigFiles === undefined) delete process.env.CONTINUUM_CONFIG_FILES;
+			else process.env.CONTINUUM_CONFIG_FILES = previousConfigFiles;
 		}
 	});
 
-	it("loads PI_CONFIG_FILES overlays in path-list order", async () => {
+	it("loads CONTINUUM_CONFIG_FILES overlays in path-list order", async () => {
 		const overlays = ["high", "max"].map(level => path.join(agentDir(), `${level}-overlay.yml`));
 		await Promise.all(
 			overlays.map(file => Bun.write(file, `defaultThinkingLevel: ${path.basename(file, "-overlay.yml")}\n`)),
 		);
 		const { exitCode, output, error } = await runCliProcess(["config", "get", "defaultThinkingLevel", "--json"], {
-			PI_CONFIG_FILES: overlays.join(path.delimiter),
+			CONTINUUM_CONFIG_FILES: overlays.join(path.delimiter),
 		});
 		expect([exitCode, error]).toEqual([0, ""]);
 		expect(JSON.parse(output)).toMatchObject({ key: "defaultThinkingLevel", value: "max", type: "enum" });
@@ -98,13 +104,13 @@ describe("config list --scope", () => {
 	const writeConfigs = (global: string, project = "defaultThinkingLevel: high\n") =>
 		Promise.all([
 			Bun.write(path.join(agentDir(), "config.yml"), global),
-			Bun.write(path.join(projectDir.path(), ".omp", "config.yml"), project),
+			Bun.write(path.join(projectDir.path(), ".continuum", "config.yml"), project),
 		]);
 	const listLayer = (scope: "global" | "project") =>
 		runConfigJson<Record<string, Record<string, unknown>>>({ action: "list", flags: { scope } });
 
 	beforeEach(() => {
-		projectDir = TempDir.createSync("omp-config-cli-project-");
+		projectDir = TempDir.createSync("continuum-config-cli-project-");
 		setProjectDir(projectDir.path());
 	});
 

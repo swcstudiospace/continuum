@@ -1,5 +1,5 @@
 /**
- * Emits `omp_rpc/_wire.py`: Python types, decoders, and client methods for the
+ * Emits `continuum_rpc/_wire.py`: Python types, decoders, and client methods for the
  * RPC wire bundle.
  *
  * Mapping:
@@ -26,7 +26,7 @@ import {
 	type WireType,
 } from "./model";
 import type { RpcWireCommand } from "../../src/modes/rpc/wire";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 interface PythonBinding {
 	/** `Def.key` → Python attribute name, where snake_case would break the public API. */
@@ -404,7 +404,7 @@ class PythonEmitter {
 				lines.push(`    ${name}: ${optional} = None\n${fieldDoc}`);
 			}
 		});
-		// Required fields come first in omptype's emission, so defaults never precede them; kw_only keeps
+		// Required fields come first in continuum-schema's emission, so defaults never precede them; kw_only keeps
 		// construction independent of declaration order anyway.
 		return `@dataclass(slots=True, frozen=True, kw_only=True)\nclass ${def.name}${base ? `(${base})` : ""}:\n${docstring(def.doc, "    ")}${lines.join("")}`;
 	}
@@ -784,7 +784,7 @@ function unionLeavesForListeners(model: WireModel, name: string, binding: Python
 	return members.flatMap(member => unionLeavesForListeners(model, member, binding));
 }
 
-/** Renders `omp_rpc/_wire.py`. */
+/** Renders `continuum_rpc/_wire.py`. */
 export function emitPython(model: WireModel): string {
 	return new PythonEmitter(model, PYTHON_BINDING).emit();
 }

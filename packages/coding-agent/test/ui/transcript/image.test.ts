@@ -6,14 +6,14 @@ import {
 	setNativeRenderingForTest,
 	signal,
 	type UiNode,
-} from "@oh-my-pi/pi-tui";
-import type { TerminalCapabilities } from "@oh-my-pi/pi-tui/driver/contract";
-import { TerminalImages } from "@oh-my-pi/pi-tui/driver/images/store";
-import { driverImages } from "@oh-my-pi/pi-tui/term/backend";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
-import { CONSERVATIVE_EMOJI } from "@oh-my-pi/pi-tui/theme/contract";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+} from "@swcstudio/continuum-tui";
+import type { TerminalCapabilities } from "@swcstudio/continuum-tui/driver/contract";
+import { TerminalImages } from "@swcstudio/continuum-tui/driver/images/store";
+import { driverImages } from "@swcstudio/continuum-tui/term/backend";
+import { paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { describeTree } from "@swcstudio/continuum-tui/testing/corpus";
+import { CONSERVATIVE_EMOJI } from "@swcstudio/continuum-tui/theme/contract";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { bindEffects } from "../../../src/config/registry";
 import { Settings } from "../../../src/config/settings";
 import { cfgTuiMaxInlineImageColumns, cfgTuiMaxInlineImageRows } from "../../../src/modes/settings";
@@ -238,7 +238,7 @@ test("a native file preview has a height limit but its fallback blob has no max 
 	if (!image) throw new Error("expected a fallback image");
 	expect(describeTree(image, env)).toEqual({
 		k: "image",
-		p: { role: "omp.tool.read.image", alt: expect.any(String), blob: expect.any(String), w: 1, h: 1 },
+		p: { role: "continuum.tool.read.image", alt: expect.any(String), blob: expect.any(String), w: 1, h: 1 },
 	});
 });
 

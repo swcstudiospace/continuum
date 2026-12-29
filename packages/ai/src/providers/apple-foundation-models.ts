@@ -1,6 +1,6 @@
 /**
  * Apple Foundation Models: Apple's on-device system language model (macOS 27+,
- * Apple silicon), driven in-process through the omp-natives Swift bridge
+ * Apple silicon), driven in-process through the continuum-natives Swift bridge
  * (`crates/natives/src/applefm/bridge.swift`).
  *
  * Every request lowers the full conversation into a Foundation Models
@@ -9,10 +9,10 @@
  * Tool calls are returned, not executed, so the agent loop runs them and
  * resumes by sending their outputs in the next request.
  */
-import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
-import type { StandardEffort } from "@oh-my-pi/pi-catalog/effort";
-import { appleFmAvailability, appleFmCancel, appleFmGenerate } from "@oh-my-pi/pi-natives";
-import { parseStreamingJsonThrottled } from "@oh-my-pi/pi-utils";
+import { emit, end, generateAsync } from "@swcstudio/continuum-kernel/generate";
+import type { StandardEffort } from "@swcstudio/continuum-catalog/effort";
+import { appleFmAvailability, appleFmCancel, appleFmGenerate } from "@swcstudio/continuum-natives";
+import { parseStreamingJsonThrottled } from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
 import { parseToolCallArguments } from "../utils/tool-call-arguments";
 import type {
@@ -32,7 +32,7 @@ import { decodeFoundationModelsArguments, toFoundationModelsSchema, toolWireSche
 import { transformMessages } from "./transform-messages";
 import { joinTextWithImagePlaceholder, partitionVisionContent } from "./vision-guard";
 import { createInitialAssistantMessage, failStream, finishStream } from "./assistant-stream";
-import { each, forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 /** Options for the `apple-foundation-models` API. */
 export interface AppleFoundationModelsOptions extends StreamOptions {

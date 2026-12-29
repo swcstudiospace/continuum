@@ -161,7 +161,7 @@ fn put(l: &mut [Elem], i: i32, e: Elem) {
 /// zsh `ZR_strlen` from `i`.
 fn zr_strlen(l: &[Elem], i: i32) -> i32 {
 	let mut n = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if at(l, i + n).chr == 0 {
 			return Some(());
 		}
@@ -264,7 +264,7 @@ fn incpos(line: &[char], pos: usize, combining: bool) -> usize {
 	// zsh `alignmultiwordleft(pos, 0)`: on a combining character of a
 	// glyph with a base character?
 	let mut loc = pos - 1;
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		if is_basechar(line[loc]) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -278,7 +278,7 @@ fn incpos(line: &[char], pos: usize, combining: bool) -> usize {
 		std::ops::ControlFlow::Break(value) => return value,
 	}
 	let mut loc = pos + 1;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if loc >= ll {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -679,7 +679,7 @@ const fn inblank(c: u8) -> bool {
 /// a sign first) and the bytes it took.
 fn zstrtol10(s: &[u8]) -> (i64, usize) {
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(s.get(i).is_some_and(|&c| inblank(c))) {
 			return Some(());
 		}
@@ -691,7 +691,7 @@ fn zstrtol10(s: &[u8]) -> (i64, usize) {
 		i += 1;
 	}
 	let mut v: i64 = 0;
-	omp_continuum::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
+	continuum_kernel::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
 		Some(&c) => {
 			v = v.wrapping_mul(10).wrapping_add(i64::from(c - b'0'));
 			i += 1;
@@ -724,7 +724,7 @@ pub fn set_region_highlight(
 			} else {
 				0
 			};
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(v.get(i).is_some_and(|&c| inblank(c))) {
 					return Some(());
 				}
@@ -734,7 +734,7 @@ pub fn set_region_highlight(
 			let (n, used) = zstrtol10(&v[i..]);
 			let start = if used == 0 { -1 } else { n as i32 };
 			i += used;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(v.get(i).is_some_and(|&c| inblank(c))) {
 					return Some(());
 				}
@@ -744,7 +744,7 @@ pub fn set_region_highlight(
 			let (n, used) = zstrtol10(&v[i..]);
 			let end = if used == 0 { -1 } else { n as i32 };
 			i += used;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(v.get(i).is_some_and(|&c| inblank(c))) {
 					return Some(());
 				}
@@ -753,7 +753,7 @@ pub fn set_region_highlight(
 			});
 			let (atr, used) = zp::match_highlight(&v[i..], term, nearcolor);
 			i += used;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(v.get(i).is_some_and(|&c| inblank(c))) {
 					return Some(());
 				}
@@ -986,7 +986,7 @@ impl R<'_, '_> {
 	/// zsh `zputs`: metafied `s` unmetafied, tokens skipped.
 	fn zputs(&mut self, s: &[u8]) {
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= s.len() {
 				return Some(());
 			}
@@ -1105,7 +1105,7 @@ impl R<'_, '_> {
 				// findeol from the end, findbol from the start.
 				let line = &ed.line;
 				let mut x = end;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(x < line.len() && line[x] != '\n') {
 						return Some(());
 					}
@@ -1114,7 +1114,7 @@ impl R<'_, '_> {
 				});
 				end = x;
 				let mut x = start.min(line.len());
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(x > 0 && line[x - 1] != '\n') {
 						return Some(());
 					}
@@ -1515,7 +1515,7 @@ impl R<'_, '_> {
 		self.ensure_nline(0);
 		let mut rp = Rp { nvln: -1, s: self.d.lpromptw, sen: winw, ..Rp::default() };
 		let mut t = 0usize;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if t >= tmpll {
 				return Some(());
 			}
@@ -1540,7 +1540,7 @@ impl R<'_, '_> {
 						return Some(());
 					}
 				} else {
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						self.nset(rp.ln, rp.s, Elem { chr: u32::from(b' '), atr: base_on });
 						rp.s += 1;
 						t0 += 1;
@@ -1554,7 +1554,7 @@ impl R<'_, '_> {
 			} else if let Some(mut width) = shown_width(c) {
 				if width > rp.sen - rp.s {
 					// Too wide to fit: spaces to the end of the line.
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						self.nset(rp.ln, rp.s, Elem { chr: u32::from(b' '), atr: all_on });
 						rp.s += 1;
 						if rp.s >= rp.sen {
@@ -1573,7 +1573,7 @@ impl R<'_, '_> {
 				}
 				let mut ichars = 1;
 				if self.i.combiningchars && is_basechar(c) {
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(t + ichars < tmpll && is_combining(tmpline[t + ichars])) {
 							return Some(());
 						}
@@ -1598,7 +1598,7 @@ impl R<'_, '_> {
 					self.nset(rp.ln, rp.s, e);
 					rp.s += 1;
 					width -= 1;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if width <= 0 {
 							return Some(());
 						}
@@ -1695,7 +1695,7 @@ impl R<'_, '_> {
 					let width = wcwidth(u);
 					// Wide characters as above.
 					if width > rp.sen - rp.s {
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							self.nset(rp.ln, rp.s, ZR_SP);
 							rp.s += 1;
 							if rp.s >= rp.sen {
@@ -1713,7 +1713,7 @@ impl R<'_, '_> {
 						self.nset(rp.ln, rp.s, Elem { chr: u32::from(u), atr: 0 });
 						rp.s += 1;
 						let mut w = width - 1;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if w <= 0 {
 								return Some(());
 							}
@@ -1772,7 +1772,7 @@ impl R<'_, '_> {
 			});
 			// Do not start overwriting in the middle of a wide character.
 			let mut extra = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(sen > 0 && self.nget(ln, sen).chr == WEOF) {
 					return Some(());
 				}
@@ -1809,7 +1809,7 @@ impl R<'_, '_> {
 				std::ops::ControlFlow::Continue(())
 			});
 			let mut extra = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(sen > 0 && self.nget(ln, sen).chr == WEOF) {
 					return Some(());
 				}
@@ -1877,7 +1877,7 @@ impl R<'_, '_> {
 		}
 
 		let mut iln = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if iln >= self.d.nlnct {
 				return Some(());
 			}

@@ -58,7 +58,7 @@ beforeEach(async () => {
 	__resetVertexTokenCache();
 	originalEnv = Object.fromEntries(ENV_KEYS.map(key => [key, Bun.env[key]]));
 	for (const key of ENV_KEYS) delete Bun.env[key];
-	tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-vertex-adc-"));
+	tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-vertex-adc-"));
 });
 
 afterEach(async () => {

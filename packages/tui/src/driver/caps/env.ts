@@ -9,15 +9,15 @@ import { kittyPlaceholdersSupported } from "../images/kitty";
 
 /** A user's explicit synchronized-output preference; opt-out beats force-on. */
 export function synchronizedOutputOverride(env: Env): boolean | null {
-	if (env.PI_NO_SYNC_OUTPUT === "1" || env.PI_TUI_SYNC_OUTPUT === "0") return false;
-	if (env.PI_FORCE_SYNC_OUTPUT === "1" || env.PI_TUI_SYNC_OUTPUT === "1") return true;
+	if (env.CONTINUUM_NO_SYNC_OUTPUT === "1" || env.CONTINUUM_TUI_SYNC_OUTPUT === "0") return false;
+	if (env.CONTINUUM_FORCE_SYNC_OUTPUT === "1" || env.CONTINUUM_TUI_SYNC_OUTPUT === "1") return true;
 	return null;
 }
 
 /** A user's explicit hyperlink preference; only the literal `1` counts and opt-out wins. */
 export function hyperlinksOverride(env: Env): boolean | null {
-	if (env.PI_NO_HYPERLINKS === "1") return false;
-	if (env.PI_FORCE_HYPERLINKS === "1") return true;
+	if (env.CONTINUUM_NO_HYPERLINKS === "1") return false;
+	if (env.CONTINUUM_FORCE_HYPERLINKS === "1") return true;
 	return null;
 }
 
@@ -78,9 +78,9 @@ const FORCED_IMAGES: Readonly<Record<string, TerminalCapabilities["images"]>> = 
 	"0": null,
 };
 
-/** `PI_FORCE_IMAGE_PROTOCOL`: undefined when unset or unrecognized. */
+/** `CONTINUUM_FORCE_IMAGE_PROTOCOL`: undefined when unset or unrecognized. */
 export function forcedImageProtocol(env: Env): TerminalCapabilities["images"] | undefined {
-	const value = env.PI_FORCE_IMAGE_PROTOCOL?.trim().toLowerCase();
+	const value = env.CONTINUUM_FORCE_IMAGE_PROTOCOL?.trim().toLowerCase();
 	if (!value || !(value in FORCED_IMAGES)) return undefined;
 	return FORCED_IMAGES[value];
 }
@@ -206,7 +206,7 @@ export function isWsl(env: Env, platform: NodeJS.Platform): boolean {
  * Backspace), or when the user opts in explicitly.
  */
 export function rawBackspaceIsCtrl(env: Env): boolean {
-	if (env.PI_TUI_RAW_BACKSPACE_IS_CTRL === "1") return true;
+	if (env.CONTINUUM_TUI_RAW_BACKSPACE_IS_CTRL === "1") return true;
 	if (!env.WT_SESSION || isSsh(env)) return false;
 	return classifyMultiplexer(env) === null;
 }

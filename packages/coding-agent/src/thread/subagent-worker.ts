@@ -31,8 +31,8 @@ function workerThreads(): typeof WorkerThreads {
 	if (!workerThreadsCache) workerThreadsCache = require("node:worker_threads") as typeof WorkerThreads;
 	return workerThreadsCache;
 }
-import { getProjectDir, logger, postmortem } from "@oh-my-pi/pi-utils";
-import { workerHostEntry } from "@oh-my-pi/pi-utils/worker-host";
+import { getProjectDir, logger, postmortem } from "@swcstudio/continuum-utils";
+import { workerHostEntry } from "@swcstudio/continuum-utils/worker-host";
 import { SUBAGENT_WORKER_ARG } from "../cli/worker-selectors";
 import type { ModelRegistry } from "../config/model-registry";
 import type { Settings } from "../config/settings";
@@ -44,7 +44,7 @@ import type { ThreadService, WorkerPeer } from "./services";
 import type * as AuthService from "./services/auth";
 import type * as Services from "./services/index";
 import { isSubagentWorkerLog, receiveWorkerLog } from "./worker-log";
-import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_INIT_TIMEOUT_MS = 30_000;
 /**

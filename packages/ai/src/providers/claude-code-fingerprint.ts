@@ -26,11 +26,11 @@ let adoptedClaudeCodeVersion: string | null = null;
 
 /**
  * Claude Code CLI version represented on the Anthropic wire (User-Agent, billing
- * header): `PI_AI_CLAUDE_CODE_VERSION` → version adopted from a server rejection
+ * header): `CONTINUUM_AI_CLAUDE_CODE_VERSION` → version adopted from a server rejection
  * (see {@link adoptRequiredClaudeCodeVersion}) → {@link DEFAULT_CLAUDE_CODE_VERSION}.
  */
 export function getClaudeCodeVersion(): string {
-	return process.env.PI_AI_CLAUDE_CODE_VERSION || adoptedClaudeCodeVersion || DEFAULT_CLAUDE_CODE_VERSION;
+	return process.env.CONTINUUM_AI_CLAUDE_CODE_VERSION || adoptedClaudeCodeVersion || DEFAULT_CLAUDE_CODE_VERSION;
 }
 
 /** User-Agent emitted by Claude Code's CLI inference entrypoint. */
@@ -51,10 +51,10 @@ export function getClaudeCodeUserAgent(): string {
  *
  * Returns true only when the required version is newer than `sentVersion` —
  * callers retry on true, so a repeated rejection at the same version cannot loop.
- * Always false while `PI_AI_CLAUDE_CODE_VERSION` pins the version explicitly.
+ * Always false while `CONTINUUM_AI_CLAUDE_CODE_VERSION` pins the version explicitly.
  */
 export function adoptRequiredClaudeCodeVersion(error: unknown, sentVersion: string): boolean {
-	if (process.env.PI_AI_CLAUDE_CODE_VERSION) return false;
+	if (process.env.CONTINUUM_AI_CLAUDE_CODE_VERSION) return false;
 	const message = error instanceof Error ? error.message : String(error);
 	if (!message.includes(VERSION_TOO_OLD_CODE)) return false;
 	const required = REQUIRED_VERSION_PATTERN.exec(message)?.[1];

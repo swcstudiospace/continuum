@@ -6,7 +6,7 @@
  * The search pipeline routes queries scoped to `site:news.ycombinator.com`
  * here first.
  */
-import { tryParseJson } from "@oh-my-pi/pi-utils";
+import { tryParseJson } from "@swcstudio/continuum-utils";
 import { formatQuery, parseSearchQuery, type QuerySyntax, type StructuredQuery } from "../query";
 import { SearchProviderError, type SearchResponse, type SearchSource } from "../types";
 import { clampNumResults, dateToAgeSeconds, recencyAfterDate } from "../utils";
@@ -25,7 +25,7 @@ const MAX_ERROR_BYTES = 8 * 1024;
 /** Item kinds searched, as Algolia `tags` values. */
 type HNKind = "story" | "comment";
 
-/** One hit of the HN Search API, as far as omp reads it. */
+/** One hit of the HN Search API, as far as continuum reads it. */
 interface HNHit {
 	objectID?: string | null;
 	author?: string | null;

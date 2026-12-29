@@ -1,9 +1,9 @@
 import { afterAll, afterEach, describe, expect, it, setSystemTime, vi } from "bun:test";
-import type { AuthStorage, FetchImpl } from "@oh-my-pi/pi-ai";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { type KagiSearchRequest, searchWithKagi } from "@oh-my-pi/pi-coding-agent/web/kagi";
-import { KagiProvider, searchKagi } from "@oh-my-pi/pi-coding-agent/web/search/providers/kagi";
-import { SearchProviderError } from "@oh-my-pi/pi-coding-agent/web/search/types";
+import type { AuthStorage, FetchImpl } from "@swcstudio/continuum-ai";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { type KagiSearchRequest, searchWithKagi } from "@swcstudio/continuum-coding-agent/web/kagi";
+import { KagiProvider, searchKagi } from "@swcstudio/continuum-coding-agent/web/search/providers/kagi";
+import { SearchProviderError } from "@swcstudio/continuum-coding-agent/web/search/types";
 import { mockFetch } from "../helpers/fetch-mock";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 

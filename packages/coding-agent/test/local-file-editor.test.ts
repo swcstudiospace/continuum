@@ -1,15 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { InternalUrlRouter, type LocalFileEntry, LocalProtocolHandler } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import { buildLocalFileArgumentCompletions } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-completions";
+import {
+	InternalUrlRouter,
+	type LocalFileEntry,
+	LocalProtocolHandler,
+} from "@swcstudio/continuum-coding-agent/internal-urls";
+import { buildLocalFileArgumentCompletions } from "@swcstudio/continuum-coding-agent/slash-commands/builtin-completions";
 import {
 	openLocalFileInEditor,
 	resolveLocalEditorTarget,
 	revalidateLocalEditorEntry,
-} from "@oh-my-pi/pi-coding-agent/modes/local-file-editor";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/modes/local-file-editor";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 let tmp: TempDir;
 const options = { getArtifactsDir: () => tmp.path(), getSessionId: () => "s" };
@@ -21,7 +25,7 @@ function reset(): void {
 
 beforeEach(() => {
 	reset();
-	tmp = TempDir.createSync("omp-local-editor-");
+	tmp = TempDir.createSync("continuum-local-editor-");
 });
 afterEach(() => {
 	reset();

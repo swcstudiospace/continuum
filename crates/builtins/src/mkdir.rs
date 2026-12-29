@@ -11,8 +11,8 @@ use std::{
 
 use clap::{Arg, ArgAction, ArgMatches, Command, builder::ValueParser, parser::ValuesRef};
 #[cfg(target_os = "linux")]
-use omp_vfs::BlockingFs;
-use omp_vfs::{DirOptions, is_virtual_path, parent_path};
+use continuum_vfs::BlockingFs;
+use continuum_vfs::{DirOptions, is_virtual_path, parent_path};
 use uucore::{display::Quotable, fs};
 #[cfg(not(windows))]
 use uucore::mode;
@@ -200,7 +200,7 @@ fn strip_dot_for_creation(path: &Path) -> PathBuf {
 	let Some(mut spelled) = path.to_str() else {
 		return path.to_path_buf();
 	};
-	omp_continuum::unfold(|| match spelled.strip_suffix("/.").or_else(|| spelled.strip_suffix("/./")) {
+	continuum_kernel::unfold(|| match spelled.strip_suffix("/.").or_else(|| spelled.strip_suffix("/./")) {
 		Some(stripped) => {
 		if stripped.ends_with(":/") {
 			// `scheme://.` names the root itself.
@@ -222,7 +222,7 @@ fn chmod(
 	mode: u32,
 ) -> Result<(), MkdirError> {
 	filesystem
-		.set_permissions(fs_path, omp_vfs::Permissions::from_mode(mode))
+		.set_permissions(fs_path, continuum_vfs::Permissions::from_mode(mode))
 		.map_err(|source| {
 			MkdirError::io_with_context(
 				source,
@@ -289,7 +289,7 @@ fn create_dir(
 	// stack.
 	let mut dirs_to_create = Vec::with_capacity(16);
 	let mut current = path;
-	omp_continuum::unfold(|| match parent_path(current) {
+	continuum_kernel::unfold(|| match parent_path(current) {
 		Some(parent) => {
 		if parent.is_empty() {
 			return Some(());
@@ -339,7 +339,7 @@ fn create_single_dir(
 			#[cfg(unix)]
 			if filesystem.is_native_local(&fs_path) && create_mode & host.umask() != 0 {
 				filesystem
-					.set_permissions(&fs_path, omp_vfs::Permissions::from_mode(create_mode))
+					.set_permissions(&fs_path, continuum_vfs::Permissions::from_mode(create_mode))
 					.map_err(|source| MkdirError::Io {
 						context: Some(format!("cannot set permissions {}", path.quote())),
 						source,

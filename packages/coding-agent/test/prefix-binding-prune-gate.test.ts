@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { SUPERSEDED_NOTICE } from "@oh-my-pi/pi-agent-core/compaction/pruning";
-import type { AssistantMessage, Context, Model, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { SUPERSEDED_NOTICE } from "@swcstudio/continuum-agent-core/compaction/pruning";
+import type { AssistantMessage, Context, Model, ToolResultMessage } from "@swcstudio/continuum-ai";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 
 import { createPrefixBindingModel, createUnboundModel } from "./helpers/Ucodingagen19";
 

@@ -5,21 +5,21 @@
  */
 import { afterEach, beforeEach, describe, expect, it, type Mock, spyOn } from "bun:test";
 import * as os from "node:os";
-import { AuthStorage } from "@oh-my-pi/pi-ai";
-import { closeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as sdkModule from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { __resetDirsFromEnvForTests, getAgentDir, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
+import { AuthStorage } from "@swcstudio/continuum-ai";
+import { closeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as sdkModule from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { __resetDirsFromEnvForTests, getAgentDir, setAgentDir, TempDir } from "@swcstudio/continuum-utils";
 
 /** The agent of the first session's explicit extension root (`<root>/agents/*.md`). */
 const EXPLICIT_AGENT = "explicit-root-agent";
 /** The agent supplied only through the second session's extension-roots provider. */
 const CALLBACK_AGENT = "callback-root-agent";
-const ENV_KEYS = ["PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE"] as const;
+const ENV_KEYS = ["CONTINUUM_CODING_AGENT_DIR", "CONTINUUM_PROFILE", "CONTINUUM_PROFILE"] as const;
 
 /**
  * Whether a session's task tool lists the explicit root's agent, its callback-supplied agent, and what a task call
@@ -101,7 +101,7 @@ describe("a session's task tool after another session in its directory discovere
 		cwd = tempDir.join("project");
 		// User-level discovery reads the process-global agent dir and home: point both at this test's fixture,
 		// and restore them when the test ends.
-		setAgentDir(tempDir.join("home/.omp/agent"));
+		setAgentDir(tempDir.join("home/.continuum/agent"));
 		homedirSpy = spyOn(os, "homedir").mockReturnValue(tempDir.join("home"));
 		for (const [root, agent] of [
 			["explicit-root", EXPLICIT_AGENT],

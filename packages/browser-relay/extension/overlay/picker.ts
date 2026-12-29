@@ -5,7 +5,7 @@
 import type { PickResult, Rect, Size } from "../messages";
 import { afterFrames, el } from "./dom";
 import type { Point } from "./motion";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A drag smaller than this in either axis is a click: capture the whole viewport. */
 const REGION_MIN_PX = 10;

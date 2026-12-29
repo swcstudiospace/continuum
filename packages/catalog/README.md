@@ -1,6 +1,6 @@
 <p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
 
-# @oh-my-pi/pi-catalog
+# @swcstudio/continuum-catalog
 
 Model catalog for [Continuum](https://github.com/swcstudiospace/continuum): bundled model database, provider discovery, model identity, classification, and equivalence.
 
@@ -19,7 +19,7 @@ Model catalog for [Continuum](https://github.com/swcstudiospace/continuum): bund
 | `wire`                          | Wire-level helpers: Codex, Gemini headers, GitHub Copilot                                                                                                                                                                                    |
 | `effort`                        | Reasoning-effort level definitions                                                                                                                                                                                                           |
 
-Import from subpaths (`@oh-my-pi/pi-catalog/<module>`) or the root barrel.
+Import from subpaths (`@swcstudio/continuum-catalog/<module>`) or the root barrel.
 
 ## models.json and rules.json are generated
 
@@ -34,12 +34,12 @@ Model- or provider-conditional policy (identity, effort ladders, wire quirks, mo
 
 ## Install
 
-Continuum does not publish to npm: `@oh-my-pi/pi-catalog` on the npm registry is upstream Oh My Pi's. Use this package from a Continuum checkout (see the [install steps](https://github.com/swcstudiospace/continuum#readme), ending in `bun setup`), where a workspace package under `packages/` depends on it through the root catalog:
+Continuum does not publish to npm. Use this package from a Continuum checkout (see the [install steps](https://github.com/swcstudiospace/continuum#readme), ending in `bun setup`), where a workspace package under `packages/` depends on it through the root catalog:
 
 ```json
 {
 	"dependencies": {
-		"@oh-my-pi/pi-catalog": "catalog:"
+		"@swcstudio/continuum-catalog": "catalog:"
 	}
 }
 ```

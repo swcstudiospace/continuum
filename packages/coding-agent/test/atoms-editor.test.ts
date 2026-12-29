@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { createRoot } from "@oh-my-pi/pi-tui";
-import { bubbleEvent, pathTo } from "@oh-my-pi/pi-tui/dispatch";
-import type { RichTextAtom, RichTextPart } from "@oh-my-pi/pi-wire";
+import { createRoot } from "@swcstudio/continuum-tui";
+import { bubbleEvent, pathTo } from "@swcstudio/continuum-tui/dispatch";
+import type { RichTextAtom, RichTextPart } from "@swcstudio/continuum-wire";
 import { createPromptActionAutocompleteProvider } from "../src/autocomplete/prompt-actions";
 import { KeybindingsManager } from "../src/config/keybindings/keybindings";
 import { Composer } from "../src/ui/composer";

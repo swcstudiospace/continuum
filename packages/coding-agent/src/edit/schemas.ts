@@ -1,4 +1,4 @@
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 
 export const replaceEditSchema = type({
 	path: "string",

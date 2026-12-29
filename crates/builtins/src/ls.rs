@@ -23,7 +23,7 @@ use clap::{
 	Arg, ArgAction, ArgMatches, Command,
 	builder::{NonEmptyStringValueParser, PossibleValue, ValueParser},
 };
-use omp_vfs::{BlockingFs, DirEntry, FileId, FileType, Metadata, ReadDir};
+use continuum_vfs::{BlockingFs, DirEntry, FileId, FileType, Metadata, ReadDir};
 #[cfg(unix)]
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
@@ -49,7 +49,7 @@ use std::{
 	path::Path,
 };
 
-use omp_vfs::{BlockingFs, FileType, Metadata};
+use continuum_vfs::{BlockingFs, FileType, Metadata};
 use rustc_hash::FxHashMap;
 
 use super::PathData;
@@ -563,9 +563,9 @@ impl<'a> StyleManager<'a> {
 		let fs = path.fs();
 		let mut target = fs.read_link(&path.fs_path).ok()?;
 		if target.is_relative()
-			&& let Some(parent) = omp_vfs::parent_path(&path.fs_path)
+			&& let Some(parent) = continuum_vfs::parent_path(&path.fs_path)
 		{
-			target = omp_vfs::join_path(parent, &target);
+			target = continuum_vfs::join_path(parent, &target);
 		}
 
 		match fs.metadata(&target) {
@@ -967,7 +967,7 @@ pub(crate) fn validate_ls_colors(ls_colors: &str) -> Result<(), LsColorsParseErr
 	let bytes = ls_colors.as_bytes();
 	let mut idx = 0;
 
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, LsColorsParseError> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, LsColorsParseError> {
 		if !(idx < bytes.len()) {
 			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
@@ -1030,7 +1030,7 @@ fn parse_funky_string(
 	}
 
 	let mut state = State::Ground;
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		let byte = if idx < bytes.len() { bytes[idx] } else { 0 };
 		match state {
 			State::Ground => match byte {
@@ -2657,7 +2657,7 @@ mod tests {
 mod file_flags {
 	use std::os::darwin::fs::MetadataExt;
 
-	use omp_vfs::Metadata;
+	use continuum_vfs::Metadata;
 
 	/// Whether `-O` exists here: this target's `stat` reports `st_flags`.
 	pub(super) const SUPPORTED: bool = true;
@@ -2766,7 +2766,7 @@ mod file_flags {
 
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 mod file_flags {
-	use omp_vfs::Metadata;
+	use continuum_vfs::Metadata;
 
 	/// `-O` needs `st_flags` in `stat`: no other target's `uu_app` defines the
 	/// option, so `Config::file_flags` never becomes true.
@@ -2798,7 +2798,7 @@ use std::{
 
 use glob::MatchOptions;
 
-use omp_vfs::{DirEntry, Metadata};
+use continuum_vfs::{DirEntry, Metadata};
 #[cfg(unix)]
 use rustc_hash::FxHashMap;
 #[cfg(unix)]
@@ -3316,7 +3316,7 @@ fn write_grid<W: Write>(
 	// into the same column, so a narrower layout need not fit better.
 	let max_columns = count.min(width / GRID_SEPARATOR.len() + 1);
 	let mut column_widths = vec![0; max_columns];
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(column_widths.len() > 1) {
 			return Some(());
 		}
@@ -3359,7 +3359,7 @@ fn write_grid<W: Write>(
 			.take_while(|&index| index < count)
 			.enumerate()
 			.peekable();
-		omp_continuum::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<_>> { match indices.next() {
+		continuum_kernel::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<_>> { match indices.next() {
 			Some((position, index)) => {
 			if position > 0 {
 				write!(out, "{GRID_SEPARATOR}")?;
@@ -3639,8 +3639,8 @@ fn display_item_name(
 					// We get the absolute path to be able to construct PathData with valid
 					// Metadata. This is because relative symlinks will fail to get_metadata.
 					let absolute_target = if target_path.is_relative() {
-						match omp_vfs::parent_path(path.path()) {
-							Some(p) => &omp_vfs::join_path(p, &target_path),
+						match continuum_vfs::parent_path(path.path()) {
+							Some(p) => &continuum_vfs::join_path(p, &target_path),
 							None => &target_path,
 						}
 					} else {
@@ -4094,7 +4094,7 @@ fn create_hyperlink(name: &OsStr, path: &PathData) -> OsString {
 
 	let absolute_path = path.fs().canonicalize(&path.fs_path).unwrap_or_default();
 	// A virtual path is already a URL; host `file://` links name local files.
-	let is_virtual = omp_vfs::is_virtual_path(&absolute_path);
+	let is_virtual = continuum_vfs::is_virtual_path(&absolute_path);
 	let mut ret = OsString::with_capacity(
 		osc_8_head.len()
 			+ file_scheme.len()
@@ -5535,7 +5535,7 @@ pub fn list(locs: Vec<&Path>, config: &Config, out: StreamWriter) -> std::io::Re
 	display_items(&files, config, &mut state, &mut dired)?;
 	state.out.flush()?;
 
-	let _ = omp_continuum::try_each(dirs.iter().enumerate(), |(pos, path_data)| -> std::io::Result<std::ops::ControlFlow<_>> {
+	let _ = continuum_kernel::try_each(dirs.iter().enumerate(), |(pos, path_data)| -> std::io::Result<std::ops::ControlFlow<_>> {
 		if config.runtime.is_cancelled() {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
@@ -5575,7 +5575,7 @@ pub fn list(locs: Vec<&Path>, config: &Config, out: StreamWriter) -> std::io::Re
 		)?;
 
 		// Only runs if it must list recursively.
-		omp_continuum::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<_>> { match state.stack.pop() {
+		continuum_kernel::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<_>> { match state.stack.pop() {
 			Some(dir_data) => {
 			if config.runtime.is_cancelled() {
 				return Ok(std::ops::ControlFlow::Break(()));
@@ -5689,7 +5689,7 @@ fn sort_by_key_then_name<K: Ord>(entries: &mut [PathData], key: impl Fn(&PathDat
 		// Entries before `i` are placed; one an earlier swap moved away is found
 		// by following the indices it was swapped through.
 		let mut index = order[i];
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(index < i) {
 				return Some(());
 			}
@@ -5757,7 +5757,7 @@ fn depth_first_list(
 				// preopened root.  Fall back to "." so the entry still
 				// appears with valid metadata instead of an error.
 				{
-					let dotdot = omp_vfs::join_path(path_data.path(), Path::new(".."));
+					let dotdot = continuum_vfs::join_path(path_data.path(), Path::new(".."));
 					#[cfg(target_os = "wasi")]
 					let dotdot = if fs.metadata(config.runtime.paths.resolve(&dotdot)).is_err() {
 						path_data.path().into()
@@ -5783,7 +5783,7 @@ fn depth_first_list(
 			Ok(dir_entry) => {
 				if should_display(&dir_entry, config) {
 					buf.push(PathData::new(
-						omp_vfs::join_path(path_data.path(), Path::new(&dir_entry.file_name())).into(),
+						continuum_vfs::join_path(path_data.path(), Path::new(&dir_entry.file_name())).into(),
 						Some(dir_entry),
 						None,
 						config,

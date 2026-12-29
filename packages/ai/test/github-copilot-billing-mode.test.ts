@@ -3,15 +3,15 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { githubCopilotUsageProvider } from "@oh-my-pi/pi-ai/usage/github-copilot";
-import { __resetProxyCache } from "@oh-my-pi/pi-ai/utils/proxy";
-import { resolveModelCacheProviderId } from "@oh-my-pi/pi-catalog/provider-models/cache-provider-id";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import { githubCopilotUsageProvider } from "@swcstudio/continuum-ai/usage/github-copilot";
+import { __resetProxyCache } from "@swcstudio/continuum-ai/utils/proxy";
+import { resolveModelCacheProviderId } from "@swcstudio/continuum-catalog/provider-models/cache-provider-id";
 import {
 	discoverGitHubCopilotAccount,
 	parseGitHubCopilotApiKey,
 	resolveCopilotTokenBilling,
-} from "@oh-my-pi/pi-catalog/wire/github-copilot";
+} from "@swcstudio/continuum-catalog/wire/github-copilot";
 
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 const PROXY = "http://127.0.0.1:24563";
@@ -172,10 +172,10 @@ describe("GitHub Copilot billing mode on the stored login", () => {
 		});
 	});
 
-	it("probes an older login's unknown mode through PI_PROXY_GITHUB_COPILOT", async () => {
-		const previousProxy = Bun.env.PI_PROXY_GITHUB_COPILOT;
+	it("probes an older login's unknown mode through CONTINUUM_PROXY_GITHUB_COPILOT", async () => {
+		const previousProxy = Bun.env.CONTINUUM_PROXY_GITHUB_COPILOT;
 		const previousNoProxy = Bun.env.NO_PROXY;
-		Bun.env.PI_PROXY_GITHUB_COPILOT = PROXY;
+		Bun.env.CONTINUUM_PROXY_GITHUB_COPILOT = PROXY;
 		// Non-empty NO_PROXY outranks no_proxy; a non-matching host leaves the probe proxied.
 		Bun.env.NO_PROXY = "bypass.invalid";
 		try {
@@ -189,8 +189,8 @@ describe("GitHub Copilot billing mode on the stored login", () => {
 			expect(calls.urls).toEqual(["https://api.github.com/copilot_internal/user"]);
 			expect(calls.proxy).toBe(PROXY);
 		} finally {
-			if (previousProxy === undefined) delete Bun.env.PI_PROXY_GITHUB_COPILOT;
-			else Bun.env.PI_PROXY_GITHUB_COPILOT = previousProxy;
+			if (previousProxy === undefined) delete Bun.env.CONTINUUM_PROXY_GITHUB_COPILOT;
+			else Bun.env.CONTINUUM_PROXY_GITHUB_COPILOT = previousProxy;
 			if (previousNoProxy === undefined) delete Bun.env.NO_PROXY;
 			else Bun.env.NO_PROXY = previousNoProxy;
 			__resetProxyCache();

@@ -54,7 +54,7 @@ where
 		Unsupported,
 		Done(R),
 	}
-	let exit = omp_continuum::unfold(|| {
+	let exit = continuum_kernel::unfold(|| {
 		if let Some(flow) = settle_sub(zw.k, zw.vp, zw.cx, &mut sc, Slot::Builtin) {
 			return Some(match flow {
 				Flow::Block(key) => Exit::Block(key),

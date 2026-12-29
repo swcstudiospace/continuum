@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { renderTabCall, type TabCallStep } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-call";
+import { renderTabCall, type TabCallStep } from "@swcstudio/continuum-coding-agent/tools/browser/tab-call";
 
 const call = (method: string, ...args: unknown[]) => ({ method, args });
 
@@ -9,7 +9,7 @@ describe("renderTabCall", () => {
 		[[call("waitFor", "#x", { timeout: 1_000 })], 'return (await tab.waitFor("#x", {"timeout":1000})) !== null;'],
 		[[call("id", 5), call("fill", "Ada")], 'return await (await tab.id(5)).fill("Ada");'],
 		[
-			[call("ref", "e2"), call("evaluate", { __omp_fn: "node => node.textContent" }, /not-a-marker/)],
+			[call("ref", "e2"), call("evaluate", { __continuum_fn: "node => node.textContent" }, /not-a-marker/)],
 			'return await (await tab.ref("e2")).evaluate((node => node.textContent), {});',
 		],
 		[

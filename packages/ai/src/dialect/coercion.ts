@@ -1,6 +1,14 @@
 import { toolWireSchema } from "../utils/schema";
 import type { InbandScanEvent, InbandTool } from "./types";
-import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	forInKeys,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 export interface ToolArgShape {
 	stringArgs: Set<string>;

@@ -9,7 +9,7 @@ If your repository already has instructions, skills, commands, or MCP configs wr
 
 ## What Continuum reads natively
 
-Continuum reads **project-level** configuration from Claude Code, Codex, and OpenCode, plus shared `.agent/` and `.agents/` directories. It does **not** read other agents' home-directory folders (`~/.claude`, `~/.codex`, `~/.config/opencode`, or `~/.pi`). User-level configuration in Continuum lives in `~/.omp/agent` (or `~/.omp/profiles/<name>/agent` when using profiles) and `~/.agent` / `~/.agents`.
+Continuum reads **project-level** configuration from Claude Code, Codex, and OpenCode, plus shared `.agent/` and `.agents/` directories. It does **not** read other agents' home-directory folders (`~/.claude`, `~/.codex`, `~/.config/opencode`, or `~/.pi`). User-level configuration in Continuum lives in `~/.continuum/agent` (or `~/.continuum/profiles/<name>/agent` when using profiles) and `~/.agent` / `~/.agents`.
 
 | Source | Project files Continuum reads | Scope and notes |
 |---|---|---|
@@ -17,23 +17,23 @@ Continuum reads **project-level** configuration from Claude Code, Codex, and Ope
 | **OpenAI Codex** | `AGENTS.md` (root and ancestors up to repo root), `<cwd>/.codex/config.toml` (`[mcp_servers.*]` sections), `<cwd>/.codex/skills/` | Only `[mcp_servers.*]` is read from `.codex/config.toml`; other Codex settings are ignored. |
 | **OpenCode** | `opencode.json` and `opencode.jsonc` at project root and in `.opencode/` (`mcp` servers), `.opencode/skills/`, `.opencode/commands/` | Supports OpenCode's `{env:VAR}` and `{file:path}` substitutions inside MCP configs, plus both flat `mcp` and nested `mcp.servers` layouts. |
 | **Shared `.agent/` & `.agents/`** | `AGENTS.md`, `SYSTEM.md`, `skills/`, `rules/`, `prompts/`, `commands/` | Read at both user level (`~/.agent`, `~/.agents`) and project level (walking up from `cwd` to repo root). |
-| **pi (pi-mono)** | Native Continuum paths are `.omp/` and `~/.omp/agent`, not `.pi/` or `~/.pi` | Extension packages with a `"pi"` field in `package.json` still load when placed in `.omp/extensions` or `~/.omp/agent/extensions`. `PI_CONFIG_DIR` and `PI_CODING_AGENT_DIR` continue to relocate Continuum's user config root. |
+| **pi (pi-mono)** | Native Continuum paths are `.continuum/` and `~/.continuum/agent`, not `.pi/` or `~/.pi` | Extension packages with a `"pi"` field in `package.json` still load when placed in `.continuum/extensions` or `~/.continuum/agent/extensions`. `CONTINUUM_CONFIG_DIR` and `CONTINUUM_CODING_AGENT_DIR` continue to relocate Continuum's user config root. |
 
-To also load local gitignored files such as `AGENTS.local.md` or `CLAUDE.local.md`, add those filenames to `contextFiles.extra` in `~/.omp/agent/config.yml` or `/settings` → **Context** → **Extra Context Files**.
+To also load local gitignored files such as `AGENTS.local.md` or `CLAUDE.local.md`, add those filenames to `contextFiles.extra` in `~/.continuum/agent/config.yml` or `/settings` → **Context** → **Extra Context Files**.
 
 ## First-launch migration offer
 
 If you previously ran Continuum with home-directory discovery enabled for another tool (Claude Code, Codex, OpenCode, Cursor, Windsurf, or GitHub Copilot), your next interactive launch detects what you were inheriting from each tool's home folder — context files, skills, commands, prompts, rules, and MCP servers — and asks per tool how to proceed:
 
-- **Keep, symlinked:** symlinks each file into `~/.omp/agent` and copies MCP server entries into `~/.omp/agent/mcp.json`.
-- **Keep, copied:** copies each file and MCP server entry into `~/.omp/agent`.
+- **Keep, symlinked:** symlinks each file into `~/.continuum/agent` and copies MCP server entries into `~/.continuum/agent/mcp.json`.
+- **Keep, copied:** copies each file and MCP server entry into `~/.continuum/agent`.
 - **Don't keep:** leaves the files untouched and does not ask again.
 
 Brand-new Continuum users who never opted into foreign home-directory providers do not see this prompt. To bring your personal files from another agent manually:
 
-- Copy or symlink personal instructions into `~/.omp/agent/AGENTS.md` (or `~/.agents/AGENTS.md` to share them across agents).
-- Copy or symlink personal skills into `~/.omp/agent/skills/` (or `~/.agents/skills/`).
-- Add personal MCP servers to `~/.omp/agent/mcp.json`.
+- Copy or symlink personal instructions into `~/.continuum/agent/AGENTS.md` (or `~/.agents/AGENTS.md` to share them across agents).
+- Copy or symlink personal skills into `~/.continuum/agent/skills/` (or `~/.agents/skills/`).
+- Add personal MCP servers to `~/.continuum/agent/mcp.json`.
 
 ### Import past sessions
 
@@ -58,8 +58,8 @@ Or from inside an existing Continuum session:
 
 | Task | Claude Code | Codex | OpenCode | Continuum |
 |---|---|---|---|---|
-| Project instructions | `CLAUDE.md` | `AGENTS.md` | `AGENTS.md` | `.omp/AGENTS.md` (also reads `AGENTS.md`, `CLAUDE.md`) |
-| Always-enforced rules | `CLAUDE.md` | `AGENTS.md` | `AGENTS.md` | `.omp/RULES.md` and [Stream rules](/docs/ttsr) |
+| Project instructions | `CLAUDE.md` | `AGENTS.md` | `AGENTS.md` | `.continuum/AGENTS.md` (also reads `AGENTS.md`, `CLAUDE.md`) |
+| Always-enforced rules | `CLAUDE.md` | `AGENTS.md` | `AGENTS.md` | `.continuum/RULES.md` and [Stream rules](/docs/ttsr) |
 | Sign in | `/login` | `codex login` | `/connect` | `/login` or `continuum login` |
 | Switch model | `/model` | `/model` | `/models` | `/model` (default) or `/switch` (this session) |
 | Reasoning effort | Effort toggle | Reasoning effort | Variants | `/effort` or `Shift+Tab` |
@@ -71,15 +71,15 @@ Or from inside an existing Continuum session:
 | Quick side question | — | — | — | `/btw` (or `?` prefix) and `/tan` |
 | Headless / scripting | `claude -p` | `codex exec` | `opencode run` | `continuum -p` |
 | Approval settings | Permission modes | Approval policy | Permissions | `tools.approvalMode` (`/settings` → **Approvals**) |
-| MCP configuration | `.mcp.json` | `.codex/config.toml` | `opencode.json` | `.omp/mcp.json` / `~/.omp/agent/mcp.json` (plus project files above) |
+| MCP configuration | `.mcp.json` | `.codex/config.toml` | `opencode.json` | `.continuum/mcp.json` / `~/.continuum/agent/mcp.json` (plus project files above) |
 
 ## What does not carry over
 
 - **Home-directory configs from other tools:** `~/.claude`, `~/.codex`, `~/.config/opencode`, and `~/.pi` are not read automatically, nor are Cursor, Windsurf, Copilot, Gemini CLI, or Cline directories.
-- **Tool-specific settings files:** `~/.claude/settings.json`, `.claude/settings.local.json`, Codex model and sandbox keys in `config.toml`, and OpenCode themes, keybinds, or agent definitions in `opencode.json` are not imported. Configure equivalents in `/settings` or `~/.omp/agent/config.yml`.
+- **Tool-specific settings files:** `~/.claude/settings.json`, `.claude/settings.local.json`, Codex model and sandbox keys in `config.toml`, and OpenCode themes, keybinds, or agent definitions in `opencode.json` are not imported. Configure equivalents in `/settings` or `~/.continuum/agent/config.yml`.
 - **Login tokens and credentials:** Provider sign-ins are stored in Continuum's own credential database. Sign in with `/login` or export your provider API keys.
 - **Claude Code permission rules and shell hooks in `settings.json`:** Recreate tool restrictions with [Tool approvals](/docs/approvals) (including `toolInterceptor` and `tools.restrictedFolders`) and lifecycle hooks with [Authoring extensions](/docs/extension-authoring).
-- **pi `.pi/` paths and legacy renderer extensions:** Move `.pi/extensions` to `.omp/extensions` (or `~/.omp/agent/extensions`). Older pi extensions that customized the editor or rendering directly need updating to Continuum's current [extension API](/docs/extension-authoring).
+- **pi `.pi/` paths and legacy renderer extensions:** Move `.pi/extensions` to `.continuum/extensions` (or `~/.continuum/agent/extensions`). Older pi extensions that customized the editor or rendering directly need updating to Continuum's current [extension API](/docs/extension-authoring).
 
 ## Related
 

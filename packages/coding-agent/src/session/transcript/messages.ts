@@ -1,4 +1,4 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
 import type {
 	AssistantMessage,
 	AudioContent,
@@ -6,14 +6,17 @@ import type {
 	MessageAttribution,
 	TextContent,
 	VideoReferenceContent,
-} from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { COLLAB_PROMPT_MESSAGE_TYPE, type RichTextPart } from "@oh-my-pi/pi-wire";
-import type { BranchSummaryMessage, CompactionSummaryMessage } from "@oh-my-pi/pi-agent-core/compaction/messages";
+} from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { COLLAB_PROMPT_MESSAGE_TYPE, type RichTextPart } from "@swcstudio/continuum-wire";
+import type {
+	BranchSummaryMessage,
+	CompactionSummaryMessage,
+} from "@swcstudio/continuum-agent-core/compaction/messages";
 import type { OutputMeta } from "../../tools/output-meta-format";
 
 // The transcript's own message roles, known to every AgentMessage switch.
-declare module "@oh-my-pi/pi-agent-core" {
+declare module "@swcstudio/continuum-agent-core" {
 	interface CustomAgentMessages {
 		bashExecution: BashExecutionMessage;
 		pythonExecution: PythonExecutionMessage;
@@ -192,7 +195,7 @@ export interface SkillPromptDetails {
  *  `ui-helpers.addMessageToChat` (renderers), `AgentHubOverlayComponent
  *  #buildTranscriptLines`, `runPrintMode`, and `AcpAgent#replayAssistantMessage`
  *  (fallback error emission) read it via `isSilentAbort`. */
-export const SILENT_ABORT_MARKER = "__omp.silent_abort__";
+export const SILENT_ABORT_MARKER = "__omp.silent_abort__"; // rename:keep
 
 /** Type-guard for silent aborts. Renderers MUST call this helper so structured
  *  `errorId` and legacy persisted marker messages stay in lockstep. */

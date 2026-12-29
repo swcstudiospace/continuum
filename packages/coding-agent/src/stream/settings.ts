@@ -3,11 +3,11 @@
  * settings-panel order; `config/all-settings.ts` registers every domain.
  */
 import { register } from "../config/registry";
-import { DEFAULT_STREAM_URL } from "@oh-my-pi/pi-wire";
+import { DEFAULT_STREAM_URL } from "@swcstudio/continuum-wire";
 
 const EMPTY_STRING_ARRAY: string[] = [];
 
-// Live streaming (omp stream)
+// Live streaming (continuum stream)
 export const cfgStreamServerUrl = register({
 	id: "stream.serverUrl",
 	type: "string",

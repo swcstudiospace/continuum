@@ -1,13 +1,13 @@
 import { describe, expect, test, vi } from "bun:test";
 import * as path from "node:path";
-import { loadCapability } from "@oh-my-pi/pi-coding-agent/capability";
-import type { MCPServer } from "@oh-my-pi/pi-coding-agent/capability/mcp";
-import type { Skill } from "@oh-my-pi/pi-coding-agent/capability/skill";
-import { listClaudePluginRoots, parseClaudePluginsRegistry } from "@oh-my-pi/pi-coding-agent/discovery/helpers";
-import { loadSkillPromptBody, loadSkills } from "@oh-my-pi/pi-coding-agent/extensibility/skills";
-import { loadSlashCommands } from "@oh-my-pi/pi-coding-agent/extensibility/slash-commands";
-import { logger } from "@oh-my-pi/pi-utils";
-import "@oh-my-pi/pi-coding-agent/discovery/claude-plugins";
+import { loadCapability } from "@swcstudio/continuum-coding-agent/capability";
+import type { MCPServer } from "@swcstudio/continuum-coding-agent/capability/mcp";
+import type { Skill } from "@swcstudio/continuum-coding-agent/capability/skill";
+import { listClaudePluginRoots, parseClaudePluginsRegistry } from "@swcstudio/continuum-coding-agent/discovery/helpers";
+import { loadSkillPromptBody, loadSkills } from "@swcstudio/continuum-coding-agent/extensibility/skills";
+import { loadSlashCommands } from "@swcstudio/continuum-coding-agent/extensibility/slash-commands";
+import { logger } from "@swcstudio/continuum-utils";
+import "@swcstudio/continuum-coding-agent/discovery/claude-plugins";
 import {
 	clearDiscoveryCaches,
 	skillMd,
@@ -18,7 +18,7 @@ import {
 
 // Concatenation avoids the noTemplateCurlyInString lint on literal placeholder names.
 const CLAUDE_ROOT = "$" + "{CLAUDE_PLUGIN_ROOT}";
-const OMP_ROOT = "$" + "{OMP_PLUGIN_ROOT}";
+const CONTINUUM_ROOT = "$" + "{CONTINUUM_PLUGIN_ROOT}";
 
 test.each([
 	"not json",
@@ -37,7 +37,7 @@ describe("listClaudePluginRoots", () => {
 	});
 
 	test("logs registry warnings once per cached computation, including concurrent callers", async () => {
-		const registryPath = path.join(ctx.home, ".omp", "plugins", "installed_plugins.json");
+		const registryPath = path.join(ctx.home, ".continuum", "plugins", "installed_plugins.json");
 		await Bun.write(registryPath, "not json");
 		const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
 
@@ -70,7 +70,7 @@ describe("listClaudePluginRoots", () => {
 				version: "2.0.0",
 				path: "/path/to/v2",
 				scope: "user",
-				origin: "omp",
+				origin: "continuum",
 			},
 			expect.objectContaining({ id: "multi@market", version: "1.0.0", scope: "project" }),
 			expect.objectContaining({ id: "no-scope@market", scope: "user" }),
@@ -117,27 +117,29 @@ describe("listClaudePluginRoots", () => {
 	});
 
 	test("ignores Claude Code's own plugin registry", async () => {
-		const ompPlugin = path.join(ctx.home, "plugins", "omp-owned");
+		const continuumPlugin = path.join(ctx.home, "plugins", "continuum-owned");
 		const claudePlugin = path.join(ctx.home, "plugins", "claude-owned");
 		await writeFiles(ctx.home, {
-			"plugins/omp-owned/skills/omp-demo/SKILL.md": skillMd("name: omp-demo\ndescription: OMP skill"),
+			"plugins/continuum-owned/skills/continuum-demo/SKILL.md": skillMd(
+				"name: continuum-demo\ndescription: CONTINUUM skill",
+			),
 			"plugins/claude-owned/skills/claude-demo/SKILL.md": skillMd("name: claude-demo\ndescription: Claude skill"),
 			".claude/plugins/installed_plugins.json": JSON.stringify({
 				version: 2,
 				plugins: { "claude-owned@market": [{ scope: "user", installPath: claudePlugin, version: "1.0.0" }] },
 			}),
 		});
-		await writeRegistry(ctx.home, { "omp-owned@market": ompPlugin });
+		await writeRegistry(ctx.home, { "continuum-owned@market": continuumPlugin });
 
 		expect((await listClaudePluginRoots(ctx.home, ctx.home)).roots.map(root => root.id)).toEqual([
-			"omp-owned@market",
+			"continuum-owned@market",
 		]);
 		const skills = await loadCapability<Skill>("skills", { cwd: ctx.home });
-		expect(skills.all.find(skill => skill.name === "omp-demo")?._source.provider).toBe("claude-plugins");
+		expect(skills.all.find(skill => skill.name === "continuum-demo")?._source.provider).toBe("claude-plugins");
 		expect(skills.all.find(skill => skill.name === "claude-demo")).toBeUndefined();
 	});
 
-	test.each([".claude-plugin", ".omp-plugin"])(
+	test.each([".claude-plugin", ".continuum-plugin"])(
 		"marketplace-root %s entry limits shared skills to declared paths",
 		async catalogDir => {
 			const pluginPath = path.join(ctx.home, "plugins", "anthropic-skills");
@@ -170,7 +172,7 @@ describe("listClaudePluginRoots", () => {
 				"name: var-skill\ndescription: Uses the plugin root.",
 				`Run \`python3 "${CLAUDE_ROOT}/scripts/x.py"\`.`,
 			),
-			"commands/var-cmd.md": `Read ${CLAUDE_ROOT}/shared/notes.md, then run ${OMP_ROOT}/scripts/y.sh.\n`,
+			"commands/var-cmd.md": `Read ${CLAUDE_ROOT}/shared/notes.md, then run ${CONTINUUM_ROOT}/scripts/y.sh.\n`,
 		});
 		await writeRegistry(ctx.home, { "var-plugin@test-market": pluginPath });
 

@@ -47,7 +47,7 @@ fn check(element: &AXUIElement) -> CoreResult<()> {
 	{
 		return Err(changed());
 	}
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(["AXFocused", "AXEnabled"]),
 		|name| -> CoreResult<std::ops::ControlFlow<_>> {
 			let yes = attribute(element, name)?

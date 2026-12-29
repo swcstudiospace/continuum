@@ -4,25 +4,25 @@
  * the selected agent's summary pinned under it, the model browser, or the
  * create flow) and the footer (key hints, a chip strip or the pattern
  * input). Drawn the same whether the hub is natively a picker (look
- * `omp.agents`) or a card (role `omp.hub.agents`).
+ * `continuum.agents`) or a card (role `continuum.hub.agents`).
  *
  * Row hits name list rows (`row:<id>`), sidebar entries (`scope:<id>`) and
  * footer chips (`chip:<index>`); the hub's widget turns pointer input into
  * the events the hub handles natively.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { definePickerLook, PICKER_HOVER, type PickerTerm } from "@oh-my-pi/pi-tui/term/painters/picker";
-import { defineRoleWidget, nodeState, type Widget } from "@oh-my-pi/pi-tui/term/widgets";
-import { replaceTabs, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type Hit, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { definePickerLook, PICKER_HOVER, type PickerTerm } from "@swcstudio/continuum-tui/term/painters/picker";
+import { defineRoleWidget, nodeState, type Widget } from "@swcstudio/continuum-tui/term/widgets";
+import { replaceTabs, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import type { GeneratedAgentSpec } from "../../overlays/pickers/agents-hub";
 import type { ModelBrowserState } from "../../overlays/pickers/model-browser-state";
 import { keyGlyph } from "../panels/common";
 import { hubChipRow, hubFrameRows, hubGeometry, type HubSidebarEntry, hubSidebarRows } from "./hub-frame";
 import { modelBrowserRows } from "./model-browser";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A sidebar entry: the all-agents scope, a source, a separator or the New agent action. */
 export interface AgentsSidebarEntry extends HubSidebarEntry {
@@ -87,8 +87,8 @@ export type AgentsHubFooter =
 
 /** The hub's term facts. */
 export type AgentsHubTerm = PickerTerm & {
-	readonly look: "omp.agents";
-	readonly role: "omp.agents";
+	readonly look: "continuum.agents";
+	readonly role: "continuum.agents";
 	/** Terminal rows (at least 16). */
 	readonly height: number;
 	readonly sidebar: readonly AgentsSidebarEntry[];
@@ -471,7 +471,7 @@ const widget: Widget = {
 	},
 };
 
-definePickerLook("omp.agents", paintAgentsHub);
-defineRolePainter("card", "omp.hub.agents", paintAgentsHub);
-defineRoleWidget("picker", "omp.agents", widget);
-defineRoleWidget("card", "omp.hub.agents", widget);
+definePickerLook("continuum.agents", paintAgentsHub);
+defineRolePainter("card", "continuum.hub.agents", paintAgentsHub);
+defineRoleWidget("picker", "continuum.agents", widget);
+defineRoleWidget("card", "continuum.hub.agents", widget);

@@ -11,7 +11,7 @@ use std::{
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use omp_vfs::{
+use continuum_vfs::{
 	BlockingFs, CanonicalizeOptions, MissingHandling, ResolveMode, SymlinkKind, child_path,
 	file_name, is_virtual_path, join_path, normalize_lexically, parent_path, relative_path,
 };
@@ -109,7 +109,7 @@ fn show_error(host: &mut Host, msg: impl std::fmt::Display) {
 fn read_yes(host: &mut Host) -> bool {
 	let mut buf = [0u8; 1];
 	let mut first = None;
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		match host.stdin.read(&mut buf) {
 			Ok(0) => return Some(std::ops::ControlFlow::Continue(())),
 			Ok(_) => {

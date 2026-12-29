@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { CONFIG_DIR_NAME, getAgentDir, getProjectDir, isProjectTrusted } from "@oh-my-pi/pi-utils";
+import { getAgentDir, getProjectAgentDir, getProjectDir, isProjectTrusted } from "@swcstudio/continuum-utils";
 import { expandTilde } from "./tools/path-utils";
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export * from "./config/config-file";
 
@@ -43,7 +43,7 @@ export function walkUpForPackageDir(startDir: string): string | undefined {
 /**
  * Get the base directory for resolving optional package assets (docs, examples, CHANGELOG.md).
  *
- * Honors the `PI_PACKAGE_DIR` override (useful for Nix/Guix store paths);
+ * Honors the `CONTINUUM_PACKAGE_DIR` override (useful for Nix/Guix store paths);
  * otherwise walks up from `import.meta.dir` looking for a `package.json`.
  * Returns `undefined` when no owning package is locatable — notably inside
  * `bun --compile` binaries where `import.meta.dir` resolves to `/$bunfs/root`
@@ -51,11 +51,11 @@ export function walkUpForPackageDir(startDir: string): string | undefined {
  *
  * Callers MUST treat `undefined` as "no package assets available" and skip the
  * lookup. NEVER fall back to the user's `cwd` here: that conflates the host
- * project with omp's own assets and was the source of issue #1423 (the host
- * project's `CHANGELOG.md` rendered as omp's startup changelog).
+ * project with continuum's own assets and was the source of issue #1423 (the host
+ * project's `CHANGELOG.md` rendered as continuum's startup changelog).
  */
 export function getPackageDir(): string | undefined {
-	const envDir = process.env.PI_PACKAGE_DIR;
+	const envDir = process.env.CONTINUUM_PACKAGE_DIR;
 	if (envDir) {
 		return expandTilde(envDir);
 	}
@@ -63,7 +63,7 @@ export function getPackageDir(): string | undefined {
 }
 
 /**
- * Path to omp's own `CHANGELOG.md`, or `undefined` when the package directory
+ * Path to continuum's own `CHANGELOG.md`, or `undefined` when the package directory
  * cannot be resolved (e.g. inside `bun --compile` binaries that don't bundle
  * package assets). Callers MUST skip changelog parsing when this is undefined;
  * see issue #1423.
@@ -78,8 +78,8 @@ export function getChangelogPath(): string | undefined {
 // =============================================================================
 
 /**
- * omp's config directories: user-level is the agent dir (`getAgentDir()`: profile,
- * `PI_CONFIG_DIR`, and `PI_CODING_AGENT_DIR` aware); project-level is `<cwd>/.omp`.
+ * continuum's config directories: user-level is the agent dir (`getAgentDir()`: profile,
+ * `CONTINUUM_CONFIG_DIR`, and `CONTINUUM_CODING_AGENT_DIR` aware); project-level is `<cwd>/.continuum`.
  */
 export interface ConfigDirEntry {
 	path: string;
@@ -87,9 +87,9 @@ export interface ConfigDirEntry {
 }
 
 export interface GetConfigDirsOptions {
-	/** Include user-level directories (~/.omp/agent/...). Default: true */
+	/** Include user-level directories (~/.continuum/agent/...). Default: true */
 	user?: boolean;
-	/** Include project-level directories (.omp/...). Default: true */
+	/** Include project-level directories (.continuum/...). Default: true */
 	project?: boolean;
 	/** Current working directory for project paths. Default: getProjectDir() */
 	cwd?: string;
@@ -107,7 +107,7 @@ export interface GetConfigDirsOptions {
  * @example
  * // Get all command directories
  * getConfigDirs("commands")
- * // → [{ path: "~/.omp/agent/commands", level: "user" }, { path: "<cwd>/.omp/commands", level: "project" }]
+ * // → [{ path: "~/.continuum/agent/commands", level: "user" }, { path: "<cwd>/.continuum/commands", level: "project" }]
  *
  * @example
  * // Get only existing project skill directories
@@ -127,7 +127,7 @@ export function getConfigDirs(subpath: string, options: GetConfigDirsOptions = {
 
 	// Project-level directory
 	if (project && isProjectTrusted()) {
-		const resolvedPath = path.resolve(cwd, CONFIG_DIR_NAME, subpath);
+		const resolvedPath = path.resolve(getProjectAgentDir(cwd), subpath);
 		if (!existingOnly || fs.existsSync(resolvedPath)) {
 			results.push({ path: resolvedPath, level: "project" });
 		}
@@ -169,7 +169,7 @@ export function findConfigFile(subpath: string, options: GetConfigDirsOptions = 
 // =============================================================================
 
 /**
- * Find the nearest project config directory (`.omp/<subpath>`) by walking up from cwd.
+ * Find the nearest project config directory (`.continuum/<subpath>`) by walking up from cwd.
  * Returns it as a single entry, or an empty array when no ancestor has one.
  */
 export function findAllNearestProjectConfigDirs(subpath: string, cwd: string = getProjectDir()): ConfigDirEntry[] {
@@ -177,7 +177,7 @@ export function findAllNearestProjectConfigDirs(subpath: string, cwd: string = g
 	let currentDir = cwd;
 	{
 		const spin2 = (budget2: number): Returned<ConfigDirEntry[]> | undefined => {
-			const candidate = path.join(currentDir, CONFIG_DIR_NAME, subpath);
+			const candidate = path.join(getProjectAgentDir(currentDir), subpath);
 			try {
 				if (fs.statSync(candidate).isDirectory()) return returning([{ path: candidate, level: "project" }]);
 			} catch {}

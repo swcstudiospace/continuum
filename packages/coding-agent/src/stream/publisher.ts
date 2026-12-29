@@ -1,12 +1,12 @@
-import type { PresentedFrame } from "@oh-my-pi/pi-tui";
-import { IpcConnection } from "@oh-my-pi/pi-natives";
-import type { StreamChatMessage } from "@oh-my-pi/pi-wire";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { PresentedFrame } from "@swcstudio/continuum-tui";
+import { IpcConnection } from "@swcstudio/continuum-natives";
+import type { StreamChatMessage } from "@swcstudio/continuum-wire";
+import { logger } from "@swcstudio/continuum-utils";
 import { STREAM_FLUSH_INTERVAL_MS, type StreamFrameSource, StreamPaintEncoder, seedFrame } from "./paint-encoder";
 import { streamSocketEndpoint } from "./paths";
 import { STREAM_LOCAL_PROTO, type StreamSessionFrame, type StreamStreamerFrame } from "./protocol";
 import type { StreamRedactor } from "./redactor";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const CONNECT_TIMEOUT_MS = 500;
 const QUIET_CONNECT_ERRORS: Record<string, true> = {

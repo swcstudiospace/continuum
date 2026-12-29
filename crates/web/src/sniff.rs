@@ -180,7 +180,7 @@ pub fn classify(content_type: Option<&str>, url: &Url, prefix: &[u8]) -> Kind {
 	};
 	let mut leading = sample.trim_ascii_start();
 	let xml = starts(leading, b"<?xml");
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let end = if leading.starts_with(b"<!--") {
 			b"-->".as_slice()
 		} else if leading.starts_with(b"<?") {

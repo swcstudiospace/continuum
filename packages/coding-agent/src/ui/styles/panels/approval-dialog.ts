@@ -4,16 +4,16 @@
  * scrollbar when they overflow), the choices (`❯` and the choice's tone on
  * the selected one), a rule, and the dim key hints.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK } from "@oh-my-pi/pi-tui/term/paint";
-import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { padTo, truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { TspItemProps, TspListProps, TspTextProps } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, EMPTY_BLOCK } from "@swcstudio/continuum-tui/term/paint";
+import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import { padTo, truncate, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { TspItemProps, TspListProps, TspTextProps } from "@swcstudio/continuum-wire";
 import { bindingGlyph, boxRows, keyLabels, plainText, propsOf, selectNavGlyphs, termOf } from "./common";
 import { findNode } from "../../node-tree";
 import { appApproveKeys } from "../../../config/keybindings/matchers";
 import { expandKeyLabel } from "../../keys/hints";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const DETAIL_ROWS = 8;
 
@@ -28,7 +28,7 @@ interface ApprovalTerm {
 	readonly offset: number;
 }
 
-defineRolePainter("col", "omp.approval", (node, cx): Block => {
+defineRolePainter("col", "continuum.approval", (node, cx): Block => {
 	const theme = cx.theme;
 	if (cx.width < 8) return EMPTY_BLOCK;
 	const inner = cx.width - 4;

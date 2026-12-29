@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { toError } from "@oh-my-pi/pi-utils";
+import { toError } from "@swcstudio/continuum-utils";
 import {
 	directChildKeyName,
 	SessionWriteConflictError,
@@ -18,7 +18,7 @@ import {
 	titleUpdateFromSlot,
 } from "./session-title-slot";
 import { purgeDeletedSessionRows } from "./session-db-purge";
-import { BREAK, each, eachAsync, first, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, eachAsync, first, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export interface SessionStorageIndexEntry {
 	path: string;

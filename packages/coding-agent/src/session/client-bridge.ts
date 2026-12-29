@@ -55,8 +55,8 @@ export interface ClientBridge {
 	/** Finish a permission-only tool call without exposing tool output. */
 	finishPermissionToolCall?(toolCallId: string, status: "completed" | "failed"): Promise<void>;
 	/**
-	 * Whether the client's file calls reach the files omp sees. An editor that started omp on another
-	 * machine (`ssh host omp acp`) serves its own disk, where the same path names a different file.
+	 * Whether the client's file calls reach the files continuum sees. An editor that started continuum on another
+	 * machine (`ssh host continuum acp`) serves its own disk, where the same path names a different file.
 	 * Absent: they do.
 	 */
 	sharesFilesystem?(): Promise<boolean>;
@@ -64,7 +64,7 @@ export interface ClientBridge {
 	writeTextFile?(params: { path: string; content: string }): Promise<void>;
 	/**
 	 * Writer for a tool call's raw output, shown live by the client. `undefined` when it cannot.
-	 * The command itself always runs in omp: a client's own terminal lacks the embedded shell.
+	 * The command itself always runs in continuum: a client's own terminal lacks the embedded shell.
 	 */
 	openToolOutput?(toolCallId: string): ((chunk: string) => void) | undefined;
 	requestPermission?(

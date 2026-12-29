@@ -11,7 +11,7 @@ afterEach(async () => {
 
 /** A dataset with one valid task and one skipped for lacking a docker image. */
 async function makeFixture(): Promise<{ root: string; tasksDir: string }> {
-	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-tb-dataset-"));
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-tb-dataset-"));
 	cleanupDirs.push(root);
 	const tasksDir = path.join(root, "tasks");
 	const toml = `[environment]

@@ -3,9 +3,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getOrCreateClient, sendRequest, shutdownAll } from "@oh-my-pi/pi-coding-agent/lsp/client";
-import { configCache, getConfig } from "@oh-my-pi/pi-coding-agent/lsp/config";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { getOrCreateClient, sendRequest, shutdownAll } from "@swcstudio/continuum-coding-agent/lsp/client";
+import { configCache, getConfig } from "@swcstudio/continuum-coding-agent/lsp/config";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const FIXTURE = path.join(import.meta.dir, "..", "fixtures", "fake-lsp-server.ts");
 const SERVER = "fake-python-lsp";
@@ -14,10 +14,10 @@ let dir: TempDir;
 let cwd: string;
 
 beforeEach(async () => {
-	dir = await TempDir.create("omp-lsp-python-venv-");
+	dir = await TempDir.create("continuum-lsp-python-venv-");
 	cwd = await fs.realpath(dir.path());
 	await Bun.write(
-		path.join(cwd, ".omp", "lsp.json"),
+		path.join(cwd, ".continuum", "lsp.json"),
 		JSON.stringify({
 			servers: {
 				[SERVER]: {

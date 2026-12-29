@@ -6,7 +6,7 @@
  * stays one argument; `don't stop` splits into `don't`, `stop`). `strict` applies shell-style
  * quoting and escapes instead and throws on an unterminated quote or trailing backslash.
  */
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export function parseCommandArgs(argsString: string, options?: { strict?: boolean }): string[] {
 	const args: string[] = [];

@@ -130,7 +130,7 @@ pub fn makesuffixstr(zw: &mut Zw<'_, '_>, f: Option<&[u8]>, s: Option<&[u8]>, n:
 		let mut z = false;
 		let mut pre = Vec::with_capacity(s.len());
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= s.len() {
 				return Some(());
 			}
@@ -162,7 +162,7 @@ pub fn makesuffixstr(zw: &mut Zw<'_, '_>, f: Option<&[u8]>, s: Option<&[u8]>, n:
 		let mut lasts = 0;
 		let mut w = 0;
 		let mut left = ws.len();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if left == 0 {
 				return Some(());
 			}

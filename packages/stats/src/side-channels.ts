@@ -16,8 +16,8 @@
  * already ingested and can be re-cut without re-ingesting.
  */
 
-import { isJudgmentApi } from "@oh-my-pi/pi-ai";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { isJudgmentApi } from "@swcstudio/continuum-ai";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Purpose of the `model_usage` entry carrying the billed usage of a discarded assistant turn. */
 const DISCARDED_TURN_PURPOSE = "discarded-turn";

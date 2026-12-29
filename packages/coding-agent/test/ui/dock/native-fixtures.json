@@ -4,7 +4,7 @@
 		"p": {
 			"align": "center",
 			"gap": "sm",
-			"role": "omp.working"
+			"role": "continuum.working"
 		},
 		"c": [
 			{
@@ -27,7 +27,7 @@
 				"k": "text",
 				"key": "sep",
 				"p": {
-					"role": "omp.working.sep",
+					"role": "continuum.working.sep",
 					"text": "·"
 				}
 			},
@@ -41,7 +41,7 @@
 						"low": "dim",
 						"mid": "muted"
 					},
-					"role": "omp.working.label",
+					"role": "continuum.working.label",
 					"spans": [
 						{
 							"s": "muted",
@@ -66,7 +66,7 @@
 					},
 					"align": "center",
 					"gap": "xs",
-					"role": "omp.working.stop",
+					"role": "continuum.working.stop",
 					"title": "Stop  esc"
 				},
 				"c": [
@@ -91,7 +91,7 @@
 		"p": {
 			"align": "center",
 			"gap": "sm",
-			"role": "omp.working"
+			"role": "continuum.working"
 		},
 		"c": [
 			{
@@ -114,7 +114,7 @@
 				"k": "text",
 				"key": "sep",
 				"p": {
-					"role": "omp.working.sep",
+					"role": "continuum.working.sep",
 					"text": "·"
 				}
 			},
@@ -128,7 +128,7 @@
 						"low": "dim",
 						"mid": "accent"
 					},
-					"role": "omp.working.label",
+					"role": "continuum.working.label",
 					"spans": [
 						{
 							"s": "accent",
@@ -153,7 +153,7 @@
 					},
 					"align": "center",
 					"gap": "xs",
-					"role": "omp.working.stop",
+					"role": "continuum.working.stop",
 					"title": "Stop  esc"
 				},
 				"c": [
@@ -178,7 +178,7 @@
 		"p": {
 			"align": "center",
 			"gap": "sm",
-			"role": "omp.working"
+			"role": "continuum.working"
 		},
 		"c": [
 			{
@@ -201,7 +201,7 @@
 				"k": "text",
 				"key": "sep",
 				"p": {
-					"role": "omp.working.sep",
+					"role": "continuum.working.sep",
 					"text": "·"
 				}
 			},
@@ -215,7 +215,7 @@
 						"low": "dim",
 						"mid": "muted"
 					},
-					"role": "omp.working.label",
+					"role": "continuum.working.label",
 					"spans": [
 						{
 							"s": "muted",
@@ -247,7 +247,7 @@
 					},
 					"align": "center",
 					"gap": "xs",
-					"role": "omp.working.stop",
+					"role": "continuum.working.stop",
 					"title": "Stop  esc"
 				},
 				"c": [
@@ -272,7 +272,7 @@
 		"p": {
 			"align": "center",
 			"gap": "sm",
-			"role": "omp.working"
+			"role": "continuum.working"
 		},
 		"c": [
 			{
@@ -296,7 +296,7 @@
 				"k": "text",
 				"key": "sep",
 				"p": {
-					"role": "omp.working.sep",
+					"role": "continuum.working.sep",
 					"text": "·"
 				}
 			},
@@ -310,7 +310,7 @@
 						"low": "dim",
 						"mid": "muted"
 					},
-					"role": "omp.working.label",
+					"role": "continuum.working.label",
 					"spans": [
 						{
 							"s": "muted",
@@ -335,7 +335,7 @@
 					},
 					"align": "center",
 					"gap": "xs",
-					"role": "omp.working.stop",
+					"role": "continuum.working.stop",
 					"title": "Cancel  esc"
 				},
 				"c": [
@@ -360,7 +360,7 @@
 		"p": {
 			"align": "center",
 			"gap": "sm",
-			"role": "omp.working"
+			"role": "continuum.working"
 		},
 		"c": [
 			{
@@ -383,7 +383,7 @@
 				"k": "text",
 				"key": "sep",
 				"p": {
-					"role": "omp.working.sep",
+					"role": "continuum.working.sep",
 					"text": "·"
 				}
 			},
@@ -397,7 +397,7 @@
 						"low": "dim",
 						"mid": "muted"
 					},
-					"role": "omp.working.label",
+					"role": "continuum.working.label",
 					"spans": [
 						{
 							"s": "muted",
@@ -427,7 +427,7 @@
 		"p": {
 			"align": "center",
 			"gap": "sm",
-			"role": "omp.hint.retry"
+			"role": "continuum.hint.retry"
 		},
 		"c": [
 			{
@@ -461,7 +461,7 @@
 		"k": "col",
 		"p": {
 			"gap": "xs",
-			"role": "omp.queue"
+			"role": "continuum.queue"
 		},
 		"c": [
 			{
@@ -470,7 +470,7 @@
 				"p": {
 					"align": "center",
 					"gap": "sm",
-					"role": "omp.queue.item",
+					"role": "continuum.queue.item",
 					"title": "Steering"
 				},
 				"c": [
@@ -479,7 +479,7 @@
 						"key": "icon",
 						"p": {
 							"name": "send",
-							"role": "omp.queue.icon.steering"
+							"role": "continuum.queue.icon.steering"
 						}
 					},
 					{
@@ -501,7 +501,7 @@
 							},
 							"align": "center",
 							"gap": "xs",
-							"role": "omp.queue.edit",
+							"role": "continuum.queue.edit",
 							"title": "Edit  ⌥↑"
 						},
 						"c": [
@@ -527,7 +527,7 @@
 				"p": {
 					"align": "center",
 					"gap": "sm",
-					"role": "omp.queue.item",
+					"role": "continuum.queue.item",
 					"title": "After yield"
 				},
 				"c": [
@@ -536,7 +536,7 @@
 						"key": "icon",
 						"p": {
 							"name": "clock",
-							"role": "omp.queue.icon.follow-up"
+							"role": "continuum.queue.icon.follow-up"
 						}
 					},
 					{
@@ -557,7 +557,7 @@
 		"k": "col",
 		"p": {
 			"gap": "xs",
-			"role": "omp.queue"
+			"role": "continuum.queue"
 		},
 		"c": [
 			{
@@ -566,7 +566,7 @@
 				"p": {
 					"align": "center",
 					"gap": "sm",
-					"role": "omp.queue.item",
+					"role": "continuum.queue.item",
 					"title": "Steering"
 				},
 				"c": [
@@ -575,7 +575,7 @@
 						"key": "icon",
 						"p": {
 							"name": "send",
-							"role": "omp.queue.icon.steering"
+							"role": "continuum.queue.icon.steering"
 						}
 					},
 					{
@@ -597,7 +597,7 @@
 							},
 							"align": "center",
 							"gap": "xs",
-							"role": "omp.queue.edit",
+							"role": "continuum.queue.edit",
 							"title": "Edit  ⌥↑"
 						},
 						"c": [
@@ -624,14 +624,14 @@
 		"p": {
 			"align": "center",
 			"gap": "sm",
-			"role": "omp.track"
+			"role": "continuum.track"
 		},
 		"c": [
 			{
 				"k": "text",
 				"key": "0",
 				"p": {
-					"role": "omp.track.item",
+					"role": "continuum.track.item",
 					"spans": [
 						{
 							"s": "accent",
@@ -645,7 +645,7 @@
 				"k": "text",
 				"key": "1",
 				"p": {
-					"role": "omp.track.item",
+					"role": "continuum.track.item",
 					"spans": [
 						{
 							"s": "success",
@@ -659,7 +659,7 @@
 				"k": "text",
 				"key": "2",
 				"p": {
-					"role": "omp.track.active",
+					"role": "continuum.track.active",
 					"spans": [
 						{
 							"s": "warning",
@@ -674,7 +674,7 @@
 	"judge": {
 		"k": "col",
 		"p": {
-			"role": "omp.hud.judge"
+			"role": "continuum.hud.judge"
 		},
 		"c": [
 			{
@@ -684,7 +684,7 @@
 					"align": "center",
 					"gap": "sm",
 					"justify": "end",
-					"role": "omp.hud.progress"
+					"role": "continuum.hud.progress"
 				},
 				"c": [
 					{
@@ -739,7 +739,7 @@
 					"align": "center",
 					"gap": "sm",
 					"justify": "end",
-					"role": "omp.hud.progress"
+					"role": "continuum.hud.progress"
 				},
 				"c": [
 					{
@@ -784,7 +784,7 @@
 	"downloads": {
 		"k": "col",
 		"p": {
-			"role": "omp.hud.downloads"
+			"role": "continuum.hud.downloads"
 		},
 		"c": [
 			{
@@ -794,7 +794,7 @@
 					"align": "center",
 					"gap": "sm",
 					"justify": "end",
-					"role": "omp.hud.progress"
+					"role": "continuum.hud.progress"
 				},
 				"c": [
 					{
@@ -841,7 +841,7 @@
 					"align": "center",
 					"gap": "sm",
 					"justify": "end",
-					"role": "omp.hud.progress"
+					"role": "continuum.hud.progress"
 				},
 				"c": [
 					{
@@ -878,7 +878,7 @@
 					"align": "center",
 					"gap": "sm",
 					"justify": "end",
-					"role": "omp.hud.progress"
+					"role": "continuum.hud.progress"
 				},
 				"c": [
 					{
@@ -914,7 +914,7 @@
 	"compactionBeside": {
 		"k": "col",
 		"p": {
-			"role": "omp.hud.compaction"
+			"role": "continuum.hud.compaction"
 		},
 		"c": [
 			{
@@ -924,7 +924,7 @@
 					"align": "center",
 					"gap": "sm",
 					"justify": "end",
-					"role": "omp.hud.progress"
+					"role": "continuum.hud.progress"
 				},
 				"c": [
 					{
@@ -988,7 +988,7 @@
 			"aria": "Anna, running",
 			"item": "agent",
 			"ref": "Anna",
-			"role": "omp.tray.card",
+			"role": "continuum.tray.card",
 			"status": "running",
 			"tone": "accent"
 		},
@@ -999,14 +999,14 @@
 				"p": {
 					"align": "center",
 					"gap": "xs",
-					"role": "omp.tray.head"
+					"role": "continuum.tray.head"
 				},
 				"c": [
 					{
 						"k": "text",
 						"key": "dot",
 						"p": {
-							"role": "omp.tray.dot",
+							"role": "continuum.tray.dot",
 							"spans": [
 								{
 									"fx": "pulse",
@@ -1022,7 +1022,7 @@
 						"key": "name",
 						"p": {
 							"grow": 1,
-							"role": "omp.tray.name",
+							"role": "continuum.tray.name",
 							"text": "Anna",
 							"truncate": "end",
 							"wrap": "none"
@@ -1032,7 +1032,7 @@
 						"k": "badge",
 						"key": "unread",
 						"p": {
-							"role": "omp.tray.unread",
+							"role": "continuum.tray.unread",
 							"text": "2",
 							"tone": "warning"
 						}
@@ -1043,7 +1043,7 @@
 						"p": {
 							"age": 65000,
 							"format": "short",
-							"role": "omp.tray.time"
+							"role": "continuum.tray.time"
 						}
 					},
 					{
@@ -1051,7 +1051,7 @@
 						"key": "tools",
 						"p": {
 							"align": "center",
-							"role": "omp.tray.tools"
+							"role": "continuum.tray.tools"
 						},
 						"c": [
 							{
@@ -1088,7 +1088,7 @@
 				"p": {
 					"align": "center",
 					"gap": "sm",
-					"role": "omp.tray.doing"
+					"role": "continuum.tray.doing"
 				},
 				"c": [
 					{
@@ -1096,7 +1096,7 @@
 						"key": "call",
 						"p": {
 							"grow": 1,
-							"role": "omp.tray.call",
+							"role": "continuum.tray.call",
 							"shrink": 1,
 							"spans": [
 								{
@@ -1115,7 +1115,7 @@
 						"k": "text",
 						"key": "outcome",
 						"p": {
-							"role": "omp.tray.outcome",
+							"role": "continuum.tray.outcome",
 							"shrink": 0,
 							"spans": [
 								{
@@ -1141,7 +1141,7 @@
 				"p": {
 					"align": "center",
 					"gap": "sm",
-					"role": "omp.tray.meta"
+					"role": "continuum.tray.meta"
 				},
 				"c": [
 					{
@@ -1149,7 +1149,7 @@
 						"key": "model",
 						"p": {
 							"grow": 1,
-							"role": "omp.tray.model",
+							"role": "continuum.tray.model",
 							"shrink": 1,
 							"text": "opus-4.5",
 							"truncate": "end",
@@ -1160,7 +1160,7 @@
 						"k": "text",
 						"key": "stats",
 						"p": {
-							"role": "omp.tray.stats",
+							"role": "continuum.tray.stats",
 							"text": "22%",
 							"wrap": "none"
 						}
@@ -1177,7 +1177,7 @@
 			"count": 3,
 			"item": "done",
 			"ref": "done",
-			"role": "omp.tray.card",
+			"role": "continuum.tray.card",
 			"status": "done",
 			"tone": "success"
 		},
@@ -1188,14 +1188,14 @@
 				"p": {
 					"align": "center",
 					"gap": "xs",
-					"role": "omp.tray.head"
+					"role": "continuum.tray.head"
 				},
 				"c": [
 					{
 						"k": "text",
 						"key": "dot",
 						"p": {
-							"role": "omp.tray.dot",
+							"role": "continuum.tray.dot",
 							"spans": [
 								{
 									"s": "success",
@@ -1210,7 +1210,7 @@
 						"key": "name",
 						"p": {
 							"grow": 1,
-							"role": "omp.tray.name",
+							"role": "continuum.tray.name",
 							"text": "2 done",
 							"truncate": "end",
 							"wrap": "none"
@@ -1222,7 +1222,7 @@
 				"k": "text",
 				"key": "doing",
 				"p": {
-					"role": "omp.tray.doing",
+					"role": "continuum.tray.doing",
 					"spans": [
 						{
 							"t": "Bob, Cy"
@@ -1239,7 +1239,7 @@
 		"key": "peek",
 		"p": {
 			"ref": "Anna",
-			"role": "omp.tray.peek"
+			"role": "continuum.tray.peek"
 		},
 		"c": [
 			{
@@ -1248,14 +1248,14 @@
 				"p": {
 					"align": "center",
 					"gap": "xs",
-					"role": "omp.tray.peek.head"
+					"role": "continuum.tray.peek.head"
 				},
 				"c": [
 					{
 						"k": "text",
 						"key": "dot",
 						"p": {
-							"role": "omp.tray.dot",
+							"role": "continuum.tray.dot",
 							"spans": [
 								{
 									"fx": "pulse",
@@ -1270,7 +1270,7 @@
 						"k": "text",
 						"key": "name",
 						"p": {
-							"role": "omp.tray.name",
+							"role": "continuum.tray.name",
 							"shrink": 1,
 							"text": "Anna",
 							"truncate": "end",
@@ -1282,7 +1282,7 @@
 						"key": "meta",
 						"p": {
 							"grow": 1,
-							"role": "omp.tray.peek.meta",
+							"role": "continuum.tray.peek.meta",
 							"shrink": 1,
 							"text": "explore · opus-4.5 · 6 tools · 22%",
 							"truncate": "end",
@@ -1295,7 +1295,7 @@
 						"p": {
 							"age": 65000,
 							"format": "short",
-							"role": "omp.tray.time"
+							"role": "continuum.tray.time"
 						}
 					},
 					{
@@ -1342,7 +1342,7 @@
 				"k": "text",
 				"key": "task",
 				"p": {
-					"role": "omp.tray.peek.task",
+					"role": "continuum.tray.peek.task",
 					"text": "Audit callers",
 					"truncate": "end",
 					"wrap": "none"
@@ -1352,7 +1352,7 @@
 				"k": "col",
 				"key": "tail",
 				"p": {
-					"role": "omp.tray.tail"
+					"role": "continuum.tray.tail"
 				},
 				"c": [
 					{
@@ -1361,7 +1361,7 @@
 						"p": {
 							"align": "center",
 							"gap": "xs",
-							"role": "omp.tray.ev",
+							"role": "continuum.tray.ev",
 							"state": "ok"
 						},
 						"c": [
@@ -1369,7 +1369,7 @@
 								"k": "text",
 								"key": "tool",
 								"p": {
-									"role": "omp.tray.ev.tool",
+									"role": "continuum.tray.ev.tool",
 									"text": "read",
 									"wrap": "none"
 								}
@@ -1379,7 +1379,7 @@
 								"key": "text",
 								"p": {
 									"grow": 1,
-									"role": "omp.tray.ev.text",
+									"role": "continuum.tray.ev.text",
 									"text": "src/a.ts",
 									"truncate": "end",
 									"wrap": "none"
@@ -1393,7 +1393,7 @@
 						"p": {
 							"align": "center",
 							"gap": "xs",
-							"role": "omp.tray.ev",
+							"role": "continuum.tray.ev",
 							"state": "run"
 						},
 						"c": [
@@ -1401,7 +1401,7 @@
 								"k": "text",
 								"key": "tool",
 								"p": {
-									"role": "omp.tray.ev.tool",
+									"role": "continuum.tray.ev.tool",
 									"text": "grep",
 									"wrap": "none"
 								}
@@ -1411,7 +1411,7 @@
 								"key": "text",
 								"p": {
 									"grow": 1,
-									"role": "omp.tray.ev.text",
+									"role": "continuum.tray.ev.text",
 									"text": "greet(",
 									"truncate": "end",
 									"wrap": "none"
@@ -1423,7 +1423,7 @@
 								"p": {
 									"age": 6200,
 									"format": "short",
-									"role": "omp.tray.time"
+									"role": "continuum.tray.time"
 								}
 							}
 						]
@@ -1437,7 +1437,7 @@
 		"key": "peek",
 		"p": {
 			"ref": "done",
-			"role": "omp.tray.peek"
+			"role": "continuum.tray.peek"
 		},
 		"c": [
 			{
@@ -1446,14 +1446,14 @@
 				"p": {
 					"align": "center",
 					"gap": "xs",
-					"role": "omp.tray.peek.head"
+					"role": "continuum.tray.peek.head"
 				},
 				"c": [
 					{
 						"k": "text",
 						"key": "dot",
 						"p": {
-							"role": "omp.tray.dot",
+							"role": "continuum.tray.dot",
 							"spans": [
 								{
 									"s": "success",
@@ -1467,7 +1467,7 @@
 						"k": "text",
 						"key": "name",
 						"p": {
-							"role": "omp.tray.name",
+							"role": "continuum.tray.name",
 							"shrink": 1,
 							"text": "2 done",
 							"truncate": "end",
@@ -1494,7 +1494,7 @@
 				"k": "col",
 				"key": "done",
 				"p": {
-					"role": "omp.tray.done"
+					"role": "continuum.tray.done"
 				},
 				"c": [
 					{
@@ -1508,7 +1508,7 @@
 							"aria": "Bob, done, opus · 4m, All good",
 							"gap": "xs",
 							"ref": "Bob",
-							"role": "omp.tray.done.item",
+							"role": "continuum.tray.done.item",
 							"status": "done"
 						},
 						"c": [
@@ -1516,7 +1516,7 @@
 								"k": "text",
 								"key": "dot",
 								"p": {
-									"role": "omp.tray.dot",
+									"role": "continuum.tray.dot",
 									"spans": [
 										{
 											"s": "success",
@@ -1530,7 +1530,7 @@
 								"k": "text",
 								"key": "name",
 								"p": {
-									"role": "omp.tray.name",
+									"role": "continuum.tray.name",
 									"shrink": 1,
 									"text": "Bob",
 									"truncate": "end",
@@ -1541,7 +1541,7 @@
 								"k": "text",
 								"key": "meta",
 								"p": {
-									"role": "omp.tray.meta",
+									"role": "continuum.tray.meta",
 									"spans": [
 										{
 											"s": "dim",
@@ -1556,7 +1556,7 @@
 								"key": "line",
 								"p": {
 									"grow": 1,
-									"role": "omp.tray.line",
+									"role": "continuum.tray.line",
 									"shrink": 1,
 									"text": "All good",
 									"truncate": "end",
@@ -1573,7 +1573,7 @@
 							"aria": "Cy, failed",
 							"gap": "xs",
 							"ref": "Cy",
-							"role": "omp.tray.done.item",
+							"role": "continuum.tray.done.item",
 							"status": "failed"
 						},
 						"c": [
@@ -1581,7 +1581,7 @@
 								"k": "text",
 								"key": "dot",
 								"p": {
-									"role": "omp.tray.dot",
+									"role": "continuum.tray.dot",
 									"spans": [
 										{
 											"s": "error",
@@ -1595,7 +1595,7 @@
 								"k": "text",
 								"key": "name",
 								"p": {
-									"role": "omp.tray.name",
+									"role": "continuum.tray.name",
 									"shrink": 1,
 									"text": "Cy",
 									"truncate": "end",
@@ -1608,7 +1608,7 @@
 						"k": "text",
 						"key": "more",
 						"p": {
-							"role": "omp.tray.done.more",
+							"role": "continuum.tray.done.more",
 							"text": "+1 earlier",
 							"wrap": "none"
 						}

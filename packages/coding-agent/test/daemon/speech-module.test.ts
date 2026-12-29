@@ -58,7 +58,7 @@ describe("daemon speech module", () => {
 
 	beforeEach(async () => {
 		daemon = await IsolatedDaemon.create();
-		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-speech-module-"));
+		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-speech-module-"));
 		logPath = path.join(tempDir, "frames.jsonl");
 	});
 

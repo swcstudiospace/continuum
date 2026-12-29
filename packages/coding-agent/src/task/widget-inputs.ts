@@ -16,7 +16,7 @@ import {
 } from "../job-widgets/types";
 import { RemoteAsyncJobManager } from "../thread/services/async-jobs-remote";
 import type { SubagentToolResult } from "./executor";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Label of the `tools` source (`TOOLS_SOURCE_ID` in `job-widgets/types`), for the widget author. */
 export const TOOLS_SOURCE_LABEL = `subagent tool calls: \`${TOOL_CALL_MARK}<tool-name> <intent>\` (Continuum's marker) then the result text`;

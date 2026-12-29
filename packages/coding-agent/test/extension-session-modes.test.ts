@@ -1,21 +1,21 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import type {
 	ExtensionContext,
 	ExtensionFactory,
 	ModeChangedEvent,
 	SessionModeResult,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { resolveLocalUrlToPath } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
-import { initializeExtensions } from "@oh-my-pi/pi-coding-agent/modes/runtime-init";
-import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import { resolveLocalUrlToPath } from "@swcstudio/continuum-coding-agent/internal-urls";
+import { InteractiveMode } from "@swcstudio/continuum-coding-agent/modes/interactive-mode";
+import { initializeExtensions } from "@swcstudio/continuum-coding-agent/modes/runtime-init";
+import { createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { initTheme } from "../src/ui/theme/service";
 import { createModeTerminal } from "./helpers/mode-terminal";
@@ -60,7 +60,7 @@ describe("ctx.sessionModes in the interactive TUI", () => {
 	afterAll(() => registry.authStorage.close());
 
 	async function createSession(extension: ExtensionFactory, settings: Record<string, unknown> = {}) {
-		const dir = TempDir.createSync("omp-session-modes-");
+		const dir = TempDir.createSync("continuum-session-modes-");
 		cleanups.push(() => dir.removeSync());
 		await Settings.init({ inMemory: true, cwd: dir.path() });
 		const { session } = await createAgentSession({

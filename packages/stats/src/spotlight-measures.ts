@@ -28,7 +28,7 @@ import {
 	percentileInterval,
 } from "./spotlight-bootstrap";
 import { mergeRanges, windowRanges } from "./spotlight-ingest";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const CHARS_PER_TOKEN = 4;
 /** Holdouts per tool below which its baseline is too thin to trust. */

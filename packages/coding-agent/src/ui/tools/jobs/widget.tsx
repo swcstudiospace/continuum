@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Background-job widgets and tiles as TSP nodes.
  *
@@ -15,9 +15,9 @@
  * The terminal draws both from the data the root nodes carry on `term`
  * (`widget`, `tile`); see `src/ui/styles/tools/jobs/widget.ts`.
  */
-import { sanitizeText } from "@oh-my-pi/pi-utils";
-import type { TspChartMark, TspSpan, TspTone } from "@oh-my-pi/pi-wire";
-import type { JSXNode } from "@oh-my-pi/pi-tui";
+import { sanitizeText } from "@swcstudio/continuum-utils";
+import type { TspChartMark, TspSpan, TspTone } from "@swcstudio/continuum-wire";
+import type { JSXNode } from "@swcstudio/continuum-tui";
 import type {
 	JobTileType,
 	JobWidgetBlock,
@@ -27,8 +27,8 @@ import type {
 	JobWidgetTrend,
 	JobWidgetView,
 } from "../../../tools/details/job-widget";
-import { truncate } from "@oh-my-pi/pi-tui/text/width";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { truncate } from "@swcstudio/continuum-tui/text/width";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export type {
 	JobWidgetBarsBlock,
@@ -209,20 +209,26 @@ function WidgetHead(props: { readonly view: JobWidgetView }): JSXNode {
 	const stage = view.stage ? plainLine(view.stage) : "";
 	const headline = headlineGlance(view);
 	return (
-		<row role="omp.job.widget.head" gap="sm" align="baseline">
+		<row role="continuum.job.widget.head" gap="sm" align="baseline">
 			<text
-				role="omp.job.widget.title"
+				role="continuum.job.widget.title"
 				spans={[{ s: "strong", t: plainLine(view.title) }]}
 				wrap="none"
 				truncate="end"
 				grow={stage ? undefined : 1}
 			/>
 			{stage ? (
-				<text role="omp.job.widget.stage" spans={[{ s: "muted", t: stage }]} wrap="none" truncate="end" grow={1} />
+				<text
+					role="continuum.job.widget.stage"
+					spans={[{ s: "muted", t: stage }]}
+					wrap="none"
+					truncate="end"
+					grow={1}
+				/>
 			) : undefined}
 			{headline ? (
 				<text
-					role="omp.job.widget.headline"
+					role="continuum.job.widget.headline"
 					spans={[
 						...(headline.label ? [{ s: "muted", t: `${headline.label} ` }] : []),
 						{ s: "num strong", t: headline.text },
@@ -243,16 +249,16 @@ function WidgetBlock(props: { readonly block: JobWidgetBlock; readonly nodeKey?:
 		case "spark": {
 			if (block.values.length === 0)
 				return (
-					<Labelled nodeKey={nodeKey} label={block.label} role="omp.job.widget.spark">
+					<Labelled nodeKey={nodeKey} label={block.label} role="continuum.job.widget.spark">
 						<Waiting />
 					</Labelled>
 				);
 			const label = plainLine(block.label);
 			const last = plainLine(block.last);
 			return (
-				<row key={nodeKey} role="omp.job.widget.spark" gap="sm" align="center">
+				<row key={nodeKey} role="continuum.job.widget.spark" gap="sm" align="center">
 					<chart key="chart" {...sparkChart(block)} size="md" grow={1} />
-					<col key="side" role="omp.job.widget.side" gap="none">
+					<col key="side" role="continuum.job.widget.side" gap="none">
 						<text spans={[{ s: "num strong", t: last }]} wrap="none" />
 						{label && !last.endsWith(label) ? (
 							<text spans={[{ s: "muted", t: label }]} wrap="none" truncate="end" />
@@ -273,16 +279,16 @@ function WidgetBlock(props: { readonly block: JobWidgetBlock; readonly nodeKey?:
 		}
 		case "bars":
 			return (
-				<col key={nodeKey} role="omp.job.widget.bars" gap="xs">
+				<col key={nodeKey} role="continuum.job.widget.bars" gap="xs">
 					<text
-						role="omp.job.widget.caption"
+						role="continuum.job.widget.caption"
 						spans={[{ s: "dim", t: plainLine(block.label) }]}
 						wrap="none"
 						truncate="end"
 					/>
 					{block.items.length > 0 ? (
 						block.items.map((item, index) => (
-							<Labelled nodeKey={`${index}`} label={item.label} role="omp.job.widget.bar">
+							<Labelled nodeKey={`${index}`} label={item.label} role="continuum.job.widget.bar">
 								<meter
 									value={fraction(item.value, block.max)}
 									label={plainLine(item.text)}
@@ -299,7 +305,7 @@ function WidgetBlock(props: { readonly block: JobWidgetBlock; readonly nodeKey?:
 			);
 		case "meter":
 			return (
-				<Labelled nodeKey={nodeKey} label={block.label} role="omp.job.widget.meter">
+				<Labelled nodeKey={nodeKey} label={block.label} role="continuum.job.widget.meter">
 					<meter
 						value={fraction(block.value, 1)}
 						label={plainLine(block.text)}
@@ -310,18 +316,20 @@ function WidgetBlock(props: { readonly block: JobWidgetBlock; readonly nodeKey?:
 				</Labelled>
 			);
 		case "stat":
-			return <text key={nodeKey} role="omp.job.widget.stat" spans={statSpans(block)} wrap="none" truncate="end" />;
+			return (
+				<text key={nodeKey} role="continuum.job.widget.stat" spans={statSpans(block)} wrap="none" truncate="end" />
+			);
 		case "grid":
 			return (
-				<col key={nodeKey} role="omp.job.widget.grid" gap="xs">
+				<col key={nodeKey} role="continuum.job.widget.grid" gap="xs">
 					<text
-						role="omp.job.widget.caption"
+						role="continuum.job.widget.caption"
 						spans={[{ s: "dim", t: plainLine(block.label) }]}
 						wrap="none"
 						truncate="end"
 					/>
 					{block.items.length > 0 ? (
-						<row role="omp.job.widget.cells" gap="xs" wrap>
+						<row role="continuum.job.widget.cells" gap="xs" wrap>
 							{block.items.map((item, index) => (
 								<badge
 									key={`${index}`}
@@ -340,7 +348,7 @@ function WidgetBlock(props: { readonly block: JobWidgetBlock; readonly nodeKey?:
 			return (
 				<text
 					key={nodeKey}
-					role="omp.job.widget.text"
+					role="continuum.job.widget.text"
 					spans={[{ s: "muted", t: plainLine(block.text) }]}
 					wrap="none"
 					truncate="end"
@@ -350,14 +358,14 @@ function WidgetBlock(props: { readonly block: JobWidgetBlock; readonly nodeKey?:
 }
 
 /**
- * A job's whole widget (role `omp.job.widget`): a head row (title, stage,
+ * A job's whole widget (role `continuum.job.widget`): a head row (title, stage,
  * headline) over every block. The view rides on `term.widget` for the
  * terminal (`jobWidgetRows`).
  */
 export function JobWidget(props: { readonly view: JobWidgetView; readonly nodeKey?: string }): JSXNode {
 	const view = props.view;
 	return (
-		<col key={props.nodeKey} role="omp.job.widget" gap="xs" term={{ widget: view }}>
+		<col key={props.nodeKey} role="continuum.job.widget" gap="xs" term={{ widget: view }}>
 			<WidgetHead view={view} />
 			{view.blocks.map((block, index) => (
 				<WidgetBlock nodeKey={`${index}-${block.kind}`} block={block} />
@@ -391,7 +399,7 @@ function figureSpans(glance: JobWidgetGlance): TspSpan[] {
 function TileMeter(props: { readonly value: number; readonly tone?: TspTone }): JSXNode {
 	return (
 		<meter
-			role="omp.job.tile.meter"
+			role="continuum.job.tile.meter"
 			value={fraction(props.value, 1)}
 			size="sm"
 			tone={props.tone ?? DEFAULT_TONE}
@@ -405,13 +413,13 @@ function tileVisual(block: JobWidgetBlock | undefined): JSXNode {
 	switch (block?.kind) {
 		case "spark":
 			return block.values.length > 0 ? (
-				<chart key="visual" {...sparkChart(block)} role="omp.job.tile.chart" size="sm" />
+				<chart key="visual" {...sparkChart(block)} role="continuum.job.tile.chart" size="sm" />
 			) : undefined;
 		case "meter":
 			return (
 				<meter
 					key="visual"
-					role="omp.job.tile.meter"
+					role="continuum.job.tile.meter"
 					value={fraction(block.value, 1)}
 					size="sm"
 					tone={block.tone ?? DEFAULT_TONE}
@@ -423,21 +431,21 @@ function tileVisual(block: JobWidgetBlock | undefined): JSXNode {
 			if (shown.length === 0) return undefined;
 			const rest = block.items.length - shown.length;
 			return (
-				<col key="visual" role="omp.job.tile.bars" gap="xs">
+				<col key="visual" role="continuum.job.tile.bars" gap="xs">
 					{shown.map((item, index) => (
-						<row key={`${index}`} role="omp.job.tile.bar" gap="sm" align="center">
+						<row key={`${index}`} role="continuum.job.tile.bar" gap="sm" align="center">
 							<text
-								role="omp.job.tile.key"
+								role="continuum.job.tile.key"
 								spans={[{ s: "dim", t: plainLine(item.label) }]}
 								wrap="none"
 								truncate="end"
 							/>
 							<TileMeter value={fraction(item.value, block.max)} tone={item.tone} />
-							<text role="omp.job.tile.num" spans={[{ t: plainLine(item.text) }]} wrap="none" />
+							<text role="continuum.job.tile.num" spans={[{ t: plainLine(item.text) }]} wrap="none" />
 						</row>
 					))}
 					{rest > 0 ? (
-						<text role="omp.job.tile.more" spans={[{ s: "dim", t: `+${rest} more` }]} wrap="none" />
+						<text role="continuum.job.tile.more" spans={[{ s: "dim", t: `+${rest} more` }]} wrap="none" />
 					) : undefined}
 				</col>
 			);
@@ -453,7 +461,7 @@ function tileVisual(block: JobWidgetBlock | undefined): JSXNode {
 					{ s: "dim", t: plainLine(item.label).replaceAll(" ", "\u00a0") },
 				);
 			});
-			return <text key="visual" role="omp.job.tile.grid" spans={spans} wrap="word" />;
+			return <text key="visual" role="continuum.job.tile.grid" spans={spans} wrap="word" />;
 		}
 		default:
 			return undefined;
@@ -467,17 +475,17 @@ function tileNotes(tile: JobTile, view: JobWidgetView | undefined, lead: boolean
 	const notes: { role: string; spans: TspSpan[]; wrap: "none" | "word" }[] = [];
 	each(view?.blocks ?? [], block => {
 		if (block.kind === "stat" && block.items.length > 0)
-			notes.push({ role: "omp.job.tile.stats", spans: statSpans(block), wrap: "none" });
+			notes.push({ role: "continuum.job.tile.stats", spans: statSpans(block), wrap: "none" });
 		else if (block.kind === "text" && plainLine(block.text) && plainLine(block.text) !== stage)
-			notes.push({ role: "omp.job.tile.note", spans: [{ s: "dim", t: plainLine(block.text) }], wrap: "none" });
+			notes.push({ role: "continuum.job.tile.note", spans: [{ s: "dim", t: plainLine(block.text) }], wrap: "none" });
 	});
 	if (stage || failed) {
 		const spans: TspSpan[] = [];
 		if (failed) spans.push({ s: "error", t: failed });
 		if (failed && stage) spans.push({ s: "dim", t: " · " });
 		if (stage) spans.push(lead ? { t: truncate(stage, TILE_LEAD_CELLS) } : { s: "dim", t: stage });
-		if (lead) notes.unshift({ role: "omp.job.tile.lead", spans, wrap: "word" });
-		else notes.push({ role: "omp.job.tile.stage", spans, wrap: "none" });
+		if (lead) notes.unshift({ role: "continuum.job.tile.lead", spans, wrap: "word" });
+		else notes.push({ role: "continuum.job.tile.stage", spans, wrap: "none" });
 	}
 	return notes.map((note, index) =>
 		note.wrap === "word" ? (
@@ -499,7 +507,7 @@ export interface TileClick {
 }
 
 /**
- * One job as a tile (role `omp.job.tile`): a head line (status dot, name,
+ * One job as a tile (role `continuum.job.tile`): a head line (status dot, name,
  * id, completion ring, clock), then what a live widget shows (its figure,
  * primary block and notes) and the stage. An `open` tile is marked picked (its console shows).
  */
@@ -522,7 +530,7 @@ export function JobTileNode(props: {
 	return (
 		<col
 			key={props.nodeKey}
-			role="omp.job.tile"
+			role="continuum.job.tile"
 			tone={TILE_TONE[tile.status]}
 			gap="xs"
 			term={{ tile }}
@@ -531,9 +539,9 @@ export function JobTileNode(props: {
 			mark={props.open ? "pick" : undefined}
 			onAction={click?.take}
 		>
-			<row key="head" role="omp.job.tile.head" gap="xs" align="center">
+			<row key="head" role="continuum.job.tile.head" gap="xs" align="center">
 				<text
-					role="omp.job.tile.dot"
+					role="continuum.job.tile.dot"
 					spans={[
 						{
 							s: toneColor(TILE_TONE[tile.status]),
@@ -543,12 +551,12 @@ export function JobTileNode(props: {
 					]}
 					wrap="none"
 				/>
-				<text role="omp.job.tile.title" spans={[{ t: title }]} wrap="none" truncate="end" grow={1} />
-				{id === title ? undefined : <text role="omp.job.tile.id" spans={[{ s: "dim", t: id }]} wrap="none" />}
+				<text role="continuum.job.tile.title" spans={[{ t: title }]} wrap="none" truncate="end" grow={1} />
+				{id === title ? undefined : <text role="continuum.job.tile.id" spans={[{ s: "dim", t: id }]} wrap="none" />}
 				{percent === undefined ? undefined : (
 					<meter
 						key="ring"
-						role="omp.job.tile.ring"
+						role="continuum.job.tile.ring"
 						style="ring"
 						size="sm"
 						value={fraction(percent, 100)}
@@ -563,7 +571,13 @@ export function JobTileNode(props: {
 				)}
 			</row>
 			{glance ? (
-				<text key="figure" role="omp.job.tile.figure" spans={figureSpans(glance)} wrap="none" truncate="end" />
+				<text
+					key="figure"
+					role="continuum.job.tile.figure"
+					spans={figureSpans(glance)}
+					wrap="none"
+					truncate="end"
+				/>
 			) : undefined}
 			{visual}
 			{tileNotes(tile, view, !glance && visual === undefined)}
@@ -572,7 +586,7 @@ export function JobTileNode(props: {
 }
 
 /**
- * Jobs as one wrapping row of equal tiles (role `omp.job.tiles`), keyed by job id: `click` says what
+ * Jobs as one wrapping row of equal tiles (role `continuum.job.tiles`), keyed by job id: `click` says what
  * a click on each does (none: inert), `open` names the tile whose console shows.
  */
 export function JobTiles(props: {
@@ -582,7 +596,7 @@ export function JobTiles(props: {
 	readonly open?: string;
 }): JSXNode {
 	return (
-		<row key={props.nodeKey} role="omp.job.tiles" gap="none" wrap>
+		<row key={props.nodeKey} role="continuum.job.tiles" gap="none" wrap>
 			{props.tiles.map(tile => (
 				<JobTileNode
 					nodeKey={Bun.hash(tile.id).toString(36)}

@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, expect, it } from "bun:test";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { EvalStatusEvent, EvalToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/eval";
-import { isSettled } from "@oh-my-pi/pi-tui/surface";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { EvalStatusEvent, EvalToolDetails } from "@swcstudio/continuum-coding-agent/tools/details/eval";
+import { isSettled } from "@swcstudio/continuum-tui/surface";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { ToolCall } from "../../src/ui/transcript/tool-block";
 import { createInteractiveModeContext } from "../helpers/interactive-mode-context";
 import { toolCallText, toolText } from "../helpers/tool-text";

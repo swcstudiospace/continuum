@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The live transcript blocks the interactive mode presents: assistant
  * replies, tool calls (cards, read groups) and user `!`/`$`
@@ -14,8 +14,8 @@
  * settles too, though a later update may still replace it; a live one that
  * completed tasks stays live while their strike plays.
  */
-import type { AgentMessage, AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
+import type { AgentMessage, AgentTool } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
 import {
 	type Accessor,
 	batch,
@@ -30,10 +30,10 @@ import {
 	type Signal,
 	signal,
 	untrack,
-} from "@oh-my-pi/pi-tui";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import type { TspText } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-tui";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { isRecord } from "@swcstudio/continuum-utils";
+import type { TspText } from "@swcstudio/continuum-wire";
 import type {
 	TranscriptBlock as PresentedTranscriptBlock,
 	TranscriptEvent,
@@ -102,7 +102,7 @@ import type {
 	TranscriptEntry,
 } from "../types";
 import type { UsageItem } from "../view-model/overlays/usage-row";
-import { type Returned, each, first as firstKernel, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first as firstKernel, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** The view's display flags, as signals every block reads. */
 export interface DisplayFlags {
@@ -162,13 +162,13 @@ export interface PresenterHost {
 	readonly messages: MessageFaceEnv;
 }
 
-const kToolMatch = Symbol("omp.toolMatch");
-const kToolStrike = Symbol("omp.toolStrike");
+const kToolMatch = Symbol("continuum.toolMatch");
+const kToolStrike = Symbol("continuum.toolStrike");
 
-const kEntry = Symbol("omp.transcriptEntry");
-const kMessageFace = Symbol("omp.messageFace");
-const kAssistantReaction = Symbol("omp.assistantReaction");
-const kExecRun = Symbol("omp.execRun");
+const kEntry = Symbol("continuum.transcriptEntry");
+const kMessageFace = Symbol("continuum.messageFace");
+const kAssistantReaction = Symbol("continuum.assistantReaction");
+const kExecRun = Symbol("continuum.execRun");
 
 /** A block tagged with what it shows. */
 interface EntryTagged extends TranscriptBlock {
@@ -876,7 +876,7 @@ export class TranscriptPresenter {
 					args: call.facts.args(),
 					...(result ? { result } : {}),
 					isError: result?.isError === true,
-					// What omp's own card draws: a viewport-only Bash card shows its job frames as static
+					// What continuum's own card draws: a viewport-only Bash card shows its job frames as static
 					// results, so a presenter sees no partial-to-final flip when its rows reach scrollback.
 					isPartial: result === undefined || call.facts.partial(),
 				});
@@ -1179,7 +1179,7 @@ export class TranscriptPresenter {
 			this.#pendingRuns.push(pending);
 			this.#host.pendingShellRuns.push(
 				mountNode(
-					() => <col role="omp.pending-run">{this.#runFace(run, message, () => undefined)}</col>,
+					() => <col role="continuum.pending-run">{this.#runFace(run, message, () => undefined)}</col>,
 					"A shell run",
 				),
 			);
@@ -1308,7 +1308,7 @@ function PresentedBlockNode(props: {
 /** Event blocks mounted so far: the counter behind their process-unique ids. */
 let nextEventId = 0;
 
-/** omp's own notice for `event`, folding with `fold`; a TTSR notice lists the rules `event` has now. */
+/** continuum's own notice for `event`, folding with `fold`; a TTSR notice lists the rules `event` has now. */
 function eventFace(
 	event: Accessor<TranscriptEvent>,
 	fold: { readonly expanded: Accessor<boolean>; readonly toggle: (collapsed: boolean) => void },

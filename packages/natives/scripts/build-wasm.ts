@@ -1,23 +1,23 @@
 /**
- * Build the WebAssembly (`wasm32-wasip1`) flavor of `@oh-my-pi/pi-natives`
- * and install it as `native/pi_natives.wasm32-wasip1.wasm`.
+ * Build the WebAssembly (`wasm32-wasip1`) flavor of `@swcstudio/continuum-natives`
+ * and install it as `native/continuum_natives.wasm32-wasip1.wasm`.
  *
  * Usage:
  *   bun --cwd=packages/natives run build:wasm [--profile <name>] [--no-opt]
  *
- * `OMP_WASM_CARGO_PROFILE` selects the cargo profile (default `release`).
+ * `CONTINUUM_WASM_CARGO_PROFILE` selects the cargo profile (default `release`).
  */
 import * as childProcess from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { stampNativeVersion } from "../../../scripts/stamp-native-version";
 import packageJson from "../package.json" with { type: "json" };
-import { type Break, type Returned, BREAK, firstAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, firstAsync, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "../../..");
 const CRATE_MANIFEST = path.join(REPO_ROOT, "crates/natives/Cargo.toml");
 const NATIVE_DIR = path.resolve(import.meta.dir, "../native");
-const OUTPUT_PATH = path.join(NATIVE_DIR, "pi_natives.wasm32-wasip1.wasm");
+const OUTPUT_PATH = path.join(NATIVE_DIR, "continuum_natives.wasm32-wasip1.wasm");
 const TARGET = "wasm32-wasip1";
 
 interface BuildOptions {
@@ -26,7 +26,7 @@ interface BuildOptions {
 }
 
 function parseArgs(argv: string[]): BuildOptions {
-	let profile = process.env.OMP_WASM_CARGO_PROFILE?.trim() || "release";
+	let profile = process.env.CONTINUUM_WASM_CARGO_PROFILE?.trim() || "release";
 	let optimize = true;
 	{
 		let i = 0;
@@ -36,7 +36,7 @@ function parseArgs(argv: string[]): BuildOptions {
 			if (arg === "--help" || arg === "-h") {
 				console.log(
 					"Usage: bun --cwd=packages/natives run build:wasm [--profile <name>] [--no-opt]\n" +
-						"  --profile <name>  Cargo profile (default: release; env OMP_WASM_CARGO_PROFILE)\n" +
+						"  --profile <name>  Cargo profile (default: release; env CONTINUUM_WASM_CARGO_PROFILE)\n" +
 						"  --no-opt          Skip wasm-opt -O2 even when wasm-opt is on PATH",
 				);
 				process.exit(0);
@@ -119,9 +119,9 @@ async function resolveBuiltWasm(profile: string): Promise<string> {
 		: path.join(REPO_ROOT, "target");
 	const profileDir = cargoProfileDir(profile);
 	const candidates = [
-		path.join(targetRoot, TARGET, profileDir, "pi_natives.wasm"),
-		path.join(targetRoot, TARGET, profileDir, "pi_natives.wasm32-wasip1.wasm"),
-		path.join(REPO_ROOT, "crates/natives/target", TARGET, profileDir, "pi_natives.wasm"),
+		path.join(targetRoot, TARGET, profileDir, "continuum_natives.wasm"),
+		path.join(targetRoot, TARGET, profileDir, "continuum_natives.wasm32-wasip1.wasm"),
+		path.join(REPO_ROOT, "crates/natives/target", TARGET, profileDir, "continuum_natives.wasm"),
 	];
 	{
 		const walked1 = await firstAsync(candidates, async (candidate): Promise<Returned<string> | undefined> => {

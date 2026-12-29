@@ -5,7 +5,7 @@
  * a 200 breaks callers that parse the reply as JSON.
  */
 import { describe, expect, it } from "bun:test";
-import type { Api, Model } from "@oh-my-pi/pi-ai/types";
+import type { Api, Model } from "@swcstudio/continuum-ai/types";
 import { createCodexModel, withOfficialAnthropicEndpoint } from "./helpers";
 import {
 	anthropicChunks,

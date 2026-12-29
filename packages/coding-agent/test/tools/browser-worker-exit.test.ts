@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, it, spyOn } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { disposeAllVmContexts } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import * as toolBridge from "@oh-my-pi/pi-coding-agent/eval/js/tool-bridge";
-import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { disposeAllVmContexts } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import * as toolBridge from "@swcstudio/continuum-coding-agent/eval/js/tool-bridge";
+import { createBrowserPrelude } from "@swcstudio/continuum-coding-agent/tools/browser";
 import {
 	getTab,
 	listTabs,
@@ -10,9 +10,9 @@ import {
 	releaseTab,
 	runInTab,
 	type WorkerTabSession,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import type { WorkerInbound } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-protocol";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
+} from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import type { WorkerInbound } from "@swcstudio/continuum-coding-agent/tools/browser/tab-protocol";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
 import { rejectionOf } from "../helpers/rejection";
 import { chromiumAvailable } from "./chromium-probe";
 
@@ -23,7 +23,7 @@ const session: ToolSession = {
 	getSessionFile: () => null,
 	getSessionSpawns: () => "*",
 	settings: Settings.isolated({
-		// Managed Chromium, whether or not omp's WebKit engine is installed on this machine.
+		// Managed Chromium, whether or not continuum's WebKit engine is installed on this machine.
 		"browser.webkit": false,
 		"browser.enabled": true,
 		"browser.headless": true,
@@ -231,7 +231,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("browser tab worker exit", () => {
 		});
 		try {
 			// The tool call is posted before the rejection ends the worker, so the host registers it first.
-			const code = `void __omp_call_tool__("probe", {}); ${UNOWNED_REJECTION}`;
+			const code = `void __continuum_call_tool__("probe", {}); ${UNOWNED_REJECTION}`;
 			expect(await messageOf(run(name, code))).toContain("the tab is being reattached");
 			expect(await messageOf(run(name, code))).toContain("again right after being replaced");
 			expect(signals.map(signal => signal.aborted)).toEqual([true, true]);

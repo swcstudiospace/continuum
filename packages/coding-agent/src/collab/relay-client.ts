@@ -9,10 +9,10 @@
  * failures never reconnect. Hosts discard undecryptable guest frames without
  * closing the room.
  */
-import { getProxyForUrl } from "@oh-my-pi/pi-ai/utils/proxy";
-import { logger } from "@oh-my-pi/pi-utils";
-import { sealText } from "@oh-my-pi/pi-utils/aes-gcm";
-import { RelayRetry } from "@oh-my-pi/pi-wire/relay-retry";
+import { getProxyForUrl } from "@swcstudio/continuum-ai/utils/proxy";
+import { logger } from "@swcstudio/continuum-utils";
+import { sealText } from "@swcstudio/continuum-utils/aes-gcm";
+import { RelayRetry } from "@swcstudio/continuum-wire/relay-retry";
 import { open } from "./crypto";
 import type { CollabFrame, EncodedFrame, RelayControlMessage } from "./protocol";
 import { packEnvelope, unpackEnvelope } from "./protocol";
@@ -25,7 +25,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const RELAY_CLOSE_REASONS: Record<number, string> = {
 	4001: "room closed",

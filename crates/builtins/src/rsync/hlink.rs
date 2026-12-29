@@ -145,7 +145,7 @@ fn match_groups(list: &mut FileList, mut inc: Option<Prior<'_>>) -> Result<(), R
 
 	let ndx_start = list.ndx_start;
 	let mut at = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(at < members.len()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}

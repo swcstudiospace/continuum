@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, expect, it } from "bun:test";
 import * as path from "node:path";
 import { createContext, runInContext } from "node:vm";
-import { HTMLElement, parseHTML } from "@oh-my-pi/pi-utils/dom";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
+import { HTMLElement, parseHTML } from "@swcstudio/continuum-utils/dom";
+import { TempDir } from "@swcstudio/continuum-utils/temp";
 import { buildToolViews } from "../scripts/build-tool-views";
 
-const temp = TempDir.createSync("omp-tool-views-build-");
+const temp = TempDir.createSync("continuum-tool-views-build-");
 const outFile = path.join(temp.path(), "tool-views.js");
 let source: string;
 
@@ -36,7 +36,7 @@ it("renders a tool card on a bare page without the export shell", () => {
 		navigator: window.navigator,
 		HTMLElement: class extends HTMLElement {
 			constructor() {
-				super("omp-tool-view", document);
+				super("continuum-tool-view", document);
 			}
 		},
 		customElements: { get: elements.get.bind(elements), define: elements.set.bind(elements) },
@@ -49,7 +49,7 @@ it("renders a tool card on a bare page without the export shell", () => {
 
 	// Loading the script injects the styles and registers only the element.
 	runInContext(source, context);
-	const style = document.head.querySelector("style[data-omp-tool-views]");
+	const style = document.head.querySelector("style[data-continuum-tool-views]");
 	expect(style?.textContent).toContain(".tv-card");
 	expect(style?.nextElementSibling?.id).toBe("host-theme");
 	expect(document.body.children.length).toBe(0);
@@ -63,7 +63,7 @@ it("renders a tool card on a bare page without the export shell", () => {
 	});
 	runInContext(
 		`
-		const tool = new (customElements.get("omp-tool-view"))();
+		const tool = new (customElements.get("continuum-tool-view"))();
 		tool.setAttribute("payload", toolPayload);
 		document.body.appendChild(tool);
 		tool.connectedCallback();
@@ -72,7 +72,7 @@ it("renders a tool card on a bare page without the export shell", () => {
 	);
 	try {
 		flush();
-		expect(document.querySelector("omp-tool-view")?.textContent).toContain("echo hello-tool-views");
+		expect(document.querySelector("continuum-tool-view")?.textContent).toContain("echo hello-tool-views");
 	} finally {
 		runInContext("tool.remove(); tool.disconnectedCallback();", context);
 		flush();

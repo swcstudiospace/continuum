@@ -196,10 +196,10 @@ Moonshot's hosted API (`platform.moonshot.ai`) exposes both OpenAI- and Anthropi
 ## Continuum / pi converter behavior
 
 The repository's `kimi` dialect is an **owned in-band converter**. Select it
-with `tools.format: kimi` in agent configuration or `PI_DIALECT=kimi`.
+with `tools.format: kimi` in agent configuration or `CONTINUUM_DIALECT=kimi`.
 The default `tools.format: auto` retains provider-native tools unless the
 model has `supportsTools: false`; a model id classified as Kimi then resolves
-to `kimi`. Selection is recomputed for each provider request. `PI_DIALECT`
+to `kimi`. Selection is recomputed for each provider request. `CONTINUUM_DIALECT`
 is a fallback when configuration resolves to no owned dialect, so unset it
 when selecting `native` to ensure provider-native calling.
 
@@ -254,7 +254,7 @@ channel are dropped to avoid double dispatch.
 
 - `packages/ai/src/dialect/kimi.ts`, `coercion.ts`, and `kimi.md` — owned scanner, rendering, and injected guide.
 - `packages/ai/src/dialect/catalog.ts`, `history.ts`, and `owned-stream.ts` — prompt/history conversion, projection, and fabricated-result boundary.
-- `packages/agent/src/agent-loop.ts` — per-request selection, `PI_DIALECT`, and native-tool-choice suppression.
+- `packages/agent/src/agent-loop.ts` — per-request selection, `CONTINUUM_DIALECT`, and native-tool-choice suppression.
 - `packages/catalog/src/identity/dialect.ts` and `packages/coding-agent/src/sdk.ts` — family affinity and `tools.format` resolution.
 
 - Model card (Tool Calling section, OpenAI-style example, deployment/API notes): https://huggingface.co/moonshotai/Kimi-K2-Instruct

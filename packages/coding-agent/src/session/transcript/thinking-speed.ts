@@ -12,7 +12,7 @@
  */
 
 /** Rolling window (ms) over which readings are averaged. */
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const THINKING_SPEED_WINDOW_MS = 3000;
 /** Ceiling (tok/s): one oversized delta (a buffered reflow tick) cannot poison the average. */

@@ -10,7 +10,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { isEnoent, logger, pathIsWithin } from "@oh-my-pi/pi-utils";
+import { isEnoent, logger, pathIsWithin } from "@swcstudio/continuum-utils";
 import { expandTilde } from "../../../tools/path-utils";
 import { linkPluginDirectory } from "../directory-link";
 import { normalizePluginRuntimeConfig, writePluginRuntimeConfig } from "../runtime-config";
@@ -50,7 +50,7 @@ import type {
 	MarketplaceRegistryEntry,
 } from "./types";
 import { buildPluginId, nameSegmentCollisionKey, parsePluginId } from "./types";
-import { each, eachAsync, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 const RUNTIME_PACKAGE_NAME_RE = /^(?:@[a-zA-Z0-9][a-zA-Z0-9._~-]*\/)?[a-zA-Z0-9][a-zA-Z0-9._~-]*$/;
 const MAX_RUNTIME_PACKAGE_NAME_LENGTH = 214;
@@ -968,7 +968,7 @@ export class MarketplaceManager {
 	}
 
 	#runtimeLockPath(scope: "user" | "project"): string {
-		return path.join(this.#runtimeRoot(scope), "omp-plugins.lock.json");
+		return path.join(this.#runtimeRoot(scope), "omp-plugins.lock.json"); // rename:keep
 	}
 
 	async #loadRuntimeConfig(scope: "user" | "project"): Promise<PluginRuntimeConfig> {

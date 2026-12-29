@@ -11,8 +11,8 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { fuzzyFind } from "@oh-my-pi/pi-natives";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { fuzzyFind } from "@swcstudio/continuum-natives";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { isOsJunkName } from "../../os-junk";
 import { subsequenceMatch } from "../../tokens";
 import {
@@ -24,7 +24,7 @@ import {
 	type MentionSource,
 	type MentionSourceResult,
 } from "../types";
-import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const DIR_CACHE_TTL_MS = 2_000;
 const DIR_CACHE_MAX = 100;

@@ -1,7 +1,7 @@
 /**
- * Wire protocol and client surface of the single per-user omp daemon.
+ * Wire protocol and client surface of the single per-user continuum daemon.
  *
- * One daemon owns every background process omp shares between sessions. It
+ * One daemon owns every background process continuum shares between sessions. It
  * listens on one endpoint (Unix socket / named pipe, or TCP when
  * {@link DAEMON_TCP_ENV} is set). Every connection starts in control mode:
  * LF-delimited JSON, first line a {@link DaemonHello}. A successful `attach`
@@ -16,13 +16,13 @@ export type { DaemonRestartPolicy, ProcSpec, UnitPolicy, UnitScope, UnitSnapshot
 /** Bumped only for incompatible control-protocol changes; ops are otherwise additive. */
 export const DAEMON_PROTOCOL_VERSION = 1;
 /** Hidden CLI selector that runs the daemon. */
-export const DAEMON_WORKER_ARG = "__omp_worker_daemon";
+export const DAEMON_WORKER_ARG = "__continuum_worker_daemon";
 /** `host:port`; makes the daemon listen on, and clients dial, loopback TCP instead of the local IPC endpoint. */
-export const DAEMON_TCP_ENV = "OMP_DAEMON_TCP";
+export const DAEMON_TCP_ENV = "CONTINUUM_DAEMON_TCP";
 /** Runtime directory override, for smoke tests and isolated consumers. */
-export const DAEMON_DIR_ENV = "OMP_DAEMON_DIR";
+export const DAEMON_DIR_ENV = "CONTINUUM_DAEMON_DIR";
 /** Set by a re-exec'ing daemon for its successor: path of nothing, presence means "restore from the store". */
-export const DAEMON_RESUME_ENV = "OMP_DAEMON_RESUME";
+export const DAEMON_RESUME_ENV = "CONTINUUM_DAEMON_RESUME";
 /** Fixed dimensions negotiated with every supervised PTY. */
 export const DAEMON_PTY_COLUMNS = 120;
 export const DAEMON_PTY_ROWS = 40;
@@ -34,11 +34,11 @@ export const DAEMON_OUTPUT_PATTERN_FLAGS = "mu";
  */
 export const DAEMON_RESUME_LEASE_GRACE_MS = 15_000;
 /** Env var overriding {@link DAEMON_RESUME_LEASE_GRACE_MS} (milliseconds) in the daemon; for tests. */
-export const DAEMON_RESUME_LEASE_GRACE_ENV = "OMP_DAEMON_RESUME_LEASE_GRACE_MS";
+export const DAEMON_RESUME_LEASE_GRACE_ENV = "CONTINUUM_DAEMON_RESUME_LEASE_GRACE_MS";
 /** How long an idle daemon (no connection, no unit holding it) lingers before it exits. */
 export const DAEMON_IDLE_EXIT_GRACE_MS = 3_000;
 /** Env var overriding {@link DAEMON_IDLE_EXIT_GRACE_MS} (milliseconds) in the daemon; documented in `docs/environment-variables.md`. */
-export const DAEMON_IDLE_EXIT_GRACE_ENV = "OMP_DAEMON_IDLE_GRACE_MS";
+export const DAEMON_IDLE_EXIT_GRACE_ENV = "CONTINUUM_DAEMON_IDLE_GRACE_MS";
 
 /**
  * Milliseconds from env var `name`, parsed as a JavaScript number: `1e6` reads as `1000000`,
@@ -64,7 +64,7 @@ export interface DaemonHello {
 	token: string;
 	client: {
 		pid: number;
-		/** omp `VERSION` of the client. */
+		/** continuum `VERSION` of the client. */
 		build: string;
 		/** Command that re-enters the client's build (`resolveCliEntryCmd()`); the daemon re-execs it on `upgrade`. */
 		exe: string[];

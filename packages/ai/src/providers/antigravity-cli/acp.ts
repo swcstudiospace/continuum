@@ -3,7 +3,12 @@
  * ({@link ./host}) and Antigravity image generation (`images/antigravity-cli`).
  */
 import * as path from "node:path";
-import { ClientSideConnection, ndJsonStream, RequestError, type SessionNotification } from "@oh-my-pi/pi-utils/acp";
+import {
+	ClientSideConnection,
+	ndJsonStream,
+	RequestError,
+	type SessionNotification,
+} from "@swcstudio/continuum-utils/acp";
 import { ProviderHttpError } from "../../error/classes";
 import { agyCredentialEnv } from "./credentials";
 
@@ -21,7 +26,7 @@ export function quotaNotice(notice: RegExp, text: string): string | undefined {
 	return detail && QUOTA_EXHAUSTED.test(detail) ? detail : undefined;
 }
 
-/** The 429 that lets omp rotate credentials or fall back on an exhausted agy account. */
+/** The 429 that lets continuum rotate credentials or fall back on an exhausted agy account. */
 export function rateLimitError(detail: string): ProviderHttpError {
 	return new ProviderHttpError(`Antigravity CLI rate limited: ${detail}`, 429, { code: "RESOURCE_EXHAUSTED" });
 }
@@ -36,7 +41,7 @@ export function mapAgyError(error: unknown): Error {
 	return error instanceof Error ? error : new Error(String(error));
 }
 
-/** One `agy acp` launch in an omp-owned `--gemini-dir`. */
+/** One `agy acp` launch in an continuum-owned `--gemini-dir`. */
 export interface AgyAcpLaunch {
 	binary: string;
 	/** Agent definition under `<geminiDir>/config/agents` (see {@link writeAgentDefinition}). */

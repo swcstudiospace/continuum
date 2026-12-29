@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type MCPServer, mcpCapability } from "@oh-my-pi/pi-coding-agent/capability/mcp";
-import { loadCapability } from "@oh-my-pi/pi-coding-agent/discovery";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { type MCPServer, mcpCapability } from "@swcstudio/continuum-coding-agent/capability/mcp";
+import { loadCapability } from "@swcstudio/continuum-coding-agent/discovery";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 import { writeFile } from "../helpers/tcodingagen30-discovery-builtin";
 
 const OAUTH = {
@@ -20,7 +20,7 @@ describe("OpenCode MCP discovery", () => {
 	let project = "";
 
 	beforeEach(async () => {
-		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-opencode-mcp-"));
+		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-opencode-mcp-"));
 		project = path.join(tempDir, "project");
 		vi.spyOn(os, "homedir").mockReturnValue(tempDir);
 		// User-level OpenCode config is never loaded: every test asserts the exact project servers.
@@ -158,15 +158,18 @@ describe("OpenCode MCP discovery", () => {
 		const remote = (url: string, auth: string) => ({ type: "remote", url, headers: { Authorization: auth } });
 		writeConfig("opencode.json", {
 			mcp: {
-				"env-server": remote("https://mcp.example.xyz/{env:OMP_TEST_MCP_PATH}", "Bearer {env:OMP_TEST_MCP_KEY}"),
+				"env-server": remote(
+					"https://mcp.example.xyz/{env:CONTINUUM_TEST_MCP_PATH}",
+					"Bearer {env:CONTINUUM_TEST_MCP_KEY}",
+				),
 				"file-server": remote("https://mcp.example.xyz/mcp", "Bearer {file:./mcp-key.txt}"),
-				"missing-server": remote("https://mcp.example.xyz/mcp", "Bearer {env:OMP_TEST_MCP_ABSENT}"),
+				"missing-server": remote("https://mcp.example.xyz/mcp", "Bearer {env:CONTINUUM_TEST_MCP_ABSENT}"),
 			},
 		});
 
-		delete Bun.env.OMP_TEST_MCP_ABSENT;
-		Bun.env.OMP_TEST_MCP_KEY = "secret-token";
-		Bun.env.OMP_TEST_MCP_PATH = "mcp/server";
+		delete Bun.env.CONTINUUM_TEST_MCP_ABSENT;
+		Bun.env.CONTINUUM_TEST_MCP_KEY = "secret-token";
+		Bun.env.CONTINUUM_TEST_MCP_PATH = "mcp/server";
 		try {
 			const byName = Object.fromEntries((await loadServers()).map(server => [server.name, server]));
 			expect(byName["env-server"]).toMatchObject({
@@ -177,8 +180,8 @@ describe("OpenCode MCP discovery", () => {
 			// Unset env expands to empty string, matching OpenCode — never the literal token.
 			expect(byName["missing-server"]?.headers).toEqual({ Authorization: "Bearer " });
 		} finally {
-			delete Bun.env.OMP_TEST_MCP_KEY;
-			delete Bun.env.OMP_TEST_MCP_PATH;
+			delete Bun.env.CONTINUUM_TEST_MCP_KEY;
+			delete Bun.env.CONTINUUM_TEST_MCP_PATH;
 		}
 	});
 });

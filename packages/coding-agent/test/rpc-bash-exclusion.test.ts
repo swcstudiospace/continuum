@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { resolveLocalRoot } from "@oh-my-pi/pi-coding-agent/internal-urls/local-root";
-import { RpcClient } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-client";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { removeWithRetries, spillFileName } from "@oh-my-pi/pi-utils";
+import { resolveLocalRoot } from "@swcstudio/continuum-coding-agent/internal-urls/local-root";
+import { RpcClient } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-client";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { removeWithRetries, spillFileName } from "@swcstudio/continuum-utils";
 
 describe("RPC bash", () => {
 	let client: RpcClient;
@@ -13,12 +13,12 @@ describe("RPC bash", () => {
 	let command: string[];
 
 	beforeEach(async () => {
-		directory = await fs.mkdtemp(path.join(os.tmpdir(), "omp-rpc-bash-exclusion-"));
+		directory = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-rpc-bash-exclusion-"));
 		command = [process.execPath, path.join(import.meta.dir, "fixtures", "bash-rpc-agent.ts")];
 		client = new RpcClient({
 			command,
 			cwd: directory,
-			env: { PI_CODING_AGENT_DIR: directory, PI_NO_TITLE: "1" },
+			env: { CONTINUUM_CODING_AGENT_DIR: directory, CONTINUUM_NO_TITLE: "1" },
 		});
 	});
 

@@ -1,5 +1,5 @@
 /**
- * `omp.assistant` / `omp.assistant.rewound` columns: the assistant's reply
+ * `continuum.assistant` / `continuum.assistant.rewound` columns: the assistant's reply
  * as transcript rows.
  *
  * - Text: Markdown with the standard inset, code fences drawn literally at column 0,
@@ -16,31 +16,31 @@
  *   at 8 rows with a `… +N more lines` expansion hint while collapsed
  *   (hidden while the same error is pinned and collapsed); the abort label;
  *   or the recovered-retry note, each after a blank row.
- * - The live connection line (`omp.assistant.request`): a spinner frame and
+ * - The live connection line (`continuum.assistant.request`): a spinner frame and
  *   its `term` head, then its details, each span in its theme color, after a
  *   blank row.
- * - The turn's usage footer (`omp.turn.usage`): an accent clock, then its
+ * - The turn's usage footer (`continuum.turn.usage`): an accent clock, then its
  *   text dim, right under the reply; the copy action stays native.
  * - Markers draw as dividers; the rewound tag is native-only.
  * - While a block streams, the rows before it and its finished head are
  *   reported stable.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { paintImage } from "@oh-my-pi/pi-tui/term/painters/image";
-import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { spinnerFrame } from "@oh-my-pi/pi-tui/term/painters/spinner";
-import { routedLinkSchemes } from "@oh-my-pi/pi-tui/term/painters/md";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type Hit, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { paintImage } from "@swcstudio/continuum-tui/term/painters/image";
+import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import { spinnerFrame } from "@swcstudio/continuum-tui/term/painters/spinner";
+import { routedLinkSchemes } from "@swcstudio/continuum-tui/term/painters/md";
 import {
 	type MarkdownLook,
 	markdownLook,
 	renderMarkdownFrame,
 	takeExtensionLinks,
-} from "@oh-my-pi/pi-tui/text/markdown/index";
-import { replaceTabs, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { formatNumber } from "@oh-my-pi/pi-utils";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-tui/text/markdown/index";
+import { replaceTabs, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { formatNumber } from "@swcstudio/continuum-utils";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import type { RichTextTermChip } from "../../../atoms";
 import { providerDisplayText } from "../../transcript/provider-text";
 import { terminalPaddingX } from "../terminal-padding";
@@ -49,7 +49,7 @@ import { hexFg, paddedText, propsOf, termOf } from "./fill";
 import { paintRichTextChips } from "./user";
 import { imageLink } from "../tools/file-common";
 import type { RequestRow, RequestTerm } from "../../transcript/messages/request-line";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Facets of the hidden-thinking pulse. */
 const PULSE_FRAMES = ["✻", "✼", "❉", "❊", "✺", "✹", "✸", "✶"] as const;
@@ -112,7 +112,7 @@ interface ReplyFrame {
 
 // The markdown renderer already reuses the settled paragraphs of the open block. Earlier message
 // blocks (often the entire thinking trace) are *not* streams: keep their final render with the node.
-const kCompleted = Symbol("omp.assistant.completed-markdown");
+const kCompleted = Symbol("continuum.assistant.completed-markdown");
 
 interface MarkdownNode extends UiNode {
 	[kCompleted]?: {
@@ -255,18 +255,18 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 	each(node.children(), child => {
 		const role = propsOf<{ role: string }>(child).role ?? "";
 		const key = child.key() ?? "";
-		if (role === "omp.assistant.spoken") {
+		if (role === "continuum.assistant.spoken") {
 			const { spans } = propsOf<{ spans: readonly TspSpan[] }>(child);
 			rows.push(...paddedText(styledText(theme, spans), cx.width));
-		} else if (role === "omp.figure.chart.pending") {
+		} else if (role === "continuum.figure.chart.pending") {
 			// A late chart goes here, not after prose already committed to scrollback.
 			deferredAt = Math.min(deferredAt, rows.length);
 			afterFigure = rendered;
 		} else if (
-			role === "omp.embed" ||
-			role === "omp.figure.svg" ||
-			role === "omp.figure.code" ||
-			role === "omp.figure.chart"
+			role === "continuum.embed" ||
+			role === "continuum.figure.svg" ||
+			role === "continuum.figure.code" ||
+			role === "continuum.figure.chart"
 		) {
 			const figure = cx.paint(child, cx.width);
 			if (figure.rows.length > 0) {
@@ -274,7 +274,7 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 				rows.push(...figure.rows);
 				rendered = true;
 				afterFigure = true;
-			} else if (role === "omp.figure.chart") {
+			} else if (role === "continuum.figure.chart") {
 				afterFigure = rendered;
 			}
 		} else if (child.kind === "md") {
@@ -288,7 +288,7 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 			});
 			streamed(frame, propsOf<{ stream: boolean }>(child).stream === true);
 			rendered ||= frame.rows.length > 0;
-		} else if (child.kind === "section" && role.startsWith("omp.thinking")) {
+		} else if (child.kind === "section" && role.startsWith("continuum.thinking")) {
 			const term = termOf<SectionTerm>(child);
 			const body = child.children().find(c => c.kind === "md");
 			if (body) {
@@ -297,7 +297,7 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 				rendered ||= frame.rows.length > 0;
 			}
 			if (term.spaceAfter) rows.push("");
-		} else if (role === "omp.thinking.extension") {
+		} else if (role === "continuum.thinking.extension") {
 			// Extension thinking renderers draw under their thinking block.
 			const extension = cx.paint(child, cx.width).rows;
 			rows.push(...extension);
@@ -311,14 +311,14 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 			if (!toolImages) rows.push("");
 			toolImages = true;
 			rows.push(...imageRows(cx, child));
-		} else if (role === "omp.assistant.abort") {
+		} else if (role === "continuum.assistant.abort") {
 			pulse();
 			const text =
 				propsOf<{ spans: readonly { t: string }[] }>(child)
 					.spans?.map(span => span.t)
 					.join("") ?? "";
 			rows.push("", ...paddedText(theme.fg("error", text), cx.width));
-		} else if (role === "omp.assistant.request") {
+		} else if (role === "continuum.assistant.request") {
 			pulse();
 			const term = termOf<RequestTerm>(child);
 			if (!term.head?.length) return;
@@ -328,17 +328,17 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 			each(term.details ?? [], row => {
 				rows.push(...paddedText(line(row), cx.width));
 			});
-		} else if (role === "omp.assistant.recovered") {
+		} else if (role === "continuum.assistant.recovered") {
 			pulse();
 			rows.push("", ...paddedText(theme.fg("dim", termOf<{ note: string }>(child).note ?? ""), cx.width));
-		} else if (role === "omp.error") {
+		} else if (role === "continuum.error") {
 			pulse();
 			const term = termOf<ErrorTerm>(child);
 			if (term.hidden) return;
-			const message = child.children().find(c => propsOf<{ role: string }>(c).role === "omp.error.message");
+			const message = child.children().find(c => propsOf<{ role: string }>(c).role === "continuum.error.message");
 			const lines = message ? propsOf<{ lines: number }>(message).lines : undefined;
 			rows.push("", ...errorRows(theme, term.preview ?? "", cx.width, lines ?? Number.POSITIVE_INFINITY));
-		} else if (role === "omp.turn.usage") {
+		} else if (role === "continuum.turn.usage") {
 			pulse();
 			const label = child.children().find(c => c.key() === "text");
 			const text = label ? propsOf<{ text: string }>(label).text : undefined;
@@ -349,7 +349,7 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 						cx.width,
 					),
 				);
-		} else if (role.startsWith("omp.marker.")) {
+		} else if (role.startsWith("continuum.marker.")) {
 			pulse();
 			rows.push(...cx.paint(child, cx.width).rows);
 		}
@@ -359,5 +359,5 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 	return { rows, ...(stable > 0 ? { stable } : {}), ...(hits.length > 0 ? { hits } : {}) };
 }
 
-defineRolePainter("col", "omp.assistant", paintAssistant);
-defineRolePainter("col", "omp.assistant.rewound", paintAssistant);
+defineRolePainter("col", "continuum.assistant", paintAssistant);
+defineRolePainter("col", "continuum.assistant.rewound", paintAssistant);

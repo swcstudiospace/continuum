@@ -931,7 +931,7 @@ mod background {
 		// A cancelled run does not wait for the answer either.
 		let wait_ms = control::check().map_or(0, |()| value_write::operation_wait_ms());
 		let reason = if wait_ms == 0 {
-			format!("the run was about to end, so omp did not check that window {id} read it")
+			format!("the run was about to end, so continuum did not check that window {id} read it")
 		} else if matches!(
 			value_write::send_message_within(hwnd, WM_NULL, 0, 0, false, wait_ms),
 			Err(value_write::Unanswered::NoAnswer)
@@ -1175,7 +1175,7 @@ mod foreground {
 	/// is handed back.
 	const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
-	/// What a send compares the session's newest input not OMP's
+	/// What a send compares the session's newest input not CONTINUUM's
 	/// ([`activity::last_input`]) against.
 	#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 	enum UserBaseline {
@@ -1206,9 +1206,9 @@ mod foreground {
 	}
 
 	/// Before each takeover send: refuses once the session has had input that
-	/// was not OMP's (a key, click or pointer move) since the takeover began
-	/// sending, so the user taking over the keyboard or pointer stops it at
-	/// once; releases of what was already pressed still go out. Outside a
+	/// was not CONTINUUM's (a key, click or pointer move) since the takeover
+	/// began sending, so the user taking over the keyboard or pointer stops it
+	/// at once; releases of what was already pressed still go out. Outside a
 	/// takeover it reads nothing.
 	fn uninterrupted(
 		baseline: UserBaseline,
@@ -1299,11 +1299,11 @@ mod foreground {
 		/// target's process opened that window since the takeover began sending,
 		/// or the input closed the target the user already had in front. The
 		/// user's input since then rules it out, but Windows dates input in
-		/// ticks, so the user's within a tick of OMP's reads as OMP's: its
-		/// absence never clears a window that was there before. A window the
-		/// user opens in the target within such a tick, or asked for before the
-		/// takeover, still reads as the input's, and so does another Store
-		/// app's: their frames share one process.
+		/// ticks, so the user's within a tick of CONTINUUM's reads as
+		/// CONTINUUM's: its absence never clears a window that was there before.
+		/// A window the user opens in the target within such a tick, or asked for
+		/// before the takeover, still reads as the input's, and so does another
+		/// Store app's: their frames share one process.
 		fn moved_by_input(&self, front: HWND) -> bool {
 			let Some((baseline, app)) = &self.began else {
 				return false;
@@ -1986,8 +1986,8 @@ mod foreground {
 		// SAFETY: IsHungAppWindow only reads the window's responsiveness state.
 		if unsafe { IsHungAppWindow(reader) } != 0 {
 			return Some(format!(
-				"{name} is not responding, so omp could not wait for it to read the typed text; the \
-				 rest may reach whichever window is in front next"
+				"{name} is not responding, so continuum could not wait for it to read the typed text; \
+				 the rest may reach whichever window is in front next"
 			));
 		}
 		// SAFETY: a null process-id pointer is permitted; Win32 validates the
@@ -2015,7 +2015,7 @@ mod foreground {
 		sending.sent(sent != 0);
 		let deadline = Instant::now() + DRAIN_TIMEOUT;
 		let unread = if sent as usize == marker.len() {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				// SAFETY: no preconditions.
 				if unsafe { GetKeyState(i32::from(DRAIN_KEY)) } & 1 != before {
 					return Some(None);
@@ -2084,7 +2084,7 @@ mod foreground {
 			let at = |ms| Some(Duration::from_millis(ms));
 			// Outside a takeover nothing is read, so nothing can refuse.
 			assert!(uninterrupted(UserBaseline::Outside, || unreachable!()).is_ok());
-			// Only OMP's own input since the takeover began: keep sending.
+			// Only CONTINUUM's own input since the takeover began: keep sending.
 			assert!(uninterrupted(UserBaseline::Since(at(5)), || Ok(at(5))).is_ok());
 			assert!(uninterrupted(UserBaseline::Since(None), || Ok(None)).is_ok());
 			// The user's key, click or pointer move since then stops it.

@@ -2,8 +2,8 @@
 //! measurement only).
 //!
 //! With the feature, the global allocator is [`Counting`]: the system allocator
-//! plus relaxed process-wide counters. When `PI_SHELL_ALLOC_STATS=PATH` is set,
-//! [`Report`] appends one line of totals to PATH as `main` returns:
+//! plus relaxed process-wide counters. When `CONTINUUM_SHELL_ALLOC_STATS=PATH`
+//! is set, [`Report`] appends one line of totals to PATH as `main` returns:
 //!
 //! ```text
 //! allocs=<n> reallocs=<n> frees=<n> bytes=<n> live=<n> peak_live=<n> argv=<obash arguments>
@@ -98,16 +98,16 @@ unsafe impl GlobalAlloc for Counting {
 	}
 }
 
-/// Appends the counters to `PI_SHELL_ALLOC_STATS` when dropped; `main`
+/// Appends the counters to `CONTINUUM_SHELL_ALLOC_STATS` when dropped; `main`
 /// holds one for its whole body, so every return path reports.
 pub struct Report {
 	path: Option<OsString>,
 }
 
 impl Report {
-	/// Reads `PI_SHELL_ALLOC_STATS`; unset means no report.
+	/// Reads `CONTINUUM_SHELL_ALLOC_STATS`; unset means no report.
 	pub fn from_env() -> Self {
-		Self { path: std::env::var_os("PI_SHELL_ALLOC_STATS") }
+		Self { path: std::env::var_os("CONTINUUM_SHELL_ALLOC_STATS") }
 	}
 }
 

@@ -1297,7 +1297,7 @@ impl Worker {
 			source_width,
 			source_height,
 			acquired,
-		) = match omp_continuum::try_unfold(
+		) = match continuum_kernel::try_unfold(
 			|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				// Bracket the acquisition: a lock on either side marks the frame,
 				// so a later unlock during encoding cannot pass lock-screen pixels
@@ -1622,7 +1622,7 @@ impl Worker {
 	/// hold is released before the loop returns.
 	fn serve(mut self, rx: &flume::Receiver<QueuedRequest>, grace: Duration) {
 		let mut awake_until: Option<Instant> = None;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			self.poll_gestures();
 			let wake = if self.gestures.active() {
 				let tick = Instant::now() + Duration::from_millis(100);
@@ -2854,7 +2854,7 @@ struct Lifecycle {
 }
 struct SessionCore {
 	viewer_grant:      Arc<viewer::ViewerGrant>,
-	system_audio:      omp_voice::loopback::Recorder,
+	system_audio:      continuum_voice::loopback::Recorder,
 	selector:          DisplaySelector,
 	lifecycle:         Mutex<Lifecycle>,
 	capabilities:      Arc<Mutex<Option<DesktopCapabilities>>>,
@@ -2921,7 +2921,7 @@ impl SessionCore {
 			Arc::clone(&self.cursor_state),
 		);
 		let join = thread::Builder::new()
-			.name("omp-desktop-session".into())
+			.name("continuum-desktop-session".into())
 			.spawn(move || {
 				Worker::new(selector, caps, display_awake, cursor).serve(&rx, DISPLAY_AWAKE_GRACE);
 				let _ = done_tx.send(());
@@ -7695,7 +7695,7 @@ mod capture_tests {
 		// Holding control takes this process's one input ownership, which the
 		// other worker tests here take to send input, so the test runs alone in
 		// a child test process.
-		const ALONE: &str = "PI_DESKTOP_TEST_ALONE";
+		const ALONE: &str = "CONTINUUM_DESKTOP_TEST_ALONE";
 		if std::env::var_os(ALONE).is_none() {
 			let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
 				.args([

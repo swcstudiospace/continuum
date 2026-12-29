@@ -1,7 +1,7 @@
-import { flattenLine, sanitizeText } from "@oh-my-pi/pi-utils";
+import { flattenLine, sanitizeText } from "@swcstudio/continuum-utils";
 import type { MCPProgress } from "../mcp-progress";
 import type { OutputMeta } from "../output-meta-format";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
 import { shortenEmbeddedPaths } from "../../utils/render-utils";
 import { truncateToWidth } from "../../utils/text-width";
 

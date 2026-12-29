@@ -89,7 +89,7 @@ pub(super) fn surface(
 	let mut pending = children.into_iter().map(|h| (0, h)).collect::<Vec<_>>();
 	let mut found: Option<AxHandle> = None;
 	let mut total = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			match pending.pop() {
 				Some((depth, handle)) => {

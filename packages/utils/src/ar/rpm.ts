@@ -9,7 +9,7 @@ import { ArchiveError, toArchiveError } from "./error";
 import { assertEntryCount, assertIndexSize, assertInMemorySize } from "./limits";
 import type { ByteSource } from "./source";
 import type { ArchiveIndexEntry, FormatReader, FormatReadOptions } from "./types";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const RPM_LEAD_SIZE = 96;
 const RPM_HEADER_INTRO_SIZE = 16;

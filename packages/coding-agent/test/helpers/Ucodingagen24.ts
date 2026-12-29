@@ -1,8 +1,8 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 export function fileToolSession(cwd: string, settings: Settings): ToolSession {
 	return {
@@ -22,7 +22,7 @@ const cli = new URL("../../src/cli.ts", import.meta.url).href;
 const mcpFixture = path.join(import.meta.dir, "../fixtures/resources-no-templates-mcp.ts");
 
 export async function withReadProject(run: (project: ReadProject) => Promise<void>): Promise<void> {
-	const temp = TempDir.createSync("omp-test-read-");
+	const temp = TempDir.createSync("continuum-test-read-");
 	try {
 		const home = temp.join();
 		const projectDir = temp.join("project");
@@ -44,8 +44,8 @@ export async function withReadProject(run: (project: ReadProject) => Promise<voi
 						HOME: home,
 						USERPROFILE: home,
 						NO_COLOR: "1",
-						PI_CODING_AGENT_DIR: agentDir,
-						PI_TEST_RUNTIME: "1",
+						CONTINUUM_CODING_AGENT_DIR: agentDir,
+						CONTINUUM_TEST_RUNTIME: "1",
 					},
 				});
 				const [exitCode, output, error] = await Promise.all([

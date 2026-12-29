@@ -1,10 +1,10 @@
 import { expect, it } from "bun:test";
 import * as path from "node:path";
-import { FileSessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { FileSessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 it("deleteSessionWithArtifacts removes the session's own .bak siblings so the picker cannot resurrect it (#11499)", async () => {
-	await using dir = await TempDir.create("omp-delete-bak-");
+	await using dir = await TempDir.create("continuum-delete-bak-");
 	const sessionPath = path.join(dir.path(), "2026-09-21T00-00-00-000Z_abc123.jsonl");
 	const ownBak = `${sessionPath}.999.bak`;
 	const otherBak = path.join(dir.path(), "other.jsonl.111.bak");

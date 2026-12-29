@@ -70,9 +70,9 @@ pub fn captures(prog: &Prog, mode: Mode, text: &[u8]) -> Option<Vec<Option<Range
 	}
 	let mut budget = BUDGET;
 	let (mut start, _) = pike.run(0, true, &mut budget)?.best?;
-	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 		let hits = pike.run(start, false, &mut budget)?;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			hits.ends.iter().rev(),
 			|&end| -> Option<std::ops::ControlFlow<_>> {
 				budget = budget.checked_sub((end - start + 1).saturating_mul(prog.nodes.len()))?;
@@ -150,7 +150,7 @@ impl<'a> Pike<'a> {
 		let mut list = Vec::new();
 		let mut prev = mode.decode_before(text, from);
 		let mut pos = from;
-		omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 			let cur = (pos < text.len()).then(|| mode.decode(text, pos));
 			let ctx = Ctx::new(mode, pos == 0, prev, cur.map(|(u, _)| u));
 			if pos == from || (all_starts && hits.best.is_none()) {
@@ -215,7 +215,7 @@ impl<'a> Pike<'a> {
 		out.clear();
 		IntoIterator::into_iter(seeds).for_each(|&(seed, start)| {
 			self.stack.push(seed);
-			omp_continuum::unfold(|| match self.stack.pop() {
+			continuum_kernel::unfold(|| match self.stack.pop() {
 				Some(n) => {
 					if self.mark[n] == self.generation {
 						return None;
@@ -263,7 +263,7 @@ impl Viable {
 		let mut pos = vec![start];
 		let mut raw = Vec::new();
 		let mut at = start;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if at >= end {
 				return Some(());
 			}
@@ -300,7 +300,7 @@ impl Viable {
 			let prev = if k == 0 { before } else { Some(raw[k - 1]) };
 			let next = if k == last { after } else { Some(raw[k]) };
 			let ctx = Ctx::new(mode, this.pos[k] == 0, prev, next);
-			omp_continuum::unfold(|| match stack.pop() {
+			continuum_kernel::unfold(|| match stack.pop() {
 				Some(n) => {
 					IntoIterator::into_iter(prog.preds(n)).for_each(|&p| {
 						if this.has(k, p) {
@@ -418,7 +418,7 @@ impl<'a> Walk<'a> {
 	fn run(mut self, budget: &mut usize) -> Option<Vec<Reg>> {
 		let mut cur = self.prog.init;
 		{
-			omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 				*budget = budget.checked_sub(1)?;
 				self.update_regs(cur);
 				if (self.k == self.viable.len() && cur == self.prog.end)
@@ -535,7 +535,7 @@ impl<'a> Walk<'a> {
 		let (mode, units) = (self.mode, &self.viable.units);
 		let mut at = so;
 		let mut k = self.k;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 			|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				if at >= eo {
 					return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));

@@ -9,7 +9,7 @@ import type {
 	ArchiveNode,
 	ExtractedArchiveFile,
 } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Raise the canonical error for a symlink whose target cannot be materialized. */
 export function throwUnreadableArchiveLink(targetPath: string, memberPath: string): never {

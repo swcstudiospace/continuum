@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
-import type { SimpleStreamOptions } from "@oh-my-pi/pi-ai";
-import type { Model } from "@oh-my-pi/pi-catalog/types";
-import { ModelRegistry, type ProviderConfigInput } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { pickDefaultAvailableModel } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
-import { getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils";
-import { promptCacheRefresh } from "@oh-my-pi/pi-catalog/compat/prompt-cache-refresh";
+import type { SimpleStreamOptions } from "@swcstudio/continuum-ai";
+import type { Model } from "@swcstudio/continuum-catalog/types";
+import { ModelRegistry, type ProviderConfigInput } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { pickDefaultAvailableModel } from "@swcstudio/continuum-coding-agent/config/model-resolver";
+import { getAgentDir, setAgentDir } from "@swcstudio/continuum-utils";
+import { promptCacheRefresh } from "@swcstudio/continuum-catalog/compat/prompt-cache-refresh";
 import { CacheWarmer, promptCacheTtlMs } from "../src/session/cache-warmer";
 import { offlineFetch, providerIds, useRegistryFixture, writeProviders } from "./helpers/t-model-3";
 
 const OPUS = "us.anthropic.claude-opus-4-8";
 const SHORT: SimpleStreamOptions = { cacheRetention: "short" };
 const originalAgentDir = getAgentDir();
-const originalAgentDirEnv = process.env.PI_CODING_AGENT_DIR;
+const originalAgentDirEnv = process.env.CONTINUUM_CODING_AGENT_DIR;
 
 const customProvider = (id: string, model: Record<string, unknown> = {}) => ({
 	baseUrl: `https://${id}.example.com/v1`,
@@ -80,8 +80,8 @@ describe("ModelRegistry default custom models config", () => {
 	});
 	afterEach(() => {
 		setAgentDir(originalAgentDir);
-		if (originalAgentDirEnv === undefined) delete process.env.PI_CODING_AGENT_DIR;
-		else process.env.PI_CODING_AGENT_DIR = originalAgentDirEnv;
+		if (originalAgentDirEnv === undefined) delete process.env.CONTINUUM_CODING_AGENT_DIR;
+		else process.env.CONTINUUM_CODING_AGENT_DIR = originalAgentDirEnv;
 	});
 
 	test.each([

@@ -1,5 +1,5 @@
 /**
- * Live terminal cards for bash calls. The command runs in omp's embedded shell; the client only
+ * Live terminal cards for bash calls. The command runs in continuum's embedded shell; the client only
  * draws its output.
  *
  * ACP v1 has no standard messages for agent-owned terminals (v2 adds `terminal_update`), so this
@@ -8,10 +8,10 @@
  * `terminal_exit` ends it on `tool_call_update`s.
  */
 import * as path from "node:path";
-import type { ClientCapabilities, SessionUpdate, ToolCallContent } from "@oh-my-pi/pi-utils/acp";
+import type { ClientCapabilities, SessionUpdate, ToolCallContent } from "@swcstudio/continuum-utils/acp";
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { type BashToolDetails, formatTimeoutNotice } from "../../tools/details/bash";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Output kept when a command prints faster than updates go out; older output is skipped. Trimmed only

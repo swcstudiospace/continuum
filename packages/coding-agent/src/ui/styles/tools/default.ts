@@ -11,18 +11,18 @@
  * its result images as placeholders but for those the tool block draws as
  * pictures under the card.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { jsonRows } from "@oh-my-pi/pi-tui/term/painters/json";
-import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { padTo, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { jsonRows } from "@swcstudio/continuum-tui/term/painters/json";
+import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import { padTo, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { argsSummaryCells, visibleArgKeys } from "../../tools/args";
-import { ansiLines } from "@oh-my-pi/pi-tui/term/painters/ansi";
+import { ansiLines } from "@swcstudio/continuum-tui/term/painters/ansi";
 import { resultPictures } from "./file-common";
 import { EXPANDED_JSON, expandHint, isActive, moreLinesHint, statusGlyph } from "./frame";
 import { defineToolLook, isExpanded, type ToolProps, toolProps } from "./look";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Output lines a collapsed card shows before its hint. */
 const COLLAPSED_LINES = 4;

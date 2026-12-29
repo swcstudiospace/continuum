@@ -131,7 +131,7 @@ pub(super) fn zstrtol(s: &[u8]) -> (i64, &[u8]) {
 		_ => false,
 	};
 	let mut v: i64 = 0;
-	omp_continuum::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
+	continuum_kernel::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
 		Some(&c) => {
 			v = v.wrapping_mul(10).wrapping_add(i64::from(c - b'0'));
 			i += 1;
@@ -684,7 +684,7 @@ fn sysopen(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	let mut fd_flags = FdFlags::NONE;
 	if let Some(list) = ops.arg(b'o').map(<[u8]>::to_vec) {
 		let mut rest: Option<&[u8]> = Some(&list);
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match rest {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match rest {
 			Some(mut opt) => {
 				if opt.len() >= 2 && opt[..2].eq_ignore_ascii_case(b"O_") {
 					opt = &opt[2..];
@@ -884,7 +884,7 @@ fn flock(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut fdvar: Option<Vec<u8>> = None;
 	let mut i = 0;
 	if let Some(out) =
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Option<R>>, super::Need> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<Option<R>>, super::Need> {
 			let Some(word) = args.get(i).filter(|a| a.first() == Some(&b'-')) else {
 				return Ok(std::ops::ControlFlow::Break(None));
 			};
@@ -895,7 +895,7 @@ fn flock(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				return Ok(std::ops::ControlFlow::Break(None));
 			}
 			let mut j = 0;
-			if let Some(out) = omp_continuum::try_unfold(
+			if let Some(out) = continuum_kernel::try_unfold(
 				|| -> Result<std::ops::ControlFlow<Option<R>>, super::Need> {
 					let Some(&opt) = opts.get(j) else {
 						return Ok(std::ops::ControlFlow::Break(None));

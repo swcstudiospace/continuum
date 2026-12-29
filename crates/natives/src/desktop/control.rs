@@ -336,7 +336,7 @@ impl OperationToken {
 
 	#[cfg(target_os = "linux")]
 	pub(crate) async fn cancelled(&self) -> DesktopError {
-		omp_continuum::drive(self, |token| async move {
+		continuum_kernel::drive(self, |token| async move {
 			let notified = token.source.0.async_wake.notified();
 			let mut notified = std::pin::pin!(notified);
 			notified.as_mut().enable();
@@ -352,7 +352,7 @@ impl OperationToken {
 	pub(crate) fn wait(&self, duration: Duration) -> CoreResult<()> {
 		let deadline = Instant::now() + duration;
 		let mut state = self.source.0.state.lock();
-		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			self.check()?;
 			let remaining = deadline.saturating_duration_since(Instant::now());
 			if remaining.is_zero() {
@@ -722,10 +722,10 @@ fn busy() -> DesktopError {
 	DesktopError::input_busy("another desktop operation owns input/focus control; no input was sent")
 }
 
-/// `InputBusy` naming the agent whose session in omp `pid` owns control.
+/// `InputBusy` naming the agent whose session in continuum `pid` owns control.
 fn held_by(agent: &str, pid: u32) -> DesktopError {
 	DesktopError::input_busy(format!(
-		"agent {agent:?} (omp pid {pid}) owns input/focus control; no input was sent"
+		"agent {agent:?} (continuum pid {pid}) owns input/focus control; no input was sent"
 	))
 }
 
@@ -1085,7 +1085,7 @@ impl InputLease {
 		mut arm: impl FnMut() -> CoreResult<Option<EscapeMonitor>>,
 		mut acquire: impl FnMut(WaitingStop) -> CoreResult<Self>,
 	) -> CoreResult<Self> {
-		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			// Held control armed its stop when it was granted.
 			let stop = if token.source.control_active() {
 				WaitingStop::Unarmed
@@ -1120,7 +1120,7 @@ impl InputLease {
 		});
 		let mut waiting_stop = armed;
 		let mut last_refusal = None;
-		let owner = omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+		let owner = continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			token.check()?;
 			if now() >= limit
 				&& let Some(refused) = last_refusal.take()
@@ -1280,8 +1280,8 @@ impl KernelLease {
 			.write_all_at(format!("{}\n{agent}", std::process::id()).as_bytes(), 0);
 	}
 
-	/// The omp pid and agent a live host recorded in the locked `file`; `None`
-	/// for no record, an unreadable one or one whose process is gone.
+	/// The continuum pid and agent a live host recorded in the locked `file`;
+	/// `None` for no record, an unreadable one or one whose process is gone.
 	fn holder(file: &std::fs::File) -> Option<(u32, String)> {
 		use std::os::unix::fs::FileExt;
 		let mut buffer = [0u8; 10 + 1 + 64 * 4];
@@ -1442,7 +1442,7 @@ pub(crate) fn own_for_test() -> CoreResult<impl Sized> {
 /// in this process take its one input ownership to send input.
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) fn alone(test: &str) -> bool {
-	const ALONE: &str = "PI_DESKTOP_TEST_ALONE";
+	const ALONE: &str = "CONTINUUM_DESKTOP_TEST_ALONE";
 	if std::env::var_os(ALONE).is_some() {
 		return true;
 	}
@@ -1669,15 +1669,15 @@ mod tests {
 			Some(Arc::from("CursorChecks.Scout")),
 		);
 		let held = InputLease::acquire(&holder.token(), false).expect("the holder takes control");
-		let named = format!("agent \"CursorChecks.Scout\" (omp pid {})", std::process::id());
-		// Another session of this omp.
+		let named = format!("agent \"CursorChecks.Scout\" (continuum pid {})", std::process::id());
+		// Another session of this continuum.
 		let waiter = CancellationSource::default();
 		let (refused, _) = acquire_on_test_clock(&waiter.token(), Instant::now(), |_| {});
 		let Err(refused) = refused else {
 			panic!("busy while held")
 		};
 		assert!(refused.message.contains(&named), "{}", refused.message);
-		// Another omp, through the lock file.
+		// Another continuum, through the lock file.
 		#[cfg(unix)]
 		{
 			let Err(other) = KernelLease::at(&KernelLease::path()) else {
@@ -2018,11 +2018,11 @@ mod tests {
 	#[cfg(unix)]
 	#[test]
 	fn kernel_child_probe() {
-		let Some(path) = std::env::var_os("PI_CONTROL_TEST_LOCK") else {
+		let Some(path) = std::env::var_os("CONTINUUM_CONTROL_TEST_LOCK") else {
 			return;
 		};
 		let acquired = KernelLease::at(std::path::Path::new(&path));
-		assert_eq!(acquired.is_ok(), std::env::var_os("PI_CONTROL_TEST_FREE").is_some());
+		assert_eq!(acquired.is_ok(), std::env::var_os("CONTINUUM_CONTROL_TEST_FREE").is_some());
 		if acquired.is_ok() {
 			// Deliberately skip Rust destructors, as on a crashed host.
 			std::process::exit(0);
@@ -2035,10 +2035,10 @@ mod tests {
 		let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
 		command
 			.args(["--exact", "desktop::control::tests::kernel_child_probe"])
-			.env("PI_CONTROL_TEST_LOCK", path)
-			.env_remove("PI_CONTROL_TEST_FREE");
+			.env("CONTINUUM_CONTROL_TEST_LOCK", path)
+			.env_remove("CONTINUUM_CONTROL_TEST_FREE");
 		if free {
-			command.env("PI_CONTROL_TEST_FREE", "1");
+			command.env("CONTINUUM_CONTROL_TEST_FREE", "1");
 		}
 		assert!(command.status().expect("child probe").success());
 	}

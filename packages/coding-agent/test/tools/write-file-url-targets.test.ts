@@ -2,15 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EditTool } from "@oh-my-pi/pi-coding-agent/edit";
-import { InternalUrlRouter, VaultProtocolHandler } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import * as vaultProtocol from "@oh-my-pi/pi-coding-agent/internal-urls/vault-protocol";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { AstEditTool } from "@oh-my-pi/pi-coding-agent/tools/ast-edit";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EditTool } from "@swcstudio/continuum-coding-agent/edit";
+import { InternalUrlRouter, VaultProtocolHandler } from "@swcstudio/continuum-coding-agent/internal-urls";
+import * as vaultProtocol from "@swcstudio/continuum-coding-agent/internal-urls/vault-protocol";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { AstEditTool } from "@swcstudio/continuum-coding-agent/tools/ast-edit";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { WriteTool } from "@swcstudio/continuum-coding-agent/tools/write";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 
 const VERDICT = "verdict: REJECT\n";
 let tmpDir: string;
@@ -24,7 +24,7 @@ function resultText(result: { content: { type: string; text?: string }[] }): str
 }
 
 beforeEach(async () => {
-	tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-url-targets-"));
+	tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-url-targets-"));
 	artifactsDir = path.join(tmpDir, "artifacts");
 	vaultRoot = path.join(tmpDir, "vault");
 	reviewerOutput = path.join(artifactsDir, "Reviewer.md");

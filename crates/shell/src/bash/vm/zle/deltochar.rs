@@ -30,12 +30,12 @@ pub fn deltochar(_zw: &mut Zw<'_, '_>) -> WResult {
 		let mut n = zw.mult();
 		let is = |ed: &super::Editor, at: usize| c.is_some_and(|c| ed.line.get(at) == Some(&c));
 		if n > 0 {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(n > 0 && dest != ll) {
 					return Some(());
 				}
 				n -= 1;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if dest == ll || is(zw.ed, dest) {
 						return Some(());
 					}
@@ -59,12 +59,12 @@ pub fn deltochar(_zw: &mut Zw<'_, '_>) -> WResult {
 			if dest > 0 {
 				utils::decpos(zw.ed, &mut dest);
 			}
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(n != 0 && dest != 0) {
 					return Some(());
 				}
 				n += 1;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if dest == 0 || is(zw.ed, dest) {
 						return Some(());
 					}

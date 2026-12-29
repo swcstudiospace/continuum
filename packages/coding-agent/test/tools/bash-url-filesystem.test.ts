@@ -2,15 +2,15 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { resolveLocalRoot } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import { InternalUrlFilesystem } from "@oh-my-pi/pi-coding-agent/internal-urls/url-filesystem";
-import { startService } from "@oh-my-pi/pi-coding-agent/launch/services";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { BashTool } from "@oh-my-pi/pi-coding-agent/tools/bash";
-import { cfgLaunchEnabled } from "@oh-my-pi/pi-coding-agent/tools/settings";
-import { ShellFsOp } from "@oh-my-pi/pi-natives";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { resolveLocalRoot } from "@swcstudio/continuum-coding-agent/internal-urls";
+import { InternalUrlFilesystem } from "@swcstudio/continuum-coding-agent/internal-urls/url-filesystem";
+import { startService } from "@swcstudio/continuum-coding-agent/launch/services";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { BashTool } from "@swcstudio/continuum-coding-agent/tools/bash";
+import { cfgLaunchEnabled } from "@swcstudio/continuum-coding-agent/tools/settings";
+import { ShellFsOp } from "@swcstudio/continuum-natives";
 import { IsolatedDaemon } from "../fixtures/daemon-harness";
 
 let tempDir: string;
@@ -124,12 +124,14 @@ describe("bash internal URLs through the shell filesystem", () => {
 		expect(text).toContain(expected(localRoot));
 	});
 
-	it.skipIf(process.platform === "win32")("hands omp every URL as written, selectors included", async () => {
+	it.skipIf(process.platform === "win32")("hands continuum every URL as written, selectors included", async () => {
 		const script = await argvScript();
-		await fs.writeFile(path.join(tempDir, "omp"), `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`, {
+		await fs.writeFile(path.join(tempDir, "continuum"), `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`, {
 			mode: 0o755,
 		});
-		const { text, isError } = await run(`PATH="$PWD:$PATH" omp read local://data.txt:1-1 --from=local://data.txt`);
+		const { text, isError } = await run(
+			`PATH="$PWD:$PATH" continuum read local://data.txt:1-1 --from=local://data.txt`,
+		);
 		expect(isError).toBeUndefined();
 		expect(text).toContain("read\nlocal://data.txt:1-1\n--from=local://data.txt\n");
 	});
@@ -155,7 +157,7 @@ describe("bash internal URLs through the shell filesystem", () => {
 	});
 
 	it("fails a redirection into a read-only scheme", async () => {
-		expect((await run("printf 'x' > omp://README.md")).isError).toBe(true);
+		expect((await run("printf 'x' > continuum://README.md")).isError).toBe(true);
 	});
 });
 

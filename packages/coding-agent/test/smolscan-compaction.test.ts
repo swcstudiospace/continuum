@@ -1,18 +1,29 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { Agent, type AgentMessage, type SessionEntry, Tokenizer } from "@oh-my-pi/pi-agent-core";
-import * as compactionModule from "@oh-my-pi/pi-agent-core/compaction";
-import * as ai from "@oh-my-pi/pi-ai";
-import type { AssistantMessage, Context, Message, Model, ToolResultMessage, Usage, UserMessage } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { Agent, type AgentMessage, type SessionEntry, Tokenizer } from "@swcstudio/continuum-agent-core";
+import * as compactionModule from "@swcstudio/continuum-agent-core/compaction";
+import * as ai from "@swcstudio/continuum-ai";
+import type {
+	AssistantMessage,
+	Context,
+	Message,
+	Model,
+	ToolResultMessage,
+	Usage,
+	UserMessage,
+} from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	parseSmolscanMarks,
 	runSmolscanCompaction,
 	type SmolscanCompactionDetails,
 	type SmolscanCompleteFn,
-} from "@oh-my-pi/pi-coding-agent/session/compaction";
-import { SessionMaintenance, type SessionMaintenanceHost } from "@oh-my-pi/pi-coding-agent/session/session-maintenance";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+} from "@swcstudio/continuum-coding-agent/session/compaction";
+import {
+	SessionMaintenance,
+	type SessionMaintenanceHost,
+} from "@swcstudio/continuum-coding-agent/session/session-maintenance";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 
 const tokenizer = new Tokenizer();
 const SMOL_MODEL = getBundledModel("anthropic", "claude-haiku-4-5")!;

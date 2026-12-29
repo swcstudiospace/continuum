@@ -162,7 +162,7 @@ impl AtSpiAx {
 			return Err(failure("option limit exceeded"));
 		}
 		let mut options = Vec::new();
-		let _ = omp_continuum::each_async(
+		let _ = continuum_kernel::each_async(
 			0..OPTION_DEPTH,
 			async |_| -> CoreResult<std::ops::ControlFlow<()>> {
 				let mut lists = Vec::new();
@@ -243,7 +243,7 @@ impl AtSpiAx {
 		let count = selection.n_selected_children().await.map_err(failure)?;
 		let mut titles = Vec::new();
 		// One chosen option is the only answer that confirms a choice.
-		let _ = omp_continuum::each_async(
+		let _ = continuum_kernel::each_async(
 			0..count.clamp(0, 8),
 			async |index| -> CoreResult<std::ops::ControlFlow<()>> {
 				let child = selection.get_selected_child(index).await.map_err(failure)?;
@@ -328,7 +328,7 @@ impl AtSpiAx {
 			return Err(failure(format!("the app refused to choose {value:?}")));
 		}
 		let deadline = tokio::time::Instant::now() + CHOICE_WAIT;
-		omp_continuum::unfold_async(async || -> CoreResult<std::ops::ControlFlow<()>> {
+		continuum_kernel::unfold_async(async || -> CoreResult<std::ops::ControlFlow<()>> {
 			let now = self.chosen_titles(&chosen).await?;
 			if now == [value] {
 				return Ok(std::ops::ControlFlow::Break(()));

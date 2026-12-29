@@ -6,22 +6,22 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AuthStorage } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ExtensionUIContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { IrcBus } from "@oh-my-pi/pi-coding-agent/irc/bus";
-import { initializeExtensions } from "@oh-my-pi/pi-coding-agent/modes/runtime-init";
-import { USER_AWAIT_ID } from "@oh-my-pi/pi-coding-agent/registry/agent-awaits";
-import { AgentRegistry, MAIN_AGENT_ID } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { WaitTool } from "@oh-my-pi/pi-coding-agent/tools/wait";
-import { removeSyncWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
+import { AuthStorage } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ExtensionUIContext } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { IrcBus } from "@swcstudio/continuum-coding-agent/irc/bus";
+import { initializeExtensions } from "@swcstudio/continuum-coding-agent/modes/runtime-init";
+import { USER_AWAIT_ID } from "@swcstudio/continuum-coding-agent/registry/agent-awaits";
+import { AgentRegistry, MAIN_AGENT_ID } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { WaitTool } from "@swcstudio/continuum-coding-agent/tools/wait";
+import { removeSyncWithRetries, Snowflake } from "@swcstudio/continuum-utils";
 import { initTheme } from "../src/ui/theme/service";
 
 describe("a reply wait on an agent in `ask`", () => {

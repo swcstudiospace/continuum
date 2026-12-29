@@ -1,12 +1,12 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import { AuthStorage, type FetchImpl, type Model, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import type { SearchParams } from "@oh-my-pi/pi-coding-agent/web/search/providers/base";
-import { hasCodexSearch, searchCodex } from "@oh-my-pi/pi-coding-agent/web/search/providers/codex";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import { AuthStorage, type FetchImpl, type Model, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import type { SearchParams } from "@swcstudio/continuum-coding-agent/web/search/providers/base";
+import { hasCodexSearch, searchCodex } from "@swcstudio/continuum-coding-agent/web/search/providers/codex";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 type CapturedRequest = {
 	url: string;

@@ -1,10 +1,18 @@
-import { errorMessage, getSSHConfigPath } from "@oh-my-pi/pi-utils";
+import { errorMessage, getSSHConfigPath } from "@swcstudio/continuum-utils";
 import { reset as resetCapabilities } from "../../capability";
 import { addSSHHost, readSSHConfigFile, removeSSHHost, type SSHHostConfig } from "../../ssh/config-writer";
 import { parseCommandArgs } from "../../utils/command-args";
 import type { ParsedSlashCommand, SlashCommandResult, SlashCommandRuntime } from "../types";
 import { type ConfigScope, commandConsumed, parseNamedScopeArgs, parseSubcommand, usage } from "./parse";
-import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	forInKeys,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 interface ParsedSshAddArgs {
 	name?: string;

@@ -1,5 +1,5 @@
 import { type AgentHubRegistry, MAIN_AGENT_ID } from "../../../registry/agent-hub-types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export interface RunningSubagentRegistrySource<T extends AgentHubRegistry = AgentHubRegistry> {
 	agentRegistry: T;

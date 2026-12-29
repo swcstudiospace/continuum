@@ -8,7 +8,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use omp_vfs::msys::{self, GitRoot};
+use continuum_vfs::msys::{self, GitRoot};
 use windows_sys::Win32::Storage::FileSystem::{GetLongPathNameW, GetShortPathNameW};
 
 /// Add Git for Windows' tool directories to the shell's starting `PATH` in
@@ -91,7 +91,7 @@ fn query_path_name(
 		return path.to_path_buf();
 	}
 	let mut buf = vec![0u16; needed as usize];
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		let Ok(len) = u32::try_from(buf.len()) else {
 			return Some(path.to_path_buf());
 		};

@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { Skill } from "@oh-my-pi/pi-coding-agent/extensibility/skills";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { BashTool } from "@oh-my-pi/pi-coding-agent/tools/bash";
-import { formatRawOutputNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta-format";
-import { Shell } from "@oh-my-pi/pi-natives";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { Skill } from "@swcstudio/continuum-coding-agent/extensibility/skills";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { BashTool } from "@swcstudio/continuum-coding-agent/tools/bash";
+import { formatRawOutputNotice } from "@swcstudio/continuum-coding-agent/tools/output-meta-format";
+import { Shell } from "@swcstudio/continuum-natives";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { toolText } from "./helpers/tool-text";
 
 afterEach(() => {
@@ -154,11 +154,11 @@ describe("BashTool execution results", () => {
 			sessionManager: { getSessionId: () => shellSession },
 		} as unknown as ToolSession);
 		await tool.execute("stale", {
-			command: "export PI_SESSION_FILE=/stale/parent.jsonl PI_TOOL_CALL_ID=toolu_stale",
+			command: "export CONTINUUM_SESSION_FILE=/stale/parent.jsonl CONTINUUM_TOOL_CALL_ID=toolu_stale",
 		});
 		for (const id of ["toolu_first", "toolu_second"]) {
 			const result = await tool.execute(id, {
-				command: `printf '%s|%s|%s|%s|' "$PI_SESSION_ID" "$PI_SESSION_FILE" "$OMP_BASH_SESSION" "$PI_TOOL_CALL_ID"`,
+				command: `printf '%s|%s|%s|%s|' "$CONTINUUM_SESSION_ID" "$CONTINUUM_SESSION_FILE" "$CONTINUUM_BASH_SESSION" "$CONTINUUM_TOOL_CALL_ID"`,
 			});
 			expect(output(result).split("|").slice(0, 4)).toEqual([
 				shellSession,
@@ -176,7 +176,7 @@ describe("BashTool execution results", () => {
 			getSessionId: () => sessionId,
 			getSessionFile: () => path.resolve(`/sessions/${sessionId}.jsonl`),
 		} as unknown as ToolSession);
-		const probe = `printf '%s|%s|' "$PI_SESSION_ID" "$PI_SESSION_FILE"`;
+		const probe = `printf '%s|%s|' "$CONTINUUM_SESSION_ID" "$CONTINUUM_SESSION_FILE"`;
 		const fields = (result: { content: readonly { type: string; text?: string }[] }) =>
 			output(result).split("|").slice(0, 2);
 

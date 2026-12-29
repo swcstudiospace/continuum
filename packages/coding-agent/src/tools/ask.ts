@@ -9,10 +9,15 @@
  * timeout submits the form's preselected values.
  */
 
-import { type as arkType } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent, TextContent } from "@oh-my-pi/pi-ai";
-import { notifyTerminal } from "@oh-my-pi/pi-tui/driver/session";
+import { type as arkType } from "@swcstudio/continuum-schema";
+import type {
+	AgentTool,
+	AgentToolContext,
+	AgentToolResult,
+	AgentToolUpdateCallback,
+} from "@swcstudio/continuum-agent-core";
+import type { ImageContent, TextContent } from "@swcstudio/continuum-ai";
+import { notifyTerminal } from "@swcstudio/continuum-tui/driver/session";
 import { actionKey, formatKeyHint } from "../ui/keys/hints";
 import {
 	cardContext,
@@ -42,7 +47,7 @@ import { disambiguateDisplayLabels } from "../utils/render-utils";
 import { earlierCalls, everyCall, type FileTouchingTool } from "./earlier-calls";
 import type { AskToolDetails } from "./details/ask";
 import { ToolError } from "./tool-errors";
-import { isRecord, logger, prompt, untilAborted } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, prompt, untilAborted } from "@swcstudio/continuum-utils";
 import type {
 	ExtensionFormDialogResult,
 	ExtensionUIContext,
@@ -62,8 +67,8 @@ import { vocalizer } from "../tts/vocalizer";
 import { describeAttachedImagesForTextModel, shouldDescribeImagesForTextModel } from "../utils/image-vision-fallback";
 import type { ToolSession } from ".";
 import { ToolAbortError } from "./tool-errors";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { type Returned, each, first, firstAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { type Returned, each, first, firstAsync, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Returned to a headless fork's model instead of aborting its run. */
 const HEADLESS_FORK_ASK_ERROR = prompt.render(askHeadlessForkMessage);

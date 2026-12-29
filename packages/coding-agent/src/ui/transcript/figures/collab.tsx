@@ -1,13 +1,13 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Collaboration blocks: a guest's prompt as a user bubble headed by its
  * sender, and the join link with its QR code.
  *
  * Terminal looks: `src/ui/styles/figures/collab.ts`.
  */
-import { sanitizeText } from "@oh-my-pi/pi-utils";
-import { computed, type JSXNode, type Reactive, read } from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { sanitizeText } from "@swcstudio/continuum-utils";
+import { computed, type JSXNode, type Reactive, read } from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import type { SecretObfuscator } from "../../../secrets/obfuscator";
 import { providerTextView } from "../provider-text";
 import { encodeQr, qrHalfBlocks } from "./qr";
@@ -37,7 +37,7 @@ export function CollabPrompt(props: {
 	const view = providerTextView(text, props.obfuscator?.());
 	const term: CollabPromptTerm = { sender };
 	return (
-		<card role="omp.user.collab" tone="user" head={[{ t: `«${sender}» ›`, s: "accent strong" }]} term={term}>
+		<card role="continuum.user.collab" tone="user" head={[{ t: `«${sender}» ›`, s: "accent strong" }]} term={term}>
 			<md text={view?.text ?? text} marks={view?.marks} term={view && { chips: view.termChips }} />
 		</card>
 	);
@@ -63,7 +63,7 @@ export function CollabQrCode(props: {
 		),
 	);
 	return (
-		<col role="omp.collab.qrcode" term={term}>
+		<col role="continuum.collab.qrcode" term={term}>
 			<text spans={[{ t: props.url.replace(/^https?:\/\//, ""), s: "accent link", href: props.url }]} wrap="none" />
 			<code text={native} lang="text" wrap={false} />
 		</col>

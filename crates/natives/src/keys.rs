@@ -1276,7 +1276,7 @@ fn parse_csi_u(bytes: &[u8]) -> Option<ParsedKittySequence> {
 	if idx < end && bytes[idx] == b';' {
 		idx += 1;
 		// validate "digits(:digits)*" but allow empty and ignore values
-		omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 			if idx >= end {
 				return Some(std::ops::ControlFlow::Break(()));
 			}
@@ -1574,7 +1574,7 @@ fn parse_digits(bytes: &[u8], mut idx: usize, end: usize) -> Option<(u32, usize)
 	}
 
 	let mut value: u32 = 0;
-	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 		if !(idx < end && bytes[idx].is_ascii_digit()) {
 			return Some(std::ops::ControlFlow::Break(()));
 		}

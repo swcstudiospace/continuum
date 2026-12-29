@@ -11,7 +11,7 @@ use std::{
 use ast_grep_config::{LabelStyle, RuleCollection, RuleConfig, Severity};
 use ast_grep_core::tree_sitter::LanguageExt;
 use clap::Args;
-use omp_ast::SupportLang;
+use continuum_ast::SupportLang;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -289,7 +289,7 @@ impl Harness {
 		let included = |id: &str| filter.is_none_or(|filter| filter.is_match(id));
 		let files = yaml_files(host, test_dir, follow).await?;
 		let reading = (files.into_iter(), self, host);
-		omp_continuum::drive(reading, |(mut files, harness, host)| {
+		continuum_kernel::drive(reading, |(mut files, harness, host)| {
 			let (snapshot_dir, snapshot_path, included) = (&snapshot_dir, &snapshot_path, &included);
 			async move {
 				let Some(file) = files.next() else {
@@ -451,7 +451,7 @@ impl Test {
 			harness.read(host, &test_dir, self.snapshot_dir.as_deref(), filter, self.follow).await?;
 		} else {
 			let reading = (project.test_configs.iter().flatten(), &mut harness, &mut *host);
-			omp_continuum::drive(reading, |(mut tests, harness, host)| {
+			continuum_kernel::drive(reading, |(mut tests, harness, host)| {
 				let (root, follow) = (&root, self.follow);
 				async move {
 					let Some(test) = tests.next() else {
@@ -591,7 +591,7 @@ async fn write_snapshots(
 	let vfs = host.vfs();
 	let merged: BTreeMap<_, _> = snapshots.into_iter().collect();
 	let writing = (merged.into_iter(), &vfs);
-	omp_continuum::drive(writing, |(mut pending, vfs)| async move {
+	continuum_kernel::drive(writing, |(mut pending, vfs)| async move {
 		let Some((id, snapshots)) = pending.next() else {
 			return std::ops::ControlFlow::Break(Ok(()));
 		};

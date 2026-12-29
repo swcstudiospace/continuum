@@ -7,8 +7,8 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { isEnoent, logger, renameWithRetries } from "@oh-my-pi/pi-utils";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { isEnoent, logger, renameWithRetries } from "@swcstudio/continuum-utils";
 
 import {
 	isBarePluginSourceName,
@@ -25,7 +25,7 @@ import {
 	firstAsync,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const GIT_CLONE_TIMEOUT_MS = 30 * 60 * 1000;
 
@@ -253,10 +253,14 @@ export function parseMarketplaceCatalog(content: string, filePath: string): Mark
 // ── fetchMarketplace ──────────────────────────────────────────────────
 
 /**
- * Catalog paths tried in priority order: omp-namespaced override first, then
+ * Catalog paths tried in priority order: continuum-namespaced override first, then
  * the Claude Code-compatible fallback so existing marketplaces keep loading.
  */
-const CATALOG_RELATIVE_PATHS: readonly string[] = [".omp-plugin/marketplace.json", ".claude-plugin/marketplace.json"];
+const CATALOG_RELATIVE_PATHS: readonly string[] = [
+	".continuum-plugin/marketplace.json",
+	".omp-plugin/marketplace.json", // rename:keep
+	".claude-plugin/marketplace.json",
+];
 
 async function readMarketplaceCatalog(
 	root: string,

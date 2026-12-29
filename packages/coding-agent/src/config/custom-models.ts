@@ -1,21 +1,21 @@
-import type { Api, Model, ModelSpec, RemoteCompactionConfig } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getVariantAliasSources, resolveVariantSelector } from "@oh-my-pi/pi-catalog/compat/collapse";
+import type { Api, Model, ModelSpec, RemoteCompactionConfig } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getVariantAliasSources, resolveVariantSelector } from "@swcstudio/continuum-catalog/compat/collapse";
 import {
 	costReference,
 	getBundledModelReferenceIndex,
 	inheritReferenceInput,
 	inheritReferenceThinking,
 	resolveModelReference,
-} from "@oh-my-pi/pi-catalog/identity";
-import { type InputModality, runnerApiKind } from "@oh-my-pi/pi-catalog/types";
-import { logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/identity";
+import { type InputModality, runnerApiKind } from "@swcstudio/continuum-catalog/types";
+import { logger } from "@swcstudio/continuum-utils";
 import { type ConfigHeaderResolver, type ConfigHeaderSource, createConfigHeaderResolver } from "./resolve-config-value";
 import { authoredPatchCompat, type ModelPatch, mergeCompat, mergeRemoteCompactionConfig } from "./model-patch";
 import { parseModelString } from "./model-selector";
 import { matchesModelOverrideKey } from "./models-config";
 import type { ModelOverride, ProviderAuthMode } from "./models-config-schema";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 export interface CustomModelDefinitionLike extends ModelPatch {
 	id: string;
 	api?: Api;

@@ -2,8 +2,8 @@ import { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
 import { scheduler } from "node:timers/promises";
-import { type } from "@oh-my-pi/omptype";
-import { Agent, type AgentOptions, type AgentTool } from "@oh-my-pi/pi-agent-core";
+import { type } from "@swcstudio/continuum-schema";
+import { Agent, type AgentOptions, type AgentTool } from "@swcstudio/continuum-agent-core";
 import type {
 	ApiKey,
 	AssistantMessage,
@@ -14,28 +14,33 @@ import type {
 	ThinkingContent,
 	ToolCall,
 	ToolResultMessage,
-} from "@oh-my-pi/pi-ai";
-import { unregisterCustomApis } from "@oh-my-pi/pi-ai/api-registry";
-import * as envApiKey from "@oh-my-pi/pi-ai/env-api-key";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { createMockModel, type MockModel, type MockResponse, registerMockApi } from "@oh-my-pi/pi-ai/providers/mock";
-import { createCodexProviderStreamError } from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
-import * as aiStream from "@oh-my-pi/pi-ai/stream";
-import { openaiCodexUsageProvider } from "@oh-my-pi/pi-ai/usage/openai-codex";
-import { opencodeGoUsageProvider } from "@oh-my-pi/pi-ai/usage/opencode-go";
-import { kCursorExecResolved, kStreamingPartialJson } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import type { Model } from "@oh-my-pi/pi-catalog/types";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AgentSessionConfig } from "@oh-my-pi/pi-coding-agent/session/agent-session-types";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { createSettingsAwareStreamFn } from "@oh-my-pi/pi-coding-agent/session/settings-stream-fn";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import { unregisterCustomApis } from "@swcstudio/continuum-ai/api-registry";
+import * as envApiKey from "@swcstudio/continuum-ai/env-api-key";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import {
+	createMockModel,
+	type MockModel,
+	type MockResponse,
+	registerMockApi,
+} from "@swcstudio/continuum-ai/providers/mock";
+import { createCodexProviderStreamError } from "@swcstudio/continuum-ai/providers/openai-codex-responses";
+import * as aiStream from "@swcstudio/continuum-ai/stream";
+import { openaiCodexUsageProvider } from "@swcstudio/continuum-ai/usage/openai-codex";
+import { opencodeGoUsageProvider } from "@swcstudio/continuum-ai/usage/opencode-go";
+import { kCursorExecResolved, kStreamingPartialJson } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import type { Model } from "@swcstudio/continuum-catalog/types";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AgentSessionConfig } from "@swcstudio/continuum-coding-agent/session/agent-session-types";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { createSettingsAwareStreamFn } from "@swcstudio/continuum-coding-agent/session/settings-stream-fn";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { mockSchedulerWaitWithClock } from "./helpers/mock-scheduler-clock";
 import {
 	applied,
@@ -848,7 +853,7 @@ describe("AgentSession retry delay cap", () => {
 		const options: AuthStorageOptions = { usageProviderResolver: () => undefined };
 		const storage = await isolatedStorage(options, new SqliteAuthCredentialStore(new Database(dbPath)));
 		await storage.credentials.set(provider, [oauth("spent")]);
-		// A second connection to the same database, as another omp process holds.
+		// A second connection to the same database, as another continuum process holds.
 		const otherProcess = await isolatedStorage(options, new SqliteAuthCredentialStore(new Database(dbPath)));
 
 		const keys: string[] = [];

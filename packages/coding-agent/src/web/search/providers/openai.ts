@@ -1,6 +1,6 @@
-import { type Api, type AuthStorage, type Model, withAuth } from "@oh-my-pi/pi-ai";
-import { applySessionHeader } from "@oh-my-pi/pi-ai/providers/inference-headers";
-import { asRecord } from "@oh-my-pi/pi-utils";
+import { type Api, type AuthStorage, type Model, withAuth } from "@swcstudio/continuum-ai";
+import { applySessionHeader } from "@swcstudio/continuum-ai/providers/inference-headers";
+import { asRecord } from "@swcstudio/continuum-utils";
 import { isSettingsInitialized, settings } from "../../../config/settings";
 import { cfgProvidersOpenaiExternalWebAccess } from "../../../session/settings";
 import {
@@ -15,7 +15,7 @@ import { clampNumResults } from "../utils";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { searchReasoningEffort, withHardTimeout } from "./utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_NUM_RESULTS = 10;
 const MAX_NUM_RESULTS = 100;

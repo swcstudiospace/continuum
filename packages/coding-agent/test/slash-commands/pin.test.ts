@@ -2,17 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { computeDefaultSessionDir } from "@oh-my-pi/pi-coding-agent/session/session-paths";
-import { loadPinnedSessionIds } from "@oh-my-pi/pi-coding-agent/session/session-pins";
-import { FileSessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import { getConfigRootDir, setAgentDir } from "@oh-my-pi/pi-utils";
+import { computeDefaultSessionDir } from "@swcstudio/continuum-coding-agent/session/session-paths";
+import { loadPinnedSessionIds } from "@swcstudio/continuum-coding-agent/session/session-pins";
+import { FileSessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
+import { getConfigRootDir, setAgentDir } from "@swcstudio/continuum-utils";
 import { tuiSlash } from "../helpers/codingagen-29";
 
 let tempDir: string;
-const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
+const originalAgentDir = process.env.CONTINUUM_CODING_AGENT_DIR;
 
 beforeEach(async () => {
-	tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-pin-command-"));
+	tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-pin-command-"));
 	setAgentDir(path.join(tempDir, "agent"));
 });
 

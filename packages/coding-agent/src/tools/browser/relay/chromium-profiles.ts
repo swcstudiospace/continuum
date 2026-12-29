@@ -1,12 +1,12 @@
 /**
  * Chromium browsers on this machine and their profiles, read from their user data directories without touching them:
- * where omp registers its native messaging host, and whether a profile already loads an omp install folder.
+ * where continuum registers its native messaging host, and whether a profile already loads an continuum install folder.
  */
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { chromiumExit, chromiumProcesses } from "@oh-my-pi/pi-natives";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { chromiumExit, chromiumProcesses } from "@swcstudio/continuum-natives";
+import { isRecord } from "@swcstudio/continuum-utils";
 import type { RelayBrowserId, RelayBrowserPreference } from "../settings";
 import {
 	type Returned,
@@ -17,7 +17,7 @@ import {
 	forInKeys,
 	returning,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** A supported Chromium browser; directories are `/`-separated and relative to each platform's base. */
 interface BrowserDefinition {
@@ -365,7 +365,7 @@ export async function installedChromiumBrowsers(options: ChromiumLocations = {})
 }
 
 /**
- * The browser `omp browser-relay` installs into and restarts: the one `preference` names, or for `auto` Google Chrome
+ * The browser `continuum browser-relay` installs into and restarts: the one `preference` names, or for `auto` Google Chrome
  * when installed, else the first supported browser. Undefined when that browser is not installed; a named browser
  * never falls back to another.
  */
@@ -443,7 +443,7 @@ export async function stopBrowser(browser: ChromiumBrowser): Promise<boolean> {
 
 /**
  * Starts `browser` with command-line `args`; a running instance ignores them (on Windows and Linux it opens a window
- * instead), so stop it first. Detached, so the browser outlives omp: Windows kills attached children with the parent.
+ * instead), so stop it first. Detached, so the browser outlives continuum: Windows kills attached children with the parent.
  */
 export async function startBrowser(browser: ChromiumBrowser, args: readonly string[] = []): Promise<void> {
 	if (process.platform === "darwin") {

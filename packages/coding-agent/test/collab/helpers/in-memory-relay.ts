@@ -14,9 +14,9 @@
  */
 import { type Mock, spyOn } from "bun:test";
 import * as os from "node:os";
-import { rewriteEnvelopePeer, unpackEnvelope } from "@oh-my-pi/pi-coding-agent/collab/protocol";
-import { closeSessionIndex } from "@oh-my-pi/pi-coding-agent/session/session-index";
-import { refreshDirsFromEnv, TempDir } from "@oh-my-pi/pi-utils";
+import { rewriteEnvelopePeer, unpackEnvelope } from "@swcstudio/continuum-coding-agent/collab/protocol";
+import { closeSessionIndex } from "@swcstudio/continuum-coding-agent/session/session-index";
+import { refreshDirsFromEnv, TempDir } from "@swcstudio/continuum-utils";
 
 /** Active relay the fake transport routes through; set between install/uninstall. */
 let activeRelay: InMemoryRelay | null = null;
@@ -170,7 +170,7 @@ export class InMemoryRelay {
  */
 export function installTestCollabHome(): void {
 	if (os.homedir() === RealHomedir) {
-		relayHomeDir ??= TempDir.createSync("omp-relay-home-");
+		relayHomeDir ??= TempDir.createSync("continuum-relay-home-");
 		relayHomedirSpy ??= spyOn(os, "homedir").mockReturnValue(relayHomeDir.path());
 		refreshDirsFromEnv();
 	}

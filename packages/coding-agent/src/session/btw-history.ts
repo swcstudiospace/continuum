@@ -1,11 +1,11 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import { type BtwHistoryRecord, type BtwHistoryTurn, getBtwLatestTurn } from "./btw-history-model";
-import { acquireFileLock, type FileLockHandle, isEnoent, logger, toError } from "@oh-my-pi/pi-utils";
+import { acquireFileLock, type FileLockHandle, isEnoent, logger, toError } from "@swcstudio/continuum-utils";
 import { writeFileAtomically } from "../utils/atomic-file";
 import { BTW_HISTORY_DIR } from "./artifacts-dir-entries";
-import { BREAK, each, eachAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, eachAsync, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export {
 	type BtwHistoryRecord,

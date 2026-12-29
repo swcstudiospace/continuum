@@ -1,16 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { mergeRefreshedCredential } from "@oh-my-pi/pi-ai/auth/refresh";
-import type { OAuthCredential } from "@oh-my-pi/pi-ai/auth/types";
-import { isDefinitiveOAuthFailure } from "@oh-my-pi/pi-ai/error";
-import { claudeCodeAxiosVersion, getClaudeCodeVersion } from "@oh-my-pi/pi-ai/providers/claude-code-fingerprint";
-import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry";
-import type { OAuthCredentials, OAuthController } from "@oh-my-pi/pi-ai/registry/oauth/types";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
+import { mergeRefreshedCredential } from "@swcstudio/continuum-ai/auth/refresh";
+import type { OAuthCredential } from "@swcstudio/continuum-ai/auth/types";
+import { isDefinitiveOAuthFailure } from "@swcstudio/continuum-ai/error";
+import {
+	claudeCodeAxiosVersion,
+	getClaudeCodeVersion,
+} from "@swcstudio/continuum-ai/providers/claude-code-fingerprint";
+import { getProviderDefinition } from "@swcstudio/continuum-ai/registry";
+import type { OAuthCredentials, OAuthController } from "@swcstudio/continuum-ai/registry/oauth/types";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
 import {
 	buildAnthropicAuthConfig,
 	buildAnthropicSearchHeaders,
 	buildAnthropicUrl,
-} from "@oh-my-pi/pi-ai/utils/anthropic-auth";
+} from "@swcstudio/continuum-ai/utils/anthropic-auth";
 import { withEnv } from "./helpers";
 
 afterEach(() => {

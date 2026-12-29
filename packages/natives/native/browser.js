@@ -9,10 +9,10 @@ import {
 } from "./wasm.js";
 
 /**
- * Browser entrypoint for `@oh-my-pi/pi-natives`.
+ * Browser entrypoint for `@swcstudio/continuum-natives`.
  *
  * Exports the same surface as `native/index.js`, but every native symbol is a
- * live wrapper over the `pi_natives.wasm32-wasip1` WebAssembly bindings. Call
+ * live wrapper over the `continuum_natives.wasm32-wasip1` WebAssembly bindings. Call
  * `initNativeWasm()` (alias of `initWasm`) before invoking any native export.
  */
 
@@ -22,17 +22,17 @@ export { createWasmInstance, disposeWasm, getWasmBindings, initWasm, initWasmSyn
 export const initNativeWasm = initWasm;
 
 const WASM_INIT_HINT =
-	"Call `await initNativeWasm()` (alias of `await initWasm()`) before using native exports from @oh-my-pi/pi-natives/browser.";
+	"Call `await initNativeWasm()` (alias of `await initWasm()`) before using native exports from @swcstudio/continuum-natives/browser.";
 
 function wasmInitializationError(symbolName) {
 	return new Error(
-		`@oh-my-pi/pi-natives: native symbol "${symbolName}" is unavailable because the WebAssembly module has not been initialized. ${WASM_INIT_HINT}`,
+		`@swcstudio/continuum-natives: native symbol "${symbolName}" is unavailable because the WebAssembly module has not been initialized. ${WASM_INIT_HINT}`,
 	);
 }
 
 function wasmUnavailableError(symbolName) {
 	return new Error(
-		`@oh-my-pi/pi-natives: native symbol "${symbolName}" is not available in the wasm32-wasip1 build (it is native-only or was not compiled into this WebAssembly target).`,
+		`@swcstudio/continuum-natives: native symbol "${symbolName}" is not available in the wasm32-wasip1 build (it is native-only or was not compiled into this WebAssembly target).`,
 	);
 }
 
@@ -144,8 +144,8 @@ export const VcsJjWorkspace = lazyWasmClass("VcsJjWorkspace");
 export const VcsRepo = lazyWasmClass("VcsRepo");
 
 // functions
-export const __ompInstallTokioRuntime = (...args) => callWasmExport("__ompInstallTokioRuntime", args);
-export const __ompSetGrammarDir = (...args) => callWasmExport("__ompSetGrammarDir", args);
+export const __continuumInstallTokioRuntime = (...args) => callWasmExport("__continuumInstallTokioRuntime", args);
+export const __continuumSetGrammarDir = (...args) => callWasmExport("__continuumSetGrammarDir", args);
 export const __piNativesBuildVersion = (...args) => callWasmExport("__piNativesBuildVersion", args);
 export const agentCursorArt = (...args) => callWasmExport("agentCursorArt", args);
 export const analyzeBashApproval = (...args) => callWasmExport("analyzeBashApproval", args);

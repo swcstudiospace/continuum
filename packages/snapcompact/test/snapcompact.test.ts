@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import type { AssistantMessage, Message, Model, ToolResultMessage, Usage } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { toModelSpec } from "@oh-my-pi/pi-catalog/provider-models/bundled-references";
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
+import type { AssistantMessage, Message, Model, ToolResultMessage, Usage } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { toModelSpec } from "@swcstudio/continuum-catalog/provider-models/bundled-references";
+import { INTENT_FIELD } from "@swcstudio/continuum-wire";
 import {
 	type Archive,
 	type ArchiveView,

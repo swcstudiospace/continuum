@@ -7,9 +7,9 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
-import { prompt, Snowflake } from "@oh-my-pi/pi-utils";
+import { prompt, Snowflake } from "@swcstudio/continuum-utils";
 import { shortenPath } from "../utils/render-utils";
-import { modelKind } from "@oh-my-pi/pi-catalog/types";
+import { modelKind } from "@swcstudio/continuum-catalog/types";
 import {
 	resolveAgentModelSelection,
 	resolveConfiguredModelPatterns,
@@ -140,7 +140,7 @@ export interface StructuredSubagentRequest {
 	steps?: string[];
 	agent?: string;
 	/**
-	 * Model chosen by host code (SDK callers, `omp cleanse --model`).
+	 * Model chosen by host code (SDK callers, `continuum cleanse --model`).
 	 * Not gated by `task.perCallModel`.
 	 */
 	model?: string | string[];
@@ -480,7 +480,7 @@ const inflightDiscovery = new Map<string, { fn: typeof discoverAgents; promise: 
 
 function discoverAgentsShared(cwd: string, extensionRoots?: EffectiveExtensionRoots): Promise<DiscoveryResult> {
 	const fn = discoverAgents;
-	const policy = [isProviderEnabled("omp-plugins"), isProviderEnabled("claude-plugins")].join(",");
+	const policy = [isProviderEnabled("omp-plugins"), isProviderEnabled("claude-plugins")].join(","); // rename:keep
 	const key = `${path.resolve(cwd)}\0${policy}\0${JSON.stringify(extensionRoots ?? null)}`;
 	const existing = inflightDiscovery.get(key);
 	if (existing && existing.fn === fn) return existing.promise;
@@ -723,7 +723,7 @@ async function leaseArtifacts(
 	}
 	const artifactsDir = path.join(
 		os.tmpdir(),
-		`${invocationKind === "eval" ? "omp-eval-agent" : "omp-task"}-${Snowflake.next()}`,
+		`${invocationKind === "eval" ? "continuum-eval-agent" : "continuum-task"}-${Snowflake.next()}`,
 	);
 	await fs.mkdir(artifactsDir, { recursive: true });
 	return { sessionFile: null, artifactsDir, temporary: true, unregister: registerArtifactsDir(artifactsDir) };

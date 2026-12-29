@@ -1,5 +1,5 @@
-import type { Tool } from "@oh-my-pi/pi-ai";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import type { Tool } from "@swcstudio/continuum-ai";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Every {@link Tool} field and nothing else: `satisfies` stops compiling when `Tool` gains or drops a field, so a

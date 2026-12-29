@@ -8,13 +8,13 @@
  * here once.
  */
 
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import { ANTHROPIC_THINKING, mapAnthropicToolChoice, standardEffort } from "../stream";
 import type { Context, Model, ModelSpec, SimpleStreamOptions, ThinkingControlMode } from "../types";
 import { AssistantMessageEventStream } from "../utils/event-stream";
 import { createProviderErrorMessage } from "./error-message";
 import { streamAnthropic, streamOpenAICompletions } from "./register-builtins";
-import { forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 export type OpenAIAnthropicApiFormat = "openai" | "anthropic";
 

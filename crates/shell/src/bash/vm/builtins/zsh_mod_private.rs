@@ -98,7 +98,7 @@ fn declare(ctx: &mut Ctx<'_, '_>, ops: &mut Ops, args: &[BString], base: usize) 
 	let readonly = ops.minus(b'r');
 	let mut plans = Vec::with_capacity(args.len());
 	if let std::ops::ControlFlow::Break(out) =
-		omp_continuum::try_each(args, |arg| -> Result<std::ops::ControlFlow<R>, super::Need> {
+		continuum_kernel::try_each(args, |arg| -> Result<std::ops::ControlFlow<R>, super::Need> {
 			let pname = BString::from(arg.find_byte(b'=').map_or(arg.as_slice(), |eq| &arg[..eq]));
 			let plan = match zx(ctx, |ex| plan_for(ex, &pname, level, hide, readonly))? {
 				Ok(Ok(plan)) => plan,

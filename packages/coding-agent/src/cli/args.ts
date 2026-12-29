@@ -2,8 +2,8 @@
  * CLI argument parsing and validation
  */
 import * as path from "node:path";
-import { $env, CLI_NAME } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import { $env, CLI_NAME } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import type { MotionMode } from "../config/motion-presets";
 import type { ServiceTierOpenAISettingValue } from "../config/service-tier";
 import type { StructuredSubagentSchemaMode } from "../task/task-details";
@@ -23,7 +23,7 @@ import {
 	type TableFlagFields,
 } from "./flag-tables";
 import { CliUsageError } from "./usage-error";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export type Mode = "text" | "json" | "rpc" | "acp" | "rpc-ui";
 
@@ -217,7 +217,7 @@ export function parseArgs(inputArgs: string[], extensionFlags?: Map<string, { ty
 		unknownFlags: new Map(),
 		unrecognizedFlags: [],
 		invalidFlagValues: [],
-		sessionDir: $env.PI_CODING_AGENT_SESSION_DIR || undefined,
+		sessionDir: $env.CONTINUUM_CODING_AGENT_SESSION_DIR || undefined,
 	};
 
 	// `--` ends option parsing (POSIX end-of-options); everything after it is a literal message.

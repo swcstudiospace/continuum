@@ -1,20 +1,20 @@
 /**
- * Client for the Tern session daemon (or any {@link TernTransport}: omp's WebKit host speaks the same protocol over
+ * Client for the Tern session daemon (or any {@link TernTransport}: continuum's WebKit host speaks the same protocol over
  * stdio), Tern's JSON script protocol (`crates/tern/src/daemon/json.rs` in stencil): frames of a `u32` LE length then
- * one UTF-8 JSON object. omp greets `{"hello":{}}` and waits for `{"welcome":{"ops":[…]}}` listing the request kinds
+ * one UTF-8 JSON object. continuum greets `{"hello":{}}` and waits for `{"welcome":{"ops":[…]}}` listing the request kinds
  * this Tern answers (an older Tern lists none and answers only `browser`). Requests are `{"id":N,KIND:REQUEST}`,
  * answered `{"id":N,KIND:ANSWER}` with ANSWER `{"ok": result}` or `{"error": {"kind", "message"}}`:
  * - `browser`: Tern's browser op protocol, REQUEST `{"op": …}`.
- * - `fork`: REQUEST `{"block":P,"dir":"right"|"down","tab":true}` opens `omp --fork` of pane P beside it, or in a tab
+ * - `fork`: REQUEST `{"block":P,"dir":"right"|"down","tab":true}` opens `continuum --fork` of pane P beside it, or in a tab
  *   of its own after P's (a Tern from before `tab` splits instead); result `{"block":M}`, plus `"tab":T`.
  * - `stencil`: REQUEST `{}` asks for an access token of the Stencil account Tern is signed in to; result
  *   `{"token":T,"expires":E}` (Unix seconds), or a `signed_out` error.
- * Unknown members and message kinds are skipped, so omp is not tied to a Tern build.
+ * Unknown members and message kinds are skipped, so continuum is not tied to a Tern build.
  */
 import * as net from "node:net";
-import { errorMessage } from "@oh-my-pi/pi-utils";
+import { errorMessage } from "@swcstudio/continuum-utils";
 import { ToolError } from "../../tool-errors";
-import { type Break, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Frames larger than this are a protocol error (the daemon's own cap). */
 const MAX_FRAME_BYTES = 256 << 20;
@@ -23,7 +23,7 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 /** Abandoned ops whose late answers are still of interest, at most this many. */
 const ABANDONED_LIMIT = 256;
 
-/** The protocol's `error.kind` values (`unresponsive`: omp's WebKit host, the page's web process stopped answering). */
+/** The protocol's `error.kind` values (`unresponsive`: continuum's WebKit host, the page's web process stopped answering). */
 const PROTOCOL_ERROR_KINDS = [
 	"invalid",
 	"not_found",
@@ -40,10 +40,10 @@ const PROTOCOL_ERROR_KINDS = [
 /** Error kinds a Tern request answers with, plus the client's own failures. */
 export type TernErrorKind = (typeof PROTOCOL_ERROR_KINDS)[number] | "connect" | "closed" | "timeout" | "protocol";
 
-/** Error kinds meaning "this Tern cannot host a browser for omp right now". */
+/** Error kinds meaning "this Tern cannot host a browser for continuum right now". */
 const UNAVAILABLE_KINDS: Partial<Record<TernErrorKind, true>> = { no_window: true, unsupported: true, connect: true };
 
-/** A failed Tern request or connection. Its `name` stays `ToolError`: omp's WebKit host raises these too. */
+/** A failed Tern request or connection. Its `name` stays `ToolError`: continuum's WebKit host raises these too. */
 export class TernError extends ToolError {
 	constructor(
 		readonly kind: TernErrorKind,
@@ -210,7 +210,7 @@ export interface TernRequestOptions {
 	onLateAnswer?: (value: unknown) => void;
 }
 
-/** A `fork` request: open `omp --fork` of pane `block`'s session beside it (`dir`, default `right`) or in a tab. */
+/** A `fork` request: open `continuum --fork` of pane `block`'s session beside it (`dir`, default `right`) or in a tab. */
 export interface TernForkRequest {
 	block: number;
 	dir?: "right" | "down";
@@ -256,7 +256,7 @@ export interface TernTransport {
 	readonly product: string;
 	/** The peer as errors name it, after "the": `Tern daemon at /run/tern.sock`. */
 	readonly peer: string;
-	/** Whether the peer holds an `events` call with `wait: true` until an event (omp's WebKit host does). */
+	/** Whether the peer holds an `events` call with `wait: true` until an event (continuum's WebKit host does). */
 	readonly waitsForEvents: boolean;
 	/** Why a peer may hang up before greeting, appended to that error. */
 	readonly greetingHint?: string;
@@ -368,7 +368,7 @@ export class TernSocketClient {
 		return this.#ops.has(op);
 	}
 
-	/** Open the stream and greet; resolves once the peer welcomed omp. */
+	/** Open the stream and greet; resolves once the peer welcomed continuum. */
 	async connect(): Promise<void> {
 		this.#throwIfClosed();
 		if (this.#welcomed) return;

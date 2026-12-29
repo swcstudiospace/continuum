@@ -1,24 +1,24 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, setSystemTime, vi } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { resetSettingsForTest, Settings, settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
-import { cfgDisplayUsageItems } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { USAGE_ITEMS } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/usage-row";
-import type { InteractiveModeContext, PendingTool } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { displaceableBy } from "@oh-my-pi/pi-coding-agent/modes/utils/displaceable";
-import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { CustomMessage } from "@oh-my-pi/pi-coding-agent/session/messages";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { resetSettingsForTest, Settings, settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EventController } from "@swcstudio/continuum-coding-agent/modes/controllers/event-controller";
+import { cfgDisplayUsageItems } from "@swcstudio/continuum-coding-agent/modes/settings";
+import { USAGE_ITEMS } from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/usage-row";
+import type { InteractiveModeContext, PendingTool } from "@swcstudio/continuum-coding-agent/modes/types";
+import { displaceableBy } from "@swcstudio/continuum-coding-agent/modes/utils/displaceable";
+import { UiHelpers } from "@swcstudio/continuum-coding-agent/modes/utils/ui-helpers";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { CustomMessage } from "@swcstudio/continuum-coding-agent/session/messages";
 import {
 	ASYNC_NOTIFY_MESSAGE_TYPE,
 	type AsyncNotifyDetails,
-} from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
-import type { SessionContext } from "@oh-my-pi/pi-coding-agent/session/session-context";
-import { isSettled, isUiNode, type UiNode } from "@oh-my-pi/pi-tui";
-import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { PLAIN_THEME } from "@oh-my-pi/pi-tui/theme/plain";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+} from "@swcstudio/continuum-coding-agent/session/transcript/messages";
+import type { SessionContext } from "@swcstudio/continuum-coding-agent/session/session-context";
+import { isSettled, isUiNode, type UiNode } from "@swcstudio/continuum-tui";
+import { createTestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { PLAIN_THEME } from "@swcstudio/continuum-tui/theme/plain";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { createInteractiveModeContext, renderTranscript } from "./helpers/interactive-mode-context";
 
 type JobStatus = "running" | "completed" | "failed" | "cancelled";

@@ -270,7 +270,7 @@ impl Watcher {
 	}
 
 	fn run(&self) {
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			let (mut msg, mut key, mut overlapped) = (0u32, 0usize, ptr::null_mut());
 			// SAFETY: our port; writable out-parameters.
 			let ok = unsafe {
@@ -399,7 +399,7 @@ impl Job {
 	fn pids(&self) -> io::Result<Vec<u32>> {
 		let header = mem::offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList);
 		let mut slots = 64usize;
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			// usize-aligned buffer: the header, then `slots` ids.
 			let words = header.div_ceil(mem::size_of::<usize>()) + slots;
 			let mut buf = vec![0usize; words];
@@ -526,7 +526,7 @@ impl Console {
 		let mut hpc: HPCON = 0;
 		// No `PSEUDOCONSOLE_INHERIT_CURSOR`: only with it does the console
 		// host query the cursor (`ESC[6n`) and wait for the reply before its
-		// clients run (the hang `omp-natives`' `pty.rs` answers for its
+		// clients run (the hang `continuum-natives`' `pty.rs` answers for its
 		// pseudoconsole, which sets it), so the discarded output needs none.
 		// SAFETY: open handles (the console host duplicates them) and a
 		// writable `hpc`.
@@ -554,7 +554,7 @@ impl JobOps for Ops<'_> {
 
 	fn members(&self) -> io::Result<Vec<OwnedHandle>> {
 		let mut out = Vec::new();
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			IntoIterator::into_iter(self.0.pids()?),
 			|pid| -> io::Result<std::ops::ControlFlow<_>> {
 				// SAFETY: plain call with scalar arguments.
@@ -707,11 +707,11 @@ fn command(path: &BStr, argv: &[BString]) -> io::Result<(Vec<u16>, Vec<u16>)> {
 
 /// The host file `path` runs, which decides how it is started: its host
 /// spelling ([`crate::sys::host_path`]: Git's `/usr/bin/env`), and for a
-/// missing `name` the `name.exe` a lookup found ([`omp_vfs::msys::with_exe`]);
-/// `CreateProcessW` adds no extension.
+/// missing `name` the `name.exe` a lookup found
+/// ([`continuum_vfs::msys::with_exe`]); `CreateProcessW` adds no extension.
 fn program(path: &BStr) -> io::Result<std::path::PathBuf> {
 	let host = crate::sys::host_path(path)?;
-	Ok(omp_vfs::msys::with_exe(&host, |p| std::fs::metadata(p).map(|_| p.to_path_buf()))
+	Ok(continuum_vfs::msys::with_exe(&host, |p| std::fs::metadata(p).map(|_| p.to_path_buf()))
 		.unwrap_or_else(|_| host.into_owned()))
 }
 
@@ -720,7 +720,7 @@ fn program(path: &BStr) -> io::Result<std::path::PathBuf> {
 fn env_block(env: &EnvView) -> io::Result<Vec<u16>> {
 	let mut vars: Vec<(String, &str)> = Vec::with_capacity(env.len());
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::try_each(env.iter(), |(k, v)| -> io::Result<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_each(env.iter(), |(k, v)| -> io::Result<std::ops::ControlFlow<_>> {
 			let k = k.to_str().map_err(invalid)?;
 			let v = v.to_str().map_err(invalid)?;
 			// Names may start with `=` (the per-drive `=C:` variables).
@@ -900,7 +900,7 @@ fn bridge_fds(
 			Pump::Out(ours, end)
 		});
 		IntoIterator::into_iter(&mut argv).for_each(|a| {
-			omp_continuum::unfold(|| match fd_path_at(a, word.as_bytes()) {
+			continuum_kernel::unfold(|| match fd_path_at(a, word.as_bytes()) {
 				Some(at) => {
 					a.splice(at..at + word.len(), name.bytes());
 					None
@@ -918,7 +918,7 @@ fn bridge_fds(
 fn fd_path_at(arg: &[u8], word: &[u8]) -> Option<usize> {
 	let mut from = 0;
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::unfold(|| match arg[from..].find(word) {
+		continuum_kernel::unfold(|| match arg[from..].find(word) {
 			Some(i) => {
 				let at = from + i;
 				let end = at + word.len();
@@ -1138,7 +1138,7 @@ pub(crate) fn break_console_groups(pgid: u32) -> bool {
 /// KILL (TERM or abandon) still sweeps stragglers left in the job.
 fn wait_loop(inner: &Inner, tracker: &Tracker) {
 	let handles = [raw(&inner.process), raw(&inner.wake)];
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		let due = tracker.lock().kill_due();
 		let timeout = due.map_or(INFINITE, |d| {
 			d.saturating_duration_since(Instant::now())

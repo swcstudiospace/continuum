@@ -1,13 +1,13 @@
 /**
  * Minimal zero-fallback lazy accessors for `bun:sqlite` and `bun:ffi`.
  *
- * Used by `@oh-my-pi/pi-utils` modules so importing the package never pulls
+ * Used by `@swcstudio/continuum-utils` modules so importing the package never pulls
  * pure-JS polyfill code into Bun clients while still avoiding static `bun:*`
  * imports on Node or browser runtimes.
  */
 import type { BrowserSqliteAdapter, SqliteDatabase } from "./types";
 
-const SQLITE_ADAPTER_SYMBOL = Symbol.for("@oh-my-pi/pi-utils/bun.sqliteAdapter");
+const SQLITE_ADAPTER_SYMBOL = Symbol.for("@swcstudio/continuum-utils/bun.sqliteAdapter");
 
 type SqliteDatabaseConstructor = new (filename?: string, options?: Record<string, unknown>) => SqliteDatabase;
 

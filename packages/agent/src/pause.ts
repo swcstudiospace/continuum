@@ -1,4 +1,4 @@
-import { unfoldAsync } from "@oh-my-pi/pi-continuum";
+import { unfoldAsync } from "@swcstudio/continuum-kernel";
 /**
  * Process-global pause gate for agent loops.
  *

@@ -11,10 +11,10 @@ Write an extension when configuration is not enough. For reusable instructions, 
 
 ## Write your first extension
 
-Save this as `~/.omp/agent/extensions/hello.ts`:
+Save this as `~/.continuum/agent/extensions/hello.ts`:
 
 ```ts
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import type { ExtensionAPI } from "@swcstudio/continuum-coding-agent";
 
 export default function (pi: ExtensionAPI) {
 	const z = pi.zod;
@@ -53,14 +53,14 @@ Restart Continuum. Type `/hello`, then ask Continuum to count the words in a sen
 
 The module's default export is a factory. Continuum calls it once with the extension API, here named `pi`. The factory can be `async`. Register everything in the factory, and do the work later, inside handlers.
 
-`@oh-my-pi/pi-coding-agent` resolves to the copy of Continuum that is running. You do not install it.
+`@swcstudio/continuum-coding-agent` resolves to the copy of Continuum that is running. You do not install it.
 
 ## Where Continuum loads extensions from
 
 | Source | Location |
 |---|---|
-| Your user folder | `~/.omp/agent/extensions/` |
-| The project | `.omp/extensions/` in the directory you start Continuum from |
+| Your user folder | `~/.continuum/agent/extensions/` |
+| The project | `.continuum/extensions/` in the directory you start Continuum from |
 | A setting | The `extensions` list in `config.yml`: files or package folders |
 | The command line | `continuum --extension ./my-ext.ts` or `-e ./my-ext.ts`, repeatable |
 | Installed plugins | The entries a plugin declares in its `package.json` |
@@ -278,7 +278,7 @@ Renderers decide how your tool calls, tool results, and custom messages look. A 
 
 | Return value | What Continuum draws |
 |---|---|
-| Nodes | UI elements from `@oh-my-pi/pi-tui`, written as JSX. They draw in any terminal and natively in [Tern](/docs/tern). |
+| Nodes | UI elements from `@swcstudio/continuum-tui`, written as JSX. They draw in any terminal and natively in [Tern](/docs/tern). |
 | A rows object, `{ render(width): string[] }` | The strings you return, one per row. Rows wider than `width` are cut. |
 | `undefined` | Nothing, or Continuum's default where one exists. |
 
@@ -301,8 +301,8 @@ pi.registerTool({
 For nodes, put the renderer in a `.tsx` file that starts with the JSX pragma, and import it from your extension:
 
 ```tsx
-/** @jsxImportSource @oh-my-pi/pi-tui */
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+/** @jsxImportSource @swcstudio/continuum-tui */
+import type { ExtensionAPI } from "@swcstudio/continuum-coding-agent";
 
 export function registerSearch(pi: ExtensionAPI) {
 	pi.registerTool({
@@ -340,7 +340,7 @@ Other places you can draw:
 
 ### Migrate an older extension
 
-Continuum replaced its component-based UI library with the node-based `@oh-my-pi/pi-tui`. An extension that imports `@mariozechner/pi-tui`, `@earendil-works/pi-tui`, or a removed part of the old API does not load. The error names the import.
+Continuum replaced its component-based UI library with the node-based `@swcstudio/continuum-tui`. An extension that imports `@mariozechner/pi-tui`, `@earendil-works/pi-tui`, or a removed part of the old API does not load. The error names the import.
 
 | Before | Now |
 |---|---|
@@ -353,19 +353,19 @@ Continuum replaced its component-based UI library with the node-based `@oh-my-pi
 | `ctx.ui.setEditorComponent(factory)` | The `ctx.ui.composer` hooks. |
 | `describeCall`, `describeResult` on a tool | Return nodes from `renderCall` and `renderResult`. |
 | `matchesKey(data, "ctrl+c")` | Compare key IDs: `key.id === "ctrl+c"`. |
-| `truncateToWidth`, `wrapTextWithAnsi` | `truncate` and `wrap` from `@oh-my-pi/pi-tui/text/width`. |
+| `truncateToWidth`, `wrapTextWithAnsi` | `truncate` and `wrap` from `@swcstudio/continuum-tui/text/width`. |
 | A global `theme` import | The `theme` argument, or `ctx.ui.theme`. |
 
 ## Standalone hook and tool files
 
 Two older layouts still load. Use them for a single small file, and use an extension for anything larger.
 
-**Hook files.** Put a module in `.omp/hooks/pre/` or `.omp/hooks/post/` in the project, or `~/.omp/agent/hooks/pre/` or `post/` for every project. It is loaded as an extension and receives the same API. A file placed directly in `hooks/` is not found. The folder name does not register anything, so the module still calls `pi.on(...)`.
+**Hook files.** Put a module in `.continuum/hooks/pre/` or `.continuum/hooks/post/` in the project, or `~/.continuum/agent/hooks/pre/` or `post/` for every project. It is loaded as an extension and receives the same API. A file placed directly in `hooks/` is not found. The folder name does not register anything, so the module still calls `pi.on(...)`.
 
-**Tool files.** Put a module in `.omp/tools/` or `~/.omp/agent/tools/`. It exports a factory that returns one tool or an array of tools:
+**Tool files.** Put a module in `.continuum/tools/` or `~/.continuum/agent/tools/`. It exports a factory that returns one tool or an array of tools:
 
 ```ts
-import type { CustomToolFactory } from "@oh-my-pi/pi-coding-agent";
+import type { CustomToolFactory } from "@swcstudio/continuum-coding-agent";
 
 const factory: CustomToolFactory = pi => ({
 	name: "today",
@@ -388,9 +388,9 @@ A plugin is a folder with a `package.json` that names its extension entry points
 
 ```json
 {
-  "name": "my-omp-plugin",
+  "name": "my-continuum-plugin",
   "version": "1.0.0",
-  "omp": {
+  "continuum": {
     "extensions": ["./src/main.ts"]
   }
 }
@@ -401,7 +401,7 @@ The same folder can ship other content next to the code. Continuum picks up `ski
 Test the package the way a user would install it:
 
 ```sh
-continuum plugin link ./my-omp-plugin
+continuum plugin link ./my-continuum-plugin
 continuum plugin list
 ```
 
@@ -411,18 +411,18 @@ continuum plugin list
 
 | Channel | What users run |
 |---|---|
-| npm | `continuum plugin install my-omp-plugin` |
-| A Git repository | `continuum plugin install github:you/my-omp-plugin` |
-| A marketplace | `/marketplace add you/my-marketplace`, then `/marketplace install my-omp-plugin@my-marketplace` |
+| npm | `continuum plugin install my-continuum-plugin` |
+| A Git repository | `continuum plugin install github:you/my-continuum-plugin` |
+| A marketplace | `/marketplace add you/my-marketplace`, then `/marketplace install my-continuum-plugin@my-marketplace` |
 
 A marketplace is a Git repository with a catalog file and, usually, the plugins themselves:
 
 ```text
 my-marketplace/
-  .omp-plugin/
+  .continuum-plugin/
     marketplace.json
   plugins/
-    my-omp-plugin/
+    my-continuum-plugin/
       package.json
       src/main.ts
 ```
@@ -433,10 +433,10 @@ my-marketplace/
   "owner": { "name": "Your Name" },
   "plugins": [
     {
-      "name": "my-omp-plugin",
+      "name": "my-continuum-plugin",
       "description": "What this plugin adds",
       "version": "1.0.0",
-      "source": "./plugins/my-omp-plugin"
+      "source": "./plugins/my-continuum-plugin"
     }
   ]
 }
@@ -447,14 +447,14 @@ my-marketplace/
 - A `source` string starts with `./` and stays inside the repository.
 - To point at another repository, use an object: `{ "source": "github", "repo": "org/repo", "ref": "v1.0.0", "sha": "..." }`. `url` and `git-subdir` sources work the same way. Pin `sha` so installs are reproducible.
 - Set `version`. `/marketplace upgrade` compares it to decide whether a plugin is outdated.
-- To serve Claude Code users from the same repository, put the catalog at `.claude-plugin/marketplace.json`. Continuum reads it when `.omp-plugin/marketplace.json` is absent.
+- To serve Claude Code users from the same repository, put the catalog at `.claude-plugin/marketplace.json`. Continuum reads it when `.continuum-plugin/marketplace.json` is absent.
 
 Test the catalog locally before you push:
 
 ```text
 /marketplace add ./my-marketplace
 /marketplace discover my-marketplace
-/marketplace install --scope project my-omp-plugin@my-marketplace
+/marketplace install --scope project my-continuum-plugin@my-marketplace
 ```
 
 Then push the repository and share its `owner/repo` name.
@@ -469,7 +469,7 @@ Then push the repository and share its `owner/repo` name.
 
 | Symptom | Fix |
 |---|---|
-| The extension does not load | Read the log in `~/.omp/logs/`. Failed loads are recorded with the path and the error. |
+| The extension does not load | Read the log in `~/.continuum/logs/`. Failed loads are recorded with the path and the error. |
 | The error says an import of `pi-tui` is no longer provided | Port the UI code. See [Migrate an older extension](#migrate-an-older-extension). |
 | **ExtensionRuntimeNotInitializedError** | You called an action such as `pi.sendMessage()` in the factory. Move it into a handler. |
 | A command does not appear | Its name matches a built-in command. Rename it. |

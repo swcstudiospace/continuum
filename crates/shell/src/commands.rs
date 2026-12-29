@@ -410,7 +410,7 @@ async fn serve(
 /// descriptor is released once read.
 async fn read_stdin(fd: FdRef) -> Result<String, String> {
 	let state = (&fd, Vec::new(), vec![0_u8; READ_CHUNK]);
-	let bytes = omp_continuum::drive(state, |(fd, mut bytes, mut chunk)| async move {
+	let bytes = continuum_kernel::drive(state, |(fd, mut bytes, mut chunk)| async move {
 		let read = poll_fn(|cx| fd.poll_read(cx, &mut chunk)).await;
 		let n = match read {
 			Ok(0) => return std::ops::ControlFlow::Break(Ok(bytes)),
@@ -439,7 +439,7 @@ async fn read_stdin(fd: FdRef) -> Result<String, String> {
 /// closed pipe, a closed fd) loses the rest.
 async fn write_all(fd: &FdRef, bytes: &[u8]) {
 	// Whether every byte was written.
-	let written = omp_continuum::drive(bytes, |bytes| async move {
+	let written = continuum_kernel::drive(bytes, |bytes| async move {
 		if bytes.is_empty() {
 			return std::ops::ControlFlow::Break(true);
 		}

@@ -244,7 +244,7 @@ fn number(text: &[u8]) -> Option<Number> {
 	};
 	let digits = |s: &[u8], i: &mut usize| -> Option<String> {
 		let mut out = String::new();
-		omp_continuum::unfold(|| match s.get(*i) {
+		continuum_kernel::unfold(|| match s.get(*i) {
 			Some(&b) => {
 			if b.is_ascii_digit() { out.push(char::from(b)); }
 			else if b == b'_' && !out.is_empty() && s.get(*i + 1).is_some_and(u8::is_ascii_digit) {}
@@ -299,7 +299,7 @@ fn number(text: &[u8]) -> Option<Number> {
 fn gcd(mut a: i128, mut b: i128) -> i128 {
 	a = a.abs();
 	b = b.abs();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(b != 0) {
 			return Some(());
 		} (a, b) = (b, a % b);

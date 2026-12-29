@@ -11,10 +11,10 @@
  * card or another click on its head. When the run such a message started ends, its reply lands at
  * the end of Main's transcript as a card of its own (a display-only `tan-result` row).
  */
-import type { AssistantMessage, AssistantMessageEvent, ImageContent } from "@oh-my-pi/pi-ai";
-import { type Accessor, signal } from "@oh-my-pi/pi-tui";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
-import type { RichTextPart } from "@oh-my-pi/pi-wire";
+import type { AssistantMessage, AssistantMessageEvent, ImageContent } from "@swcstudio/continuum-ai";
+import { type Accessor, signal } from "@swcstudio/continuum-tui";
+import { sanitizeText } from "@swcstudio/continuum-utils";
+import type { RichTextPart } from "@swcstudio/continuum-wire";
 import type { AsyncJob, AsyncJobManagerApi } from "../async/job-manager";
 import { stripInlineMarkdown } from "../plan-mode/plan-toc";
 import { AgentRegistry } from "../registry/agent-registry";
@@ -27,7 +27,7 @@ import type { TangentsModel } from "../ui/dock/tangents";
 import type { TanBody, TanCard, TangentView } from "../ui/fleet/tangent";
 import { trayAgentDetail } from "./tray";
 import { assistantText } from "./view-model/overlays/copy-targets";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Characters of what a tangent thinks or writes its card keeps: about three lines. */
 const STREAM_TAIL_CHARS = 320;

@@ -195,7 +195,7 @@ mod sys {
 		let handles = [stop.0, input.0];
 		let mut records = vec![INPUT_RECORD::default(); BATCH];
 		let mut units: Vec<u16> = Vec::with_capacity(BATCH);
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			// SAFETY: both handles stay open while this thread runs (stop joins it
 			// first).
 			let woke = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };

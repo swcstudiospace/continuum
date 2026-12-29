@@ -2,9 +2,9 @@ import { describe, expect, it, spyOn, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { STREAM_RESET } from "@oh-my-pi/pi-tui/driver/output/ansi";
-import { CONPTY_CHUNK_BYTES, chunkForConPTY, streamSink } from "@oh-my-pi/pi-tui/driver/output/sink";
-import { encodeTsp } from "@oh-my-pi/pi-tui/native/apc";
+import { STREAM_RESET } from "@swcstudio/continuum-tui/driver/output/ansi";
+import { CONPTY_CHUNK_BYTES, chunkForConPTY, streamSink } from "@swcstudio/continuum-tui/driver/output/sink";
+import { encodeTsp } from "@swcstudio/continuum-tui/native/apc";
 import { KittyTerminal } from "kitty-vt-wasm";
 
 function fakeStream() {
@@ -47,7 +47,7 @@ describe("streamSink", () => {
 		expect(sink.pending()).toBe(42);
 	});
 
-	it("logs writes to PI_TUI_WRITE_LOG with clipboard payloads reduced to their length", () => {
+	it("logs writes to CONTINUUM_TUI_WRITE_LOG with clipboard payloads reduced to their length", () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-ui-sink-"));
 		const log = path.join(dir, "writes.log");
 		try {

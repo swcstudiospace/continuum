@@ -38,7 +38,7 @@ impl DesktopSession {
 		if let Some(reason) = macos_unavailable() {
 			return reason.into();
 		}
-		omp_voice::loopback::backend_status().to_owned()
+		continuum_voice::loopback::backend_status().to_owned()
 	}
 
 	/// Record the system render mix in memory. The buffer is a complete stereo
@@ -69,10 +69,13 @@ impl DesktopSession {
 				return Err(Error::from_reason(reason));
 			}
 			#[cfg(target_os = "macos")]
-			let directory = super::native_helper::HelperDirectory::create("omp-system-audio")?;
+			let directory = super::native_helper::HelperDirectory::create("continuum-system-audio")?;
 			#[cfg(target_os = "macos")]
-			let path =
-				directory.write("capture", include_bytes!(env!("OMP_SYSTEM_AUDIO_HELPER")), 0o700)?;
+			let path = directory.write(
+				"capture",
+				include_bytes!(env!("CONTINUUM_SYSTEM_AUDIO_HELPER")),
+				0o700,
+			)?;
 			#[cfg(target_os = "macos")]
 			let helper = Some(path.as_path());
 			#[cfg(not(target_os = "macos"))]

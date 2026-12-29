@@ -32,7 +32,7 @@ let tmp = "";
 let nextWorker = 1;
 
 beforeEach(() => {
-	tmp = fs.mkdtempSync(path.join(os.tmpdir(), "omp-runtime-service-"));
+	tmp = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-runtime-service-"));
 });
 
 afterEach(async () => {

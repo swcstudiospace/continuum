@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "bun:test";
-import type { AssistantTextRenderer } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/render-types";
-import type { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
+import type { AssistantTextRenderer } from "@swcstudio/continuum-coding-agent/extensibility/extensions/render-types";
+import type { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import { EventController } from "@swcstudio/continuum-coding-agent/modes/controllers/event-controller";
 import { createInteractiveModeContext } from "./helpers/interactive-mode-context";
 import { assistant, emit, useEventControllerEnv } from "./helpers/t-coding-agen-1";
 import { blockText } from "./helpers/transcript-text";
@@ -68,9 +68,9 @@ describe("EventController smooth streaming", () => {
 	});
 
 	it.each([
-		// A text terminal: omp types the reply out, so the delta waits for reveal ticks.
+		// A text terminal: continuum types the reply out, so the delta waits for reveal ticks.
 		[false, false],
-		// Tern renders natively and paces streamed `md` itself: omp hands over the text as it arrives.
+		// Tern renders natively and paces streamed `md` itself: continuum hands over the text as it arrives.
 		[true, true],
 	])("on a native surface (%p) draws a delta whole: %p", async (native, whole) => {
 		const ctx = createInteractiveModeContext();

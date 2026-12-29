@@ -1,17 +1,20 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
 import { scheduler } from "node:timers/promises";
-import { Agent, AgentBusyError, type AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { CompactionCancelledError } from "@oh-my-pi/pi-agent-core/compaction";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { ExtensionRuntime, loadExtensionFromFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import { MAIN_AGENT_ID } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
+import { Agent, AgentBusyError, type AgentMessage } from "@swcstudio/continuum-agent-core";
+import { CompactionCancelledError } from "@swcstudio/continuum-agent-core/compaction";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import {
+	ExtensionRuntime,
+	loadExtensionFromFactory,
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import { MAIN_AGENT_ID } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
 import {
 	cfgCompactionAutoContinue,
 	cfgCompactionDropUseless,
@@ -22,10 +25,10 @@ import {
 	cfgCompactionThresholdPercent,
 	cfgCompactionThresholdTokens,
 	cfgContextPromotionEnabled,
-} from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import { SessionMaintenance } from "@oh-my-pi/pi-coding-agent/session/session-maintenance";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { LAUNCH_COMPLETION_MESSAGE_TYPE } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
+} from "@swcstudio/continuum-coding-agent/session/context-settings";
+import { SessionMaintenance } from "@swcstudio/continuum-coding-agent/session/session-maintenance";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { LAUNCH_COMPLETION_MESSAGE_TYPE } from "@swcstudio/continuum-coding-agent/session/transcript/messages";
 import {
 	cfgFeaturesUnexpectedStopDetection,
 	cfgRetryBaseDelayMs,
@@ -34,12 +37,12 @@ import {
 	cfgRetryMaxDelayMs,
 	cfgRetryMaxRetries,
 	cfgRetryModelFallback,
-} from "@oh-my-pi/pi-coding-agent/session/settings";
-import * as unexpectedStopClassifier from "@oh-my-pi/pi-coding-agent/session/unexpected-stop-classifier";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import * as imageLoading from "@oh-my-pi/pi-coding-agent/utils/image-loading";
-import { TempDir, withTimeout } from "@oh-my-pi/pi-utils";
-import * as logger from "@oh-my-pi/pi-utils/logger";
+} from "@swcstudio/continuum-coding-agent/session/settings";
+import * as unexpectedStopClassifier from "@swcstudio/continuum-coding-agent/session/unexpected-stop-classifier";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import * as imageLoading from "@swcstudio/continuum-coding-agent/utils/image-loading";
+import { TempDir, withTimeout } from "@swcstudio/continuum-utils";
+import * as logger from "@swcstudio/continuum-utils/logger";
 import { activateTodoTool } from "./helpers/agent-session-setup";
 import { flush as flushEventLoop, until } from "./helpers/fake-clock";
 import { mockSchedulerWaitWithClock } from "./helpers/mock-scheduler-clock";

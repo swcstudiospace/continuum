@@ -24,7 +24,7 @@ impl Separator {
 // Perl recognizes a bare ^ separator, including after inline regexp modifiers.
 fn line_pattern(mut source: &[u8], mut extended: bool) -> bool {
 	let mut grouped = false;
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		if extended {
 			source = skip_extended_space(source).trim_ascii_end();
 			if let Some(rest) = source.strip_prefix(b"^") && skip_extended_space(rest).is_empty() { return Some(true); }
@@ -45,7 +45,7 @@ fn line_pattern(mut source: &[u8], mut extended: bool) -> bool {
 }
 
 fn skip_extended_space(mut text: &[u8]) -> &[u8] {
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		text = text.trim_ascii_start();
 		if text.first() != Some(&b'#') { return Some(text); }
 		let Some(newline) = text.iter().position(|&b| b == b'\n') else { return Some(&[]); };
@@ -328,7 +328,7 @@ fn whitespace(interp: &Interp<'_>, source: &PStr, unicode: bool, max_splits: usi
 		std::str::from_utf8(&bytes[at..end]).ok().and_then(|s| s.chars().next()).filter(|c| c.is_whitespace()).map(|_| end)
 	};
 	let skip_word = |mut at: usize| {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(at < len && space_at(at).is_none()) {
 				return Some(());
 			}
@@ -338,7 +338,7 @@ fn whitespace(interp: &Interp<'_>, source: &PStr, unicode: bool, max_splits: usi
 		at
 	};
 	let skip_space = |mut at: usize| {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if at < len && let Some(next) = space_at(at) { at = next;
 			None
 		} else {
@@ -368,7 +368,7 @@ fn whitespace(interp: &Interp<'_>, source: &PStr, unicode: bool, max_splits: usi
 fn regex_fields(interp: &mut Interp<'_>, regex: &Rc<Regex>, source: &Rc<PStr>, cell: Option<&super::Sv>, pos: usize, max_splits: usize, output: &mut Fields<'_>) -> PResult<()> {
 	let opts = ExecOpts { not_empty_at_start: true, g_anchor: Some(pos), ..ExecOpts::default() };
 	let mut start = 0;
-	if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(0..max_splits, |_| -> PResult<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(Some(value)) = continuum_kernel::try_each(0..max_splits, |_| -> PResult<std::ops::ControlFlow<_>> {
 		if interp.is_cancelled() { return Ok(std::ops::ControlFlow::Break(Some(Err(Flow::Cancelled)))); }
 		let Some(caps) = actions::exec(interp, regex, source, cell, start, opts)? else { return Ok(std::ops::ControlFlow::Break(None)); };
 		let (begin, end) = whole_span(&caps);

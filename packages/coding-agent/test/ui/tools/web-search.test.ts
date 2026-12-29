@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { createRoot } from "@oh-my-pi/pi-tui";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { createRoot } from "@swcstudio/continuum-tui";
+import { paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { describeTree } from "@swcstudio/continuum-tui/testing/corpus";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import "../../../src/ui/styles/tools/web-search";
 import { type WebSearchResponse, webSearchPresenter } from "../../../src/ui/tools/web-search";
 import { bodyNodes, toolNode } from "./screens";
@@ -40,11 +40,11 @@ test("a source card sends a muted excerpt to the native host only without a synt
 				c: [
 					{
 						k: "col",
-						p: { role: "omp.tool.sources" },
+						p: { role: "continuum.tool.sources" },
 						c: [
 							{
 								k: "row",
-								p: { role: "omp.tool.source", href: URL },
+								p: { role: "continuum.tool.source", href: URL },
 								c: [
 									{ k: "badge" },
 									{ k: "text", p: { spans: [{ t: URL, s: "link", href: URL }] } },
@@ -52,7 +52,7 @@ test("a source card sends a muted excerpt to the native host only without a synt
 									{
 										k: "text",
 										p: {
-											role: "omp.tool.excerpt",
+											role: "continuum.tool.excerpt",
 											wrap: "word",
 											lines: 3,
 											spans: [{ t: EXCERPT.join("\n"), s: "muted" }],

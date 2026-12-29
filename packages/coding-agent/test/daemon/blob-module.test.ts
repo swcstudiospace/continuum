@@ -15,9 +15,9 @@ import {
 	type BlobUnitParams,
 	blobBrokerConfigKey,
 	type EnsureBlobResponse,
-} from "@oh-my-pi/pi-coding-agent/blob-broker/protocol";
-import { canonicalProjectDir, daemonClient } from "@oh-my-pi/pi-coding-agent/daemon/client";
-import { type DaemonClient, type DaemonTunnel, projectScope } from "@oh-my-pi/pi-coding-agent/daemon/protocol";
+} from "@swcstudio/continuum-coding-agent/blob-broker/protocol";
+import { canonicalProjectDir, daemonClient } from "@swcstudio/continuum-coding-agent/daemon/client";
+import { type DaemonClient, type DaemonTunnel, projectScope } from "@swcstudio/continuum-coding-agent/daemon/protocol";
 import { IsolatedDaemon, waitFor } from "../fixtures/daemon-harness";
 
 setDefaultTimeout(60_000);
@@ -54,7 +54,9 @@ function startPublicOrigin(): string {
 		hostname: "127.0.0.1",
 		port: 0,
 		fetch: request =>
-			new Response(null, { status: new URL(request.url).pathname === "/.well-known/omp-blob-health" ? 204 : 404 }),
+			new Response(null, {
+				status: new URL(request.url).pathname === "/.well-known/continuum-blob-health" ? 204 : 404,
+			}),
 	});
 	return `http://127.0.0.1:${publicOrigin.port}`;
 }
@@ -214,7 +216,7 @@ describe("daemon blob module", () => {
 		const persistDir = path.join(projectDir, "blob-state");
 		await fs.mkdir(persistDir, { recursive: true });
 		const config = directConfig({
-			publicBaseUrl: origin.replace("//", "//omp-user:s3cret@"),
+			publicBaseUrl: origin.replace("//", "//continuum-user:s3cret@"),
 			persist: {
 				blobsDir: path.join(persistDir, "blobs"),
 				indexPath: path.join(persistDir, "index.json"),
@@ -228,7 +230,7 @@ describe("daemon blob module", () => {
 		expect(snapshot.label).toContain(origin.slice("http://".length));
 		for (const label of [snapshot.label, units.find(candidate => candidate.id === first)?.label ?? ""]) {
 			expect(label).not.toContain("s3cret");
-			expect(label).not.toContain("omp-user");
+			expect(label).not.toContain("continuum-user");
 		}
 
 		// The reopened unit serves the same URL without the bytes.

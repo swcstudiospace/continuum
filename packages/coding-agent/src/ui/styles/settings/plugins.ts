@@ -1,20 +1,26 @@
 /**
- * Plugin settings panels (`card` roles `omp.overlay.plugin-settings` and
+ * Plugin settings panels (`card` roles `continuum.overlay.plugin-settings` and
  * `….field`): a rounded frame titled by the card's `head`, its body drawn
  * from the panel blocks the view puts in `term.blocks` (the terminal look of
  * the list, detail and editor panels, whose native children describe the
  * same content semantically).
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { descriptionRows, inputLine, scrolled, selectList, settingRow } from "@oh-my-pi/pi-tui/term/painters/prefs";
-import { padTo, spaces, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import {
+	descriptionRows,
+	inputLine,
+	scrolled,
+	selectList,
+	settingRow,
+} from "@swcstudio/continuum-tui/term/painters/prefs";
+import { padTo, spaces, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import { keyLabel } from "../../keys/hints";
 import { bindingGlyph } from "../panels/common";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A row of a panel's settings list. */
 export interface PanelSetting {
@@ -207,5 +213,5 @@ function fit(text: string, width: number): string {
 	return padTo(truncate(text, width), width);
 }
 
-defineRolePainter("card", "omp.overlay.plugin-settings", panel);
-defineRolePainter("card", "omp.overlay.plugin-settings.field", panel);
+defineRolePainter("card", "continuum.overlay.plugin-settings", panel);
+defineRolePainter("card", "continuum.overlay.plugin-settings.field", panel);

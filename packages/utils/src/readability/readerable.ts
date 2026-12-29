@@ -1,7 +1,7 @@
 /** Behavior-compatible reimplementation of @mozilla/readability's used surface. */
 
 import type { ReadabilityDocument, ReadabilityElement, ReadabilityNode } from "./types";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const UNLIKELY =
 	/-ad-|ai2html|banner|breadcrumbs|combx|comment|community|cover-wrap|disqus|extra|footer|gdpr|header|legends|menu|related|remark|replies|rss|shoutbox|sidebar|skyscraper|social|sponsor|supplemental|ad-break|agegate|pagination|pager|popup|yom-remote/i;

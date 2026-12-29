@@ -2,8 +2,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { formatBytes, isRecord, postmortem, Snowflake, untilAborted, withTimeout } from "@oh-my-pi/pi-utils";
-import type { HTMLElement } from "@oh-my-pi/pi-utils/dom";
+import { formatBytes, isRecord, postmortem, Snowflake, untilAborted, withTimeout } from "@swcstudio/continuum-utils";
+import type { HTMLElement } from "@swcstudio/continuum-utils/dom";
 import type {
 	Browser,
 	CDPSession,
@@ -317,7 +317,7 @@ import {
 	firstAsync,
 	returning,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 declare module "puppeteer-core" {
 	interface Frame {
@@ -354,14 +354,14 @@ declare module "puppeteer-core" {
 declare module "devtools-protocol/types/protocol-mapping" {
 	namespace ProtocolMapping {
 		interface Commands {
-			/** The omp relay's own command: the other extensions' frames it hid in the tab, for the worker driving it. */
+			/** The continuum relay's own command: the other extensions' frames it hid in the tab, for the worker driving it. */
 			"OMP.takeHiddenFrames": { paramsType: []; returnType: { frames?: unknown } };
 			/** How the relay draws input from this connection. */
 			"OMP.setCursorAppearance": {
 				paramsType: [NonNullable<SessionSnapshot["cursor"]>];
 				returnType: Record<string, never>;
 			};
-			/** The omp relay's own command: navigate a tab with Chrome's tab API, no debugger needed. */
+			/** The continuum relay's own command: navigate a tab with Chrome's tab API, no debugger needed. */
 			"OMP.navigateTab": {
 				paramsType: [{ targetId: string; action: TabNavigation; url?: string; timeoutMs: number }];
 				returnType: { tab?: unknown };
@@ -662,7 +662,7 @@ function asElementHandle(handle: unknown): ElementHandle | null {
 	return handle ? (handle as ElementHandle) : null;
 }
 
-/** ElementHandle enriched with omp's additional direct interaction and query methods. */
+/** ElementHandle enriched with continuum's additional direct interaction and query methods. */
 export type ActionableHandle = InteractionHandle &
 	ElementQueryHelpers & { fill(value: string): Promise<string | undefined> };
 
@@ -1406,7 +1406,7 @@ class PageSessionLostError extends ToolError {
 	}
 }
 
-/** Chrome ended the debugger attachment the page is driven through (omp browser relay); the page itself lives on. */
+/** Chrome ended the debugger attachment the page is driven through (continuum browser relay); the page itself lives on. */
 class DebuggerDetachedError extends ToolError {
 	constructor(
 		readonly reason: string,
@@ -1421,7 +1421,7 @@ class DebuggerDetachedError extends ToolError {
 	}
 }
 
-/** Chrome keeps omp out of the relay tab over what it shows; the supervisor keeps the tab for a later call. */
+/** Chrome keeps continuum out of the relay tab over what it shows; the supervisor keeps the tab for a later call. */
 class TabWithheldError extends ToolError {
 	constructor(
 		targetId: string,
@@ -1432,7 +1432,7 @@ class TabWithheldError extends ToolError {
 }
 
 /**
- * What keeps omp out of relay target `targetId`, from the relay's `Target.getTargetInfo` reply: a page no extension
+ * What keeps continuum out of relay target `targetId`, from the relay's `Target.getTargetInfo` reply: a page no extension
  * may debug, or Chrome's refusal over what the page holds. Undefined for any other target, or a refusal no reattach
  * gets past (the user cancelled Chrome's debugging bar, another debugger holds the tab).
  */
@@ -2206,9 +2206,9 @@ export class WorkerCore {
 
 	/** The renderer crashed; the supervisor recycles this worker, so it runs nothing more. */
 	#crashed = false;
-	/** The user drives this browser (connected, relay); only there can Chrome detach omp under a run. */
+	/** The user drives this browser (connected, relay); only there can Chrome detach continuum under a run. */
 	#userDriven = false;
-	/** The tab is driven through the omp browser relay (Chrome's extension debugger API). */
+	/** The tab is driven through the continuum browser relay (Chrome's extension debugger API). */
 	#relay = false;
 	/** The caller slot and appearance last sent on this connection. */
 	#cursorSent: string | undefined;
@@ -2246,9 +2246,9 @@ export class WorkerCore {
 	 * fails or stalls, so this worker runs nothing more and the supervisor re-adopts the tab on a new one.
 	 */
 	#debuggerDetached: string | undefined;
-	/** Where the tab was going when Chrome detached omp, from the same event. */
+	/** Where the tab was going when Chrome detached continuum, from the same event. */
 	#debuggerDetachedUrl: string | undefined;
-	/** The omp browser relay's `OMP.debuggerDetached` event, sent to the page's sessions ahead of their detach. */
+	/** The continuum browser relay's `OMP.debuggerDetached` event, sent to the page's sessions ahead of their detach. */
 	readonly #onDebuggerDetached = (params: unknown): void => {
 		if (this.#debuggerDetached !== undefined) return;
 		const reason = isRecord(params) && typeof params.reason === "string" ? params.reason : "no reason given";
@@ -2262,7 +2262,7 @@ export class WorkerCore {
 		this.#sendResult({ id: run.id, ok: false, error: errorPayload(error) });
 	};
 
-	/** Other extensions' frames taken from the omp relay that no ready report or run result has carried yet. */
+	/** Other extensions' frames taken from the continuum relay that no ready report or run result has carried yet. */
 	#hiddenFrames: HiddenFrame[] = [];
 	/** The relay holds more such frames for this worker to take: it sent `OMP.foreignFramesHidden` since the last take. */
 	#hiddenFramesWaiting = false;
@@ -2270,10 +2270,10 @@ export class WorkerCore {
 		this.#hiddenFramesWaiting = true;
 	};
 
-	/** Take what the omp relay hid in the tab and holds for the worker driving it (`OMP.takeHiddenFrames`). */
+	/** Take what the continuum relay hid in the tab and holds for the worker driving it (`OMP.takeHiddenFrames`). */
 	async #takeHiddenFrames(page: Page): Promise<void> {
 		this.#hiddenFramesWaiting = false;
-		// A relay of an older omp forwards the unknown method to Chrome, which rejects it. The reply crosses a socket,
+		// A relay of an older continuum forwards the unknown method to Chrome, which rejects it. The reply crosses a socket,
 		// so only well-formed frames are kept.
 		const reply = await page
 			.mainFrame()
@@ -2534,7 +2534,7 @@ export class WorkerCore {
 			this.#tracing = new BrowserTracingController(this.#page);
 			this.#network = new BrowserNetworkManager(this.#page, payload.allowedDomains);
 			await this.#network.start();
-			// A window omp does not size (visible, attached, relay) takes a viewport only when the open asks for one,
+			// A window continuum does not size (visible, attached, relay) takes a viewport only when the open asks for one,
 			// after the steps that can fail, so a failed open leaves a borrowed tab at its own size. Without `scale` it
 			// keeps the window's own device scale (0).
 			if (payload.viewport && (payload.mode === "attach" || payload.emulateViewport === false)) {
@@ -2556,7 +2556,7 @@ export class WorkerCore {
 				...(hiddenFrames.length > 0 ? { hiddenFrames } : {}),
 			};
 			this.#started = true;
-			// A page closed without omp closing it: a supervisor that cannot see the page in the browser's target list
+			// A page closed without continuum closing it: a supervisor that cannot see the page in the browser's target list
 			// learns it here. A close this worker makes itself comes after it stopped.
 			this.#page.once("close", () => {
 				if (!this.#stopped) this.#transport.send({ type: "page-closed" });
@@ -2572,7 +2572,7 @@ export class WorkerCore {
 			if (payload.mode === "headless" && page && !page.isClosed()) {
 				await page.close().catch(() => undefined);
 			}
-			// Attached browsers also own tabs created by omp, including spawned Chrome.
+			// Attached browsers also own tabs created by continuum, including spawned Chrome.
 			if (payload.mode === "attach" && payload.page.kind === "create" && page && !page.isClosed()) {
 				await page.close().catch(() => undefined);
 			}
@@ -2594,7 +2594,7 @@ export class WorkerCore {
 			);
 			if (walked) return walked.value;
 		}
-		// The omp relay withholds a tab Chrome refused to attach, and says why beside `Target.getTargetInfo`, and hides
+		// The continuum relay withholds a tab Chrome refused to attach, and says why beside `Target.getTargetInfo`, and hides
 		// one on a page no extension may debug. Kept out by what the tab shows (Chrome's PDF viewer, another
 		// extension's page or frame), it fails at once, so the supervisor can keep the tab for a later call.
 		const targetInfo = await this.#browserHasTarget(this.#browser, targetId);
@@ -2622,7 +2622,7 @@ export class WorkerCore {
 	}
 
 	/**
-	 * Tell the omp browser relay this worker drives the adopted page, so the relay adds it to the per-window "omp"
+	 * Tell the continuum browser relay this worker drives the adopted page, so the relay adds it to the per-window "continuum"
 	 * tab group. The supervisor's connect URL claims it already (`?claim=`); an older relay still serving this
 	 * machine ignores that and learns of the claim only here. Best-effort: plain CDP backends (real Chrome, cmux)
 	 * reject the relay-private method.
@@ -2636,7 +2636,7 @@ export class WorkerCore {
 			const raw = session as unknown as { send(method: string): Promise<unknown> };
 			await raw.send("OMP.claimTarget");
 		} catch {
-			// Not the omp relay; nothing to claim.
+			// Not the continuum relay; nothing to claim.
 		} finally {
 			await session?.detach().catch(() => undefined);
 		}
@@ -3002,7 +3002,7 @@ export class WorkerCore {
 			await this.#takeHiddenFrames(this.#page);
 		if (this.#unanswered !== active) return;
 		if (failure) {
-			// Chrome ends a cross-site frame's session the moment it detaches omp from a relay tab, ahead of the
+			// Chrome ends a cross-site frame's session the moment it detaches continuum from a relay tab, ahead of the
 			// relay's `OMP.debuggerDetached`. Chrome reports that detach to the relay extension before it answers a
 			// later command, so one more page command lets the report answer a run the closed frame session failed.
 			if (this.#userDriven && isPuppeteerTargetClose(failure.error)) {
@@ -3052,7 +3052,7 @@ export class WorkerCore {
 	}
 
 	/**
-	 * Tell the omp relay how its page overlay draws the input this run sends: the calling agent's cursor. Sent ahead of
+	 * Tell the continuum relay how its page overlay draws the input this run sends: the calling agent's cursor. Sent ahead of
 	 * that input on the same connection, so the relay holds it first, and never awaited: input waits for no answer. An
 	 * older relay refuses the method and draws its own arrow.
 	 */
@@ -3069,7 +3069,7 @@ export class WorkerCore {
 			});
 	}
 
-	/** Refuse a helper whose CDP domain Chrome's extension debugger API, which the omp relay drives tabs through, lacks. */
+	/** Refuse a helper whose CDP domain Chrome's extension debugger API, which the continuum relay drives tabs through, lacks. */
 	#refuseOnRelay(helper: string, domain: string): void {
 		if (!this.#relay) return;
 		throw new ToolError(
@@ -4541,7 +4541,7 @@ export class WorkerCore {
 	async #pdf(session: SessionSnapshot, signal: AbortSignal | undefined, opts: PdfOptions = {}): Promise<string> {
 		const dest = opts.path
 			? resolveToCwd(opts.path, session.cwd)
-			: path.join(os.tmpdir(), `omp-browser-${Snowflake.next()}.pdf`);
+			: path.join(os.tmpdir(), `continuum-browser-${Snowflake.next()}.pdf`);
 		await fs.promises.mkdir(path.dirname(dest), { recursive: true });
 		await untilAborted(signal, () =>
 			this.#requirePage().pdf({

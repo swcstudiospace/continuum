@@ -19,12 +19,12 @@ import {
 	type AgentTelemetryConfig,
 	instrumentedCompleteSimple,
 	resolveTelemetry,
-} from "@oh-my-pi/pi-agent-core";
-import { sendsImageInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
-import type { Api, Context, completeSimple, ImageContent, Message, Model, TextContent } from "@oh-my-pi/pi-ai";
-import { getEffectiveTokenCost, getModelPricingStatus } from "@oh-my-pi/pi-catalog/models";
-import { isEnoent, logger, prompt, toError, untilAborted } from "@oh-my-pi/pi-utils";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
+} from "@swcstudio/continuum-agent-core";
+import { sendsImageInputOnWire } from "@swcstudio/continuum-ai/providers/vision-guard";
+import type { Api, Context, completeSimple, ImageContent, Message, Model, TextContent } from "@swcstudio/continuum-ai";
+import { getEffectiveTokenCost, getModelPricingStatus } from "@swcstudio/continuum-catalog/models";
+import { isEnoent, logger, prompt, toError, untilAborted } from "@swcstudio/continuum-utils";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
 import { extractTextContent } from "../commit/utils";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { ModelRegistry } from "../config/model-registry";
@@ -43,7 +43,7 @@ import { cfgImagesDescribeForTextModels } from "../session/settings";
 import describeUserPrompt from "../prompts/tools/image-attachment-describe.md" with { type: "text" };
 import describeSystemPrompt from "../prompts/tools/image-attachment-describe-system.md" with { type: "text" };
 import offlineNoVisionTemplate from "../prompts/tools/image-attachment-offline.md" with { type: "text" };
-import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Telemetry tag for the oneshot vision-description calls. */
 const ONESHOT_KIND = "image_attachment_describe";

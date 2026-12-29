@@ -33,7 +33,7 @@ pub struct HistSubst {
 fn remtpath(s: &mut Vec<u8>, count: usize) {
 	let is_sep = |c: u8| c == b'/';
 	let mut end = s.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(end > 0 && is_sep(s[end - 1])) {
 			return Some(());
 		}
@@ -41,7 +41,7 @@ fn remtpath(s: &mut Vec<u8>, count: usize) {
 		None
 	});
 	if count == 0 {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if end == 0 || is_sep(s[end - 1]) {
 				return Some(());
 			}
@@ -60,7 +60,7 @@ fn remtpath(s: &mut Vec<u8>, count: usize) {
 	if count > 0 {
 		let mut left = count;
 		let mut p = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if p + 1 >= end {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -71,7 +71,7 @@ fn remtpath(s: &mut Vec<u8>, count: usize) {
 					s.truncate(cut);
 					return Some(std::ops::ControlFlow::Break(()));
 				}
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(p + 1 < s.len() && is_sep(s[p + 1])) {
 						return Some(());
 					}
@@ -88,7 +88,7 @@ fn remtpath(s: &mut Vec<u8>, count: usize) {
 	}
 	// `end` is just after the last separator before the file name.
 	let mut cut = end - 1;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(cut > 0 && is_sep(s[cut - 1])) {
 			return Some(());
 		}
@@ -141,7 +141,7 @@ fn rembutext(s: &mut Vec<u8>) {
 fn remlpaths(s: &mut Vec<u8>, count: usize) {
 	let mut end = s.len();
 	if end > 0 && s[end - 1] == b'/' {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(end > 0 && s[end - 1] == b'/') {
 				return Some(());
 			}
@@ -152,8 +152,8 @@ fn remlpaths(s: &mut Vec<u8>, count: usize) {
 	}
 	let mut count = count.max(1);
 	let mut i = s.len();
-	omp_continuum::unfold(|| {
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if i == 0 {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -173,7 +173,7 @@ fn remlpaths(s: &mut Vec<u8>, count: usize) {
 		}) {
 			return Some(value);
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i > 0 && s[i - 1] == b'/') {
 				return Some(());
 			}
@@ -195,7 +195,7 @@ fn chrealpath(ex: &mut Expander<'_, '_>, mut s: Vec<u8>) -> X<Vec<u8>> {
 		return Ok(s);
 	}
 	let mut cut = s.len();
-	omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<Vec<u8>>> {
+	continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<Vec<u8>>> {
 		if let Some(real) = realpath(ex, head(&s, cut))? {
 			let mut out = real;
 			out.extend_from_slice(tail(&s, cut));
@@ -262,7 +262,7 @@ pub(crate) fn chabspath(s: &[u8], cwd: &[u8]) -> Vec<u8> {
 pub(crate) fn convamps(out: &[u8], inp: &[u8]) -> Vec<u8> {
 	let mut r = Vec::with_capacity(out.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= out.len() {
 			return Some(());
 		}
@@ -342,7 +342,7 @@ fn hist_subst(
 	let mut res = Vec::with_capacity(s.len());
 	let mut i = 0;
 	let mut at = Some(first);
-	omp_continuum::unfold(|| match at {
+	continuum_kernel::unfold(|| match at {
 		Some(a) => {
 			res.extend_from_slice(span(s, i, a));
 			res.extend_from_slice(&sptr);
@@ -372,7 +372,7 @@ fn hist_subst(
 fn s_part(ptr: &[u8], start: usize, del: u32, mb: bool) -> (Vec<u8>, usize, usize) {
 	let mut out = Vec::new();
 	let mut i = start;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= ptr.len() {
 			return Some((std::mem::take(&mut out), i, 0));
 		}
@@ -410,7 +410,7 @@ pub fn modify(
 	hist: &mut HistSubst,
 ) -> X<()> {
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if ptr.get(*pos) != Some(&b':') {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
@@ -421,7 +421,7 @@ pub fn modify(
 			let mut rec: i64 = 1;
 			let mut c = 0u8;
 			let mut sep: Option<Vec<u8>> = None;
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 				|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 					if !(c == 0 && *pos < ptr.len()) {
 						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -433,7 +433,7 @@ pub fn modify(
 						m @ (b'h' | b't') => {
 							c = m;
 							if inbrace {
-								omp_continuum::unfold(|| {
+								continuum_kernel::unfold(|| {
 									if !(ptr.get(*pos + 1).is_some_and(u8::is_ascii_digit)) {
 										return Some(());
 									}
@@ -534,7 +534,7 @@ pub fn modify(
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(()))));
 			}
 			let mut test = if rec < 0 { Some(s.clone()) } else { None };
-			omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
 				if rec == 0 {
 					return Ok(std::ops::ControlFlow::Break(()));
 				}
@@ -544,7 +544,7 @@ pub fn modify(
 					let mut all: Vec<u8> = Vec::new();
 					let mut t = 0;
 					let mut e = 0;
-					omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+					continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
 						match text::findword(&seps, s, &mut e, sep.as_deref()) {
 							Some(tt) => {
 								let word = span(s, tt, e).to_vec();

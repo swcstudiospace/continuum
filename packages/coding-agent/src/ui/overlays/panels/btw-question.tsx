@@ -1,5 +1,5 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
-import type { Accessor, JSXNode } from "@oh-my-pi/pi-tui";
+/** @jsxImportSource @swcstudio/continuum-tui */
+import type { Accessor, JSXNode } from "@swcstudio/continuum-tui";
 import { legacyVisionRanges, richTextFromRanges, richTextToMarkdownView } from "../../../atoms";
 import type { BtwHistoryTurn } from "../../../session/btw-history-model";
 import { ImageNode } from "../../transcript/messages/image";
@@ -21,7 +21,7 @@ export function BtwImages(
 	return () => {
 		if (props.showImages?.() === false) return null;
 		return (
-			<row gap="sm" wrap align="start" role="omp.user.images">
+			<row gap="sm" wrap align="start" role="continuum.user.images">
 				{images.map((image, i) => {
 					if (!image.mimeType.startsWith("image/")) return null;
 					const label = `#${i + 1}`;

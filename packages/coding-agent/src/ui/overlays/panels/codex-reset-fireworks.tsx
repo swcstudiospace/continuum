@@ -1,13 +1,13 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /** The Codex quota celebration (early weekly reset, banked resets): a centered card; the terminal draws fireworks. */
-import type { JSXNode } from "@oh-my-pi/pi-tui";
+import type { JSXNode } from "@swcstudio/continuum-tui";
 import type { CodexResetFireworksEvent } from "../../../modes/view-model/overlays/codex-reset-fireworks";
 import "../../styles/panels/codex-reset-fireworks";
 import { ActionButton } from "./common";
 import { rowsRole, type SheetAttributes } from "../sheet";
 
 /** Tern's sheet: glass at the pane's top edge (it bursts confetti for this role). */
-export const FIREWORKS_SHEET: SheetAttributes = { role: "omp.overlay.fireworks", anchor: "top", size: "md" };
+export const FIREWORKS_SHEET: SheetAttributes = { role: "continuum.overlay.fireworks", anchor: "top", size: "md" };
 
 export interface CodexResetFireworksProps {
 	readonly event: CodexResetFireworksEvent;
@@ -26,7 +26,7 @@ export function CodexResetFireworks(props: CodexResetFireworksProps): JSXNode {
 	const { title, line } = fireworksText(props.event);
 	return (
 		<col
-			role={rowsRole("omp.fireworks")}
+			role={rowsRole("continuum.fireworks")}
 			align="center"
 			gap="sm"
 			term={{ title, line, startedAt: props.startedAt }}
@@ -48,7 +48,7 @@ export function CodexResetFireworks(props: CodexResetFireworksProps): JSXNode {
 			/>
 			<shimmer text={title} palette={{ low: "thinkingXhigh", mid: "warning", high: "text" }} />
 			<text spans={[{ s: "mdLink", t: line }]} />
-			<row key="actions" role="omp.actions" align="center" gap="sm">
+			<row key="actions" role="continuum.actions" align="center" gap="sm">
 				<spacer grow={1} />
 				<ActionButton id="close" label="Close" title="Close  esc" keys={["escape"]} />
 			</row>

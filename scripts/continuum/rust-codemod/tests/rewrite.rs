@@ -17,7 +17,7 @@ macro_rules! same {
 fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
 	let mut future = std::pin::pin!(future);
 	let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-	omp_continuum::unfold(|| match future.as_mut().poll(&mut cx) {
+	continuum_kernel::unfold(|| match future.as_mut().poll(&mut cx) {
 		std::task::Poll::Ready(value) => Some(value),
 		std::task::Poll::Pending => None,
 	})
@@ -75,7 +75,7 @@ fn rewritten_fixture_behaves_like_the_original() {
 	// The workspace lockfile: an offline resolve without one cannot pick a locked version that was yanked since.
 	fs::copy(root.join("Cargo.lock"), dir.join("Cargo.lock")).unwrap();
 	let manifest = format!(
-		"[package]\nname = \"equivalence\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\nomp-continuum = {{ path = {kernel:?} }}\n"
+		"[package]\nname = \"equivalence\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\ncontinuum-kernel = {{ path = {kernel:?} }}\n"
 	);
 	fs::write(dir.join("Cargo.toml"), manifest).unwrap();
 	fs::write(dir.join("src/main.rs"), MAIN).unwrap();

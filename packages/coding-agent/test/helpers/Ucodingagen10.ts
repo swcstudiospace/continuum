@@ -2,36 +2,36 @@ import { afterEach, beforeEach, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { StreamFn } from "@oh-my-pi/pi-agent-core";
-import { unregisterCustomApis } from "@oh-my-pi/pi-ai/api-registry";
-import { createMockModel, type MockResponse, registerMockApi } from "@oh-my-pi/pi-ai/providers/mock";
-import { buildTransformedCodexRequestBody } from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
-import { buildParams } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { closeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { IrcBus } from "@oh-my-pi/pi-coding-agent/irc/bus";
-import { TanCommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/tan-command-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { __resetDirsFromEnvForTests, setAgentDir, setInteractiveHost, TempDir } from "@oh-my-pi/pi-utils";
-import type { AssistantMessage, Context, Model } from "@oh-my-pi/pi-ai";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import type { LoadExtensionsResult } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import * as sdk from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import * as settingsStream from "@oh-my-pi/pi-coding-agent/session/settings-stream-fn";
-import type { ExecutorOptions } from "@oh-my-pi/pi-coding-agent/task/executor";
-import * as discovery from "@oh-my-pi/pi-coding-agent/task/discovery";
-import type { SingleResult } from "@oh-my-pi/pi-coding-agent/task/task-details";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import type { AgentDefinition } from "@oh-my-pi/pi-coding-agent/task/types";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
+import type { StreamFn } from "@swcstudio/continuum-agent-core";
+import { unregisterCustomApis } from "@swcstudio/continuum-ai/api-registry";
+import { createMockModel, type MockResponse, registerMockApi } from "@swcstudio/continuum-ai/providers/mock";
+import { buildTransformedCodexRequestBody } from "@swcstudio/continuum-ai/providers/openai-codex-responses";
+import { buildParams } from "@swcstudio/continuum-ai/providers/openai-responses";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { closeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async/job-manager";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { IrcBus } from "@swcstudio/continuum-coding-agent/irc/bus";
+import { TanCommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/tan-command-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { __resetDirsFromEnvForTests, setAgentDir, setInteractiveHost, TempDir } from "@swcstudio/continuum-utils";
+import type { AssistantMessage, Context, Model } from "@swcstudio/continuum-ai";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import type { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import type { LoadExtensionsResult } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import * as sdk from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession, AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import * as settingsStream from "@swcstudio/continuum-coding-agent/session/settings-stream-fn";
+import type { ExecutorOptions } from "@swcstudio/continuum-coding-agent/task/executor";
+import * as discovery from "@swcstudio/continuum-coding-agent/task/discovery";
+import type { SingleResult } from "@swcstudio/continuum-coding-agent/task/task-details";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import type { AgentDefinition } from "@swcstudio/continuum-coding-agent/task/types";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
 import { createAssistantMessage } from "./agent-session-setup";
 import { createSessionDefaults } from "./session-defaults";
 
@@ -110,7 +110,7 @@ export function yieldEnd(data: unknown, id = "yield", type?: string[]): AgentSes
 	return toolEnd("yield", id, "Result submitted.", { status: "success", data, ...(type ? { type } : {}) });
 }
 
-const envKeys = ["HOME", "PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE"] as const;
+const envKeys = ["HOME", "CONTINUUM_CODING_AGENT_DIR", "CONTINUUM_PROFILE", "CONTINUUM_PROFILE"] as const;
 
 function setEnv(key: string, value: string | undefined) {
 	if (value === undefined) {
@@ -141,7 +141,7 @@ export function useMockWorkspace(
 		await fs.mkdir(temp.join("artifacts"));
 		setEnv("HOME", home);
 		vi.spyOn(os, "homedir").mockReturnValue(home);
-		setAgentDir(path.join(home, ".omp", "agent"));
+		setAgentDir(path.join(home, ".continuum", "agent"));
 		AgentRegistry.resetGlobalForTests();
 		AgentLifecycleManager.resetGlobalForTests();
 		if (options?.irc) IrcBus.resetGlobalForTests();

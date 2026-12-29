@@ -12,7 +12,7 @@ import type {
 	FileStatInfo,
 	WriteOptions,
 } from "./types";
-import { type Returned, each, eachAsync, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, eachAsync, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -31,7 +31,7 @@ export function getFileSystemAdapter(): BrowserFileSystemAdapter | null {
 	return fileSystemAdapter;
 }
 
-const FILE_PATH_SYMBOL = Symbol.for("@oh-my-pi/pi-utils/bun.filePath");
+const FILE_PATH_SYMBOL = Symbol.for("@swcstudio/continuum-utils/bun.filePath");
 
 function currentWorkingDirectory(): string {
 	const proc: unknown = Reflect.get(globalThis, "process");

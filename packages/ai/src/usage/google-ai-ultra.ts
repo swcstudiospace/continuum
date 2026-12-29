@@ -1,5 +1,5 @@
 /** Google AI Ultra's monthly allowance is shared across every model on an account. */
-import { isRecord, ptree, USER_AGENT } from "@oh-my-pi/pi-utils";
+import { isRecord, ptree, USER_AGENT } from "@swcstudio/continuum-utils";
 import type {
 	CredentialRankingStrategy,
 	UsageFetchContext,
@@ -9,7 +9,7 @@ import type {
 	UsageReport,
 } from "../usage";
 import { DAY_MS, parseIsoTimestamp, percentUsageAmount, usageStatus } from "./shared";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const PROVIDER = "google-ai-ultra";
 const DEFAULT_ORIGIN = "https://generativelanguage.googleapis.com";

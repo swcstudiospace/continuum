@@ -16,7 +16,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const ISO_SECTOR_SIZE = 2048;
 const VOLUME_DESCRIPTOR_START = 16 * ISO_SECTOR_SIZE;

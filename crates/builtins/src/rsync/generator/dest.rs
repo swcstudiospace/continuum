@@ -7,7 +7,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use omp_vfs::DirOptions;
+use continuum_vfs::DirOptions;
 
 use super::DestTrees;
 use crate::rsync::{
@@ -55,7 +55,7 @@ pub(super) fn option_opts(ctx: &Ctx) -> TreeOpts {
 /// dropped).
 fn make_dirs(ctx: &Ctx, raw: &[u8], drop_name: bool) -> std::io::Result<usize> {
 	let mut bytes = raw;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(bytes.len() >= 2 && bytes[0] == b'.' && is_separator(bytes[1])) {
 			return Some(());
 		}

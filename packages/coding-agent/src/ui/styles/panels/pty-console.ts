@@ -1,6 +1,6 @@
-/** `omp.overlay.console`: the interactive console, a box with the status head, the PTY screen and the Escape hint. */
-import { type Block, defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
-import { padTo, replaceTabs, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+/** `continuum.overlay.console`: the interactive console, a box with the status head, the PTY screen and the Escape hint. */
+import { type Block, defineRolePainter } from "@swcstudio/continuum-tui/term/paint";
+import { padTo, replaceTabs, truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
 import { keyLabel } from "../../keys/hints";
 import type { PtyConsoleState } from "../../overlays/panels/pty-console";
 import { styleReplayedRow } from "../../transcript/pty-replay";
@@ -28,7 +28,7 @@ export function consoleStateLabel(
 	return { tone: "error", text: `exit ${exitCode}` };
 }
 
-defineRolePainter("col", "omp.overlay.console", (node, cx): Block => {
+defineRolePainter("col", "continuum.overlay.console", (node, cx): Block => {
 	const theme = cx.theme;
 	const term = termOf<PtyConsoleTerm>(node);
 	const state = term.state ?? "running";

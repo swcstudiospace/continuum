@@ -7,35 +7,35 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
 import { setImmediate } from "node:timers/promises";
-import { AgentBusyError, type AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, ToolCall } from "@oh-my-pi/pi-ai";
-import { type CursorExecResolvedCarrier, kCursorExecResolved } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { AsyncJobManager, type AsyncJobManagerOptions } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import { resetRegisteredArtifactDirsForTests } from "@oh-my-pi/pi-coding-agent/internal-urls/registry-helpers";
-import { IrcBus } from "@oh-my-pi/pi-coding-agent/irc/bus";
-import type { IrcMessage } from "@oh-my-pi/pi-coding-agent/irc/irc-types";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { type AgentRef, AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { IrcBridge, type IrcBridgeHost } from "@oh-my-pi/pi-coding-agent/session/irc-bridge";
+import { AgentBusyError, type AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, ToolCall } from "@swcstudio/continuum-ai";
+import { type CursorExecResolvedCarrier, kCursorExecResolved } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { AsyncJobManager, type AsyncJobManagerOptions } from "@swcstudio/continuum-coding-agent/async/job-manager";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { InternalUrlRouter } from "@swcstudio/continuum-coding-agent/internal-urls";
+import { resetRegisteredArtifactDirsForTests } from "@swcstudio/continuum-coding-agent/internal-urls/registry-helpers";
+import { IrcBus } from "@swcstudio/continuum-coding-agent/irc/bus";
+import type { IrcMessage } from "@swcstudio/continuum-coding-agent/irc/irc-types";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { type AgentRef, AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { IrcBridge, type IrcBridgeHost } from "@swcstudio/continuum-coding-agent/session/irc-bridge";
 import {
 	attachIrcWakeTurnMonitor,
 	type IrcWakeTurnMonitorOptions,
 	runSubagentFollowUpTurn,
 	runSubprocess,
-} from "@oh-my-pi/pi-coding-agent/task/executor";
+} from "@swcstudio/continuum-coding-agent/task/executor";
 import {
 	SessionObserverRegistry,
 	type SubagentLifecyclePayload,
 	TASK_SUBAGENT_LIFECYCLE_CHANNEL,
-} from "@oh-my-pi/pi-coding-agent/task/session-observer-registry";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { WaitTool } from "@oh-my-pi/pi-coding-agent/tools/wait";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/task/session-observer-registry";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { WaitTool } from "@swcstudio/continuum-coding-agent/tools/wait";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { fakeSession, mockCreateAgentSession, taskAgent } from "../helpers/ucodingagen9";
 
 const AGENT_ID = "accepted-result";
@@ -250,7 +250,7 @@ describe("runSubprocess result acceptance", () => {
 
 	beforeEach(() => {
 		resetGlobals();
-		tempDir = TempDir.createSync("omp-agent-result-");
+		tempDir = TempDir.createSync("continuum-agent-result-");
 		artifactsDir = tempDir.path();
 	});
 

@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { expect, test } from "bun:test";
-import { createRoot, isUiNode, type UiNode } from "@oh-my-pi/pi-tui";
-import { paintNode } from "@oh-my-pi/pi-tui/term/paint";
-import { corpusEnvironment } from "@oh-my-pi/pi-tui/testing/corpus";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { createRoot, isUiNode, type UiNode } from "@swcstudio/continuum-tui";
+import { paintNode } from "@swcstudio/continuum-tui/term/paint";
+import { corpusEnvironment } from "@swcstudio/continuum-tui/testing/corpus";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 
 const theme = loadThemeSync("dark");
 

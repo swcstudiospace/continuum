@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as natives from "@oh-my-pi/pi-natives";
+import * as natives from "@swcstudio/continuum-natives";
 import {
 	authenticator,
 	authenticatorSamples,
@@ -51,7 +51,7 @@ const RELAY_RECORD: JsonValue = {
 	last_update_time: "13439648642412859",
 	location: 4,
 	newAllowFileAccess: true,
-	path: "/Users/can/.omp/browser-relay/extension",
+	path: "/Users/can/.omp/browser-relay/extension", // rename:keep (recorded by Chrome; HOME-independent MAC input)
 	preferences: {},
 	regular_only_preferences: {},
 	serviceworkerevents: [],
@@ -65,7 +65,7 @@ const HOME_BUTTON_MAC = "6C8ECEFCB963DE7248577B0105A76C942F6EA574028474F3E822873
 
 /** Runs `run` with a fresh temp directory, removing it after. */
 async function withTempDir(run: (dir: string) => Promise<void>): Promise<void> {
-	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-chrome-prefs-"));
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-chrome-prefs-"));
 	try {
 		await run(dir);
 	} finally {
@@ -173,7 +173,7 @@ describe("registerUnpackedExtension", () => {
 			await fs.mkdir(profileDir);
 			await Bun.write(
 				path.join(extensionDir, "manifest.json"),
-				JSON.stringify({ manifest_version: 3, name: "omp" }),
+				JSON.stringify({ manifest_version: 3, name: "continuum" }),
 			);
 			const seedPak = path.join(dir, "resources.pak");
 			await writePak(seedPak, [SEED]);
@@ -214,7 +214,7 @@ describe("registerUnpackedExtension", () => {
 				authenticator(SEED, DEVICE, "extensions.ui.developer_mode", true),
 			);
 			expect(written.protection.super_mac).toBe(authenticator(SEED, DEVICE, "", macs as JsonValue));
-			expect(await Bun.file(`${secureFile}.omp-backup`).exists()).toBe(true);
+			expect(await Bun.file(`${secureFile}.continuum-backup`).exists()).toBe(true);
 		});
 	});
 });

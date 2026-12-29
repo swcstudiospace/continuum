@@ -159,7 +159,7 @@ impl Number {
 		match self.kind {
 			b'a' | b'A' => {
 				let mut n = self.value.clamp(1, 18_278);
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if n == 0 {
 						return Some(());
 					}
@@ -188,7 +188,7 @@ impl Number {
 					(1, "I"),
 				])
 				.for_each(|(value, digits)| {
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if n < value {
 							return Some(());
 						}

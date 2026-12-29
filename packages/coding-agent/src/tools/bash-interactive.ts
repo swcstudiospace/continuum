@@ -1,6 +1,6 @@
-import type { AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import { type PtyRunResult, PtySession } from "@oh-my-pi/pi-natives";
+import type { AgentToolContext } from "@swcstudio/continuum-agent-core";
+import type { ImageContent } from "@swcstudio/continuum-ai";
+import { type PtyRunResult, PtySession } from "@swcstudio/continuum-natives";
 import { Settings } from "../config/settings";
 import { buildNonInteractiveEnv } from "../exec/non-interactive-env";
 import { cfgPtyNotify } from "../modes/settings";
@@ -10,13 +10,13 @@ import { holdBlockedStatus } from "../utils/run-status";
 import { TerminalGraphicsDecoder } from "../utils/terminal-graphics";
 import { appendImageLinks } from "../utils/image-temp";
 import { resolveOutputMaxColumns, resolveOutputSinkArtifactMaxBytes, resolveOutputSinkWindows } from "./output-meta";
-import { createRoot, effect, nativeRendering, untrack } from "@oh-my-pi/pi-tui";
-import { notifyTerminal } from "@oh-my-pi/pi-tui/driver/session";
+import { createRoot, effect, nativeRendering, untrack } from "@swcstudio/continuum-tui";
+import { notifyTerminal } from "@swcstudio/continuum-tui/driver/session";
 import { type ConsoleLine, minimizedConsoles } from "./minimized-consoles";
 import { CONSOLE_SHEET, PtyConsole, PtyConsoleModel } from "../ui/overlays/panels/pty-console";
 import { consoleStateLabel } from "../ui/styles/panels/pty-console";
 import { sheetView } from "../ui/overlays/sheet";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 export interface BashInteractiveResult extends OutputSummary {
 	exitCode: number | undefined;
@@ -29,7 +29,7 @@ export interface BashInteractiveResult extends OutputSummary {
 /**
  * The environment of a command with a user at its terminal: the session shell's exports minus every
  * unattended-command guard (`CI`, `NO_COLOR`, dumb `TERM`, pagers off, …) still at its guard value, so
- * the command inherits omp's own value instead. A value the session set itself stays.
+ * the command inherits continuum's own value instead. A value the session set itself stays.
  */
 function terminalEnv(exports: Record<string, string>): Record<string, string> {
 	const env = { ...exports };

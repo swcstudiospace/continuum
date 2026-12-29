@@ -1,5 +1,5 @@
-import type { AgentTool, AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { AgentTool, AgentToolContext } from "@swcstudio/continuum-agent-core";
+import { logger } from "@swcstudio/continuum-utils";
 import type { ApprovalOutcome, ApprovalUI } from "../tools/approval";
 import { ToolAbortError } from "../tools/tool-errors";
 import { extractPermissionLocations, PERMISSION_OPTIONS } from "./acp-permission-gate";
@@ -72,7 +72,7 @@ export function createAcpToolApprovals(
 				const options = call.sessionGrant ? SESSION_GRANT_OPTIONS : ONCE_OPTIONS;
 				const published = await isPublished(call);
 				// An unpublished call may reuse an ID from an earlier, completed card.
-				const toolCallId = published ? call.toolCallId : `omp-side:${crypto.randomUUID()}`;
+				const toolCallId = published ? call.toolCallId : `continuum-side:${crypto.randomUUID()}`;
 				const ownCard = !published || call.replacedInput;
 				const label = call.tool.label || call.tool.name;
 				const locations = call.tool.approvalTargets

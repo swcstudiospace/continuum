@@ -1,11 +1,11 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, type Mock, spyOn, vi } from "bun:test";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { type KeyEvent, UiNode } from "@oh-my-pi/pi-tui";
-import { bubbleEvent } from "@oh-my-pi/pi-tui/dispatch";
-import type { MouseEvent } from "@oh-my-pi/pi-tui/driver/contract";
-import { memoryTerminal } from "@oh-my-pi/pi-tui/testing/memory-terminal";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { setTerminalHeadless } from "@oh-my-pi/pi-utils";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { type KeyEvent, UiNode } from "@swcstudio/continuum-tui";
+import { bubbleEvent } from "@swcstudio/continuum-tui/dispatch";
+import type { MouseEvent } from "@swcstudio/continuum-tui/driver/contract";
+import { memoryTerminal } from "@swcstudio/continuum-tui/testing/memory-terminal";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { setTerminalHeadless } from "@swcstudio/continuum-utils";
 import { isSettingsInitialized, Settings } from "../../../src/config/settings";
 import type {
 	ExtensionAskDialogQuestion,
@@ -351,7 +351,7 @@ describe("ExtensionUiController editor UI", () => {
 		h.press("ctrl+g");
 		await flushMicrotasks();
 		expect(openInEditor).toHaveBeenCalledWith("vim", "hello");
-		// omp must not draw over the editor or read its keys while it runs.
+		// continuum must not draw over the editor or read its keys while it runs.
 		expect(ranSuspended).toBe(true);
 		h.press("ctrl+q");
 		expect(await pending).toBe("hello world");

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "bun:test";
-import type { Api, AssistantMessage, Model } from "@oh-my-pi/pi-ai";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { runPrintMode } from "@oh-my-pi/pi-coding-agent/modes/print-mode";
+import type { Api, AssistantMessage, Model } from "@swcstudio/continuum-ai";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { runPrintMode } from "@swcstudio/continuum-coding-agent/modes/print-mode";
 import { emptyUsage, useRetryFallbackHarness } from "../helpers/retry-fallback-harness";
 import { type CapturedStdio, captureStdio } from "../helpers/ucodingagen17";
 

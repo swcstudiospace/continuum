@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import * as fs from "node:fs";
-import { BeamMemory } from "@oh-my-pi/pi-mnemopi/core/beam";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { BeamMemory } from "@swcstudio/continuum-mnemopi/core/beam";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 it("releases the database after store paths run so a closed bank can be deleted", () => {
 	using root = TempDir.createSync();

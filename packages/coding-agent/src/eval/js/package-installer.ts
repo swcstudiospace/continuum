@@ -1,11 +1,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getAgentCacheDir, isEnoent, ptree, withFileLock, writeRuntimeManifest } from "@oh-my-pi/pi-utils";
+import { getAgentCacheDir, isEnoent, ptree, withFileLock, writeRuntimeManifest } from "@swcstudio/continuum-utils";
 import { ToolError } from "../../tools/tool-errors";
 import { trackDownload } from "../../downloads/activity";
 import { resolveExecutablePath } from "../../subprocess/worker-client";
 import { normalizePackageRequirements } from "../package-requirements";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Filesystem target used for explicit JavaScript eval dependencies. */
 export type JsPackageEnvironmentMode = "managed" | "project";
@@ -63,7 +63,7 @@ export function resolveJsPackageEnvironment(
 	}
 	const key = Bun.hash(project).toString(16).padStart(16, "0");
 	const root = path.join(getAgentCacheDir(), "eval-js", "environments", key);
-	return { mode, root, packageRoot: root, description: `OMP-managed environment at ${root}` };
+	return { mode, root, packageRoot: root, description: `CONTINUUM-managed environment at ${root}` };
 }
 
 async function ensureManagedManifest(
@@ -148,9 +148,9 @@ export async function installJsPackages(options: InstallJsPackagesOptions): Prom
 			const tracker = trackDownload("npm packages", { detail: packages.join(" ") });
 			const result = await ptree
 				.exec([resolveExecutablePath(), "add", "--cwd", environment.root, "--ignore-scripts", ...packages], {
-					// In a compiled distribution the resolved executable is omp.
+					// In a compiled distribution the resolved executable is continuum.
 					// BUN_BE_BUN re-enters Bun's real package-manager
-					// CLI instead of recursively dispatching omp's command parser.
+					// CLI instead of recursively dispatching continuum's command parser.
 					env: { ...Bun.env, BUN_BE_BUN: "1" },
 					signal: options.signal,
 					allowNonZero: true,

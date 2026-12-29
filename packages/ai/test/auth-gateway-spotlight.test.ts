@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { type AuthGatewayClient, hashAuthGatewayToken } from "@oh-my-pi/pi-ai/auth-gateway";
-import { CLIENT_IDENTITY } from "@oh-my-pi/pi-utils";
-import { stencilCloudUrl } from "@oh-my-pi/pi-catalog/wire/stencil-cloud";
+import { type AuthGatewayClient, hashAuthGatewayToken } from "@swcstudio/continuum-ai/auth-gateway";
+import { CLIENT_IDENTITY } from "@swcstudio/continuum-utils";
+import { stencilCloudUrl } from "@swcstudio/continuum-catalog/wire/stencil-cloud";
 import { type Gateway, type GatewayOptions, GW_HEADERS, startGateway } from "./helpers/tai7";
 
 const REQUEST = {

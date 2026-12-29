@@ -1,6 +1,6 @@
-import { renderHtml } from "@oh-my-pi/pi-natives";
-import type * as DomNs from "@oh-my-pi/pi-utils/dom";
-import type * as ReadabilityNs from "@oh-my-pi/pi-utils/readability";
+import { renderHtml } from "@swcstudio/continuum-natives";
+import type * as DomNs from "@swcstudio/continuum-utils/dom";
+import type * as ReadabilityNs from "@swcstudio/continuum-utils/readability";
 import {
 	type Break,
 	type Returned,
@@ -10,7 +10,7 @@ import {
 	firstAsync,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export type ReadableFormat = "text" | "markdown";
 
@@ -350,7 +350,10 @@ export async function extractReadableFromHtml(
 	// An article cannot retain any visible text when the whole-page rendering is empty.
 	if (pageMarkdown !== undefined && !/\S/.test(pageMarkdown)) return null;
 
-	modules ??= Promise.all([import("@oh-my-pi/pi-utils/dom"), import("@oh-my-pi/pi-utils/readability")]);
+	modules ??= Promise.all([
+		import("@swcstudio/continuum-utils/dom"),
+		import("@swcstudio/continuum-utils/readability"),
+	]);
 	const [{ parseHTML, Element }, { Readability }] = await modules;
 	const { document } = parseHTML(html);
 	const selected = options.selector ? document.querySelector(options.selector) : null;

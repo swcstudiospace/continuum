@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
 import { scheduler } from "node:timers/promises";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { ImageContent } from "@swcstudio/continuum-ai";
 import {
 	AsyncJobError,
 	AsyncJobManager,
 	type AsyncJobManagerOptions,
-} from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { buildAsyncResultBatchMessage } from "@oh-my-pi/pi-coding-agent/session/async-job-delivery";
-import { YieldQueue, yieldQueueStaleMessage } from "@oh-my-pi/pi-coding-agent/session/yield-queue";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { WaitTool } from "@oh-my-pi/pi-coding-agent/tools/wait";
-import { logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/async/job-manager";
+import { buildAsyncResultBatchMessage } from "@swcstudio/continuum-coding-agent/session/async-job-delivery";
+import { YieldQueue, yieldQueueStaleMessage } from "@swcstudio/continuum-coding-agent/session/yield-queue";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { WaitTool } from "@swcstudio/continuum-coding-agent/tools/wait";
+import { logger } from "@swcstudio/continuum-utils";
 
 async function waitForCondition(predicate: () => boolean): Promise<void> {
 	const deadline = Date.now() + 2_000;

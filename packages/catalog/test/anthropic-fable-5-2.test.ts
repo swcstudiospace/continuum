@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { fixtureModel } from "./helpers/ucatalog1";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import type { ModelSpec } from "@oh-my-pi/pi-catalog/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import type { ModelSpec } from "@swcstudio/continuum-catalog/types";
 
 // A discovered Fable/Mythos row can arrive text-only, non-reasoning and
 // unpriced; the rules must restore the model card.

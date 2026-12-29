@@ -2,9 +2,9 @@
  * Tool output pruning utilities for compaction.
  */
 
-import { unfold } from "@oh-my-pi/pi-continuum";
-import type { ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { isAlternateFormReadSelector } from "@oh-my-pi/pi-utils";
+import { unfold } from "@swcstudio/continuum-kernel";
+import type { ToolResultMessage } from "@swcstudio/continuum-ai";
+import { isAlternateFormReadSelector } from "@swcstudio/continuum-utils";
 import type { Tokenizer } from "../tokenizer";
 import type { AgentMessage, AgentToolCall } from "../types";
 import type { SessionEntry, SessionMessageEntry } from "./entries";

@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * `/btw` history: the session's side questions (newest first) beside the
  * selected one's thread — each turn's question, when it was asked, its answer
@@ -10,8 +10,8 @@
  * The terminal draws its own boxed sheet from the same model
  * (`styles/panels/btw-history-panel.ts`).
  */
-import { type Accessor, type JSXNode, untrack } from "@oh-my-pi/pi-tui";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import { type Accessor, type JSXNode, untrack } from "@swcstudio/continuum-tui";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import { sanitizeErrorLine } from "../../../modes/view-model/chrome/error-block";
 import type { BtwHistoryRecord, BtwHistoryTurn } from "../../../session/btw-history-model";
 import { getBtwLatestTurn } from "../../../session/btw-history-model";
@@ -38,7 +38,7 @@ import { rowsRole, type SheetAttributes } from "../sheet";
 /** Tern's sheet: a large centered one (the list beside the reader), palette-sized while there is nothing to list. */
 export function btwHistorySheet(model: BtwHistoryModel): SheetAttributes {
 	return {
-		role: "omp.overlay.btwHistory",
+		role: "continuum.overlay.btwHistory",
 		anchor: "center",
 		size: () => (model.rev(), model.records.length > 0 ? "lg" : "md"),
 		head: "BTW history",
@@ -87,10 +87,10 @@ function HistoryList(props: { readonly model: BtwHistoryModel }): JSXNode {
 	const { model } = props;
 	const now = model.now();
 	return (
-		<col key="history" role="omp.btw.history" shrink={0}>
+		<col key="history" role="continuum.btw.history" shrink={0}>
 			<list
 				key="records"
-				role={model.focus === "list" ? "omp.btw.list" : "omp.btw.list.idle"}
+				role={model.focus === "list" ? "continuum.btw.list" : "continuum.btw.list.idle"}
 				selected={model.selectedId ?? null}
 			>
 				{model.records.map(record => {
@@ -169,27 +169,27 @@ function Turn(props: {
 				scope={props.scope}
 			/>
 		) : (
-			<text role="omp.btw.pending" spans={[{ s: "dim", t: stream ? "Thinking…" : "No answer text." }]} />
+			<text role="continuum.btw.pending" spans={[{ s: "dim", t: stream ? "Thinking…" : "No answer text." }]} />
 		);
 	}
 	return (
-		<col key={`turn-${index}`} role="omp.btw.turn">
+		<col key={`turn-${index}`} role="continuum.btw.turn">
 			<md
 				{...sideMarkdown(btwQuestionText(turn), props.obfuscator)}
-				role={index === 0 ? "omp.btw.question" : "omp.btw.followup"}
+				role={index === 0 ? "continuum.btw.question" : "continuum.btw.followup"}
 			/>
 			{props.showImages && <BtwImages images={turn.images} showImages={props.showImages} />}
-			<text role="omp.btw.meta" spans={meta} truncate="end" lines={1} />
+			<text role="continuum.btw.meta" spans={meta} truncate="end" lines={1} />
 			{answer && (
-				<col key="answer" role="omp.btw.answer">
+				<col key="answer" role="continuum.btw.answer">
 					{answer}
 				</col>
 			)}
 			{turn.error && (
-				<text role="omp.btw.error" spans={[{ s: "error", t: sanitizeErrorLine(turn.error) }]} wrap="word" />
+				<text role="continuum.btw.error" spans={[{ s: "error", t: sanitizeErrorLine(turn.error) }]} wrap="word" />
 			)}
 			{turn.status === "interrupted" && (
-				<text role="omp.btw.note" spans={[{ s: "muted", t: "Not resumed in this view." }]} />
+				<text role="continuum.btw.note" spans={[{ s: "muted", t: "Not resumed in this view." }]} />
 			)}
 		</col>
 	);
@@ -198,7 +198,7 @@ function Turn(props: {
 function Composer(props: { readonly model: BtwHistoryModel; readonly composer: FollowUpComposer }): JSXNode {
 	const { model, composer } = props;
 	return (
-		<col key="composer" role="omp.btw.composer" gap="sm">
+		<col key="composer" role="continuum.btw.composer" gap="sm">
 			<input
 				text={composer.draft.text}
 				cursor={composer.draft.cursor}
@@ -214,7 +214,7 @@ function Composer(props: { readonly model: BtwHistoryModel; readonly composer: F
 			/>
 			{composer.notice && (
 				<text
-					role="omp.btw.notice"
+					role="continuum.btw.notice"
 					spans={[{ s: model.followUpPending ? "dim" : "warning", t: composer.notice }]}
 					wrap="word"
 				/>
@@ -232,7 +232,7 @@ function Thread(props: {
 	const turns = displayTurns(record);
 	const canInject = model.canInject(record);
 	return (
-		<col key="thread" role="omp.btw.thread">
+		<col key="thread" role="continuum.btw.thread">
 			{turns.map((turn, index) => {
 				const isLatest = index === turns.length - 1;
 				return (
@@ -260,7 +260,7 @@ function Actions(props: { readonly model: BtwHistoryModel; readonly record: BtwH
 	const cancelKey = actionKeyId("tui.select.cancel", "escape");
 	if (model.composer) {
 		return (
-			<row key="actions" role="omp.actions" align="center" gap="sm">
+			<row key="actions" role="continuum.actions" align="center" gap="sm">
 				<spacer grow={1} />
 				<Button label="Cancel" act="discard" shortcut={cancelKey} />
 				<Button
@@ -276,13 +276,13 @@ function Actions(props: { readonly model: BtwHistoryModel; readonly record: BtwH
 	const hides = model.options.escapeHides === true;
 	const copied = record !== undefined && model.isCopied(record);
 	return (
-		<row key="actions" role="omp.actions" align="center" gap="sm">
+		<row key="actions" role="continuum.actions" align="center" gap="sm">
 			{running && <Button label="Stop answer" act="stop" shortcut={hides ? "x" : cancelKey} />}
 			{model.canInject(record) && <Button label="Send as steer" act="inject" shortcut={model.injectKey} />}
 			{model.canBranch(record) && <Button label="Branch to chat" act="branch" shortcut="b" />}
 			{model.canCopy(record) && [
 				<Button label={copied ? "Copy again" : "Copy answer"} act="copy-answer" shortcut="c" />,
-				copied && <text role="omp.btw.copied" spans={[{ s: "success", t: "✓ Copied" }]} />,
+				copied && <text role="continuum.btw.copied" spans={[{ s: "success", t: "✓ Copied" }]} />,
 			]}
 			<spacer grow={1} />
 			{/* Clicking Close always dismisses; its tooltip names Esc only where Esc does too. */}
@@ -303,7 +303,7 @@ export function BtwHistoryPanel(props: { readonly model: BtwHistoryModel }): JSX
 			return (
 				<col
 					gap="none"
-					role={rowsRole("omp.btw.sheet")}
+					role={rowsRole("continuum.btw.sheet")}
 					// The mic glyph moves alone (every animation frame), without rebuilding the sheet.
 					term={() => ({ model, rev: untrack(model.rev), caretGlyph: model.caretGlyph() })}
 					onKey={key => model.key(key)}
@@ -317,11 +317,11 @@ export function BtwHistoryPanel(props: { readonly model: BtwHistoryModel }): JSX
 					onActivate={item => model.pick(item, true)}
 				>
 					{record ? (
-						<row key="body" role="omp.btw.body">
+						<row key="body" role="continuum.btw.body">
 							{model.records.length > 1 && <HistoryList model={model} />}
 							<col
 								key="details"
-								role="omp.btw.reader"
+								role="continuum.btw.reader"
 								grow={1}
 								basis={0}
 								min={{ w: 0 }}
@@ -331,10 +331,10 @@ export function BtwHistoryPanel(props: { readonly model: BtwHistoryModel }): JSX
 							</col>
 						</row>
 					) : (
-						<col key="empty" role="omp.btw.empty" align="center" gap="sm">
-							<text role="omp.btw.empty.title" text="No side questions yet" />
+						<col key="empty" role="continuum.btw.empty" align="center" gap="sm">
+							<text role="continuum.btw.empty.title" text="No side questions yet" />
 							<text
-								role="omp.btw.empty.hint"
+								role="continuum.btw.empty.hint"
 								spans={[
 									{ t: "Ask one with " },
 									{ s: "code", t: "/btw <question>" },

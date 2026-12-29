@@ -1,4 +1,4 @@
-import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 type BoundedJsonReadErrorKind = "missing-body" | "empty-body" | "size" | "invalid-json";
 

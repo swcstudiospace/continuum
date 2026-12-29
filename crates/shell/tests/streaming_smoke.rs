@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use omp_shell::{
+use continuum_shell::{
 	cancel::CancelToken,
 	shell::{ShellExecuteOptions, execute_shell},
 };

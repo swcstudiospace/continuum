@@ -1,16 +1,16 @@
 /**
- * History-collapse summaries (`omp.compaction`, `omp.handoff`, `omp.branch`) and a subagent's shared context
- * (`omp.task.context`): a centered ruled label, the detail when expanded.
+ * History-collapse summaries (`continuum.compaction`, `continuum.handoff`, `continuum.branch`) and a subagent's shared context
+ * (`continuum.task.context`): a centered ruled label, the detail when expanded.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { renderMarkdownFrame } from "@oh-my-pi/pi-tui/text/markdown/index";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { renderMarkdownFrame } from "@swcstudio/continuum-tui/text/markdown/index";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import type { SummaryTerm } from "../../transcript/messages/summaries";
 import { expandKeyLabel } from "../../keys/hints";
 import { fillRow, propsOf, termOf } from "./fill";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 function dividerRow(cx: PaintContext, term: Partial<SummaryTerm>, expandable: boolean): string {
 	const theme = cx.theme;
@@ -45,6 +45,6 @@ function paintSummary(node: UiNode, cx: PaintContext): Block {
 	return { rows };
 }
 
-each(["omp.compaction", "omp.handoff", "omp.branch", "omp.task.context"], role => {
+each(["continuum.compaction", "continuum.handoff", "continuum.branch", "continuum.task.context"], role => {
 	defineRolePainter("section", role, paintSummary);
 });

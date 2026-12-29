@@ -1,18 +1,18 @@
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { apiRouteFor } from "@oh-my-pi/pi-catalog/compat/behavior";
-import { parseCloudflareCredential } from "@oh-my-pi/pi-catalog/wire/cloudflare";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { apiRouteFor } from "@swcstudio/continuum-catalog/compat/behavior";
+import { parseCloudflareCredential } from "@swcstudio/continuum-catalog/wire/cloudflare";
 import {
 	CLOUDFLARE_AI_GATEWAY_ANTHROPIC_BASE_URL,
 	CLOUDFLARE_AI_GATEWAY_BASE_URL,
 	CLOUDFLARE_AI_GATEWAY_COMPAT_BASE_URL,
 	CLOUDFLARE_AI_GATEWAY_OPENAI_BASE_URL,
-} from "@oh-my-pi/pi-catalog/wire/cloudflare-ai-gateway";
-import { $env } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/wire/cloudflare-ai-gateway";
+import { $env } from "@swcstudio/continuum-utils";
 import { NO_AUTH_SENTINEL } from "../auth-retry";
 import * as AIError from "../error";
 import type { Api, Model } from "../types";
 import type { ProviderTransport } from "./build";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * `prepareModel` runs per request, and the OpenAI-compat route rebuilds the

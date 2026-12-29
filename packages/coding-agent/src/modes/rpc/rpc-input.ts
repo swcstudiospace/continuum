@@ -1,5 +1,5 @@
 import { MAX_RPC_REASSEMBLED_BYTES } from "./rpc-frame";
-import { type Break, BREAK, forAwait, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, forAwait, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const LF = 0x0a;
 

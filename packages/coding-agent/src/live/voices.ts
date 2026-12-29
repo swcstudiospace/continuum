@@ -1,6 +1,6 @@
-import { resolveCatalogAxis } from "@oh-my-pi/pi-catalog/compat/resolve";
+import { resolveCatalogAxis } from "@swcstudio/continuum-catalog/compat/resolve";
 import { LIVE_MODEL } from "./protocol";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** `live.voice` suggestions: session IDs labelled with the names Codex shows. */
 export const LIVE_VOICE_OPTIONS = [

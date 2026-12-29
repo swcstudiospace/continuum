@@ -13,7 +13,7 @@ import {
 	readSalvageableRows,
 	type SqliteFileIdentity,
 	sqliteFileIdentity,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { matchingExcerpt, type WordQuery, wordQuery } from "./search-query";
 import { closeSessionIndex, salvageSessionIndex } from "./session-index";
 import { inWindow, type TimeWindow } from "./time-window";
@@ -25,8 +25,8 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
-import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+} from "@swcstudio/continuum-kernel/unfold";
+import { emit, end, generate } from "@swcstudio/continuum-kernel/generate";
 
 /** A unique prompt with provenance from its most recent submission. */
 export interface HistoryEntry {

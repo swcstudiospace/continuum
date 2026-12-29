@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import { InternalUrlRouter } from "../internal-urls/router";
 import { approvalCacheKeyForPath } from "./approval-cache";
 import { resolveToCwd } from "./path-utils";
-import { BREAK, forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 /** Key prefix for a recursive search of a tree: opaque, so no folder or file grant matches it. */
 const APPROVAL_TREE_SEARCH_PREFIX = "tree\0";

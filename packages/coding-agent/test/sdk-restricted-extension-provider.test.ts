@@ -3,23 +3,28 @@ import { $ } from "bun";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { type AssistantMessage, createAssistantMessageEventStream, getCustomApi, type ToolCall } from "@oh-my-pi/pi-ai";
-import { runCommitAgentSession } from "@oh-my-pi/pi-coding-agent/commit/agentic/agent";
-import * as commitTools from "@oh-my-pi/pi-coding-agent/commit/agentic/tools";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgExtensionHandlersToolCallTimeoutMs } from "@oh-my-pi/pi-coding-agent/extensibility/settings";
-import { initializeExtensions } from "@oh-my-pi/pi-coding-agent/modes/runtime-init";
+import { type } from "@swcstudio/continuum-schema";
+import {
+	type AssistantMessage,
+	createAssistantMessageEventStream,
+	getCustomApi,
+	type ToolCall,
+} from "@swcstudio/continuum-ai";
+import { runCommitAgentSession } from "@swcstudio/continuum-coding-agent/commit/agentic/agent";
+import * as commitTools from "@swcstudio/continuum-coding-agent/commit/agentic/tools";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgExtensionHandlersToolCallTimeoutMs } from "@swcstudio/continuum-coding-agent/extensibility/settings";
+import { initializeExtensions } from "@swcstudio/continuum-coding-agent/modes/runtime-init";
 import {
 	type CreateAgentSessionOptions,
 	createAgentSession,
 	type ExtensionFactory,
-} from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { __resetDirsFromEnvForTests, removeSyncWithRetries, setAgentDir, Snowflake } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { __resetDirsFromEnvForTests, removeSyncWithRetries, setAgentDir, Snowflake } from "@swcstudio/continuum-utils";
 import { createAssistantMessage, createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { bareSessionOptions } from "./helpers/sdk-bare-session";
 
@@ -44,7 +49,7 @@ describe("restricted sessions sharing extension providers", () => {
 	let providerRequests: number;
 	let settings: Settings;
 
-	const originalEnv = ["PI_CODING_AGENT_DIR", "PI_PROFILE", "OMP_PROFILE"].map(
+	const originalEnv = ["CONTINUUM_CODING_AGENT_DIR", "CONTINUUM_PROFILE", "CONTINUUM_PROFILE"].map(
 		key => [key, process.env[key]] as const,
 	);
 

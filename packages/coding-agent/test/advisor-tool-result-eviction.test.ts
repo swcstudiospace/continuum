@@ -5,12 +5,12 @@
  * reviewed stay verbatim. `advisor.evictStaleResults: false` turns it off.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { Message } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import type { Message } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage, fixedAdvisorTools } from "./helpers/agent-session-setup";
 import { createAdvisedSession } from "./helpers/tcodingagen42";
 

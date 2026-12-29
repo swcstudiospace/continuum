@@ -1,30 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { ASYNC_JOB_MANAGER_SHUTDOWN_REASON, AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { IrcBus } from "@oh-my-pi/pi-coding-agent/irc/bus";
-import type { IrcMessage } from "@oh-my-pi/pi-coding-agent/irc/irc-types";
-import { RpcSubagentRegistry } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-subagents";
-import type { RpcSubagentFrame } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-types";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { registerPersistedSubagents } from "@oh-my-pi/pi-coding-agent/registry/persisted-agents";
-import type { CreateAgentSessionOptions } from "@oh-my-pi/pi-coding-agent/sdk";
-import { INTERRUPTED_TURN_ERROR } from "@oh-my-pi/pi-coding-agent/session/exit-diagnostics";
-import type { CustomMessage } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { ASYNC_JOB_MANAGER_SHUTDOWN_REASON, AsyncJobManager } from "@swcstudio/continuum-coding-agent/async";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { IrcBus } from "@swcstudio/continuum-coding-agent/irc/bus";
+import type { IrcMessage } from "@swcstudio/continuum-coding-agent/irc/irc-types";
+import { RpcSubagentRegistry } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-subagents";
+import type { RpcSubagentFrame } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-types";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { registerPersistedSubagents } from "@swcstudio/continuum-coding-agent/registry/persisted-agents";
+import type { CreateAgentSessionOptions } from "@swcstudio/continuum-coding-agent/sdk";
+import { INTERRUPTED_TURN_ERROR } from "@swcstudio/continuum-coding-agent/session/exit-diagnostics";
+import type { CustomMessage } from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import {
 	attachIrcWakeTurnMonitor,
 	buildBudgetNotice,
 	type ExecutorOptions,
 	resolveSoftRequestBudget,
 	runSubprocess,
-} from "@oh-my-pi/pi-coding-agent/task/executor";
-import { cfgTaskAgentSoftRequestBudget } from "@oh-my-pi/pi-coding-agent/task/settings";
-import type { AgentDefinition } from "@oh-my-pi/pi-coding-agent/task/types";
-import { TASK_SUBAGENT_LIFECYCLE_CHANNEL } from "@oh-my-pi/pi-coding-agent/task/types";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/task/executor";
+import { cfgTaskAgentSoftRequestBudget } from "@swcstudio/continuum-coding-agent/task/settings";
+import type { AgentDefinition } from "@swcstudio/continuum-coding-agent/task/types";
+import { TASK_SUBAGENT_LIFECYCLE_CHANNEL } from "@swcstudio/continuum-coding-agent/task/types";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { TempDir } from "@swcstudio/continuum-utils";
 import {
 	assistantText,
 	executorOptions,
@@ -588,16 +588,16 @@ describe("task.agentSoftRequestBudget", () => {
 		await Bun.write(overlay, JSON.stringify({ task: { agentSoftRequestBudget: { scout: null } } }));
 
 		// Ambient overlays would join the layers under test.
-		const previousConfigFiles = process.env.PI_CONFIG_FILES;
-		delete process.env.PI_CONFIG_FILES;
+		const previousConfigFiles = process.env.CONTINUUM_CONFIG_FILES;
+		delete process.env.CONTINUUM_CONFIG_FILES;
 		try {
 			const settings = await Settings.loadReadOnly({ agentDir, cwd: tempDir.path(), configFiles: [overlay] });
 			const agentBudgets = cfgTaskAgentSoftRequestBudget.get(settings);
 			expect(resolveSoftRequestBudget("scout", 200, agentBudgets)).toBe(100);
 			expect(resolveSoftRequestBudget("lead", 200, agentBudgets)).toBe(400);
 		} finally {
-			if (previousConfigFiles === undefined) delete process.env.PI_CONFIG_FILES;
-			else process.env.PI_CONFIG_FILES = previousConfigFiles;
+			if (previousConfigFiles === undefined) delete process.env.CONTINUUM_CONFIG_FILES;
+			else process.env.CONTINUUM_CONFIG_FILES = previousConfigFiles;
 		}
 	});
 });

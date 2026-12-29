@@ -1,5 +1,5 @@
 //! The shell on a Windows engine (`EngineConfig::platform`), run on any
-//! host: what `omp zsh` and the bash tool show a Windows user.
+//! host: what `continuum zsh` and the bash tool show a Windows user.
 
 use bstr::BString;
 

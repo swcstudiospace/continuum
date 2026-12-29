@@ -1,17 +1,17 @@
-import type { ResolvedThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
+import type { ResolvedThinkingLevel } from "@swcstudio/continuum-agent-core/thinking";
 import type { ConfiguredThinkingLevel } from "../utils/render-utils";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
-import { Effort, STANDARD_EFFORTS, THINKING_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core/thinking";
+import { Effort, STANDARD_EFFORTS, THINKING_EFFORTS } from "@swcstudio/continuum-catalog/effort";
 import {
 	clampThinkingLevelForModel,
 	getSupportedEfforts,
 	getSupportedStandardEfforts,
 	minimumSupportedEffort,
 	resolveEffortCeilingForModel,
-} from "@oh-my-pi/pi-catalog/model-thinking";
-import { routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
-import type { Model } from "@oh-my-pi/pi-catalog/types";
-import { BREAK, first } from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-catalog/model-thinking";
+import { routedModelsAreEqual } from "@swcstudio/continuum-catalog/models";
+import type { Model } from "@swcstudio/continuum-catalog/types";
+import { BREAK, first } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Metadata used to render thinking selector values in the coding-agent UI.

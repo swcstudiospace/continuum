@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The session tree (`/tree`): every entry of the session as a `tree` picker,
  * at each fork its side branches first and the line that went on last (at the
@@ -7,14 +7,14 @@
  * to the selected entry (Shift+Enter summarizes the abandoned branch first);
  * Shift+L labels it (the label editor takes the preview pane).
  */
-import { batch, computed, type JSXNode, type KeyEvent, signal } from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { batch, computed, type JSXNode, type KeyEvent, signal } from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { compactionEntryLabel, shakeDeltaMarker } from "../../../session/compaction/transcript-label";
 import { ConversationGraph, conversationGraphShown } from "./conversation-graph";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
-import type { TspPickerAction, TspPickerItem, TspSpan, TspText } from "@oh-my-pi/pi-wire";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
+import { sanitizeText } from "@swcstudio/continuum-utils";
+import type { TspPickerAction, TspPickerItem, TspSpan, TspText } from "@swcstudio/continuum-wire";
 import {
 	advisorLabel,
 	advisorTreeDisplay,
@@ -44,7 +44,7 @@ import { matchesAppInterrupt, matchesSelectCancel, selectKeyId } from "../../../
 import { collectBlocks, type Target, targetCopy, turnPreview } from "./copy-selector";
 import { closeAction, PICKER_KEY, pickerAction } from "./select-sheet";
 import { confirmKbd } from "../../keys/hints";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A persisted session entry as the tree shows it. */
 export type SessionTreeEntry = { id: string; parentId: string | null } & (
@@ -921,9 +921,9 @@ export function TreeSelector(props: TreeSelectorProps): JSXNode {
 			let role: string | undefined;
 			if (isUserRequestEntry(entry)) kind = "user";
 			else if (message?.role === "assistant") kind = "assistant";
-			else if (message?.role === "toolResult") [kind, role] = ["tool", `omp.tool.${message.toolName}`];
-			else if (message?.role === "bashExecution") [kind, role] = ["tool", "omp.tool.bash"];
-			else if (message?.role === "pythonExecution") [kind, role] = ["tool", "omp.tool.eval"];
+			else if (message?.role === "toolResult") [kind, role] = ["tool", `continuum.tool.${message.toolName}`];
+			else if (message?.role === "bashExecution") [kind, role] = ["tool", "continuum.tool.bash"];
+			else if (message?.role === "pythonExecution") [kind, role] = ["tool", "continuum.tool.eval"];
 			const label = labels().get(entry.id);
 			return {
 				id: entry.id,
@@ -1037,7 +1037,7 @@ export function TreeSelector(props: TreeSelectorProps): JSXNode {
 		});
 		const editor = labelEditor();
 		return {
-			look: "omp.tree",
+			look: "continuum.tree",
 			entries: lookRows,
 			field: search(),
 			maxRows: maxVisible,
@@ -1115,7 +1115,7 @@ export function TreeSelector(props: TreeSelectorProps): JSXNode {
 		const editor = labelEditor();
 		if (editor)
 			return [
-				<text text="Label" role="omp.picker.title" />,
+				<text text="Label" role="continuum.picker.title" />,
 				<text spans={[{ t: "Empty to remove", s: "muted" }]} />,
 				<input text={editor.line.text} cursor={editor.line.cursor} prompt="> " sendable={false} />,
 			];
@@ -1141,13 +1141,13 @@ export function TreeSelector(props: TreeSelectorProps): JSXNode {
 			out.push(
 				<text
 					text={rowText(action ?? `${copy.label[0]!.toUpperCase()}${copy.label.slice(1)}`)}
-					role="omp.picker.title"
+					role="continuum.picker.title"
 				/>,
 			);
 			if (label) out.push(<text spans={[{ t: rowText(label), s: "warning" }]} />);
 			out.push(turnPreview(target, copy.content || parts));
 		} else {
-			out.push(<text text={parts} role="omp.picker.title" />);
+			out.push(<text text={parts} role="continuum.picker.title" />);
 			if (label) out.push(<text spans={[{ t: rowText(label), s: "warning" }]} />);
 		}
 		return out;

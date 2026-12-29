@@ -9,8 +9,8 @@ import {
 	prompt,
 	relativePathWithinNormalizedRoot,
 	configBaseDir,
-} from "@oh-my-pi/pi-utils";
-import { flattenRichText, type RichText, type RichTextPart } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-utils";
+import { flattenRichText, type RichText, type RichTextPart } from "@swcstudio/continuum-wire";
 import { richTextToPlainCopy } from "../atoms/format";
 import {
 	isValidManagedSkillName,
@@ -46,7 +46,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export { allowsSkillTokens, SKILL_TOKEN_RE };
 
@@ -72,7 +72,7 @@ export interface Skill {
 	containRoot?: string;
 	/**
 	 * Plugin install path supplying this skill (Claude marketplace plugins).
-	 * `${CLAUDE_PLUGIN_ROOT}` / `${OMP_PLUGIN_ROOT}` in the skill's Markdown
+	 * `${CLAUDE_PLUGIN_ROOT}` / `${CONTINUUM_PLUGIN_ROOT}` in the skill's Markdown
 	 * body are substituted with it when the body is read (#20165).
 	 */
 	pluginRoot?: string;
@@ -188,7 +188,7 @@ interface CollisionResolution {
  * Resolve a same-name skill against what is already loaded.
  * - Precedence, when raw names collide:
  *   1. An authored skill always outranks a registry-installed package
- *      (`omp skill install`, the `skillshare` provider) — installed steps
+ *      (`continuum skill install`, the `skillshare` provider) — installed steps
  *      aside regardless of admission order.
  *   2. A custom-directory skill always outranks a provider skill (#7190's
  *      override contract) — the provider skill steps aside even though it
@@ -425,7 +425,7 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
 	}
 	function isSourceEnabled(source: SourceMeta): boolean {
 		const { provider, level } = source;
-		// Managed skills (auto-learn) are OMP-native and discovered unconditionally
+		// Managed skills (auto-learn) are CONTINUUM-native and discovered unconditionally
 		// — third-party CLI toggles must never silently hide them (cf. #2401). The
 		// master `enabled` flag above still gates them.
 		if (provider === MANAGED_SKILLS_PROVIDER_ID) return true;
@@ -812,7 +812,7 @@ export interface SkillRediscoverySource {
 }
 
 /**
- * Skills to use again after one of them went stale: its instruction file is gone (`omp plugin
+ * Skills to use again after one of them went stale: its instruction file is gone (`continuum plugin
  * upgrade` installed the new version in a new cache directory and deleted the old one), or the
  * registries now install its plugin elsewhere ({@link isSkillSuperseded}). The plugin-root cache
  * and the discovery file cache still name the old directory, so both are dropped first. A holder
@@ -1128,7 +1128,7 @@ export async function loadSkillPromptBody(skill: Pick<Skill, "filePath" | "plugi
 	// diagnostics to the loader, which already parsed this frontmatter.
 	let body = parseFrontmatter(content, { source: skill.filePath, repair: false, level: "off" }).body.trim();
 	// Claude Code parity (#20165): plugin skills resolve ${CLAUDE_PLUGIN_ROOT} /
-	// ${OMP_PLUGIN_ROOT} in the Markdown body when the content is loaded.
+	// ${CONTINUUM_PLUGIN_ROOT} in the Markdown body when the content is loaded.
 	if (skill.pluginRoot !== undefined) body = substitutePluginRoot(body, skill.pluginRoot);
 	return body;
 }

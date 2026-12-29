@@ -5,7 +5,7 @@
 //! parsing, and help rendering all live here, and each command is a thin front
 //! end over [`run`].
 //!
-//! Ported from `omp-shell`, which previously defined all three inline.
+//! Ported from `continuum-shell`, which previously defined all three inline.
 
 // The three front ends are each feature-gated, so a build with only some of
 // them enabled legitimately uses only part of this module.
@@ -19,7 +19,7 @@ use std::{
 	time::Duration,
 };
 
-use omp_continuum::drive;
+use continuum_kernel::drive;
 
 use crate::{
 	host::{INTERRUPTED_EXIT_CODE, ProcContext, ShellPaths},
@@ -596,7 +596,7 @@ fn parse_proc_match_args(
 		ProcMatchOptions { delimiter: "\n".to_string(), signal: 15, ..Default::default() };
 	let mut index = 0;
 	let mut options_done = false;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> std::result::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, (u8, String)> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> std::result::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, (u8, String)> {
 		if !(index < argv.len()) {
 			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
@@ -714,7 +714,7 @@ fn parse_proc_match_args(
 		if !options_done && arg.starts_with('-') && arg != "-" {
 			let chars: Vec<char> = arg[1..].chars().collect();
 			let mut short_index = 0;
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> std::result::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, (u8, String)> {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> std::result::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, (u8, String)> {
 				if !(short_index < chars.len()) {
 					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 				}
@@ -993,7 +993,7 @@ const KILL_CAP: usize = 32;
 /// Why `pkill` refuses to signal its selection, if it does.
 ///
 /// `targets` counts the selected processes it may signal, `spared` the
-/// unselected ones; omp's own process chain counts as neither, since `pkill`
+/// unselected ones; continuum's own process chain counts as neither, since `pkill`
 /// never signals it, and neither does a zombie or, under `-f`, a process
 /// without a command line ([`guard_counts`]). Refused: more than
 /// [`KILL_CAP`] targets, or more than one target and none spared. That
@@ -1078,7 +1078,7 @@ fn select_processes(
 	}
 	if exclude_ancestors {
 		let mut current = by_pid.get(&host_pid).copied().flatten();
-		omp_continuum::unfold(|| match current {
+		continuum_kernel::unfold(|| match current {
 			Some(pid) => {
 			if !forbidden.insert(pid) {
 				return Some(());

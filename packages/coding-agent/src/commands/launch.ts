@@ -2,8 +2,8 @@
  * Root command for the coding agent CLI.
  */
 
-import { Command } from "@oh-my-pi/pi-utils/cli";
-import * as logger from "@oh-my-pi/pi-utils/logger";
+import { Command } from "@swcstudio/continuum-utils/cli";
+import * as logger from "@swcstudio/continuum-utils/logger";
 import { type Args as ParsedArgs, parseArgs, reportCliUsageError } from "../cli/args";
 import { prepareAcpTerminalAuthArgs } from "../modes/acp/terminal-auth";
 import { launchHelp } from "./launch-help";
@@ -36,7 +36,7 @@ export default class Index extends Command {
 			}
 			throw error;
 		}
-		if (process.env.PI_TIMING) logger.startTiming();
+		if (process.env.CONTINUUM_TIMING) logger.startTiming();
 		const runRootCommand = await logger.time("loadRootCommand", loadRunRootCommand);
 		try {
 			await runRootCommand(parsed, args);

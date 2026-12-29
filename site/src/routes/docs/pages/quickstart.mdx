@@ -57,7 +57,7 @@ Your first interactive launch opens the six-step setup wizard:
 5. **Pick a theme:** Move through the list to preview themes live, then press `Enter` to save.
 6. **Keep Continuum up to date:** Choose **Update automatically** (background updates applied on your next launch) or **Notify me** (startup notice only). A source checkout never installs updates in the background; update it with `git pull && bun setup`.
 
-**Note:** If you previously ran Continuum with another agent's home-directory configuration enabled (such as `~/.claude`, `~/.codex`, or `~/.config/opencode`), Continuum shows a one-time prompt offering to **Keep, symlinked**, **Keep, copied**, or **Don't keep** those files in `~/.omp/agent`, since Continuum now reads only project-level files from other agents.
+**Note:** If you previously ran Continuum with another agent's home-directory configuration enabled (such as `~/.claude`, `~/.codex`, or `~/.config/opencode`), Continuum shows a one-time prompt offering to **Keep, symlinked**, **Keep, copied**, or **Don't keep** those files in `~/.continuum/agent`, since Continuum now reads only project-level files from other agents.
 
 After the wizard finishes, the composer prompt opens in your project directory with your active model and git branch in the status line. Later launches go straight to the prompt. Use `/login` to add providers, `/model` to change your default model, or `/setup` to re-run the wizard.
 

@@ -359,7 +359,7 @@ pub(super) mod tests {
 			let _listener = UnixListener::bind_addr(&addr).unwrap();
 			ServerId::peer(&UnixStream::connect_addr(&addr).unwrap()).unwrap()
 		};
-		let mut name = format!("omp-x11-{}", std::process::id()).into_bytes();
+		let mut name = format!("continuum-x11-{}", std::process::id()).into_bytes();
 		let first = peer(&name);
 		name.push(0);
 		assert!(first != peer(&name));

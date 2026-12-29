@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
-import { streamGoogle } from "@oh-my-pi/pi-ai/providers/google";
-import { streamGoogleVertex } from "@oh-my-pi/pi-ai/providers/google-vertex";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
+import { streamGoogle } from "@swcstudio/continuum-ai/providers/google";
+import { streamGoogleVertex } from "@swcstudio/continuum-ai/providers/google-vertex";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
 import { sseResponse } from "./helpers/tai12";
 import { testModel, userMessage } from "./helpers/uai7";
 

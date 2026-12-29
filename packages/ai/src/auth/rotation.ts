@@ -1,5 +1,5 @@
 import { scheduler } from "node:timers/promises";
-import { authPolicyFor } from "@oh-my-pi/pi-catalog/compat/auth";
+import { authPolicyFor } from "@swcstudio/continuum-catalog/compat/auth";
 import { getEnvApiKey } from "../env-api-key";
 import * as AIError from "../error";
 import { isUsageLimitOutcome } from "../error/rate-limit";
@@ -44,7 +44,7 @@ import {
 	usageResetAtMs,
 	windowResetAt,
 } from "./usage-report";
-import { type Returned, BREAK, each, first, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, first, iterateAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Longest sibling block {@link RateLimits.rotate} sleeps out instead of giving

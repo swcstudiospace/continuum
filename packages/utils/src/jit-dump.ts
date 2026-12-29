@@ -1,21 +1,21 @@
 /**
- * JavaScriptCore jitdump, kept to the omp process.
+ * JavaScriptCore jitdump, kept to the continuum process.
  *
  * With `BUN_JSC_useJITDump=1` and `BUN_JSC_jitDumpDirectory=<dir>`, JSC writes
  * `jit-<id>-<pid>.dump`: one record per compiled function, thunk and inline
  * cache, name and machine code included, which native profilers (`sample`,
  * perf) need to name JIT frames. Bun reads the options once, at startup. Left
- * in the environment they reach every Bun process omp spawns (a single
+ * in the environment they reach every Bun process continuum spawns (a single
  * `bun test` run dumps ~200 MB), and Rust spawners copy libc's environ rather
  * than `process.env`.
  *
  * {@link adoptJitDump} confines the dump to this process and clears dumps left
- * by exited ones. The dev launcher sets both variables under `OMP_JITDUMP=1`.
+ * by exited ones. The dev launcher sets both variables under `CONTINUUM_JITDUMP=1`.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { unsetEnv } from "./unset-env";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** The JSC options (as Bun reads them from the environment) that turn the dump on. */
 const DUMP_VARS = ["BUN_JSC_useJITDump", "BUN_JSC_jitDumpDirectory"] as const;

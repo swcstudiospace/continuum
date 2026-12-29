@@ -1,10 +1,18 @@
-import { type AgentMessage, type AgentToolResult, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Model, UsageReport } from "@oh-my-pi/pi-ai";
-import { LoginCancelledError } from "@oh-my-pi/pi-ai/error";
+import { type AgentMessage, type AgentToolResult, ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { Model, UsageReport } from "@swcstudio/continuum-ai";
+import { LoginCancelledError } from "@swcstudio/continuum-ai/error";
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { createRoot, effect, type JSXNode, type KeyEvent, signal, type UiNode, untrack } from "@oh-my-pi/pi-tui";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import {
+	createRoot,
+	effect,
+	type JSXNode,
+	type KeyEvent,
+	signal,
+	type UiNode,
+	untrack,
+} from "@swcstudio/continuum-tui";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import { legacyTextToRichText, shiftImageAtoms } from "../../atoms";
 import { actionKey, formatKeyHint } from "../../ui/keys/hints";
 import {
@@ -14,7 +22,7 @@ import {
 	logger,
 	normalizePathForComparison,
 	sanitizeText,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { ADVISOR_DEFAULT_TOOL_NAMES } from "../../advisor/advise-tool";
 import { loadWatchdogConfigFile, resolveAdvisorConfigEditPath, saveWatchdogConfigFile } from "../../advisor/config";
 import { reset as resetCapabilities } from "../../capability";
@@ -31,7 +39,7 @@ import {
 	unsavedModelPresetWarning,
 } from "../../config/model-presets";
 import { resolveAdvisorRoleSelection, resolveModelOverride, resolveModelRoleValue } from "../../config/model-resolver";
-import { routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
+import { routedModelsAreEqual } from "@swcstudio/continuum-catalog/models";
 import { formatModelSelectorValue } from "../../config/model-selector";
 import type { ModelSpeed } from "../../config/service-tier";
 import { configuredProviderIconValue, saveProviderIcon } from "../../config/provider-icons";
@@ -82,7 +90,7 @@ import { SessionManager } from "../../session/session-manager";
 import { loadPinnedSessionIds, setSessionPinned } from "../../session/session-pins";
 import { FileSessionStorage } from "../../session/session-storage";
 import { listLogoutAccounts, logoutCredential } from "../../slash-commands/helpers/logout";
-import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
+import { providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
 import type { LogoutAccount, LogoutAccountAction } from "../view-model/overlays/logout-account-selector";
 import { describeRedeemOutcome, toResetSelectorAccounts } from "../../slash-commands/helpers/reset-usage";
 import { toSessionPinAccounts } from "../../slash-commands/helpers/session-pin";
@@ -191,15 +199,15 @@ import { cfgDefaultThinkingLevel, cfgRetryFallbackChains, cfgSessionWorktreeScop
 import { cfgTreeFilterMode } from "../settings";
 import { cfgTaskAgentModelOverrides } from "../../task/settings";
 import { previewTheme } from "../../ui/theme/service";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { listThemes } from "@oh-my-pi/pi-tui/theme/loader";
-import { type Break, BREAK, each, eachAsync, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { listThemes } from "@swcstudio/continuum-tui/theme/loader";
+import { type Break, BREAK, each, eachAsync, returning, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** First-use boundary for the provider auth catalog. */
 async function loadProviderAuthUi() {
 	const [{ PASTE_CODE_LOGIN_PROVIDERS }, oauth] = await Promise.all([
-		import("@oh-my-pi/pi-ai"),
-		import("@oh-my-pi/pi-ai/oauth"),
+		import("@swcstudio/continuum-ai"),
+		import("@swcstudio/continuum-ai/oauth"),
 	]);
 	return {
 		PASTE_CODE_LOGIN_PROVIDERS,
@@ -2328,7 +2336,7 @@ export class SelectorController {
 				onRename: async (session, title): Promise<string | undefined> => {
 					if (this.ctx.sessionManager.getSessionFile() === session.path) {
 						// A session that has only been read does not hold
-						// its ownership lease, so another omp process can
+						// its ownership lease, so another continuum process can
 						// claim it; the live rename would then fork onto
 						// a sibling and still report success, leaving the
 						// row here pointing at the old path. Claim the
@@ -2554,7 +2562,7 @@ export class SelectorController {
 	 * {@link SessionManager.isStrandedIn}) into it before resuming: its recorded
 	 * directory is gone and cannot be entered.
 	 * Returns the session file to switch to.
-	 * @throws when the move fails, e.g. another omp process writes the session.
+	 * @throws when the move fails, e.g. another continuum process writes the session.
 	 */
 	async #relocateStranded(sessionPath: string): Promise<{ sessionPath: string; movedFrom?: string }> {
 		const sessionManager = this.ctx.sessionManager;

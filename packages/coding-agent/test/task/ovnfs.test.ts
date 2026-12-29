@@ -1,13 +1,13 @@
 /**
- * A failed ovnfs checkout removal must not erase the record `omp worktree clear`
+ * A failed ovnfs checkout removal must not erase the record `continuum worktree clear`
  * needs. Reusing the slot moves that record aside; a lost creation reply keeps it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { clearWorktrees } from "@oh-my-pi/pi-coding-agent/cli/worktree-cli";
-import { setWorktreesDir } from "@oh-my-pi/pi-utils";
+import { clearWorktrees } from "@swcstudio/continuum-coding-agent/cli/worktree-cli";
+import { setWorktreesDir } from "@swcstudio/continuum-utils";
 import * as client from "../../src/ovnfs/client";
 import * as daemon from "../../src/ovnfs/daemon";
 import { ISOLATION_OWNER_FILE } from "../../src/task/isolation-ownership";
@@ -20,7 +20,7 @@ import { taskIsolationBaseDir } from "../../src/task/worktree";
 import { executorOptions, taskResult } from "../helpers/Ucodingagen10";
 
 const COMMAND = "/opt/ovnfs/ovnfs";
-const STALE = "omp-authrefactor-stale1";
+const STALE = "continuum-authrefactor-stale1";
 
 interface CheckoutRecord {
 	command: string;
@@ -41,16 +41,16 @@ describe("ovnfs checkout recovery", () => {
 	let savedEnv: string | undefined;
 
 	beforeEach(async () => {
-		root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-ovnfs-"));
-		savedEnv = process.env.OMP_WORKTREE_DIR;
-		delete process.env.OMP_WORKTREE_DIR;
+		root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-ovnfs-"));
+		savedEnv = process.env.CONTINUUM_WORKTREE_DIR;
+		delete process.env.CONTINUUM_WORKTREE_DIR;
 		setWorktreesDir(path.join(root, "wt"));
 	});
 
 	afterEach(async () => {
 		setWorktreesDir(undefined);
-		if (savedEnv === undefined) delete process.env.OMP_WORKTREE_DIR;
-		else process.env.OMP_WORKTREE_DIR = savedEnv;
+		if (savedEnv === undefined) delete process.env.CONTINUUM_WORKTREE_DIR;
+		else process.env.CONTINUUM_WORKTREE_DIR = savedEnv;
 		vi.restoreAllMocks();
 		await fs.rm(root, { recursive: true, force: true });
 	});
@@ -129,7 +129,10 @@ describe("ovnfs checkout recovery", () => {
 		const workspace = await ovnfsWorkspace(COMMAND)(repo, agentId);
 
 		const current = await readRecord(baseDir);
-		expect(current).toEqual({ command: COMMAND, checkout: expect.stringMatching(/^omp-authrefactor-[0-9a-f]{6}$/) });
+		expect(current).toEqual({
+			command: COMMAND,
+			checkout: expect.stringMatching(/^continuum-authrefactor-[0-9a-f]{6}$/),
+		});
 		expect(workspace.dir).toBe(`/mnt/ovnfs/${current.checkout}`);
 		const [sibling] = await retainedDirs(baseDir);
 		expect(sibling).toBeString();
@@ -223,7 +226,7 @@ describe("ovnfs checkout recovery", () => {
 		const baseDir = taskIsolationBaseDir(repo, row.id);
 		await expect(ovnfsWorkspace(COMMAND)(repo, row.id)).rejects.toThrow(row.match);
 
-		expect(requested).toMatch(new RegExp(`^omp-${row.id.toLowerCase()}-[0-9a-f]{6}$`));
+		expect(requested).toMatch(new RegExp(`^continuum-${row.id.toLowerCase()}-[0-9a-f]{6}$`));
 		if (row.retained) {
 			expect(removed).toContain(requested);
 			const record = { command: COMMAND, checkout: requested };
@@ -387,7 +390,7 @@ describe("ovnfs checkout recovery", () => {
 		};
 		const captured = vi.spyOn(worktreeModule, "captureIsolationBaseline").mockResolvedValue(baseline);
 		const committed = vi.spyOn(worktreeModule, "commitToBranch").mockResolvedValue({
-			branchName: `omp/task/${agentId}`,
+			branchName: `continuum/task/${agentId}`,
 			baseSha: "base",
 			rootPatch: patch,
 			nestedPatches: [],
@@ -426,7 +429,7 @@ describe("ovnfs checkout recovery", () => {
 			"branch",
 			binaryPatch,
 		);
-		expect(result.branchName).toBe("omp/task/BranchRun");
+		expect(result.branchName).toBe("continuum/task/BranchRun");
 		const start = opened.find(op => op.base);
 		expect(start?.base).toBe("b_1");
 		expect(captured.mock.calls).toEqual([[`/mnt/ovnfs/${start?.name}`, repo]]);

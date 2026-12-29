@@ -1,33 +1,36 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { Agent, CompactionCancelledError, type AgentOptions } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Model, UserMessage } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentSession, type AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { CONTEXT_NOTES_ENTRY_TYPE, getContextNotes } from "@oh-my-pi/pi-coding-agent/session/context-notes";
+import { Agent, CompactionCancelledError, type AgentOptions } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, Model, UserMessage } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentSession, type AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { CONTEXT_NOTES_ENTRY_TYPE, getContextNotes } from "@swcstudio/continuum-coding-agent/session/context-notes";
 import {
 	createCustomMessage,
 	convertToLlm,
 	type CustomMessage,
 	SKILL_PROMPT_MESSAGE_TYPE,
-} from "@oh-my-pi/pi-coding-agent/session/messages";
-import type { CompactionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { ExtensionRuntime, loadExtensionFromFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import { computeNonMessageTokens } from "@oh-my-pi/pi-coding-agent/session/context-usage";
-import { mnemopiBackend } from "@oh-my-pi/pi-coding-agent/mnemopi/backend";
-import type { Tool, ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { ContextNotesTool, NewContextTool } from "@oh-my-pi/pi-coding-agent/tools/context-notes";
-import { BUILTIN_TOOL_NAMES } from "@oh-my-pi/pi-coding-agent/tools/builtin-names";
-import { GrepTool } from "@oh-my-pi/pi-coding-agent/tools/grep";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
+} from "@swcstudio/continuum-coding-agent/session/messages";
+import type { CompactionEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import {
+	ExtensionRuntime,
+	loadExtensionFromFactory,
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
+import { computeNonMessageTokens } from "@swcstudio/continuum-coding-agent/session/context-usage";
+import { mnemopiBackend } from "@swcstudio/continuum-coding-agent/mnemopi/backend";
+import type { Tool, ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ContextNotesTool, NewContextTool } from "@swcstudio/continuum-coding-agent/tools/context-notes";
+import { BUILTIN_TOOL_NAMES } from "@swcstudio/continuum-coding-agent/tools/builtin-names";
+import { GrepTool } from "@swcstudio/continuum-coding-agent/tools/grep";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 
 const authStorage = createInMemoryAuthStorage();

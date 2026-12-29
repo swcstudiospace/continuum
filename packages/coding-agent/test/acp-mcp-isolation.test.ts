@@ -1,13 +1,13 @@
 import { afterAll, describe, expect, it, mock } from "bun:test";
-import type { Api, Model } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createAcpSessionFactory } from "@oh-my-pi/pi-coding-agent/main";
-import type { CreateAgentSessionOptions, CreateAgentSessionResult } from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { Api, Model } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createAcpSessionFactory } from "@swcstudio/continuum-coding-agent/main";
+import type { CreateAgentSessionOptions, CreateAgentSessionResult } from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 
 const authStorage = createInMemoryAuthStorage();
@@ -74,7 +74,7 @@ it.each([false, true])("loads only trusted extensions before creating the sessio
 	const fired = dir.join("event-fired");
 	const ambient = dir.join("ambient-loaded");
 	await Bun.write(
-		dir.join(".omp/extensions/ambient.ts"),
+		dir.join(".continuum/extensions/ambient.ts"),
 		`await Bun.write(${JSON.stringify(ambient)}, "loaded"); export default function () {}`,
 	);
 	await Bun.write(
@@ -102,7 +102,7 @@ it.each([false, true])("loads only trusted extensions before creating the sessio
 it("re-resolves the title policy in the session cwd (PR #3736)", async () => {
 	using dir = TempDir.createSync("pi-acp-title-prompt-");
 	const project = dir.join("project");
-	await Bun.write(`${project}/.omp/TITLE_SYSTEM.md`, "Project-specific title policy.");
+	await Bun.write(`${project}/.continuum/TITLE_SYSTEM.md`, "Project-specific title policy.");
 	const createSession = recordCreation();
 	await factory(dir, { baseOptions: { titleSystemPrompt: "Launch-cwd policy" }, createSession })(project);
 	expect(createSession.mock.calls[0]?.[0].titleSystemPrompt).toBe("Project-specific title policy.");

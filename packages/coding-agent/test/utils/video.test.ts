@@ -8,7 +8,7 @@ import {
 	parseVideoSelector,
 	parseVideoTimestamp,
 	splitVideoReadTarget,
-} from "@oh-my-pi/pi-coding-agent/utils/video";
+} from "@swcstudio/continuum-coding-agent/utils/video";
 
 describe("video selectors", () => {
 	it.each([

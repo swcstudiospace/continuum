@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { runEvalShell } from "@oh-my-pi/pi-coding-agent/eval/shell-bridge";
+import type { ImageContent } from "@swcstudio/continuum-ai";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { runEvalShell } from "@swcstudio/continuum-coding-agent/eval/shell-bridge";
 import {
 	applyDirenvPreflight,
 	type BashExecutorOptions,
@@ -13,30 +13,30 @@ import {
 	executeBash,
 	isPersistentShellCdCommand,
 	releaseShellSessions,
-} from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
-import * as direnvModule from "@oh-my-pi/pi-coding-agent/exec/direnv";
-import { cfgBashDirenvLoadTimeoutMs, cfgShellPath } from "@oh-my-pi/pi-coding-agent/exec/settings";
+} from "@swcstudio/continuum-coding-agent/exec/bash-executor";
+import * as direnvModule from "@swcstudio/continuum-coding-agent/exec/direnv";
+import { cfgBashDirenvLoadTimeoutMs, cfgShellPath } from "@swcstudio/continuum-coding-agent/exec/settings";
 import {
 	cfgToolsArtifactHeadBytes,
 	cfgToolsArtifactSpillThreshold,
 	cfgToolsArtifactTailBytes,
 	cfgToolsArtifactTailLines,
-} from "@oh-my-pi/pi-coding-agent/tools/settings";
-import { evaluateLoopCondition } from "@oh-my-pi/pi-coding-agent/modes/loop-condition";
+} from "@swcstudio/continuum-coding-agent/tools/settings";
+import { evaluateLoopCondition } from "@swcstudio/continuum-coding-agent/modes/loop-condition";
 import {
 	attachedShellVisualization,
 	defaultShellVizPreferences,
 	persistedShellTrace,
 	readShellPresentation,
-} from "@oh-my-pi/pi-coding-agent/tools/shell-viz";
-import { DEFAULT_MAX_BYTES } from "@oh-my-pi/pi-coding-agent/tools/streaming-output";
-import { saveImagesToTemp } from "@oh-my-pi/pi-coding-agent/utils/image-temp";
-import * as shellSnapshot from "@oh-my-pi/pi-coding-agent/utils/shell-snapshot";
-import { encodeTerminalImage } from "@oh-my-pi/pi-coding-agent/utils/terminal-graphics";
-import type { Shell, ShellRunResult } from "@oh-my-pi/pi-natives";
-import * as piNatives from "@oh-my-pi/pi-natives";
-import { $which, removeSyncWithRetries } from "@oh-my-pi/pi-utils";
-import { isShellTrace, type ShellTrace } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-coding-agent/tools/shell-viz";
+import { DEFAULT_MAX_BYTES } from "@swcstudio/continuum-coding-agent/tools/streaming-output";
+import { saveImagesToTemp } from "@swcstudio/continuum-coding-agent/utils/image-temp";
+import * as shellSnapshot from "@swcstudio/continuum-coding-agent/utils/shell-snapshot";
+import { encodeTerminalImage } from "@swcstudio/continuum-coding-agent/utils/terminal-graphics";
+import type { Shell, ShellRunResult } from "@swcstudio/continuum-natives";
+import * as piNatives from "@swcstudio/continuum-natives";
+import { $which, removeSyncWithRetries } from "@swcstudio/continuum-utils";
+import { isShellTrace, type ShellTrace } from "@swcstudio/continuum-wire";
 import { fileToolSession } from "./helpers/Ucodingagen24";
 
 // Schema default for `tools.artifactHeadBytes` (20 KB) used by the output sink.
@@ -45,7 +45,7 @@ const PNG = (data: string): ImageContent => ({ type: "image", mimeType: "image/p
 const IMAGE = PNG("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC");
 const unix = process.platform !== "win32";
 const itUnix = it.skipIf(!unix);
-const pty = unix && Bun.env.PI_NO_PTY !== "1";
+const pty = unix && Bun.env.CONTINUUM_NO_PTY !== "1";
 const findShell = (name: string) =>
 	["/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"].map(dir => path.join(dir, name)).find(fs.existsSync);
 const zshPath = findShell("zsh");
@@ -168,7 +168,7 @@ describe("executeBash", () => {
 		executeBash(command, { cwd: tempDir, timeout: 5000, ...options });
 
 	beforeEach(async () => {
-		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-bash-exec-"));
+		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-bash-exec-"));
 		resetSettingsForTest();
 		await Settings.init({ inMemory: true, cwd: tempDir });
 	});
@@ -369,8 +369,8 @@ describe("executeBash", () => {
 	});
 
 	it("honors cwd, env defaults, and non-zero exit codes without cancellation", async () => {
-		const result = await run('pwd; echo "$AGENT:$GIT_TERMINAL_PROMPT:$PI_TEST_ENV"; exit 7', {
-			env: { PI_TEST_ENV: "hello" },
+		const result = await run('pwd; echo "$AGENT:$GIT_TERMINAL_PROMPT:$CONTINUUM_TEST_ENV"; exit 7', {
+			env: { CONTINUUM_TEST_ENV: "hello" },
 		});
 		expect(result).toMatchObject({ exitCode: 7, cancelled: false, output: `${tempDir}\n1:0:hello\n` });
 	});
@@ -725,8 +725,10 @@ describe("executeBash", () => {
 		settled.resolve(nativeResult());
 		await Bun.sleep(0);
 		vi.restoreAllMocks();
-		await run("export PI_AFTER_ABORT=still_persistent", { sessionKey });
-		expect((await run("printf '%s\n' \"$PI_AFTER_ABORT\"", { sessionKey })).output.trim()).toBe("still_persistent");
+		await run("export CONTINUUM_AFTER_ABORT=still_persistent", { sessionKey });
+		expect((await run("printf '%s\n' \"$CONTINUUM_AFTER_ABORT\"", { sessionKey })).output.trim()).toBe(
+			"still_persistent",
+		);
 	});
 
 	itUnix("drains a session's namespaced cancelled commands, leaving other sessions' alone", async () => {
@@ -796,10 +798,10 @@ describe("executeBash", () => {
 			evaluateLoopCondition({ command, until: false }, { cwd: tempDir, timeoutMs: 5000, sessionId });
 		try {
 			for (const [key, name] of [
-				[id, "PI_PLAIN"],
-				[other, "PI_OTHER"],
-				[pathLike, "PI_PATH_KEY"],
-				[colonId, "PI_COLON"],
+				[id, "CONTINUUM_PLAIN"],
+				[other, "CONTINUUM_OTHER"],
+				[pathLike, "CONTINUUM_PATH_KEY"],
+				[colonId, "CONTINUUM_COLON"],
 			]) {
 				await runIn(key, `${name}=kept`);
 				if (key !== pathLike) expect(await loop(key, `${name}_LOOP=kept`)).toEqual(cont);
@@ -807,15 +809,15 @@ describe("executeBash", () => {
 			releaseShellSessions(id);
 			releaseShellSessions(colonId);
 			for (const [key, name] of [
-				[id, "PI_PLAIN"],
-				[colonId, "PI_COLON"],
+				[id, "CONTINUUM_PLAIN"],
+				[colonId, "CONTINUUM_COLON"],
 			]) {
 				expect((await runIn(key, `printf "[%s]" "$${name}"`)).output).toBe("[]");
 				expect(await loop(key, `test -z "$${name}_LOOP"`)).toEqual(cont);
 			}
-			expect((await runIn(pathLike, 'printf "[%s]" "$PI_PATH_KEY"')).output).toBe("[kept]");
-			expect((await runIn(other, 'printf "[%s]" "$PI_OTHER"')).output).toBe("[kept]");
-			expect(await loop(other, 'test "$PI_OTHER_LOOP" = kept')).toEqual(cont);
+			expect((await runIn(pathLike, 'printf "[%s]" "$CONTINUUM_PATH_KEY"')).output).toBe("[kept]");
+			expect((await runIn(other, 'printf "[%s]" "$CONTINUUM_OTHER"')).output).toBe("[kept]");
+			expect(await loop(other, 'test "$CONTINUUM_OTHER_LOOP" = kept')).toEqual(cont);
 		} finally {
 			for (const key of [id, other, colonId, pathLike]) releaseShellSessions(key);
 		}
@@ -831,7 +833,7 @@ describe("executeBash", () => {
 		let pid: number | undefined;
 		try {
 			const pending = loop(
-				`PI_IN_USE_LOOP=kept; ${shellQuote(sleepBin)} 30 >/dev/null 2>&1 & echo $! > ${shellQuote(pidFile)}; while [ ! -f ${shellQuote(gateFile)} ]; do sleep 0.02; done`,
+				`CONTINUUM_IN_USE_LOOP=kept; ${shellQuote(sleepBin)} 30 >/dev/null 2>&1 & echo $! > ${shellQuote(pidFile)}; while [ ! -f ${shellQuote(gateFile)} ]; do sleep 0.02; done`,
 			);
 			pid = await waitForPid(pidFile);
 			// The cached key goes now; the shell cannot be retained while still in use.
@@ -843,7 +845,7 @@ describe("executeBash", () => {
 			// Drop the spy's `mock.contexts` so it does not keep the released Shell alive across gc.
 			liveJobsSpy.mockRestore();
 			// A follow-up starts a fresh shell; the released one stays retained while its child runs.
-			expect(await loop('test -z "$PI_IN_USE_LOOP"')).toEqual({ kind: "continue" });
+			expect(await loop('test -z "$CONTINUUM_IN_USE_LOOP"')).toEqual({ kind: "continue" });
 			Bun.gc(true);
 			await Bun.sleep(50);
 			expect(isAlive(pid)).toBe(true);
@@ -1004,7 +1006,7 @@ describe("executeBash", () => {
 				[
 					"unalias -a 2>/dev/null || true",
 					"shopt -s expand_aliases",
-					"export PI_SNAPSHOT_TEST=from_snapshot",
+					"export CONTINUUM_SNAPSHOT_TEST=from_snapshot",
 					"alias -- shout='(echo one; echo two) | tr a-z A-Z && echo done'",
 					"",
 				].join("\n"),
@@ -1012,7 +1014,7 @@ describe("executeBash", () => {
 			mockShellConfig(snapshotBash, { HOME: Bun.env.HOME ?? tempDir });
 			vi.spyOn(shellSnapshot, "getOrCreateSnapshot").mockResolvedValue(snapshotPath);
 			await run("true", { sessionKey: "snapshot-test" });
-			const result = await run("shout\necho $PI_SNAPSHOT_TEST", { sessionKey: "snapshot-test" });
+			const result = await run("shout\necho $CONTINUUM_SNAPSHOT_TEST", { sessionKey: "snapshot-test" });
 			expect(result).toMatchObject({ cancelled: false, exitCode: 0 });
 			expect(result.output.trim().split("\n")).toEqual(["ONE", "TWO", "done", "from_snapshot"]);
 		},

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-storage";
-import { parseStencilResetCredits, stencilUsageProvider } from "@oh-my-pi/pi-ai/usage/stencil";
-import { consumeStencilResetCredit, listStencilResetCredits } from "@oh-my-pi/pi-ai/usage/stencil-reset";
-import { isRecord } from "@oh-my-pi/pi-ai/utils";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai/auth-storage";
+import { parseStencilResetCredits, stencilUsageProvider } from "@swcstudio/continuum-ai/usage/stencil";
+import { consumeStencilResetCredit, listStencilResetCredits } from "@swcstudio/continuum-ai/usage/stencil-reset";
+import { isRecord } from "@swcstudio/continuum-ai/utils";
 import { oauthCredential } from "./helpers/uai1";
 
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -153,7 +153,7 @@ describe("Stencil reset wire", () => {
 			},
 		});
 		const result = await consumeStencilResetCredit({
-			accessToken: "omp-token",
+			accessToken: "continuum-token",
 			baseUrl: `${cloud.origin}/v1`,
 			fetch,
 			creditId: CREDIT.id,
@@ -169,7 +169,7 @@ describe("Stencil reset wire", () => {
 			creditId: CREDIT.id,
 			redeemRequestId: "req_12345678",
 		});
-		expect(cloud.posts[0].headers.get("authorization")).toBe("Bearer omp-token");
+		expect(cloud.posts[0].headers.get("authorization")).toBe("Bearer continuum-token");
 		expect(cloud.posts[0].headers.get("content-type")).toBe("application/json");
 	});
 
@@ -261,7 +261,7 @@ async function storageFor(origin: string) {
 	});
 	cleanups.push(() => storage.close());
 	await storage.credentials.set("stencil", [
-		oauthCredential("pass", { access: "omp-access", email: "me@example.com" }),
+		oauthCredential("pass", { access: "continuum-access", email: "me@example.com" }),
 	]);
 	const account = storage.oauth.accounts("stencil")[0];
 	if (!account) throw new Error("Expected stored stencil credential");
@@ -313,7 +313,7 @@ describe("ResetCredits for the omp pass", () => {
 			cleared: ["stencil:5h", "stencil:7d"],
 		});
 		expect(cloud.posts.map(post => post.creditId)).toEqual([CREDIT.id]);
-		expect(cloud.posts[0].headers.get("authorization")).toBe("Bearer omp-access");
+		expect(cloud.posts[0].headers.get("authorization")).toBe("Bearer continuum-access");
 		expect(f.staleUsageNotices).toContain("stencil");
 	});
 

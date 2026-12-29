@@ -1,4 +1,4 @@
-import { parseFrontmatter } from "@oh-my-pi/pi-utils";
+import { parseFrontmatter } from "@swcstudio/continuum-utils";
 import { slashCommandCapability } from "../capability/slash-command";
 import { slashCommandFrontmatterDisplay } from "./inventory/inspector-model";
 import type { EffectiveExtensionRoots } from "../capability/types";
@@ -7,7 +7,7 @@ import type { SlashCommand } from "../discovery";
 import { loadCapability } from "../discovery";
 import { EMBEDDED_COMMAND_TEMPLATES } from "../task/commands";
 import { parseCommandArgs } from "../utils/command-args";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export type SlashCommandSource = "extension" | "prompt" | "skill";
 

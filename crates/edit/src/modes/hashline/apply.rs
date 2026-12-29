@@ -162,7 +162,7 @@ pub(super) fn replacement_group(edits: &[Edit], start: usize) -> Option<Replacem
 	let mut insert_indices = Vec::new();
 	let mut payload = Vec::new();
 	let mut i = start;
-	omp_continuum::unfold(|| match edits.get(i) {
+	continuum_kernel::unfold(|| match edits.get(i) {
 		Some(Edit::Insert {
 			cursor: Cursor::BeforeAnchor(anchor),
 			text,
@@ -182,7 +182,7 @@ pub(super) fn replacement_group(edits: &[Edit], start: usize) -> Option<Replacem
 	});
 	let mut delete_indices = Vec::new();
 	let mut expected = anchor_line;
-	omp_continuum::unfold(|| match edits.get(i) {
+	continuum_kernel::unfold(|| match edits.get(i) {
 		Some(Edit::Delete { anchor, line_num, .. }) => {
 			if anchor.line != expected || *line_num != op_line {
 				return Some(());
@@ -445,7 +445,7 @@ fn classify_echoes(
 	let mut ambiguities = Vec::new();
 	let mut accepted = Vec::new();
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= edits.len() {
 			return Some(());
 		}
@@ -543,7 +543,7 @@ fn indent_columns(line: &str) -> usize {
 }
 fn nearest_content<'a>(lines: &[&'a str], start: isize, step: isize) -> Option<&'a str> {
 	let mut index = start;
-	if omp_continuum::unfold(|| {
+	if continuum_kernel::unfold(|| {
 		if !(index >= 0 && (index as usize) < lines.len()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -580,7 +580,7 @@ fn source_deleted(edits: &[Edit], line: u32) -> bool {
 fn effective_trailing(group: &ReplacementGroup, edits: &[Edit], lines: &[&str]) -> u32 {
 	let mut line = group.end;
 	let mut survivor = group.end + 1;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(line > group.start
 			&& survivor as usize <= lines.len()
 			&& !source_deleted(edits, survivor)
@@ -800,7 +800,7 @@ fn splice_variants(
 		.collect();
 	let mut out = Vec::new();
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= edits.len() {
 			return Some(());
 		}
@@ -855,7 +855,7 @@ fn boundary_fix_rejection(
 	let mut groups = Vec::new();
 	let mut ambiguous = None;
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= edits.len() {
 			return Some(());
 		}
@@ -1007,7 +1007,7 @@ fn body_relocatable(rows: &[&str], path: &str) -> bool {
 		return false;
 	};
 	let mut line = 1_usize;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if line > last {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -1453,7 +1453,7 @@ fn echo_outcome(
 	literal: &[u32],
 ) -> Option<EditError> {
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if i >= edits.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}

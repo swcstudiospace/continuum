@@ -4,11 +4,11 @@
  * under each `endpoint-type` in `rules/providers/<id>.kdl`, plus the cached
  * outcome per provider endpoint.
  */
-import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
+import { isRecord } from "@swcstudio/continuum-utils/type-guards";
 import { type EndpointTypeCacheKey, readCachedEndpointType, writeCachedEndpointType } from "../model-cache";
 import rules from "./rules.json";
 import type { EndpointDetectRule } from "./types";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** One HTTP response to a planned GET; header names lowercased. */
 export interface EndpointObservation {

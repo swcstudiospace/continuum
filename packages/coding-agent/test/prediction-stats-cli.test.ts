@@ -1,13 +1,16 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { recordPredictionAcceptance, recordPredictionOffers } from "@oh-my-pi/pi-coding-agent/session/session-index";
-import { getHistoryDbPath } from "@oh-my-pi/pi-utils";
+import {
+	recordPredictionAcceptance,
+	recordPredictionOffers,
+} from "@swcstudio/continuum-coding-agent/session/session-index";
+import { getHistoryDbPath } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
 import { useTempAgentDir } from "./helpers/session-dirs-3";
 
-describe("omp stats --predictions", () => {
-	const dirs = useTempAgentDir("omp-prediction-stats-");
+describe("continuum stats --predictions", () => {
+	const dirs = useTempAgentDir("continuum-prediction-stats-");
 	const cli = path.join(import.meta.dir, "../src/cli.ts");
 
 	async function stats(...args: string[]): Promise<string> {

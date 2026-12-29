@@ -2,14 +2,14 @@ import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { postmortem } from "@oh-my-pi/pi-utils";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import * as executorModule from "@oh-my-pi/pi-coding-agent/task/executor";
-import { nativeWorkspace, runIsolatedSubprocess } from "@oh-my-pi/pi-coding-agent/task/isolation-runner";
-import * as worktreeModule from "@oh-my-pi/pi-coding-agent/task/worktree";
-import * as natives from "@oh-my-pi/pi-natives";
+import { postmortem } from "@swcstudio/continuum-utils";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import * as executorModule from "@swcstudio/continuum-coding-agent/task/executor";
+import { nativeWorkspace, runIsolatedSubprocess } from "@swcstudio/continuum-coding-agent/task/isolation-runner";
+import * as worktreeModule from "@swcstudio/continuum-coding-agent/task/worktree";
+import * as natives from "@swcstudio/continuum-natives";
 import { executorOptions, taskResult } from "../helpers/Ucodingagen10";
 
 const tempRoots: string[] = [];
@@ -33,7 +33,7 @@ async function commitsAcrossRelease(
 	releasePatch: string,
 	options: { cleanup?: () => Promise<void>; afterRun?: () => Promise<void> } = {},
 ): Promise<number> {
-	const artifactsDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-isolation-release-"));
+	const artifactsDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-isolation-release-"));
 	tempRoots.push(artifactsDir);
 	const result = taskResult(id, "task", { output: "done", durationMs: 1, requests: 0 });
 	const baseline = {
@@ -51,7 +51,7 @@ async function commitsAcrossRelease(
 	vi.spyOn(worktreeModule, "captureDeltaPatch").mockResolvedValue({ rootPatch: releasePatch, nestedPatches: [] });
 	const commitSpy = vi.spyOn(worktreeModule, "commitToBranch").mockImplementation(async () => {
 		events.push("commit");
-		return { branchName: `omp/task/${id}`, baseSha: "base", rootPatch: runEndPatch, nestedPatches: [] };
+		return { branchName: `continuum/task/${id}`, baseSha: "base", rootPatch: runEndPatch, nestedPatches: [] };
 	});
 	const session = {
 		prepareForHeadlessAdvisorDrain: () => {},
@@ -113,7 +113,7 @@ describe("isolated agent release", () => {
 	});
 
 	it("keeps a timed-out shutdown release alive until the sandbox is removed", async () => {
-		const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "omp-signal-isolation-"));
+		const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-signal-isolation-"));
 		tempRoots.push(sandbox);
 		const finishCleanup = Promise.withResolvers<void>();
 		const registrations = vi.spyOn(postmortem, "register");

@@ -22,6 +22,7 @@ use std::{
 	},
 };
 
+use continuum_shell::{SpeechAudio, SpeechHost, SpeechOutcome, SpeechRequest, SpeechVoice};
 use futures::future::BoxFuture;
 use napi::{
 	Env, Status,
@@ -29,7 +30,6 @@ use napi::{
 	threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode},
 };
 use napi_derive::napi;
-use omp_shell::{SpeechAudio, SpeechHost, SpeechOutcome, SpeechRequest, SpeechVoice};
 
 /// What a [`ShellSpeechRequest`] asks of the handler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

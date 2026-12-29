@@ -1,23 +1,23 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { clearOmpExtensionCliRoots } from "@oh-my-pi/pi-coding-agent/discovery/omp-extension-roots";
-import { runRootCommand } from "@oh-my-pi/pi-coding-agent/main";
-import type { CreateAgentSessionResult } from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { logger, postmortem, TempDir } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { clearContinuumExtensionCliRoots } from "@swcstudio/continuum-coding-agent/discovery/continuum-extension-roots";
+import { runRootCommand } from "@swcstudio/continuum-coding-agent/main";
+import type { CreateAgentSessionResult } from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { logger, postmortem, TempDir } from "@swcstudio/continuum-utils";
 
 import { createSessionDefaults } from "./helpers/session-defaults";
 import { restoreEnvValue } from "./helpers/settings-test-state";
 import { headlessArgs } from "./helpers/Ucodingagen29";
 
-const originalNoPty = Bun.env.PI_NO_PTY;
+const originalNoPty = Bun.env.CONTINUUM_NO_PTY;
 
 afterEach(() => {
 	// ACP startup sets it process-wide, which would skip PTY tests in later files.
-	restoreEnvValue("PI_NO_PTY", originalNoPty);
-	clearOmpExtensionCliRoots();
+	restoreEnvValue("CONTINUUM_NO_PTY", originalNoPty);
+	clearContinuumExtensionCliRoots();
 	logger.endTiming();
 });
 
@@ -50,9 +50,9 @@ describe("startup timing after a headless runner starts", () => {
 			dispose: () => manager.close(),
 		} as unknown as AgentSession;
 		const quitSpy = spyOn(postmortem, "quit").mockImplementation(async () => {});
-		// Print mode intentionally keeps recording under PI_TIMING; this case covers the default.
-		const savedTiming = process.env.PI_TIMING;
-		delete process.env.PI_TIMING;
+		// Print mode intentionally keeps recording under CONTINUUM_TIMING; this case covers the default.
+		const savedTiming = process.env.CONTINUUM_TIMING;
+		delete process.env.CONTINUUM_TIMING;
 		try {
 			await runRootCommand(headlessArgs(["--print", "hello"], dir.path()), ["--print", "hello"], {
 				discoverAuthStorage: async () => authStorage,
@@ -60,7 +60,7 @@ describe("startup timing after a headless runner starts", () => {
 				createAgentSession: async () => ({ session }) as unknown as CreateAgentSessionResult,
 			});
 		} finally {
-			if (savedTiming !== undefined) process.env.PI_TIMING = savedTiming;
+			if (savedTiming !== undefined) process.env.CONTINUUM_TIMING = savedTiming;
 			quitSpy.mockRestore();
 			authStorage.close();
 			await manager.close().catch(() => undefined);

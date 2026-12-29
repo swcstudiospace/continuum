@@ -21,9 +21,9 @@ import type {
 	ProviderRetry,
 	RawSseEvent,
 	SimpleStreamOptions,
-} from "@oh-my-pi/pi-ai";
-import { logger } from "@oh-my-pi/pi-utils";
-import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-ai";
+import { logger } from "@swcstudio/continuum-utils";
+import { type Break, BREAK, each, forInKeys, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Silence (ms) a settled reply keeps as `longestSilenceMs`. */
 export const SILENCE_RECORD_MS = 60_000;

@@ -1,4 +1,4 @@
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
 import type {
 	AuthAccountPolicies,
@@ -9,7 +9,7 @@ import type {
 	OAuthCredential,
 } from "./types";
 import { DEFAULT_USAGE_RESERVE_PCT } from "./types";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Whether every identity field set on `selector` matches `identity`. */
 export function matchesAuthAccountSelector(selector: AuthAccountSelector, identity: OAuthAccountIdentity): boolean {

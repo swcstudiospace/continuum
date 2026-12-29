@@ -23,8 +23,8 @@
  * - The Anthropic slow-mode lane registry: the worker's process singleton takes
  *   its lanes from main's, so every thread shares one state per account.
  */
-import { AuthStorage, type SessionRestrictionLease, type UsageProvider } from "@oh-my-pi/pi-ai";
-import { getBundledProviders } from "@oh-my-pi/pi-catalog/models";
+import { AuthStorage, type SessionRestrictionLease, type UsageProvider } from "@swcstudio/continuum-ai";
+import { getBundledProviders } from "@swcstudio/continuum-catalog/models";
 import {
 	ApiKeyRequiredError,
 	AuthBrokerError,
@@ -36,8 +36,8 @@ import {
 	OAuthRefreshUnavailableError,
 	OnPromptRequiredError,
 	SealedCredentialError,
-} from "@oh-my-pi/pi-ai/error";
-import { logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/error";
+import { logger } from "@swcstudio/continuum-utils";
 import { ModelRegistry } from "../../config/model-registry";
 import {
 	AnthropicSlowModeController,
@@ -70,7 +70,7 @@ import {
 } from "./auth-remote";
 import { fromWireMirrorBatch, RemoteModelRegistryOwner, toWireMirrorBatch } from "./model-registry-mirror";
 import { trackWorkerSubscription, type WireCallback } from "./support";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Worker function that builds, composes, and keeps its mirror of a main registry. */
 type MirrorHost = WireCallback<[registry: ModelRegistry]>;

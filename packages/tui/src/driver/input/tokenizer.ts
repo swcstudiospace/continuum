@@ -26,7 +26,7 @@
 import { type Clock, systemClock } from "./clock";
 import { TSP_OPENERS } from "./tsp";
 import { isWin32RecordHead, readWin32PasteRecord } from "./win32";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface TokenSink {
 	/** One complete sequence: a single character, an escape sequence, or an unterminated head flushed on timeout. */

@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Task (subagent spawns): the batch's shared context, then one `agent` node
  * per subagent: pending while the call streams, live from progress
@@ -11,9 +11,9 @@
  * markdown, the spawn list or agent rows, the run footer. Agent names take
  * their session identity colour (`agent-identity.ts`).
  */
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import { formatDuration, formatNumber, pluralize, sanitizeText } from "@oh-my-pi/pi-utils";
-import type { TspAgentProps, TspPropNode, TspSpan, TspTone } from "@oh-my-pi/pi-wire";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import { formatDuration, formatNumber, pluralize, sanitizeText } from "@swcstudio/continuum-utils";
+import type { TspAgentProps, TspPropNode, TspSpan, TspTone } from "@swcstudio/continuum-wire";
 import { repairDoubleEncodedJsonString } from "../../task/repair-args";
 import {
 	type AgentProgress,
@@ -44,7 +44,7 @@ import {
 	taskSummary,
 } from "./task/model";
 import { toolCallDetail } from "./task/rows";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** What the task look draws from (`term.task`). */
 export interface TaskTerm {
@@ -79,22 +79,22 @@ function renderContextOf(state: ToolViewState): TaskRenderContext {
 function ContextLine(props: { readonly args: Partial<TaskParams> | undefined }): JSXNode {
 	const line = contextSource(props.args).replace(/\s+/g, " ").trim();
 	if (!line) return undefined;
-	return <text spans={[{ s: "muted", t: line }]} wrap="word" lines={2} role="omp.tool.context" />;
+	return <text spans={[{ s: "muted", t: line }]} wrap="word" lines={2} role="continuum.tool.context" />;
 }
 
 /** A brief as markdown (an agent's first child and its row's hover card); undefined when empty. */
 function assignmentNode(raw: string | undefined): TspPropNode | undefined {
 	const text = raw ? sanitizeText(repairDoubleEncodedJsonString(raw)).trim() : "";
-	return text ? { k: "md", p: { role: "omp.task.assignment", text } } : undefined;
+	return text ? { k: "md", p: { role: "continuum.task.assignment", text } } : undefined;
 }
 
 function Assignment(props: { readonly node: TspPropNode | undefined }): JSXNode {
 	if (props.node?.k !== "md") return undefined;
-	return <md role="omp.task.assignment" text={props.node.p?.text ?? ""} />;
+	return <md role="continuum.task.assignment" text={props.node.p?.text ?? ""} />;
 }
 
 function errorLine(message: string, token = "error"): JSXNode {
-	return <text role="omp.tool.error" spans={[{ s: token, t: message }]} wrap="word" />;
+	return <text role="continuum.tool.error" spans={[{ s: token, t: message }]} wrap="word" />;
 }
 
 interface DescribeState {
@@ -273,7 +273,7 @@ function resultAgent(result: SingleResult, state: DescribeState, depth: number):
 			{structured !== undefined ? (
 				<json value={structured} open={1} />
 			) : output ? (
-				<md role="omp.task.output" text={output} />
+				<md role="continuum.task.output" text={output} />
 			) : undefined}
 			{result.stderr.trim() && !success ? <ansi text={result.stderr} preview={{ lines: 6 }} /> : undefined}
 			{artifacts.length > 0 ? <kv items={artifacts} /> : undefined}
@@ -409,7 +409,7 @@ function resultView(
 			...agents,
 			agents.length === 0 ? <NoteText message={text.trim() || "No results"} token="dim" /> : undefined,
 			trailer ? (
-				<text role="omp.tool.stats" spans={[{ s: "muted", t: sanitizeText(trailer) }]} wrap="word" />
+				<text role="continuum.tool.stats" spans={[{ s: "muted", t: sanitizeText(trailer) }]} wrap="word" />
 			) : undefined,
 		],
 		term,

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { AuthBrokerRefresher } from "@oh-my-pi/pi-ai/auth-broker";
-import * as oauthUtils from "@oh-my-pi/pi-ai/registry/oauth";
-import { logger, TempDir } from "@oh-my-pi/pi-utils";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import { AuthBrokerRefresher } from "@swcstudio/continuum-ai/auth-broker";
+import * as oauthUtils from "@swcstudio/continuum-ai/registry/oauth";
+import { logger, TempDir } from "@swcstudio/continuum-utils";
 
 const NOW = 1_700_000_000_000;
 const SKEW = 5 * 60_000;

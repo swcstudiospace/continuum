@@ -2,7 +2,7 @@
 //!
 //! The per-platform backends in [`crate::device`] own device access, format
 //! conversion, channel mixing, and resampling. The engine exposes one stable
-//! mono `f32` contract: the N-API classes in omp-natives adapt it to
+//! mono `f32` contract: the N-API classes in continuum-natives adapt it to
 //! TypeScript, and [`crate::live`] shares [`PlaybackStream`] for remote-audio
 //! rendering.
 //!
@@ -141,7 +141,7 @@ impl PlaybackState {
 	/// Resolve once every queued sample reached the speaker (or the stream
 	/// stopped). Used by the N-API `AudioPlayback.end()` graceful-close path.
 	pub async fn wait_for_drain(&self) {
-		omp_continuum::drive((), |()| async move {
+		continuum_kernel::drive((), |()| async move {
 			let notified = self.notify.notified();
 			if self.drained.load(Ordering::Acquire) || self.stopped.load(Ordering::Acquire) {
 				return std::ops::ControlFlow::Break(());
@@ -576,7 +576,7 @@ impl Renderer {
 				.min(pauses.stretch_cap.saturating_sub(self.pause_stretched));
 		}
 		if depth > target + pauses.trim_margin {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(depth > target && self.load_current() && self.upcoming_quiet(pauses.window)) {
 					return Some(());
 				}
@@ -684,7 +684,7 @@ impl Renderer {
 		}
 		let copied_from = output_offset;
 		let gain = self.state.gain();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if output_offset >= output.len() {
 				return Some(());
 			}
@@ -855,7 +855,7 @@ pub type CaptureOpened<T> = VoiceResult<(CaptureStream, T)>;
 static CAPTURE_OPENER: LazyLock<VoiceResult<mpsc::Sender<OpenJob>>> = LazyLock::new(|| {
 	let (jobs, queue) = mpsc::channel::<OpenJob>();
 	std::thread::Builder::new()
-		.name("omp-audio-open".to_owned())
+		.name("continuum-audio-open".to_owned())
 		.stack_size(256 * 1024)
 		.spawn(move || queue.into_iter().for_each(|job| job()))
 		.map(|_| jobs)
@@ -1349,7 +1349,7 @@ mod tests {
 
 	#[test]
 	fn opt_in_default_playback_initializes_and_stops() {
-		if env::var_os("OMP_NATIVE_AUDIO_PLAYBACK_TEST").is_none() {
+		if env::var_os("CONTINUUM_NATIVE_AUDIO_PLAYBACK_TEST").is_none() {
 			return;
 		}
 
@@ -1359,7 +1359,7 @@ mod tests {
 
 	#[test]
 	fn opt_in_default_capture_receives_frames() {
-		if env::var_os("OMP_NATIVE_AUDIO_CAPTURE_TEST").is_none() {
+		if env::var_os("CONTINUUM_NATIVE_AUDIO_CAPTURE_TEST").is_none() {
 			return;
 		}
 
@@ -1385,7 +1385,7 @@ mod tests {
 	/// for 200 ms.
 	#[test]
 	fn opt_in_listed_default_input_opens_by_id() {
-		if env::var_os("OMP_NATIVE_AUDIO_CAPTURE_TEST").is_none() {
+		if env::var_os("CONTINUUM_NATIVE_AUDIO_CAPTURE_TEST").is_none() {
 			return;
 		}
 
@@ -1410,7 +1410,7 @@ mod tests {
 
 	#[test]
 	fn unknown_device_ids_fail_naming_the_id() {
-		const ID: &str = "omp-test-no-such-device";
+		const ID: &str = "continuum-test-no-such-device";
 		let capture =
 			CaptureStream::start(16_000, CaptureOptions { device: Some(ID.to_owned()) }, |_| {});
 		let playback = PlaybackStream::start_with(16_000, PlaybackOptions {

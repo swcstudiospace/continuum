@@ -1,7 +1,7 @@
 import { afterEach } from "bun:test";
 import * as path from "node:path";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import type { Api, FetchImpl, ModelSpec, Provider } from "@oh-my-pi/pi-catalog/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import type { Api, FetchImpl, ModelSpec, Provider } from "@swcstudio/continuum-catalog/types";
 import { compileCompatRules } from "../../scripts/compat-compiler";
 import { withTempDir } from "./ucatalog1";
 

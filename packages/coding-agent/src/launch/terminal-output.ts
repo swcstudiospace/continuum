@@ -12,9 +12,9 @@
  * replay.read().lines; // ["build done"]
  * ```
  */
-import { type BufferCell, type BufferLine, Terminal } from "@oh-my-pi/pi-utils/vterm";
+import { type BufferCell, type BufferLine, Terminal } from "@swcstudio/continuum-utils/vterm";
 import { DAEMON_PTY_COLUMNS, DAEMON_PTY_ROWS } from "../daemon/protocol";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Characters replayed per terminal write, and the scrollback rows the terminal

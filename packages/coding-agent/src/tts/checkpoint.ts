@@ -1,15 +1,15 @@
 /**
  * On-disk checkpoints of the local TTS models: `<tiny-models>/tts/<key>/`,
  * filled with the model's pinned files by {@link installPinnedHubFiles}. The
- * TTS worker installs on first load; `omp setup speech` drives the same path
+ * TTS worker installs on first load; `continuum setup speech` drives the same path
  * through the worker's `download` request.
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getTinyModelsCacheDir, logger } from "@oh-my-pi/pi-utils";
+import { getTinyModelsCacheDir, logger } from "@swcstudio/continuum-utils";
 import { installPinnedHubFiles, type PinnedHubFileProgress } from "../downloads/pinned-hub-files";
 import type { TtsLocalModelSpec } from "./models";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Directory `PhononTts.load` reads a model's checkpoint from. */
 export function getTtsModelDir(spec: TtsLocalModelSpec): string {

@@ -172,7 +172,7 @@ MCP servers are the exception. In an ACP thread the editor decides which MCP ser
 | A permission prompt never appears and the action fails | The editor did not answer the request. Update the editor, or set an approval mode as shown above. |
 | MCP tools are missing | Configure the server in the editor, not only in Continuum, then start a new thread. |
 | Running `continuum acp` in a terminal prints `continuum acp: ACP server speaking JSON-RPC over stdio.` and waits | That is expected. The command is meant to be started by an editor, not by hand. Press `Ctrl+C`. |
-| You need to see what the editor and Continuum said to each other | In Zed, run **dev: open acp logs**. Continuum writes its own logs under `~/.omp/logs/`. |
+| You need to see what the editor and Continuum said to each other | In Zed, run **dev: open acp logs**. Continuum writes its own logs under `~/.continuum/logs/`. |
 
 ## For people building an ACP client
 

@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The Agent Hub (ctrl+s / `/agents`): every subagent of the session as a
  * data-first `picker` with two tabs.
@@ -12,7 +12,7 @@
  *   or its subtree: `s`), filtered by kind (`f`) and searched (`/`); it
  *   follows the newest row until the selection moves (space resumes).
  *
- * The terminal draws its own boxed look (`term.look = "omp.hub"`,
+ * The terminal draws its own boxed look (`term.look = "continuum.hub"`,
  * `src/ui/styles/pickers/agent-hub.ts`): a roster beside the inspector on a
  * wide terminal, the roster alone (Tab swaps in the inspector) on a narrow
  * one, and the activity table.
@@ -27,9 +27,9 @@ import {
 	type UiEvent,
 	type UiNode,
 	untrack,
-} from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { formatAge, formatNumber } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { formatAge, formatNumber } from "@swcstudio/continuum-utils";
 import type {
 	TspKvProps,
 	TspPickerColumn,
@@ -37,7 +37,7 @@ import type {
 	TspPickerProps,
 	TspPickerScope,
 	TspSpan,
-} from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-wire";
 import { sanitizeDisplaySingleLine } from "../../../extensibility/inventory/display-text";
 import {
 	type AgentActivityKind,
@@ -102,7 +102,7 @@ import { stableKey } from "./format";
 import { confirmKbd } from "../../keys/hints";
 import { closeAction } from "./select-sheet";
 import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export type AgentHubSection = "agents" | "activity";
 type ActivityFilter = "all" | "errors" | "responses" | "tools";
@@ -1088,13 +1088,17 @@ export function AgentHub<T extends AgentRecordLike>(
 			facts.splice(facts[0]?.k === "Task" ? 1 : 0, 0, { k: "Model", v: value });
 		}
 		const out: JSXNode[] = [
-			<row key="title" role="omp.hub.title" gap="sm" align="center">
-				<text role="omp.picker.title" text={sanitizeDisplaySingleLine(ref.displayName || ref.id)} truncate="end" />
+			<row key="title" role="continuum.hub.title" gap="sm" align="center">
+				<text
+					role="continuum.picker.title"
+					text={sanitizeDisplaySingleLine(ref.displayName || ref.id)}
+					truncate="end"
+				/>
 				<badge text={ref.status} tone={STATUS_DOT[ref.status]} />
 			</row>,
 		];
 		if (notice) out.push(<text key="notice" text={notice} tone="error" wrap="word" />);
-		out.push(<kv key="facts" items={facts as TspKvProps["items"]} layout="grid" role="omp.hub.kv" />);
+		out.push(<kv key="facts" items={facts as TspKvProps["items"]} layout="grid" role="continuum.hub.kv" />);
 		if (metrics?.contextTokens !== undefined && metrics.contextWindow) {
 			const ratio = Math.max(0, Math.min(1, metrics.contextTokens / metrics.contextWindow));
 			out.push(
@@ -1115,7 +1119,7 @@ export function AgentHub<T extends AgentRecordLike>(
 			return (
 				<row
 					key={key}
-					role="omp.hub.activity.row"
+					role="continuum.hub.activity.row"
 					gap="sm"
 					align="baseline"
 					actions={{ click: "transcript" }}
@@ -1131,7 +1135,7 @@ export function AgentHub<T extends AgentRecordLike>(
 			);
 		});
 		out.push(
-			<section key="recentActivity" head="Recent activity" role="omp.hub.activity">
+			<section key="recentActivity" head="Recent activity" role="continuum.hub.activity">
 				{recent.length > 0 ? recent : <text spans={[span("No response or tool activity yet", "dim")]} />}
 			</section>,
 		);
@@ -1361,7 +1365,7 @@ export function AgentHub<T extends AgentRecordLike>(
 				rows: activityRows.map(activityLine),
 				selected: selectedActivity,
 			};
-			return { look: "omp.hub", role: "omp.hub", hub: { section: "activity", height, activity: view } };
+			return { look: "continuum.hub", role: "continuum.hub", hub: { section: "activity", height, activity: view } };
 		}
 		const selected = rows[selectedRow];
 		const view: HubAgentsView = {
@@ -1377,7 +1381,7 @@ export function AgentHub<T extends AgentRecordLike>(
 			narrowDetails,
 			detail: selected ? detailOf(selected, at) : undefined,
 		};
-		return { look: "omp.hub", role: "omp.hub", hub: { section: "agents", height, agents: view } };
+		return { look: "continuum.hub", role: "continuum.hub", hub: { section: "agents", height, agents: view } };
 	});
 
 	return (

@@ -1,9 +1,9 @@
 import { expect, it } from "bun:test";
-import { streamAnthropic } from "@oh-my-pi/pi-ai/providers/anthropic";
-import { transformRequestBody } from "@oh-my-pi/pi-ai/providers/openai-codex/request-transformer";
-import { streamOpenAICompletions } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import { streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
+import { streamAnthropic } from "@swcstudio/continuum-ai/providers/anthropic";
+import { transformRequestBody } from "@swcstudio/continuum-ai/providers/openai-codex/request-transformer";
+import { streamOpenAICompletions } from "@swcstudio/continuum-ai/providers/openai-completions";
+import { streamOpenAIResponses } from "@swcstudio/continuum-ai/providers/openai-responses";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
 import { createCodexModel } from "./helpers";
 import { bodyFetch } from "./helpers/tai12";
 import { testModel, userMessage } from "./helpers/uai7";

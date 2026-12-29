@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as dapModule from "@oh-my-pi/pi-coding-agent/dap";
-import { connectSocket, DapClient, waitForTcpServerListening } from "@oh-my-pi/pi-coding-agent/dap/client";
-import { DapSessionManager } from "@oh-my-pi/pi-coding-agent/dap/session";
-import type { DapResolvedAdapter } from "@oh-my-pi/pi-coding-agent/dap/types";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { DebugTool } from "@oh-my-pi/pi-coding-agent/tools/debug";
-import { cfgDebugEnabled } from "@oh-my-pi/pi-coding-agent/tools/settings";
-import { withTimeout } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as dapModule from "@swcstudio/continuum-coding-agent/dap";
+import { connectSocket, DapClient, waitForTcpServerListening } from "@swcstudio/continuum-coding-agent/dap/client";
+import { DapSessionManager } from "@swcstudio/continuum-coding-agent/dap/session";
+import type { DapResolvedAdapter } from "@swcstudio/continuum-coding-agent/dap/types";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { DebugTool } from "@swcstudio/continuum-coding-agent/tools/debug";
+import { cfgDebugEnabled } from "@swcstudio/continuum-coding-agent/tools/settings";
+import { withTimeout } from "@swcstudio/continuum-utils";
 import {
 	cleanupTempDirs,
 	FakeDapClient,
@@ -60,7 +60,7 @@ async function startFailure(
 
 /** A Bun script adapter at a temp path. */
 async function scriptAdapter(name: string, source: string, connectMode: DapResolvedAdapter["connectMode"]) {
-	const cwd = await tempDir("omp-debug-adapter-");
+	const cwd = await tempDir("continuum-debug-adapter-");
 	const adapterPath = path.join(cwd, `${name}.mjs`);
 	await fs.writeFile(adapterPath, source);
 	const adapter: DapResolvedAdapter = {
@@ -272,7 +272,7 @@ server.stop();
 
 	/** Spawns an adapter that records its pid and never becomes reachable; asserts it is killed. */
 	async function expectWedgedAdapterKilled(error: RegExp): Promise<void> {
-		const cwd = await tempDir("omp-debug-leak-");
+		const cwd = await tempDir("continuum-debug-leak-");
 		const pidFile = path.join(cwd, "adapter.pid");
 		const { adapter } = await scriptAdapter(
 			"wedged-adapter",
@@ -305,7 +305,7 @@ server.stop();
 });
 
 it("connectSocket rejects instead of hanging when the unix socket cannot be connected", async () => {
-	const deadSocket = path.join(await tempDir("omp-dap-dead-"), "dead.sock");
+	const deadSocket = path.join(await tempDir("continuum-dap-dead-"), "dead.sock");
 	const start = Date.now();
 	await expect(connectSocket({ unix: deadSocket }, 5_000)).rejects.toThrow();
 	// Must settle on the connect error, not linger until the timeout bound.
@@ -399,7 +399,7 @@ describe("DebugTool launch validation", () => {
 		files: Record<string, string> = {},
 		settings = Settings.isolated({ "debug.enabled": true }),
 	) {
-		const cwd = await tempDir("omp-debug-tool-");
+		const cwd = await tempDir("continuum-debug-tool-");
 		for (const file in files) {
 			if (file.endsWith("/")) await fs.mkdir(path.join(cwd, file), { recursive: true });
 			else await Bun.write(path.join(cwd, file), files[file]);

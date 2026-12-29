@@ -1,19 +1,25 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import * as restartSupervisor from "@oh-my-pi/pi-coding-agent/cli/restart-supervisor";
-import * as themeService from "@oh-my-pi/pi-coding-agent/ui/theme/service";
-import { resendProgramResume, resetProgramResumeForTests } from "@oh-my-pi/pi-coding-agent/utils/program-resume";
-import { OSC_7577_TOKEN_ENV } from "@oh-my-pi/pi-coding-agent/utils/program-resume-token";
-import { disposeProgramStatus, setRunStatus } from "@oh-my-pi/pi-coding-agent/utils/run-status";
-import { disposeTerminalTitleState, setSessionTerminalTitle } from "@oh-my-pi/pi-coding-agent/utils/title-generator";
-import { postmortem, TempDir } from "@oh-my-pi/pi-utils";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { InteractiveMode } from "@swcstudio/continuum-coding-agent/modes/interactive-mode";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import * as restartSupervisor from "@swcstudio/continuum-coding-agent/cli/restart-supervisor";
+import * as themeService from "@swcstudio/continuum-coding-agent/ui/theme/service";
+import {
+	resendProgramResume,
+	resetProgramResumeForTests,
+} from "@swcstudio/continuum-coding-agent/utils/program-resume";
+import { OSC_7577_TOKEN_ENV } from "@swcstudio/continuum-coding-agent/utils/program-resume-token";
+import { disposeProgramStatus, setRunStatus } from "@swcstudio/continuum-coding-agent/utils/run-status";
+import {
+	disposeTerminalTitleState,
+	setSessionTerminalTitle,
+} from "@swcstudio/continuum-coding-agent/utils/title-generator";
+import { postmortem, TempDir } from "@swcstudio/continuum-utils";
 import { createModeTerminal, type ModeTerminal } from "../helpers/mode-terminal";
 import { captureTerminalWrites } from "../helpers/Ucodingagen27";
 import { mockWindowsConsoleTitle, type WindowsConsoleTitleMock } from "../terminal-title-test-utils";

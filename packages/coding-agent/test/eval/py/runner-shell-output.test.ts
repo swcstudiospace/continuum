@@ -75,7 +75,7 @@ describe("Python runner shell output streaming", () => {
 	});
 
 	it("gives processes started by plain user code EOF on stdin instead of the control channel", async () => {
-		// An inherited fd 0 must not be the host's control pipe: a stdin-reading child (e.g. `omp -p`) would
+		// An inherited fd 0 must not be the host's control pipe: a stdin-reading child (e.g. `continuum -p`) would
 		// block until the timeout below, or steal frames meant for the runner.
 		const child = "import sys; print('read=' + repr(sys.stdin.read()))";
 		const [first, second] = await runCells(

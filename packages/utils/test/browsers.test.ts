@@ -178,7 +178,7 @@ test("a corrupt partial archive is discarded so the next install downloads afres
 	expect(requests).toBe(2);
 });
 
-const networkTest = process.env.OMP_TEST_BROWSER_INSTALL ? test : test.skip;
+const networkTest = process.env.CONTINUUM_TEST_BROWSER_INSTALL ? test : test.skip;
 networkTest(
 	"network: downloads and installs the pinned Chrome-for-Testing build",
 	async () => {

@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "bun:test";
-import type { ReviewDiffFile } from "@oh-my-pi/pi-coding-agent/extensibility/custom-commands/bundled/annotate/annotation-types";
-import type { ExtensionRows } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/render-types";
-import type { ExtensionCustomFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { resolveLocalUrlToPath } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import { executeBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-registry";
-import type { SpotlightDetails, SpotlightOriginal } from "@oh-my-pi/pi-coding-agent/tools/details/spotlight";
+import type { ReviewDiffFile } from "@swcstudio/continuum-coding-agent/extensibility/custom-commands/bundled/annotate/annotation-types";
+import type { ExtensionRows } from "@swcstudio/continuum-coding-agent/extensibility/extensions/render-types";
+import type { ExtensionCustomFactory } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { resolveLocalUrlToPath } from "@swcstudio/continuum-coding-agent/internal-urls";
+import { executeBuiltinSlashCommand } from "@swcstudio/continuum-coding-agent/slash-commands/builtin-registry";
+import type { SpotlightDetails, SpotlightOriginal } from "@swcstudio/continuum-coding-agent/tools/details/spotlight";
 import {
 	createRoot,
 	effect,
@@ -13,10 +13,10 @@ import {
 	nativeRendering,
 	signal,
 	type TextEdit,
-} from "@oh-my-pi/pi-tui";
-import { jsx } from "@oh-my-pi/pi-tui/jsx-runtime";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { withTimeout } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-tui";
+import { jsx } from "@swcstudio/continuum-tui/jsx-runtime";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { withTimeout } from "@swcstudio/continuum-utils";
 import { createDashboardController } from "../../src/autoresearch/dashboard";
 import { createExperimentState } from "../../src/autoresearch/state";
 import type { AutoresearchDashboardRuntime } from "../../src/ui/apps/autoresearch";
@@ -62,7 +62,7 @@ function expectLayout(
 ) {
 	const { props, screen } = sheetOf(ui);
 	expect(props).toEqual({
-		...(name ? { role: `omp.overlay.${name}` } : {}),
+		...(name ? { role: `continuum.overlay.${name}` } : {}),
 		size,
 		anchor,
 		modal: true,
@@ -128,14 +128,14 @@ describe("sheets Tern draws", () => {
 		const [identity] = ui.children(screen);
 		expect(ui.children(identity!).map(field => field.id.split("/").at(-1))).toEqual(["id", "file"]);
 		expect(ui.node("kv").p).toMatchObject({
-			role: "omp.info.kv",
+			role: "continuum.info.kv",
 			items: [{ k: "Name", v: [{ s: "mono", t: "parity" }] }],
 		});
 		// A line that is no `Key: value` pair is a note of its group.
 		const servers = ui.children(screen).at(-2)!;
 		expect(servers.p.head).toBe("MCP servers");
 		expect(ui.children(servers).map(note => [note.k, note.p.role, note.p.spans])).toEqual([
-			["text", "omp.info.note", [{ s: "dim", t: "None connected" }]],
+			["text", "continuum.info.note", [{ s: "dim", t: "None connected" }]],
 		]);
 
 		ui.type(ESCAPE);
@@ -183,7 +183,7 @@ describe("sheets Tern draws", () => {
 		const closed = await overDraft(ui, () => mode.showJobsSheet());
 
 		expect(sheetOf(ui).props).toEqual({
-			role: "omp.overlay.jobs",
+			role: "continuum.overlay.jobs",
 			size: "lg",
 			anchor: "center",
 			modal: true,
@@ -211,7 +211,7 @@ describe("sheets Tern draws", () => {
 
 			ui.type(ESCAPE);
 			expect(mode.shell.overlays.open()).toBe(false);
-			expect(mode.shell.focused()?.props().role).toBe("omp.ask.card");
+			expect(mode.shell.focused()?.props().role).toBe("continuum.ask.card");
 		} finally {
 			abort.abort();
 			await form;
@@ -500,7 +500,7 @@ describe("sheets Tern draws", () => {
 		});
 
 		// Modal: nothing under the card may take the program's keys.
-		expect(sheetOf(ui).props).toMatchObject({ role: "omp.overlay.console", anchor: "top", modal: true });
+		expect(sheetOf(ui).props).toMatchObject({ role: "continuum.overlay.console", anchor: "top", modal: true });
 		// The card is as wide as the PTY grid, which leaves its margins free.
 		const cols = Math.min(100, mode.shell.size().columns - 8);
 		expect(ui.node("ansi").p).toMatchObject({ cols, min: { w: `${cols}ch` } });
@@ -544,7 +544,7 @@ describe("sheets Tern draws", () => {
 			"lg",
 			"bottom",
 			[{ t: "Speed up the parser" }, { s: "muted", t: " · Autoresearch" }],
-			"omp.app.autoresearch",
+			"continuum.app.autoresearch",
 		);
 
 		ui.type("q");
@@ -613,7 +613,7 @@ describe("sheets Tern draws", () => {
 			);
 		});
 
-		expectLayout(ui, "hotkeys", "full", "center", "Keyboard shortcuts", "omp.app.git.help");
+		expectLayout(ui, "hotkeys", "full", "center", "Keyboard shortcuts", "continuum.app.git.help");
 
 		ui.type("q");
 		closed();

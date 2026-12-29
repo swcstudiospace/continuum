@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { DownloadManager, type BrowserDownload } from "@oh-my-pi/pi-coding-agent/tools/browser/downloads";
-import * as launch from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
-import type { WorkerInbound, WorkerOutbound } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-protocol";
-import { WorkerCore } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-worker";
-import { getPuppeteerDir } from "@oh-my-pi/pi-utils";
+import { DownloadManager, type BrowserDownload } from "@swcstudio/continuum-coding-agent/tools/browser/downloads";
+import * as launch from "@swcstudio/continuum-coding-agent/tools/browser/launch";
+import type { WorkerInbound, WorkerOutbound } from "@swcstudio/continuum-coding-agent/tools/browser/tab-protocol";
+import { WorkerCore } from "@swcstudio/continuum-coding-agent/tools/browser/tab-worker";
+import { getPuppeteerDir } from "@swcstudio/continuum-utils";
 import type { Browser, Page } from "puppeteer-core";
 import { chromiumAvailable } from "./chromium-probe";
 

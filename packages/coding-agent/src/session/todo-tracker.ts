@@ -1,6 +1,6 @@
-import type { Agent, AgentMessage, AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Message, Model, TextContent, ToolChoice } from "@oh-my-pi/pi-ai";
-import { isRecord, logger, prompt, stringProperty } from "@oh-my-pi/pi-utils";
+import type { Agent, AgentMessage, AgentTool } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, Message, Model, TextContent, ToolChoice } from "@swcstudio/continuum-ai";
+import { isRecord, logger, prompt, stringProperty } from "@swcstudio/continuum-utils";
 import type { Settings } from "../config/settings";
 import eagerTaskPrompt from "../prompts/system/eager-task.md" with { type: "text" };
 import eagerTodoPrompt from "../prompts/system/eager-todo.md" with { type: "text" };
@@ -20,7 +20,7 @@ import {
 	cfgTodoReminders,
 	cfgTodoRemindersMax,
 } from "../tools/settings";
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const MID_RUN_NUDGE_MUTATION_THRESHOLD = 12;
 /** `todo.midRunNudges: capped` — unanswered nudges allowed before going silent until the next reset. */

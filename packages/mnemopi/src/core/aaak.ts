@@ -1,4 +1,4 @@
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export const CATEGORY_MAP = {
 	PREFERENCE: "PREF",

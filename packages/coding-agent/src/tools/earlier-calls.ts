@@ -12,9 +12,9 @@
  * ```
  */
 import * as path from "node:path";
-import type { AgentToolContext, EarlierToolCall, ToolCallContext } from "@oh-my-pi/pi-agent-core";
-import { effectWaitsFor, type ToolEffect } from "@oh-my-pi/pi-ai";
-import { untilAborted } from "@oh-my-pi/pi-utils";
+import type { AgentToolContext, EarlierToolCall, ToolCallContext } from "@swcstudio/continuum-agent-core";
+import { effectWaitsFor, type ToolEffect } from "@swcstudio/continuum-ai";
+import { untilAborted } from "@swcstudio/continuum-utils";
 import { getLspBatchRequest, LSP_BATCH_TOOLS } from "../lsp/batch";
 
 /** The earlier calls a call doing each effect waits for. */

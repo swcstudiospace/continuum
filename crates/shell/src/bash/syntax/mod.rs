@@ -26,7 +26,7 @@
 //! # Example
 //!
 //! ```
-//! use omp_shell::bash::syntax::{CommandKind, Features, parse_all};
+//! use continuum_shell::bash::syntax::{CommandKind, Features, parse_all};
 //!
 //! let prog = parse_all(b"for i in 1 2; do echo $i; done\n", Features::NONE).unwrap();
 //! let list = prog.commands[0].list();
@@ -81,7 +81,7 @@ pub(crate) use crate::bash::syntax::{
 pub fn parse_all(src: &[u8], feat: Features) -> Result<Program, ParseError> {
 	let mut parser = Parser::new(src, feat, NO_ALIASES);
 	let mut commands = Vec::new();
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, ParseError> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, ParseError> {
 		match parser.next_command() {
 			Some(cmd) => {
 				let mut cmd = cmd?;
@@ -107,7 +107,7 @@ pub fn parse_all(src: &[u8], feat: Features) -> Result<Program, ParseError> {
 /// # Example
 ///
 /// ```
-/// use omp_shell::bash::syntax::repair_heredoc_continuations;
+/// use continuum_shell::bash::syntax::repair_heredoc_continuations;
 ///
 /// let src = b"git commit -F - <<'EOF' && \\\nfix(js): x\nEOF\ngit push\n";
 /// let fixed = repair_heredoc_continuations(src).unwrap();
@@ -120,7 +120,7 @@ pub fn repair_heredoc_continuations(src: &[u8]) -> Option<Vec<u8>> {
 	}
 	// One repair per parse: a misread body desynchronizes the rest.
 	let mut fixed: Option<Vec<u8>> = None;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let cur = fixed.as_deref().unwrap_or(src);
 		let mut parser = Parser::new(cur, Features::NONE, NO_ALIASES);
 		let mut valid = true;

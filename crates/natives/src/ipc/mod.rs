@@ -41,7 +41,7 @@ use windows as platform;
 use self::conn::{FrameCallback, Framing, Shared, Stream};
 
 #[cfg(not(any(unix, windows)))]
-compile_error!("omp-natives IPC requires Unix or Windows");
+compile_error!("continuum-natives IPC requires Unix or Windows");
 
 /// Default `maxFrameBytes` for `lines` framing.
 const DEFAULT_MAX_FRAME_BYTES: u32 = 64 * 1024 * 1024;
@@ -153,7 +153,8 @@ pub struct IpcConnectOptions {
 ///
 /// Unix: `<dir>/<stem>.sock`; when that path does not fit `sun_path` (104 bytes
 /// on macOS/BSD, 108 on Linux, including NUL), `/tmp/omp-<euid>/<hash16>.sock`.
-/// Windows: `\\.\pipe\omp-<stem>-<hash16(lowercase(resolve(dir)))>`.
+/// // rename:keep Windows: `\\.\pipe\
+/// omp-<stem>-<hash16(lowercase(resolve(dir)))>`. // rename:keep
 /// `stem` is `name` with every char outside `[A-Za-z0-9._-]` replaced by "_".
 /// Pure and deterministic: every process computes the same endpoint.
 #[napi(js_name = "ipcEndpoint")]
@@ -401,7 +402,7 @@ impl IpcServer {
 
 /// One failed accept does not end a listening service or its live connections.
 async fn accept_retry<L: Accept>(listener: &mut L) -> L::Peer {
-	omp_continuum::drive(listener, |listener| async move {
+	continuum_kernel::drive(listener, |listener| async move {
 		let accepted = listener.accept().await;
 		match accepted {
 			Ok(stream) => return std::ops::ControlFlow::Break(stream),
@@ -422,7 +423,7 @@ async fn accept_loop(
 	max_frame_bytes: usize,
 ) {
 	let (state, cancel) = (&state, &cancel);
-	omp_continuum::drive(listener, move |mut listener| async move {
+	continuum_kernel::drive(listener, move |mut listener| async move {
 		let accepted = tokio::select! {
 			() = cancel.cancelled() => return std::ops::ControlFlow::Break(()),
 			accepted = accept_retry(&mut listener) => accepted,

@@ -26,7 +26,7 @@ use crate::{
 /// The real OS as the engine's host: `std::fs`, the process-group spawner,
 /// the process's own stdio, and an optional JSON-lines event sink.
 pub struct NativeHost {
-	/// `StdFs`, or `PendingFs<StdFs>` under `PI_SHELL_FS=pending`.
+	/// `StdFs`, or `PendingFs<StdFs>` under `CONTINUUM_SHELL_FS=pending`.
 	fs:        Box<dyn Fs>,
 	spawner:   NativeSpawner,
 	events:    Option<Box<dyn Write>>,
@@ -69,7 +69,7 @@ pub enum ExtrasOrder {
 	/// [`Callouts`](crate::process::Callouts).
 	BeforePath,
 	/// Only for a command `PATH` lacks ([`crate::bash::Host::fallback`]:
-	/// `omp zsh` on Windows, for the Unix tools it lacks); `type` answers
+	/// `continuum zsh` on Windows, for the Unix tools it lacks); `type` answers
 	/// from `PATH`. Those that run command lines are not offered.
 	AfterPath,
 }
@@ -151,8 +151,8 @@ impl NativeHost {
 	/// before any worker threads exist: the process umask is read by setting
 	/// and restoring it, and the drive loop's [`Parker`](crate::sys::Parker)
 	/// waits for the exits of externals itself (Linux). Embedded in another
-	/// runtime (`omp zsh`), the process has threads of its own: the spawner
-	/// reads the umask without changing it, a waiter thread per external
+	/// runtime (`continuum zsh`), the process has threads of its own: the
+	/// spawner reads the umask without changing it, a waiter thread per external
 	/// observes its exit (as [`crate::host::PiHost`] does inside Bun), and
 	/// the terminals' modes are put back when the host is dropped.
 	#[cfg_attr(
@@ -224,7 +224,7 @@ impl NativeHost {
 	}
 
 	/// Offer pi's builtin utilities where `order` puts them, as `env` allows
-	/// them (`PI_DISABLE_UUTILS_BUILTINS`, …).
+	/// them (`CONTINUUM_DISABLE_UUTILS_BUILTINS`, …).
 	pub fn offer_extras(&mut self, env: &[(BString, BString)], order: ExtrasOrder) {
 		let var = |name: &str| {
 			env.iter()
@@ -728,7 +728,7 @@ fn open_fds() -> Vec<i32> {
 	let dir = unsafe { OwnedFd::from_raw_fd(raw) };
 	let mut fds = Vec::new();
 	let mut buf = [0u8; 1024];
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		// SAFETY: getdents64 writes at most buf.len() bytes into buf and
 		// neither retains the buffer nor changes descriptor ownership.
 		let count = unsafe {
@@ -743,7 +743,7 @@ fn open_fds() -> Vec<i32> {
 		let mut entries = &buf[..count as usize];
 		// linux_dirent64 has two u64 fields, a u16 length, a u8 type,
 		// then the NUL-terminated name, independent of the userspace ABI.
-		if omp_continuum::unfold(|| {
+		if continuum_kernel::unfold(|| {
 			if entries.len() < 20 {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}

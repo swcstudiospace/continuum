@@ -91,7 +91,7 @@ impl<V: Copy + Default> IdTable<V> {
 	/// Table sized for about `capacity` entries.
 	pub fn with_capacity(capacity: usize) -> Self {
 		let mut slots = 16usize;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if slots * 3 >= capacity * 4 {
 				return Some(());
 			}
@@ -120,7 +120,7 @@ impl<V: Copy + Default> IdTable<V> {
 	fn slot(&self, key: u64) -> usize {
 		let mask = self.keys.len() - 1;
 		let mut at = (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> self.shift) as usize;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let stored = self.keys[at];
 			if stored == key || stored == EMPTY_KEY {
 				return Some(at);
@@ -207,7 +207,7 @@ impl Fenwick {
 	/// Add `delta` at index `i`.
 	pub fn add(&mut self, i: usize, delta: f64) {
 		let mut j = i + 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if j >= self.tree.len() {
 				return Some(());
 			}
@@ -221,7 +221,7 @@ impl Fenwick {
 	pub fn prefix(&self, end: usize) -> f64 {
 		let mut sum = 0.0;
 		let mut j = end;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if j == 0 {
 				return Some(());
 			}
@@ -283,7 +283,7 @@ impl MaxTree {
 	pub fn set(&mut self, i: usize, value: f32) {
 		self.values[i] = value;
 		let mut node = usize::midpoint(i, self.size);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if node < 1 {
 				return Some(());
 			}
@@ -306,7 +306,7 @@ impl MaxTree {
 		}
 		heap.clear();
 		let (mut l, mut r) = (lo + self.size, hi + self.size);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if l >= r {
 				return Some(());
 			}
@@ -323,7 +323,7 @@ impl MaxTree {
 			None
 		});
 		let mut emitted = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if emitted >= k {
 				return Some(());
 			}
@@ -348,7 +348,7 @@ impl MaxTree {
 		let value = self.key(node);
 		let mut i = heap.len();
 		heap.push(node);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i == 0 {
 				return Some(());
 			}
@@ -371,7 +371,7 @@ impl MaxTree {
 		}
 		let value = self.key(last);
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let mut child = 2 * i + 1;
 			if child >= heap.len() {
 				return Some(());

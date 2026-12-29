@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-import { ensureChromiumExecutable } from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
-import { BrowserNetworkManager } from "@oh-my-pi/pi-coding-agent/tools/browser/network";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { ensureChromiumExecutable } from "@swcstudio/continuum-coding-agent/tools/browser/launch";
+import { BrowserNetworkManager } from "@swcstudio/continuum-coding-agent/tools/browser/network";
+import { TempDir } from "@swcstudio/continuum-utils";
 import puppeteer, { type Browser, type Page } from "puppeteer-core";
 import { chromiumAvailable } from "./chromium-probe";
 
@@ -18,7 +18,7 @@ describe.skipIf(!available)("local HTML without a declared charset", () => {
 	let dir: TempDir;
 	beforeAll(async () => {
 		browser = await puppeteer.launch({ executablePath: await ensureChromiumExecutable(), headless: true });
-		dir = await TempDir.create("omp-local-html-charset-");
+		dir = await TempDir.create("continuum-local-html-charset-");
 	});
 	afterAll(async () => {
 		await browser?.close();

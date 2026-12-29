@@ -331,7 +331,7 @@ fn myconfig(interp: &mut Interp<'_>, _: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let hv = interp.hv("Config::Config");
 	let map = hv.entries();
 	let prop = |name: &str| map.get(&key(name)).map_or_else(String::new, |s| config_value(s).to_string_lossy().into_owned());
-	Ok(Ret::One(Value::str(&format!("Summary of my perl5 (revision 5 version 34 subversion 1) configuration:\n  Platform:\n    osname={}, osvers={}, archname={}\n    interpreter=omp, useithreads={}, usemultiplicity={}\n  Compiler:\n    cc='{}', ptrsize={}, ivsize={}, nvsize={}, byteorder={}\n",
+	Ok(Ret::One(Value::str(&format!("Summary of my perl5 (revision 5 version 34 subversion 1) configuration:\n  Platform:\n    osname={}, osvers={}, archname={}\n    interpreter=continuum, useithreads={}, usemultiplicity={}\n  Compiler:\n    cc='{}', ptrsize={}, ivsize={}, nvsize={}, byteorder={}\n",
 		prop("osname"), prop("osvers"), prop("archname"), prop("useithreads"), prop("usemultiplicity"),
 		prop("cc"), prop("ptrsize"), prop("ivsize"), prop("nvsize"), prop("byteorder")))))
 }
@@ -798,7 +798,7 @@ fn recurse_hash(interp: &mut Interp<'_>, args: Vec<Sv>, set: bool) -> PResult<Re
 	let hv = hash_arg(interp, &args)?;
 	let mut pending = vec![hv.clone()];
 	let mut visited = HashSet::new();
-	omp_continuum::unfold(|| match pending.pop() {
+	continuum_kernel::unfold(|| match pending.pop() {
 		Some(h) => {
 		if !visited.insert(Rc::as_ptr(&h)) { return None; }
 		mark_hash(interp, &h, set);
@@ -1183,7 +1183,7 @@ fn delete_env_array(interp: &mut Interp<'_>, args: Vec<Sv>, _: Cx) -> PResult<Re
 	let (hv, name, mut values) = env_array(interp, &args)?;
 	let Some(slot) = env_index(&args, values.len()).and_then(|i| values.get_mut(i)) else { return Ok(Ret::One(Value::Undef)); };
 	let previous = std::mem::replace(slot, Value::Undef);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(values.last().is_some_and(Value::is_undef)) {
 			return Some(());
 		} values.pop();

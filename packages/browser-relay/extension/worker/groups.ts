@@ -1,15 +1,15 @@
 /**
- * Tab groups: the relay's per-window omp group (found by title) and the panel's titled conversation groups.
+ * Tab groups: the relay's per-window continuum group (found by title) and the panel's titled conversation groups.
  */
 
-/** Title of the relay's omp tab group; mirrored to session storage so a restarted service worker can still dissolve it. */
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+/** Title of the relay's continuum tab group; mirrored to session storage so a restarted service worker can still dissolve it. */
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 let relayGroupTitle: string | null = null;
 
 /**
  * Serialize group mutations. Chrome's query→group→set-title sequence is not atomic: two concurrent runs both miss the
- * not-yet-titled group and mint duplicate "omp" groups in the same window.
+ * not-yet-titled group and mint duplicate "continuum" groups in the same window.
  */
 let groupOps: Promise<unknown> = Promise.resolve();
 
@@ -28,8 +28,8 @@ export function enqueueGroupOp<T>(fn: () => Promise<T>): Promise<T> {
 async function loadRelayGroupTitle(): Promise<string | null> {
 	if (relayGroupTitle) return relayGroupTitle;
 	// Service worker restarted since the last group op; recover the title.
-	const stored = await chrome.storage.session.get({ ompGroupTitle: "" }).catch(() => ({ ompGroupTitle: "" }));
-	relayGroupTitle = typeof stored.ompGroupTitle === "string" && stored.ompGroupTitle ? stored.ompGroupTitle : null;
+	const stored = await chrome.storage.session.get({ continuumGroupTitle: "" }).catch(() => ({ continuumGroupTitle: "" }));
+	relayGroupTitle = typeof stored.continuumGroupTitle === "string" && stored.continuumGroupTitle ? stored.continuumGroupTitle : null;
 	return relayGroupTitle;
 }
 
@@ -69,7 +69,7 @@ export async function groupRelayTabs(
 ): Promise<{ grouped: Record<string, number> }> {
 	if (!isGroupColor(color)) throw new Error(`unknown tab group color: ${color}`);
 	relayGroupTitle = title;
-	void chrome.storage.session.set({ ompGroupTitle: title });
+	void chrome.storage.session.set({ continuumGroupTitle: title });
 	const grouped: Record<string, number> = {};
 	await eachAsync(await groupableByWindow(tabIds), async ([windowId, ids]) => {
 		const existing = await chrome.tabGroups.query({ title, windowId });
@@ -110,7 +110,7 @@ export async function restoreRelayGroups(): Promise<void> {
 
 /**
  * Take `tabId` out of the relay's group before the relay closes it. Chrome saves every tab group, and closing a saved
- * group's last tab only closes the group, leaving an "omp" chip in the bookmarks bar per session; ungrouping deletes
+ * group's last tab only closes the group, leaving an "continuum" chip in the bookmarks bar per session; ungrouping deletes
  * it. Tabs in other groups are untouched: ungrouping the last tab of the user's own saved group would delete that one.
  */
 export function ungroupRelayTab(tabId: number): Promise<void> {
@@ -126,7 +126,7 @@ export function ungroupRelayTab(tabId: number): Promise<void> {
 
 /**
  * Group a panel conversation's tabs under `title`, into `groupId` when given and still open. Never reuses a group by
- * title, and never the relay's omp group: dissolving that one on disconnect would scatter the conversation.
+ * title, and never the relay's continuum group: dissolving that one on disconnect would scatter the conversation.
  */
 export async function groupPanelTabs(tabIds: number[], title: string, groupId?: number): Promise<{ groupId: number }> {
 	const ids = [...(await groupableByWindow(tabIds)).values()].flat();

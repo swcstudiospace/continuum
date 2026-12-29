@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as path from "node:path";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as client from "@oh-my-pi/pi-coding-agent/disasm/client";
-import { readBinaryMetadata } from "@oh-my-pi/pi-coding-agent/disasm/metadata";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { readBinary } from "@oh-my-pi/pi-coding-agent/tools/read-binary";
-import { parseSel } from "@oh-my-pi/pi-coding-agent/tools/read-selector";
-import type { ReadToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/read";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as client from "@swcstudio/continuum-coding-agent/disasm/client";
+import { readBinaryMetadata } from "@swcstudio/continuum-coding-agent/disasm/metadata";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/sdk";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { readBinary } from "@swcstudio/continuum-coding-agent/tools/read-binary";
+import { parseSel } from "@swcstudio/continuum-coding-agent/tools/read-selector";
+import type { ReadToolDetails } from "@swcstudio/continuum-coding-agent/tools/details/read";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 /** One __TEXT segment, one section and LC_MAIN; arm64 and x86_64 share the same layout. */
 function macho(cpu = 0x0100000c): Buffer {
@@ -129,7 +129,7 @@ function textOutput(result: AgentToolResult<ReadToolDetails>): string {
 
 let temp: TempDir;
 beforeEach(() => {
-	temp = TempDir.createSync("omp-binary-metadata-");
+	temp = TempDir.createSync("continuum-binary-metadata-");
 });
 afterEach(() => {
 	vi.restoreAllMocks();

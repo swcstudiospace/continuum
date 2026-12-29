@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import { discoverCustomCommands, loadCustomCommands } from "../../../src/extensibility/custom-commands/loader";
 import { SYMLINKS_USABLE } from "../../helpers/symlink-support";
 
@@ -16,7 +16,7 @@ describe("custom command loader", () => {
 	const names = async () => (await load()).commands.map(({ command }) => command.name);
 
 	beforeEach(async () => {
-		root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-custom-command-loader-"));
+		root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-custom-command-loader-"));
 		commandsDir = path.join(root, "commands");
 		await fs.mkdir(commandsDir, { recursive: true });
 	});

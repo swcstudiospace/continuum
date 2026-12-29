@@ -1,14 +1,14 @@
 import { Database } from "bun:sqlite";
 import { expect, it } from "bun:test";
-import type { JudgmentRequest } from "@oh-my-pi/pi-ai";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
+import type { JudgmentRequest } from "@swcstudio/continuum-ai";
+import { TempDir } from "@swcstudio/continuum-utils/temp";
 import { JudgmentCache, judgmentStateId } from "../src/judgment/cache";
 import { migrateJudgmentCache } from "../src/judgment/cache-migration";
 import { JUDGMENT_SAMPLES_PER_QUESTION } from "../src/judgment/cache-prune";
 import { nameBatch, passageBatch } from "../src/tools/jfind/questions";
 
 it("prunes an unindexed v2 cache across models without breaking v2 readers or pruning shared states", async () => {
-	using temp = TempDir.createSync("omp-judgment-cap-");
+	using temp = TempDir.createSync("continuum-judgment-cap-");
 	const path = temp.join("cache.db");
 	JudgmentCache.open(path).close();
 	using db = new Database(path);
@@ -48,7 +48,7 @@ INSERT INTO judgment_usage VALUES(1,1,'[1]','p','one',1,1,1,1),(2,2,'[2,${shared
 });
 
 it("rekeys old find answers to current lookups, keeping an already billed current answer on conflict", async () => {
-	using temp = TempDir.createSync("omp-judgment-find-rekey-");
+	using temp = TempDir.createSync("continuum-judgment-find-rekey-");
 	const path = temp.join("cache.db");
 	const cache = JudgmentCache.open(path);
 	try {
@@ -116,7 +116,7 @@ function seed(db: Database, state: string): JudgmentRequest {
 }
 
 it("resumes previously committed answer batches before translating their billed references", async () => {
-	using temp = TempDir.createSync("omp-judgment-resume-");
+	using temp = TempDir.createSync("continuum-judgment-resume-");
 	const path = temp.join("cache.db");
 	using db = new Database(path);
 	seed(db, "resume");
@@ -138,7 +138,7 @@ JOIN judgment_question q ON q.id=a.question ORDER BY r.key`)
 });
 
 it("migrates and compacts old judgments without losing billed references or hiding later legacy writes", async () => {
-	using temp = TempDir.createSync("omp-judgment-migrate-");
+	using temp = TempDir.createSync("continuum-judgment-migrate-");
 	const path = temp.join("cache.db");
 	using db = new Database(path);
 	const first = seed(db, "first");

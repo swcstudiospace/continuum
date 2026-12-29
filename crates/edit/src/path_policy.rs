@@ -16,7 +16,7 @@ use std::{
 	path::{Component, Path, PathBuf, Prefix},
 };
 
-use omp_xfs::{FileType, pattern::Glob};
+use continuum_xfs::{FileType, pattern::Glob};
 use xutf::{
 	Utf8, find_ignore_ascii_case_str, find_iter_ignore_ascii_case, rfind_ignore_ascii_case_str,
 };
@@ -181,7 +181,7 @@ impl PathPolicy {
 		}
 		// `/tmp` names the directory the shell and the other file tools use.
 		#[cfg(windows)]
-		if let Some(temp) = omp_vfs::msys::tmp_alias(expanded.as_bytes()) {
+		if let Some(temp) = continuum_vfs::msys::tmp_alias(expanded.as_bytes()) {
 			return temp;
 		}
 		lexical_absolute(Path::new(&expanded), &self.cwd)
@@ -342,7 +342,7 @@ pub fn canonical_key(absolute: &Path) -> PathBuf {
 fn physical_path(path: &Path) -> Option<PathBuf> {
 	let mut existing = path;
 	let mut tail = Vec::new();
-	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 		if let Ok(real) = std::fs::canonicalize(existing) {
 			let mut real = strip_windows_verbatim_path(real);
 			real.extend(tail.iter().rev());
@@ -613,7 +613,7 @@ const TOOLS: [&str; 19] = [
 
 /// Strips `words` off the front of `s`, whitespace between them.
 fn phrase<'a>(mut s: &'a str, words: &[&str]) -> Option<&'a str> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		words.iter().enumerate(),
 		|(index, word)| -> Option<std::ops::ControlFlow<_>> {
 			if index > 0 {
@@ -660,7 +660,7 @@ fn do_not_edit(rest: &str) -> Option<&str> {
 	// Use the last valid ending whose `do` begins on this line.
 	let mut limit = line.len();
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::unfold(|| match rfind_ignore_ascii_case_str(&line[..limit], "do") {
+		continuum_kernel::unfold(|| match rfind_ignore_ascii_case_str(&line[..limit], "do") {
 			Some(at) => {
 				if starts_word(&line[..at])
 					&& let Some(after) = phrase(&rest[at..], &["do", "not", "edit"])

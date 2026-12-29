@@ -3,7 +3,7 @@
  * entry is taken out as PNG, an embedded PNG as is, a bitmap entry decoded.
  */
 import { encodeRawPng, PNG_SIGNATURE } from "./png-encode";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The largest picture of ICO `bytes` as PNG; `undefined` when `bytes` is no ICO or its entry is unreadable. */
 export function icoLargestImage(bytes: Uint8Array): Uint8Array | undefined {

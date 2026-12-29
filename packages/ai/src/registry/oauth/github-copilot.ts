@@ -12,7 +12,7 @@
  * github.com-registered OpenCode client.
  */
 import { scheduler } from "node:timers/promises";
-import { getBundledModels } from "@oh-my-pi/pi-catalog/models";
+import { getBundledModels } from "@swcstudio/continuum-catalog/models";
 import {
 	COPILOT_API_HEADERS,
 	COPILOT_CHAT_INTEGRATION_ID,
@@ -22,7 +22,7 @@ import {
 	normalizeCopilotIntegrationId,
 	normalizeDomain,
 	normalizeGitHubCopilotEnterpriseDomain,
-} from "@oh-my-pi/pi-catalog/wire/github-copilot";
+} from "@swcstudio/continuum-catalog/wire/github-copilot";
 import {
 	resolveCopilotIntegrationIdOverride,
 	wrapFetchForCopilotFallback,
@@ -31,7 +31,7 @@ import * as AIError from "../../error";
 import type { FetchImpl } from "../../types";
 import { fetchOkJson } from "../../utils/fetch-json";
 import type { OAuthController, OAuthCredentials, OAuthPrompt } from "./types";
-import { BREAK, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const OPENCODE_CLIENT_ID = "Ov23li8tweQw6odWQebz";
 const COPILOT_CLI_CLIENT_ID = "Ov23ctDVkRmgkPke0Mmm";

@@ -1,4 +1,4 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
 import {
 	customMessageEntryMessage,
 	isUserRequestEntry,
@@ -12,18 +12,18 @@ import {
 	canReplayRemoteCompaction,
 	getAnthropicCompactionPayload,
 	isTurnStartEntry,
-} from "@oh-my-pi/pi-agent-core/compaction";
-import { V2_RETAINED_MESSAGE_TOKEN_BUDGET } from "@oh-my-pi/pi-agent-core/compaction/compaction-v2-streaming";
+} from "@swcstudio/continuum-agent-core/compaction";
+import { V2_RETAINED_MESSAGE_TOKEN_BUDGET } from "@swcstudio/continuum-agent-core/compaction/compaction-v2-streaming";
 import {
 	coerceServiceTierByFamily,
 	type Model,
 	type TextContent,
 	type OpenAIResponsesHistoryPayload,
 	type ServiceTierByFamily,
-} from "@oh-my-pi/pi-ai";
-import * as snapcompact from "@oh-my-pi/snapcompact";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import * as prompt from "@oh-my-pi/pi-utils/prompt";
+} from "@swcstudio/continuum-ai";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
+import { isRecord } from "@swcstudio/continuum-utils";
+import * as prompt from "@swcstudio/continuum-utils/prompt";
 import {
 	createBranchSummaryMessage,
 	createCompactionSummaryMessage,
@@ -51,7 +51,7 @@ import {
 	type SessionEntry,
 	type SessionMessageEntry,
 } from "./session-entries";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 // #4470 crash artifacts had legacy frames (no shape metadata) with 17 frames,
 // ~306k archive chars, and ~1.5M truncated chars. Current snapcompact frames

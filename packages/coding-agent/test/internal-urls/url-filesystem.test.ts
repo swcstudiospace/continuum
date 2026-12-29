@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type LocalProtocolOptions, resolveLocalRoot } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import { InternalUrlFilesystem } from "@oh-my-pi/pi-coding-agent/internal-urls/url-filesystem";
-import { executeShell, ShellFsFileType, ShellFsOp } from "@oh-my-pi/pi-natives";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { type LocalProtocolOptions, resolveLocalRoot } from "@swcstudio/continuum-coding-agent/internal-urls";
+import { InternalUrlFilesystem } from "@swcstudio/continuum-coding-agent/internal-urls/url-filesystem";
+import { executeShell, ShellFsFileType, ShellFsOp } from "@swcstudio/continuum-natives";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const READ = { read: true, write: false, append: false, truncate: false, create: false, createNew: false };
 const CREATE = { read: false, write: true, append: false, truncate: true, create: true, createNew: false };
@@ -45,11 +45,11 @@ function openUrl(url: string, open = READ) {
 	return shellFs().handle({ op: ShellFsOp.Open, path: url, open });
 }
 
-async function ompDocumentUrl(filesystem: InternalUrlFilesystem) {
-	const listing = await filesystem.handle({ op: ShellFsOp.ReadDir, path: "omp://" });
+async function continuumDocumentUrl(filesystem: InternalUrlFilesystem) {
+	const listing = await filesystem.handle({ op: ShellFsOp.ReadDir, path: "continuum://" });
 	const entry = listing.entries?.find(item => item.fileType === ShellFsFileType.File);
-	if (!entry) throw new Error("omp:// listed no documents");
-	return `omp://${entry.name}`;
+	if (!entry) throw new Error("continuum:// listed no documents");
+	return `continuum://${entry.name}`;
 }
 
 describe("InternalUrlFilesystem local://", () => {
@@ -118,7 +118,7 @@ describe("InternalUrlFilesystem local://", () => {
 
 	it("applies the link target's write policy when writing through a URL symlink", async () => {
 		await fs.mkdir(localRoot, { recursive: true });
-		await nativeSymlink("omp://README.md", path.join(localRoot, "doc"));
+		await nativeSymlink("continuum://README.md", path.join(localRoot, "doc"));
 
 		const response = await openUrl("local://doc", CREATE);
 
@@ -135,7 +135,7 @@ describe("InternalUrlFilesystem local://", () => {
 			path: path.join(localRoot, "dir", "new", "file.txt"),
 		});
 		await expect(fs.stat(path.join(localRoot, "dir", "new"))).rejects.toThrow();
-		await expect(shellFs().handle({ op: ShellFsOp.BackingPath, path: "omp://" })).resolves.toEqual({});
+		await expect(shellFs().handle({ op: ShellFsOp.BackingPath, path: "continuum://" })).resolves.toEqual({});
 	});
 
 	it("refuses renames that leave the URL namespace", async () => {
@@ -213,7 +213,7 @@ describe("InternalUrlFilesystem read selectors", () => {
 
 	it("selects lines of local:// files and of rendered resources", async () => {
 		await Bun.write(path.join(localRoot, "rows.jsonl"), "a\nb\nc\n");
-		const url = await ompDocumentUrl(shellFs());
+		const url = await continuumDocumentUrl(shellFs());
 		const whole = await readUrl(url);
 
 		expect(await readUrl("local://rows.jsonl:raw:2")).toBe("b\n");
@@ -256,9 +256,9 @@ describe("InternalUrlFilesystem policy", () => {
 });
 
 describe("InternalUrlFilesystem rendered resources", () => {
-	it("serves omp:// as a read-only tree whose files hold the rendered bytes", async () => {
+	it("serves continuum:// as a read-only tree whose files hold the rendered bytes", async () => {
 		const filesystem = shellFs();
-		const url = await ompDocumentUrl(filesystem);
+		const url = await continuumDocumentUrl(filesystem);
 
 		const opened = await filesystem.handle({ op: ShellFsOp.Open, path: url, open: READ });
 		const handle = opened.handle;

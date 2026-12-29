@@ -6,15 +6,15 @@
  */
 import { afterEach, beforeAll, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { resetSettingsForTest } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { SelectorController } from "@oh-my-pi/pi-coding-agent/modes/controllers/selector-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import type { AgentHubRemote } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/agent-hub";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionObserverRegistry } from "@oh-my-pi/pi-coding-agent/task/session-observer-registry";
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { jsx } from "@oh-my-pi/pi-tui/jsx-runtime";
+import { resetSettingsForTest } from "@swcstudio/continuum-coding-agent/config/settings";
+import { SelectorController } from "@swcstudio/continuum-coding-agent/modes/controllers/selector-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import type { AgentHubRemote } from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/agent-hub";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionObserverRegistry } from "@swcstudio/continuum-coding-agent/task/session-observer-registry";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { jsx } from "@swcstudio/continuum-tui/jsx-runtime";
 import { Shell } from "../../../src/ui/shell/shell";
 import { initTheme } from "../../../src/ui/theme/service";
 import { nativeShell } from "../../helpers/native-shell";
@@ -107,8 +107,8 @@ describe("the Agent Hub's transcript viewer in Tern", () => {
 		await openViewer();
 
 		const page = ui.surface();
-		expect({ mode: page.mode, role: page.role }).toEqual({ mode: "screen", role: "omp.session" });
-		expect(page.main.map(node => [node.k, node.p.role])).toEqual([["card", "omp.hub.transcript"]]);
+		expect({ mode: page.mode, role: page.role }).toEqual({ mode: "screen", role: "continuum.session" });
+		expect(page.main.map(node => [node.k, node.p.role])).toEqual([["card", "continuum.hub.transcript"]]);
 		expect(page.dock).toEqual([]);
 		expect(page.layer).toEqual([]);
 		expect(page.focus).toBe(ui.node("editor").id);
@@ -134,9 +134,9 @@ describe("the Agent Hub's transcript viewer in Tern", () => {
 		// The prompt: a hold menu, and Copy, Edit & resend and the time sent under it.
 		const tools = ui.node("row", "tools");
 		const prompt = ui.get(tools.parent!);
-		expect(prompt.p.role).toBe("omp.user");
+		expect(prompt.p.role).toBe("continuum.user");
 		expect(tools.c).toHaveLength(4);
-		expect(ui.get(tools.c[3]!).p.role).toBe("omp.user.time");
+		expect(ui.get(tools.c[3]!).p.role).toBe("continuum.user.time");
 		expect((prompt.p.actions as { hold: { id: string }[] }).hold.map(entry => entry.id)).toEqual([
 			"copy-message",
 			"edit-turn",
@@ -155,7 +155,7 @@ describe("the Agent Hub's transcript viewer in Tern", () => {
 		const usageRow = ui.node("row", "turn-usage");
 		expect(usageRow.p.title).toBe("This turn: 1,078 tokens (1,000 in · 78 out)");
 		const copy = ui.get(usageRow.c[0]!);
-		expect(copy.p.role).toBe("omp.turn.copy");
+		expect(copy.p.role).toBe("continuum.turn.copy");
 		ui.send({ ev: "action", sf: ui.sf, id: copy.id, act: "copy-answer" });
 		expect(acted.replies).toEqual([["copy-answer", "Hello from the worker."]]);
 	});

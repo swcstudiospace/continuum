@@ -1,4 +1,4 @@
-import { untilAborted } from "@oh-my-pi/pi-utils";
+import { untilAborted } from "@swcstudio/continuum-utils";
 import { ToolError } from "../../tool-errors";
 import type { Page } from "puppeteer-core";
 
@@ -18,7 +18,7 @@ export interface ReactPageEnvelope<T> {
 /** Page expression installing the minimal React DevTools hook; safe to run at document start or on a live page. */
 export const REACT_HOOK_INIT_SOURCE = `(() => {
 	const existing = globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__;
-	if (existing && existing.__ompReact) return true;
+	if (existing && existing.__continuumReact) return true;
 	const renderers = new Map();
 	const roots = new Map();
 	const fiberIds = new WeakMap();
@@ -104,7 +104,7 @@ export const REACT_HOOK_INIT_SOURCE = `(() => {
 			this.getFiberRoots(rendererId).add(root);
 			walkCommit(root && root.current);
 			if (recording.active) recording.commits += 1;
-			const vitals = globalThis.__ompBrowserVitals;
+			const vitals = globalThis.__continuumBrowserVitals;
 			if (vitals && !vitals.hydration) vitals.hydration = { framework: "React", hydratedAt: performance.now() };
 		},
 		onCommitFiberUnmount(_rendererId, fiber) {
@@ -112,7 +112,7 @@ export const REACT_HOOK_INIT_SOURCE = `(() => {
 			if (id !== undefined) fibersById.delete(id);
 		},
 	};
-	Object.defineProperty(hook, "__ompReact", {
+	Object.defineProperty(hook, "__continuumReact", {
 		value: { roots, fiberIds, fibersById, dynamicSuspenseIds, recording, fiberName, fiberType, getFiberId },
 	});
 	try {
@@ -126,7 +126,7 @@ export const REACT_HOOK_INIT_SOURCE = `(() => {
 /** Page expression reporting whether the hook is installed and the first renderer's React version. */
 const REACT_ENABLE_READ_SOURCE = `(() => {
 	const hook = globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__;
-	if (!hook || !hook.__ompReact) return { installed: false };
+	if (!hook || !hook.__continuumReact) return { installed: false };
 	const renderer = [...hook.renderers.values()].find(entry => entry && typeof entry.version === "string");
 	return { installed: true, reactVersion: renderer && renderer.version };
 })()`;

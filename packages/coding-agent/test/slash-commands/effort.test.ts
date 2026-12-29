@@ -1,21 +1,21 @@
 import { describe, expect, it } from "bun:test";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import type { Model } from "@oh-my-pi/pi-catalog/types";
-import { CombinedAutocompleteProvider } from "@oh-my-pi/pi-coding-agent/autocomplete/autocomplete";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { ModelControls, type ModelControlsHost } from "@oh-my-pi/pi-coding-agent/session/model-controls";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core/thinking";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import type { Model } from "@swcstudio/continuum-catalog/types";
+import { CombinedAutocompleteProvider } from "@swcstudio/continuum-coding-agent/autocomplete/autocomplete";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { ModelControls, type ModelControlsHost } from "@swcstudio/continuum-coding-agent/session/model-controls";
 import {
 	BUILTIN_SLASH_COMMANDS,
 	buildTuiBuiltinSlashCommands,
 	executeBuiltinSlashCommand,
 	lookupBuiltinSlashCommand,
 	type SlashCommandRuntime,
-} from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-registry";
-import type { TuiSlashCommandRuntime } from "@oh-my-pi/pi-coding-agent/slash-commands/types";
-import { AUTO_THINKING } from "@oh-my-pi/pi-coding-agent/thinking/levels";
-import type { ConfiguredThinkingLevel } from "@oh-my-pi/pi-coding-agent/utils/render-utils";
+} from "@swcstudio/continuum-coding-agent/slash-commands/builtin-registry";
+import type { TuiSlashCommandRuntime } from "@swcstudio/continuum-coding-agent/slash-commands/types";
+import { AUTO_THINKING } from "@swcstudio/continuum-coding-agent/thinking/levels";
+import type { ConfiguredThinkingLevel } from "@swcstudio/continuum-coding-agent/utils/render-utils";
 
 function harness(
 	options: {

@@ -1,5 +1,5 @@
-import type { Model } from "@oh-my-pi/pi-catalog/types";
-import { STENCIL_PROVIDER } from "@oh-my-pi/pi-catalog/wire/stencil-cloud";
+import type { Model } from "@swcstudio/continuum-catalog/types";
+import { STENCIL_PROVIDER } from "@swcstudio/continuum-catalog/wire/stencil-cloud";
 import * as AIError from "../error";
 import { resolveXaiBaseUrl } from "../providers/xai-base-url";
 import {
@@ -12,7 +12,7 @@ import {
 	validateImageInput,
 } from "./shared";
 import type { ImageGenerationOptions, ImageGenerationRequest, ImageGenerationResult } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export const XAI_MAX_EDIT_IMAGES = 3;
 export const STENCIL_MAX_EDIT_IMAGES = 5;

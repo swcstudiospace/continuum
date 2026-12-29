@@ -1,8 +1,8 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import { HighlightStream } from "@oh-my-pi/pi-natives";
-import { Highlighter, highlightCode, highlightSpans, renderSpans } from "@oh-my-pi/pi-tui/text/highlight";
-import { languageFromPath } from "@oh-my-pi/pi-tui/text/lang";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { HighlightStream } from "@swcstudio/continuum-natives";
+import { Highlighter, highlightCode, highlightSpans, renderSpans } from "@swcstudio/continuum-tui/text/highlight";
+import { languageFromPath } from "@swcstudio/continuum-tui/text/lang";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 
 const theme = loadThemeSync("dark");
 

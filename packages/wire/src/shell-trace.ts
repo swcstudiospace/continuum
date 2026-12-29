@@ -1,5 +1,5 @@
 /**
- * `ShellTrace`: the live model of one embedded-shell run, produced by omp-shell's
+ * `ShellTrace`: the live model of one embedded-shell run, produced by continuum-shell's
  * `RunTrace` (`crates/shell/src/bash/trace.rs`), polled over napi, carried in
  * the bash tool's `details.trace`, and forwarded verbatim to Tern as the `shell`
  * node's props. Every offset is a BYTE offset; UIs convert bytes to characters
@@ -11,7 +11,7 @@
  * a string when they are UTF-8, else the raw byte values. Nothing is replaced,
  * so values and byte offsets stay exactly what the engine recorded.
  */
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export type ShellTraceBytes = string | number[];
 
@@ -118,7 +118,7 @@ export interface ShellTraceUnit {
 	bytes?: number;
 	/** The unit's source; present only for unlocated units (an eval or function body). */
 	source?: ShellTraceBytes;
-	/** Opaque canonical native syntax archive. Only omp-shell may interpret it. */
+	/** Opaque canonical native syntax archive. Only continuum-shell may interpret it. */
 	syntax?: unknown;
 	/** Compiler-known wrapper bytes removed from this unit's displayed source. */
 	projection?: number;

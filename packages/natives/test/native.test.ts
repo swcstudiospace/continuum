@@ -262,7 +262,7 @@ describe("MessageCounter", () => {
 	});
 });
 
-describe("omp-natives", () => {
+describe("continuum-natives", () => {
 	let testDir: string;
 	beforeAll(async () => {
 		testDir = await fs.mkdtemp(path.join(os.tmpdir(), "natives-test-"));
@@ -908,7 +908,7 @@ console.log("ok");
 		it("creates a stoppable handle, or fails in the bus/service vocabulary where the host has none", () => {
 			let assertion: PowerAssertion;
 			try {
-				assertion = PowerAssertion.start({ reason: "omp-natives test" });
+				assertion = PowerAssertion.start({ reason: "continuum-natives test" });
 			} catch (error) {
 				// A wrong export or a no-op stub fails with any other message.
 				expect(String(error)).toMatch(/(system|session) bus|login1|screensaver|inhibit/i);
@@ -921,7 +921,7 @@ console.log("ok");
 		it.skipIf(process.platform !== "linux" || !Bun.which("systemd-inhibit"))(
 			"registers a login1 inhibitor for the handle's lifetime",
 			() => {
-				const reason = `omp-natives ${crypto.randomUUID()}`;
+				const reason = `continuum-natives ${crypto.randomUUID()}`;
 				const held = () =>
 					Bun.spawnSync(["systemd-inhibit", "--list", "--no-pager"]).stdout.toString().includes(reason);
 				let assertion: PowerAssertion;

@@ -20,9 +20,9 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type * as natives from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { postmortem, prompt } from "@oh-my-pi/pi-utils";
+import type * as natives from "@swcstudio/continuum-natives";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { postmortem, prompt } from "@swcstudio/continuum-utils";
 import isolationErrorTemplate from "../prompts/tools/isolation-error.md" with { type: "text" };
 import isolationSummaryTemplate from "../prompts/tools/isolation-summary.md" with { type: "text" };
 import {
@@ -58,7 +58,7 @@ import {
 } from "./worktree";
 
 import { cfgTaskIsolationCommits } from "./settings";
-import { type Returned, each, eachAsync, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, eachAsync, iterateAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 type IsoBackendKind = natives.IsoBackendKind;
 
@@ -354,7 +354,7 @@ async function trackChanges(workspace: IsolationWorkspace, repoRoot: string): Pr
  * isolated run with the same id cannot wipe it: `ensureIsolation`
  * unconditionally removes the deterministic base dir before writing its
  * owner marker. The owner marker, `m` mount, and backend sidecar move along,
- * so `omp worktree clear` still classifies and reclaims the workspace with
+ * so `continuum worktree clear` still classifies and reclaims the workspace with
  * native teardown. Backends needing it (mounts, Btrfs subvolumes) record the
  * sidecar BEFORE the move so it travels atomically — a crash between rename
  * and a later write would leave a mounted workspace with a dead owner and
@@ -487,7 +487,7 @@ function renderIsolationError(context: IsolationErrorContext): string {
 /**
  * Run a subagent inside an isolation worktree and capture its changes.
  *
- * Branch mode: on success, commits the diff onto `omp/task/${agentId}` and
+ * Branch mode: on success, commits the diff onto `continuum/task/${agentId}` and
  * returns `branchName` + `nestedPatches` (+ `nestedPatchPaths`). On commit
  * failure the still-live isolation diff is written to
  * `${artifactsDir}/${agentId}.patch`, the task branch is kept when it already
@@ -656,7 +656,7 @@ export async function runIsolatedSubprocess(opts: IsolatedRunOptions): Promise<S
 			} catch (mergeErr) {
 				// Agent succeeded but the branch commit failed. `commitToBranch`
 				// is not atomic: the clean-baseline path fetches the agent's
-				// commits into the parent ODB and creates `omp/task/<id>` before
+				// commits into the parent ODB and creates `continuum/task/<id>` before
 				// it commits the leftover working-tree delta, so a throw from
 				// that trailing step leaves behind a branch that already holds
 				// every commit the agent made. The isolation worktree — the only
@@ -665,7 +665,7 @@ export async function runIsolatedSubprocess(opts: IsolatedRunOptions): Promise<S
 				// recoverable merge conflict into permanent loss of committed
 				// work (#8868). Delete only when nothing is at stake. Without a
 				// baseline no branch was started.
-				const branchName = `omp/task/${opts.agentId}`;
+				const branchName = `continuum/task/${opts.agentId}`;
 				const rescueBranch = baseline
 					? await rescueTaskBranch(opts.context.repoRoot, branchName, baseline.root.headCommit)
 					: undefined;

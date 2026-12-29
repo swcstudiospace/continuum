@@ -1,10 +1,10 @@
-/** Static output: paint a node tree once to terminal rows, for CLI commands that print a view and exit (`omp q`, `omp gallery`). */
-import { createRoot, type JSXNode, resolveChildren } from "@oh-my-pi/pi-tui";
-import { hyperlinksDefault } from "@oh-my-pi/pi-tui/driver/caps/env";
-import { detectTerminalId } from "@oh-my-pi/pi-tui/driver/caps/identity";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { renderBlock } from "@oh-my-pi/pi-tui/term/render";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+/** Static output: paint a node tree once to terminal rows, for CLI commands that print a view and exit (`continuum q`, `continuum gallery`). */
+import { createRoot, type JSXNode, resolveChildren } from "@swcstudio/continuum-tui";
+import { hyperlinksDefault } from "@swcstudio/continuum-tui/driver/caps/env";
+import { detectTerminalId } from "@swcstudio/continuum-tui/driver/caps/identity";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { renderBlock } from "@swcstudio/continuum-tui/term/render";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { ensureTheme } from "./theme/service";
 
 /** Options of {@link printRows}. */

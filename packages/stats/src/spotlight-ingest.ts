@@ -23,8 +23,8 @@ import {
 	spillFileName,
 	spillUrl,
 	spillUrlIds,
-} from "@oh-my-pi/pi-utils";
-import { patchInputDialect, patchInputPaths } from "@oh-my-pi/pi-utils/edit-input-paths";
+} from "@swcstudio/continuum-utils";
+import { patchInputDialect, patchInputPaths } from "@swcstudio/continuum-utils/edit-input-paths";
 import { visitSloppyHistory } from "./sloppy-history";
 import {
 	type Break,
@@ -37,7 +37,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Whether a custom entry marks its session as a Spotlight experiment session: pi's `spotlight:session` entry, which
@@ -314,7 +314,7 @@ export function callTarget(toolName: string, args: unknown): string {
 	return target.slice(0, SPOTLIGHT_TARGET_CHARS);
 }
 
-/** Top-level arguments that say why, not what: the intent note every omp tool takes. */
+/** Top-level arguments that say why, not what: the intent note every continuum tool takes. */
 const NOTE_ARGUMENTS = new Set(["i"]);
 /** Argument keys whose string values are paths (or URLs), kept as one token even with spaces. */
 const PATH_ARGUMENT = /(?:^|_)(?:path|file|dir|cwd|url)s?$/i;

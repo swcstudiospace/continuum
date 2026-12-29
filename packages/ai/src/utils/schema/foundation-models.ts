@@ -17,7 +17,7 @@
  */
 import { dereferenceJsonSchema } from "./dereference";
 import { isJsonObject, type JsonObject } from "./types";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Tool parameters in Foundation Models' `GenerationSchema` dialect. */
 export interface FoundationModelsSchema {

@@ -1,6 +1,6 @@
 import { readShellWord } from "../tools/shell-tokenize";
 import type { LoopConditionConfig, LoopLimitRuntime } from "./view-model/status-line/loop";
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export type LoopLimitConfig =
 	| {

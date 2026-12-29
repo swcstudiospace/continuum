@@ -1,9 +1,9 @@
 import { expect, test, vi } from "bun:test";
-import { AuthBrokerClient, RemoteAuthCredentialStore, startAuthBroker } from "@oh-my-pi/pi-ai/auth-broker";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-storage";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import * as oauthUtils from "@oh-my-pi/pi-ai/registry/oauth";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { AuthBrokerClient, RemoteAuthCredentialStore, startAuthBroker } from "@swcstudio/continuum-ai/auth-broker";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai/auth-storage";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import * as oauthUtils from "@swcstudio/continuum-ai/registry/oauth";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { withEnv } from "./helpers";
 
 const MODEL_ID = "claude-mythos-5-2";

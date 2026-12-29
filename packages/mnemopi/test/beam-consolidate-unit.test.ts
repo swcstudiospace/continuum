@@ -11,11 +11,11 @@ import {
 	memoriaRetrieve,
 	sleep,
 	sleepAllSessions,
-} from "@oh-my-pi/pi-mnemopi/core/beam/consolidate";
-import { recall } from "@oh-my-pi/pi-mnemopi/core/beam/recall";
-import type { BeamMemoryState } from "@oh-my-pi/pi-mnemopi/core/beam/types";
-import { REGEX_EXTRACTION_MAX_INPUT_CHARS } from "@oh-my-pi/pi-mnemopi/core/entities";
-import { closeQuietly } from "@oh-my-pi/pi-mnemopi/db";
+} from "@swcstudio/continuum-mnemopi/core/beam/consolidate";
+import { recall } from "@swcstudio/continuum-mnemopi/core/beam/recall";
+import type { BeamMemoryState } from "@swcstudio/continuum-mnemopi/core/beam/types";
+import { REGEX_EXTRACTION_MAX_INPUT_CHARS } from "@swcstudio/continuum-mnemopi/core/entities";
+import { closeQuietly } from "@swcstudio/continuum-mnemopi/db";
 import { beamState } from "./helpers/Umnemopi1";
 
 function oldIso(hours = 20): string {

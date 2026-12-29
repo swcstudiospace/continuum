@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, mock, vi } from "bun:test";
 import * as path from "node:path";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import * as updateCli from "@oh-my-pi/pi-coding-agent/cli/update-cli";
-import { runOnboardingSetup } from "@oh-my-pi/pi-coding-agent/commands/setup";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import type { Model } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import * as updateCli from "@swcstudio/continuum-coding-agent/cli/update-cli";
+import { runOnboardingSetup } from "@swcstudio/continuum-coding-agent/commands/setup";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	cfgSetupVersion,
 	cfgSteeringTarget,
 	cfgSymbolPreset,
 	cfgThemeDark,
-} from "@oh-my-pi/pi-coding-agent/modes/settings";
+} from "@swcstudio/continuum-coding-agent/modes/settings";
 import {
 	acknowledgeDefaultIfTracked,
 	ALL_SCENES,
@@ -26,11 +26,11 @@ import {
 	type SetupScene,
 	selectDefaultChangeScenes,
 	selectSetupScenes,
-} from "@oh-my-pi/pi-coding-agent/modes/setup";
-import { getSeenDefaultsPath, TempDir } from "@oh-my-pi/pi-utils";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { jsx, signal } from "@oh-my-pi/pi-tui";
-import * as terminalSession from "@oh-my-pi/pi-tui/driver/session";
+} from "@swcstudio/continuum-coding-agent/modes/setup";
+import { getSeenDefaultsPath, TempDir } from "@swcstudio/continuum-utils";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { jsx, signal } from "@swcstudio/continuum-tui";
+import * as terminalSession from "@swcstudio/continuum-tui/driver/session";
 import type { SceneResult, SetupHost } from "../src/ui/setup/types";
 import { findProblems } from "../scripts/setting-defaults";
 import { galleryStatusFacts, galleryStatusSettings } from "../src/cli/gallery-fixtures/status-facts";
@@ -117,7 +117,7 @@ describe("setup wizard scene selection", () => {
 		expect(await mounted(0, { ...gates, isTTY: false })).toEqual([]);
 	});
 
-	it("skips the auto-update question where omp cannot update itself (Tern, Nix, a source checkout)", async () => {
+	it("skips the auto-update question where continuum cannot update itself (Tern, Nix, a source checkout)", async () => {
 		vi.spyOn(updateCli, "canSelfUpdate").mockResolvedValue(false);
 		const scenes = await mounted(0, { isTTY: true });
 		expect(scenes.map(scene => scene.id)).toEqual(
@@ -125,7 +125,7 @@ describe("setup wizard scene selection", () => {
 		);
 	});
 
-	it("drops the glyph scene once the terminal renders omp's bundled icons in-band", async () => {
+	it("drops the glyph scene once the terminal renders continuum's bundled icons in-band", async () => {
 		const capabilities = terminalSession.terminalCapabilities();
 		vi.spyOn(terminalSession, "terminalCapabilities").mockReturnValue({ ...capabilities, glyphs: true });
 		const scenes = await mounted(0, { isTTY: true });
@@ -325,7 +325,7 @@ describe("changed default questions", () => {
 	});
 
 	it("persists seen defaults to seen-defaults.json without dirtying config.yml", async () => {
-		await using dir = TempDir.createSync("omp-seen-defaults-");
+		await using dir = TempDir.createSync("continuum-seen-defaults-");
 		const agentDir = path.join(dir.path(), "agent");
 		const projectDir = path.join(dir.path(), "project");
 		const configPath = path.join(agentDir, "config.yml");
@@ -357,11 +357,11 @@ describe("changed default questions", () => {
 		expect(await pending(settings)).toHaveLength(1);
 
 		// Project config shadowing global also defers without marking seen.
-		await using dir = TempDir.createSync("omp-shadow-defaults-");
+		await using dir = TempDir.createSync("continuum-shadow-defaults-");
 		const agentDir = path.join(dir.path(), "agent");
 		const projectDir = path.join(dir.path(), "project");
 		await Bun.write(path.join(agentDir, "config.yml"), "steeringTarget: aside\n");
-		await Bun.write(path.join(projectDir, ".omp", "config.yml"), "steeringTarget: aside\n");
+		await Bun.write(path.join(projectDir, ".continuum", "config.yml"), "steeringTarget: aside\n");
 		const shadowed = await Settings.loadIsolated({ cwd: projectDir, agentDir });
 		expect(await pending(shadowed)).toEqual([]);
 		expect((await readSeenDefaults(shadowed))[cfgSteeringTarget.id]).toBeUndefined();
@@ -660,7 +660,7 @@ describe("setup wizard composer scene", () => {
 	});
 });
 
-describe("omp setup onboarding trigger", () => {
+describe("continuum setup onboarding trigger", () => {
 	it("starts the normal interactive command with forced setup wizard", async () => {
 		let forceSetupWizard: boolean | undefined;
 		await runOnboardingSetup({

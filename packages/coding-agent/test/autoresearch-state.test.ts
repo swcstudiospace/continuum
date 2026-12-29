@@ -1,26 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { createAutoresearchExtension } from "@oh-my-pi/pi-coding-agent/autoresearch";
+import { createAutoresearchExtension } from "@swcstudio/continuum-coding-agent/autoresearch";
 import {
 	buildExperimentState,
 	computeConfidence,
 	findBestKeptMetric,
 	reconstructControlState,
-} from "@oh-my-pi/pi-coding-agent/autoresearch/state";
+} from "@swcstudio/continuum-coding-agent/autoresearch/state";
 import {
 	AutoresearchStorage,
 	closeAllAutoresearchStorages,
 	type OpenSessionParams,
-} from "@oh-my-pi/pi-coding-agent/autoresearch/storage";
-import type { ExperimentResult } from "@oh-my-pi/pi-coding-agent/autoresearch/tool-details";
-import { findBaselineMetric, findBaselineRunNumber } from "@oh-my-pi/pi-coding-agent/autoresearch/results-data";
+} from "@swcstudio/continuum-coding-agent/autoresearch/storage";
+import type { ExperimentResult } from "@swcstudio/continuum-coding-agent/autoresearch/tool-details";
+import { findBaselineMetric, findBaselineRunNumber } from "@swcstudio/continuum-coding-agent/autoresearch/results-data";
 import type {
 	ExtensionAPI,
 	ExtensionCommandContext,
 	RegisteredCommand,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import type { VcsGitRepo, VcsGitRepoInfo } from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import type { VcsGitRepo, VcsGitRepoInfo } from "@swcstudio/continuum-natives";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -366,10 +366,10 @@ describe("autoresearch slash command", () => {
 	let dbDir: TempDir;
 	beforeEach(() => {
 		dbDir = TempDir.createSync("pi-autoresearch-cmd-");
-		process.env.OMP_AUTORESEARCH_DB_DIR = dbDir.path();
+		process.env.CONTINUUM_AUTORESEARCH_DB_DIR = dbDir.path();
 	});
 	afterEach(() => {
-		delete process.env.OMP_AUTORESEARCH_DB_DIR;
+		delete process.env.CONTINUUM_AUTORESEARCH_DB_DIR;
 		closeAllAutoresearchStorages();
 		dbDir.removeSync();
 	});

@@ -17,7 +17,7 @@ import type {
 	ExperimentStatus,
 	NumericMetricMap,
 } from "../../../autoresearch/tool-details";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The experiment runtime the dashboard shows. */
 export interface AutoresearchDashboardRuntime {

@@ -73,7 +73,7 @@ fn pattern_match_restrict(
 			None => false,
 		}
 	};
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(k < p.len() && wk < wp.len() && wsclen != 0) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -133,7 +133,7 @@ fn pattern_match_restrict(
 	}) {
 		return value;
 	}
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if k >= p.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -167,7 +167,7 @@ fn pattern_match_restrict(
 	if pr(pri).is_some() {
 		return false;
 	}
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(wk < wp.len() && wsclen != 0) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -253,7 +253,7 @@ fn bld_line(
 		(0, 0, 0)
 	};
 	let gpat = |i: isize| usize::try_from(i).ok().and_then(|i| gp.get(i).copied());
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(llen != 0 && wlen != 0) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -295,7 +295,7 @@ fn bld_line(
 		} else {
 			let mut matched = false;
 			let mut ms = bm;
-			omp_continuum::unfold(|| match ms {
+			continuum_kernel::unfold(|| match ms {
 				Some(m) => {
 					ms = m.next.as_deref();
 					let mp2 = m.matcher.as_deref()?;
@@ -359,7 +359,7 @@ fn join_strs(
 ) -> Option<Vec<u8>> {
 	let (mut ia, mut ib) = (0isize, 0isize);
 	let mut rs = Vec::new();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(la != 0 && lb != 0) {
 			return Some(());
 		}
@@ -372,7 +372,7 @@ fn join_strs(
 		} else {
 			let mut t = false;
 			let mut ms = bm;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if let Some(m) = ms
 					&& !t
 				{
@@ -567,7 +567,7 @@ fn join_sub(
 	let bm = c.core.bmatchers.clone();
 	let mut t = false;
 	let mut ms = bm.as_deref();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let Some(m) = ms.filter(|_| !t) else {
 			return Some(None);
 		};
@@ -629,7 +629,7 @@ fn sub_match(c: &Comp, md: &mut Cmdata, s: &[u8], mut len: i32, sfx: bool) -> i3
 	let fulllen = len as isize;
 	let (ind, add): (isize, isize) = if sfx { (-1, -1) } else { (0, 1) };
 	let mut str: isize = if sfx { len as isize } else { 0 };
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if len == 0 {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -638,7 +638,7 @@ fn sub_match(c: &Comp, md: &mut Cmdata, s: &[u8], mut len: i32, sfx: bool) -> i3
 		}
 		let mut l = 0i32;
 		let (mut p, mut q) = (str, 0isize);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(l < len && l < md.len && at(s, p + ind) == md.at(q + ind)) {
 				return Some(());
 			}
@@ -664,14 +664,14 @@ fn sub_match(c: &Comp, md: &mut Cmdata, s: &[u8], mut len: i32, sfx: bool) -> i3
 		};
 		if qm != 0 {
 			let mut p = 0isize;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if p >= fulllen {
 					return Some(());
 				}
 				let mut decoder = Utf8Decoder::new();
 				let mut valid = false;
 				let mut p2 = p;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if p2 >= fulllen {
 						return Some(());
 					}
@@ -813,7 +813,7 @@ fn join_psfx(
 	}
 	let mut md = Cmdata { cl: n, len: 0, ..Cmdata::default() };
 	let mut p: Option<Cl> = None;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match o {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match o {
 		Some(oc) => {
 			let mut join = false;
 			let omd = md.clone();
@@ -973,14 +973,14 @@ fn sub_join(c: &mut Comp, a: Cl, b: Cl, e: Cl, anew: bool) -> i32 {
 		None => *head = x,
 	};
 	let mut b = Some(b);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if let Some(bb) = b
 			&& bb != e
 		{
 			let bp = c.clines.get(bb).prefix;
 			link(c, &mut head, last, bp);
 			if let Some(mut t) = bp {
-				omp_continuum::unfold(|| match c.clines.get(t).next {
+				continuum_kernel::unfold(|| match c.clines.get(t).next {
 					Some(nx) => {
 						t = nx;
 						None
@@ -1007,7 +1007,7 @@ fn sub_join(c: &mut Comp, a: Cl, b: Cl, e: Cl, anew: bool) -> i32 {
 	link(c, &mut head, last, op);
 	let ca = c.clines.get(a).prefix;
 	let mut n = head;
-	if omp_continuum::unfold(|| match n {
+	if continuum_kernel::unfold(|| match n {
 		Some(nn) => {
 			let ep = cp_cline(c, Some(nn), true);
 			c.clines.get_mut(e).prefix = ep;
@@ -1045,7 +1045,7 @@ fn sub_join(c: &mut Comp, a: Cl, b: Cl, e: Cl, anew: bool) -> i32 {
 /// `for (t = from; (tn = t->next) && cond(tn); t = tn);`: `(t, tn)`.
 fn scan(c: &mut Comp, from: Cl, mut cond: impl FnMut(&mut Comp, Cl) -> bool) -> (Cl, Option<Cl>) {
 	let mut t = from;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let next = c.clines.get(t).next;
 		match next {
 			Some(tn) if cond(c, tn) => {
@@ -1086,7 +1086,7 @@ pub fn join_clines(c: &mut Comp, o: Option<Cl>, n: Option<Cl>) -> Option<Cl> {
 	let (mut o, mut n) = (Some(o0), n);
 	let (mut po, mut pn): (Option<Cl>, Option<Cl>) = (None, None);
 	let sm = clf::SUF | clf::MID;
-	omp_continuum::unfold(|| match (o, n) {
+	continuum_kernel::unfold(|| match (o, n) {
 		(Some(oc), Some(ncl)) => {
 			if fl(c, oc) & clf::NEW != 0 && fl(c, ncl) & clf::NEW == 0 {
 				let (t, tn) = scan(c, oc, |c, tn| {
@@ -1167,12 +1167,12 @@ pub fn join_clines(c: &mut Comp, o: Option<Cl>, n: Option<Cl>) -> Option<Cl> {
 				let mut to: Option<Cl> = None;
 				let mut tnf: Option<Cl> = None;
 				let mut t = ncl;
-				omp_continuum::unfold(|| match c.clines.get(t).next {
+				continuum_kernel::unfold(|| match c.clines.get(t).next {
 					Some(tn) => {
 						if fl(c, tn) & clf::NEW == 0 && fl(c, tn) & clf::SKIP != 0 {
 							let mut tt = oc;
 							to = None;
-							omp_continuum::unfold(|| match c.clines.get(tt).next {
+							continuum_kernel::unfold(|| match c.clines.get(tt).next {
 								Some(x) => {
 									if fl(c, x) & clf::NEW == 0
 										&& fl(c, x) & clf::SKIP != 0
@@ -1229,12 +1229,12 @@ pub fn join_clines(c: &mut Comp, o: Option<Cl>, n: Option<Cl>) -> Option<Cl> {
 				// C leaves `to` from the inner loop of its last outer pass.
 				let mut to2: Option<Cl> = None;
 				let mut t = ncl;
-				omp_continuum::unfold(|| match c.clines.get(t).next {
+				continuum_kernel::unfold(|| match c.clines.get(t).next {
 					Some(tn) => {
 						if fl(c, tn) & clf::SKIP != 0 {
 							let mut tt = oc;
 							to2 = None;
-							omp_continuum::unfold(|| match c.clines.get(tt).next {
+							continuum_kernel::unfold(|| match c.clines.get(tt).next {
 								Some(x) => {
 									if fl(c, x) & clf::SKIP != 0 && cmp_anchors(c, tn, x, true) != 0 {
 										to2 = Some(x);
@@ -1266,7 +1266,7 @@ pub fn join_clines(c: &mut Comp, o: Option<Cl>, n: Option<Cl>) -> Option<Cl> {
 					return None;
 				}
 				let mut tn = Some(ncl);
-				omp_continuum::unfold(|| match tn {
+				continuum_kernel::unfold(|| match tn {
 					Some(x) => {
 						if fl(c, x) & clf::NEW == fl(c, oc) & clf::NEW && cmp_anchors(c, x, oc, true) != 0
 						{

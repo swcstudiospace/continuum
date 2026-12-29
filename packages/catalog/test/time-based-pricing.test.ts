@@ -1,8 +1,8 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { fixtureModel, withTempDir } from "./helpers/ucatalog1";
 import * as path from "node:path";
-import { applyCatalogCorrections, buildModel } from "@oh-my-pi/pi-catalog/build";
-import { resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
+import { applyCatalogCorrections, buildModel } from "@swcstudio/continuum-catalog/build";
+import { resolveProviderModels } from "@swcstudio/continuum-catalog/model-manager";
 import {
 	calculateCost,
 	calculateUncachedInputCost,
@@ -11,9 +11,9 @@ import {
 	getEffectiveTokenCost,
 	getNextTimeBasedPricingTransition,
 	getTimeBasedPricingPeriod,
-} from "@oh-my-pi/pi-catalog/models";
-import type { ModelCost, ModelSpec, TokenCost, Usage } from "@oh-my-pi/pi-catalog/types";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
+} from "@swcstudio/continuum-catalog/models";
+import type { ModelCost, ModelSpec, TokenCost, Usage } from "@swcstudio/continuum-catalog/types";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
 import { isTimeBasedCost, materializeTimeBasedCost } from "../src/pricing";
 
 const card = (input: number, output: number, cacheRead: number, cacheWrite = 0): TokenCost => ({

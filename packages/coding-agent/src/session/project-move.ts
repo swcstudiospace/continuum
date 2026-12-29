@@ -17,16 +17,24 @@ import {
 	relativePathWithinNormalizedRoot,
 	resolveEquivalentPath,
 	tryAcquireFileLock,
-} from "@oh-my-pi/pi-utils";
-import { getDbBusyTimeoutMs } from "@oh-my-pi/pi-utils/env";
-import { CliUsageError } from "@oh-my-pi/pi-utils/cli";
+} from "@swcstudio/continuum-utils";
+import { getDbBusyTimeoutMs } from "@swcstudio/continuum-utils/env";
+import { CliUsageError } from "@swcstudio/continuum-utils/cli";
 import { mapWithConcurrencyLimit } from "../task/parallel";
 import { CHANGE_BLOBS_DIR, CHANGE_JOURNAL_FILE, LOCAL_ROOT_DIR } from "./artifacts-dir-entries";
 import { readSessionHeaderPrefix, type SessionHeaderPrefix } from "./session-header-id";
 import { parseTerminalBreadcrumb, sessionDirForCwd, sessionDirNamesForCwd } from "./session-paths";
 import { ProjectMoveBroker } from "./project-move-broker";
 import type { ProjectPathMove, SessionOwnerInfo } from "./move-control";
-import { type Returned, BREAK, each, eachAsync, first, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	returning,
+	unfoldAsync,
+} from "@swcstudio/continuum-kernel/unfold";
 
 type Rename = ProjectPathMove;
 
@@ -258,7 +266,7 @@ async function stage(
 	priorStat?: fs.Stats,
 ): Promise<StagedEdit> {
 	const stat = priorStat ?? (await fs.promises.stat(file));
-	const dir = await fs.promises.mkdtemp(path.join(path.dirname(file), ".omp-mv-"));
+	const dir = await fs.promises.mkdtemp(path.join(path.dirname(file), ".continuum-mv-"));
 	scratch.push(dir);
 	const next = path.join(dir, "new");
 	await write(next, stat.mode & 0o777);
@@ -529,7 +537,7 @@ function affectsOwner(
 /** How a project move treats the filesystem; see {@link ProjectMoveOptions.virtual}. */
 export interface ProjectMoveOptions {
 	/**
-	 * Rebase OMP's saved state to the new location without touching the directory:
+	 * Rebase CONTINUUM's saved state to the new location without touching the directory:
 	 * the caller already moved it, so `source` may be gone and `destination` may
 	 * already exist. Sessions merge into a destination's existing session folders;
 	 * an entry name present in both refuses the move.
@@ -537,7 +545,7 @@ export interface ProjectMoveOptions {
 	virtual?: boolean;
 }
 
-/** Move a directory and its current profile's local OMP session state without rewriting conversation text. */
+/** Move a directory and its current profile's local CONTINUUM session state without rewriting conversation text. */
 export async function moveProject(
 	source: string,
 	destination: string,
@@ -718,7 +726,7 @@ export async function moveProject(
 		// The copy lands beside the destination so publishing it stays an atomic rename.
 		let tree = from;
 		if (crossDevice) {
-			const dir = await fs.promises.mkdtemp(path.join(parent, ".omp-mv-"));
+			const dir = await fs.promises.mkdtemp(path.join(parent, ".continuum-mv-"));
 			scratch.push(dir);
 			tree = path.join(dir, "tree");
 			await fs.promises.cp(from, tree, {

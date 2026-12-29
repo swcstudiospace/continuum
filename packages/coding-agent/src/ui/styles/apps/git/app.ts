@@ -1,5 +1,5 @@
 /**
- * `omp.app.git` / `omp.app.git-narrow`: the git app in the terminal, at full
+ * `continuum.app.git` / `continuum.app.git-narrow`: the git app in the terminal, at full
  * screen size. Row 0 is the header (the shown file and its `+a −d`, key hints
  * or the latest status centered in the free space, the content kind, the
  * Stage/Unstage File pill, close); row 1 the toolbar (scope chip, change
@@ -8,18 +8,18 @@
  * sidebar has the keyboard) and the sidebar. Pointer input reaches the app
  * through its role widget.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { defineRolePainter, type PaintContext, type PaintImages } from "@oh-my-pi/pi-tui/term/paint";
-import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
-import { padTo, spaces, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { defineRolePainter, type PaintContext, type PaintImages } from "@swcstudio/continuum-tui/term/paint";
+import { defineRoleWidget } from "@swcstudio/continuum-tui/term/widgets";
+import { padTo, spaces, truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { type ChromeHit, type GitAppModel, type GitFocus, gitLayout } from "../../../apps/git/app-model";
 import type { ViewMode } from "../../../apps/git/diff-pane-model";
 import { keyLabel } from "../../../keys/hints";
 import { pill, softPill, tintChip } from "./colors";
 import { paintDiffPane } from "./diff-pane";
 import { paintSidebar } from "./sidebar";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 type Glyph = "close" | "hunk" | "inline" | "split" | "file" | "ws" | "wrap" | "up" | "down";
 
@@ -234,7 +234,7 @@ const widget = {
 	},
 };
 
-defineRolePainter("row", "omp.app.git", paint);
-defineRolePainter("col", "omp.app.git-narrow", paint);
-defineRoleWidget("row", "omp.app.git", widget);
-defineRoleWidget("col", "omp.app.git-narrow", widget);
+defineRolePainter("row", "continuum.app.git", paint);
+defineRolePainter("col", "continuum.app.git-narrow", paint);
+defineRoleWidget("row", "continuum.app.git", widget);
+defineRoleWidget("col", "continuum.app.git-narrow", widget);

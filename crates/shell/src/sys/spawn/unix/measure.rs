@@ -68,10 +68,10 @@ const _: () =
 
 #[cfg(target_arch = "x86_64")]
 std::arch::global_asm!(
-	".pushsection .rodata.omp_time_helper, \"a\"",
-	".globl __omp_time_helper",
-	".hidden __omp_time_helper",
-	"__omp_time_helper:",
+	".pushsection .rodata.continuum_time_helper, \"a\"",
+	".globl __continuum_time_helper",
+	".hidden __continuum_time_helper",
+	"__continuum_time_helper:",
 	// Frame (rbx): exec errno +0, signal set +8, wait status +16, rusage
 	// +24, zeroed sigaction (SIG_DFL) +168, zeroed rlimit and empty signal
 	// set +200, exec pipe +216.
@@ -265,18 +265,18 @@ std::arch::global_asm!(
 	"mov edi, 127",
 	"mov eax, 60",
 	"syscall",
-	".globl __omp_time_helper_end",
-	".hidden __omp_time_helper_end",
-	"__omp_time_helper_end:",
+	".globl __continuum_time_helper_end",
+	".hidden __continuum_time_helper_end",
+	"__continuum_time_helper_end:",
 	".popsection",
 );
 
 #[cfg(target_arch = "aarch64")]
 std::arch::global_asm!(
-	".pushsection .rodata.omp_time_helper, \"a\"",
-	".globl __omp_time_helper",
-	".hidden __omp_time_helper",
-	"__omp_time_helper:",
+	".pushsection .rodata.continuum_time_helper, \"a\"",
+	".globl __continuum_time_helper",
+	".hidden __continuum_time_helper",
+	"__continuum_time_helper:",
 	// x19 = argc's address; frame (x20) as on x86-64.
 	"mov x19, sp",
 	"sub sp, sp, #224",
@@ -469,9 +469,9 @@ std::arch::global_asm!(
 	"mov x0, #127",
 	"mov x8, #93",
 	"svc #0",
-	".globl __omp_time_helper_end",
-	".hidden __omp_time_helper_end",
-	"__omp_time_helper_end:",
+	".globl __continuum_time_helper_end",
+	".hidden __continuum_time_helper_end",
+	"__continuum_time_helper_end:",
 	".popsection",
 );
 
@@ -480,16 +480,16 @@ std::arch::global_asm!(
 #[allow(clippy::unnecessary_wraps, reason = "other architectures have no helper")]
 fn code() -> Option<(&'static [u8], u16)> {
 	unsafe extern "C" {
-		static __omp_time_helper: u8;
-		static __omp_time_helper_end: u8;
+		static __continuum_time_helper: u8;
+		static __continuum_time_helper_end: u8;
 	}
 	const MACHINE: u16 = if cfg!(target_arch = "x86_64") {
 		62
 	} else {
 		183
 	};
-	let start = &raw const __omp_time_helper;
-	let end = &raw const __omp_time_helper_end;
+	let start = &raw const __continuum_time_helper;
+	let end = &raw const __continuum_time_helper_end;
 	// SAFETY: the two symbols delimit the helper's bytes, assembled into one
 	// read-only data section above and never written.
 	let code = unsafe { std::slice::from_raw_parts(start, end.addr() - start.addr()) };

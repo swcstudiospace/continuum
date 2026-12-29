@@ -8,11 +8,11 @@
  * holds main's current mode at the bottom of its own stack and follows every
  * change main pushes until it exits.
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { holdSharedLsp, isSharedLspEnabled, onSharedLspChange } from "../../lsp/client";
 import type { MainThreadLink } from "../protocol";
 import type { ThreadService, WorkerPeer } from "../services";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Boot globals of {@link lspThreadService}. */
 export interface LspServiceGlobals {

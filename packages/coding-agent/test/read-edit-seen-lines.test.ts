@@ -2,18 +2,18 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentToolContext, AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EditTool } from "@oh-my-pi/pi-coding-agent/edit";
-import { getEditStore } from "@oh-my-pi/pi-coding-agent/edit/store";
-import type { Tool, ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { AstGrepTool } from "@oh-my-pi/pi-coding-agent/tools/ast-grep";
-import { GrepTool } from "@oh-my-pi/pi-coding-agent/tools/grep";
-import { wrapToolWithMetaNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "@oh-my-pi/pi-coding-agent/tools/streaming-output";
-import { generateFileMentionMessages } from "@oh-my-pi/pi-coding-agent/utils/file-mentions";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import type { AgentToolContext, AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EditTool } from "@swcstudio/continuum-coding-agent/edit";
+import { getEditStore } from "@swcstudio/continuum-coding-agent/edit/store";
+import type { Tool, ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { AstGrepTool } from "@swcstudio/continuum-coding-agent/tools/ast-grep";
+import { GrepTool } from "@swcstudio/continuum-coding-agent/tools/grep";
+import { wrapToolWithMetaNotice } from "@swcstudio/continuum-coding-agent/tools/output-meta";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "@swcstudio/continuum-coding-agent/tools/streaming-output";
+import { generateFileMentionMessages } from "@swcstudio/continuum-coding-agent/utils/file-mentions";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
 import { rejectionOf } from "./helpers/rejection";
 
@@ -41,7 +41,7 @@ function openSession(): void {
 }
 
 beforeEach(async () => {
-	cwd = await fs.mkdtemp(path.join(os.tmpdir(), "omp-seen-lines-"));
+	cwd = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-seen-lines-"));
 	openSession();
 });
 

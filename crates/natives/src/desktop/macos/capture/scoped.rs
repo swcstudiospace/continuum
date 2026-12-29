@@ -165,7 +165,7 @@ fn check_window_source(expected: &DesktopWindow) -> CoreResult<(u32, CGRect)> {
 	let mut clear = Vec::new();
 	let mut screens = Vec::new();
 	let mut contained = false;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(active_displays()?),
 		|display| -> CoreResult<std::ops::ControlFlow<_>> {
 			let d = Area::of(CGDisplayBounds(display))?;
@@ -202,7 +202,7 @@ fn check_window_source(expected: &DesktopWindow) -> CoreResult<(u32, CGRect)> {
 	let snapshot = unsafe { CFRetained::cast_unchecked::<CFArray<WindowDictionary>>(snapshot) };
 	let cursors = crate::desktop::cursor::capture_exclusions();
 	// SAFETY: The snapshot stays alive and unmutated through the loop.
-	let found = omp_continuum::try_each(
+	let found = continuum_kernel::try_each(
 		unsafe { snapshot.iter_unchecked() },
 		|d| -> CoreResult<std::ops::ControlFlow<(u32, CGRect)>> {
 			// SAFETY: Public CoreGraphics keys live for the process lifetime.
@@ -280,7 +280,7 @@ pub(in crate::desktop::macos) fn validate_presented_window(
 	}
 	let area = Area::of(rect)?;
 	let mut shown = false;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(active_displays()?),
 		|display| -> CoreResult<std::ops::ControlFlow<_>> {
 			if area.clip(Area::of(CGDisplayBounds(display))?).is_some() {

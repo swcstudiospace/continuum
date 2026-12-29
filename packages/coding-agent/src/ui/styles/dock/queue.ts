@@ -1,13 +1,13 @@
-/** Queued-messages band (`col` `omp.queue`): grouped one-line message rows and the edit hint. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { truncate } from "@oh-my-pi/pi-tui/text/width";
+/** Queued-messages band (`col` `continuum.queue`): grouped one-line message rows and the edit hint. */
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { truncate } from "@swcstudio/continuum-tui/text/width";
 import { richTextToSpans } from "../../../atoms";
 import { keyLabel } from "../../keys/hints";
 import { QUEUE_LABEL, type QueuedMessageGroup } from "../../dock/queue";
 import { chipInk, termOf } from "../messages/fill";
 import { uriLink } from "../tools/file-common";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 function paintQueue(node: UiNode, cx: PaintContext): Block {
 	const { groups, key } = termOf<{
@@ -36,4 +36,4 @@ function paintQueue(node: UiNode, cx: PaintContext): Block {
 	return { rows };
 }
 
-defineRolePainter("col", "omp.queue", paintQueue);
+defineRolePainter("col", "continuum.queue", paintQueue);

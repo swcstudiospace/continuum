@@ -14,7 +14,7 @@
  */
 import { createTerminalDriver, type ProcessTerminalDriver, type TerminalDriverOptions } from "../driver";
 import { Emitter, MemoryStdin } from "./memory-terminal";
-import { iterateAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { iterateAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** The emoji width probe: a cursor report on each side of a U+FE0F sample. */
 const EMOJI_PROBE = "\x1b[6n\u2714\uFE0F\x1b[6n";

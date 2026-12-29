@@ -1,5 +1,5 @@
-import { Effort, STANDARD_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
-import { clampThinkingLevelForModel, getSupportedStandardEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
+import { Effort, STANDARD_EFFORTS } from "@swcstudio/continuum-catalog/effort";
+import { clampThinkingLevelForModel, getSupportedStandardEfforts } from "@swcstudio/continuum-catalog/model-thinking";
 import {
 	applyThinkingCapability,
 	readThinkingCapability,
@@ -10,8 +10,8 @@ import {
 	type ThinkingProbeAttempt,
 	type ThinkingProbeFormat,
 	writeThinkingCapability,
-} from "@oh-my-pi/pi-catalog/thinking-capability";
-import { $env, logger, untilAborted } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/thinking-capability";
+import { $env, logger, untilAborted } from "@swcstudio/continuum-utils";
 import * as AIError from "./error";
 import prompt from "./prompts/thinking-probe.md" with { type: "text" };
 import type { Api, Context, FetchImpl, Model, OpenAIReasoningDisableMode, SimpleStreamOptions } from "./types";
@@ -26,7 +26,7 @@ import {
 	iterateAsync,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const PROBE_TIMEOUT_MS = 45_000;
 const PROBE_OUTPUT_TOKENS = 1024;
@@ -83,7 +83,7 @@ function formatBatches(model: Model<Api>): readonly (readonly ThinkingProbeForma
 		case "openai-completions":
 			return chatBatches(model);
 		case "openrouter":
-			return $env.PI_OPENROUTER_RESPONSES === "0" ? chatBatches(model) : [["responses"]];
+			return $env.CONTINUUM_OPENROUTER_RESPONSES === "0" ? chatBatches(model) : [["responses"]];
 		case "openai-responses":
 		case "azure-openai-responses":
 			return [["responses"]];

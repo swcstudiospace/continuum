@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { Message } from "@oh-my-pi/pi-ai";
-import { singleLine, stripControl } from "@oh-my-pi/pi-tui/text/sanitize";
+import type { Message } from "@swcstudio/continuum-ai";
+import { singleLine, stripControl } from "@swcstudio/continuum-tui/text/sanitize";
 import { titleTextFromSkillPrompt } from "./transcript/skill-title-input";
 import type { SessionListing } from "../modes/view-model/overlays/session-selector";
 import {
@@ -13,12 +13,12 @@ import {
 	conversationStep,
 	recordText,
 } from "./conversation-tree";
-import { getSessionsDir } from "@oh-my-pi/pi-utils/dirs";
-import { hasFsCode, isEacces, isEnoent, isEnotdir } from "@oh-my-pi/pi-utils/fs-error";
-import * as logger from "@oh-my-pi/pi-utils/logger";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
-import { parseJsonlLenient } from "@oh-my-pi/pi-utils/stream";
-import { toError } from "@oh-my-pi/pi-utils/type-guards";
+import { getSessionsDir } from "@swcstudio/continuum-utils/dirs";
+import { hasFsCode, isEacces, isEnoent, isEnotdir } from "@swcstudio/continuum-utils/fs-error";
+import * as logger from "@swcstudio/continuum-utils/logger";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
+import { parseJsonlLenient } from "@swcstudio/continuum-utils/stream";
+import { toError } from "@swcstudio/continuum-utils/type-guards";
 import { EVAL_STATE_CONTEXT_TYPE } from "../eval/state";
 import {
 	parseSessionForkTrigger,
@@ -52,7 +52,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Coarse lifecycle status of a session, derived from its last persisted message.
@@ -1567,7 +1567,7 @@ export interface FindSessionContinuationOptions {
  * went on in other files of the same directory; `undefined` when
  * `sessionPath` itself is the copy to resume.
  *
- * A session that cannot keep writing its file (another live omp process
+ * A session that cannot keep writing its file (another live continuum process
  * holds it, or the file changed under it) continues in a sibling whose
  * header names the old session in `continuationOf`, and that sibling can
  * move on the same way. Resuming the

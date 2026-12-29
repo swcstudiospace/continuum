@@ -1,24 +1,32 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
-import { clearCustomApis, registerCustomApi } from "@oh-my-pi/pi-ai/api-registry";
-import { renderDemotedThinking } from "@oh-my-pi/pi-ai/dialect";
+import { clearCustomApis, registerCustomApi } from "@swcstudio/continuum-ai/api-registry";
+import { renderDemotedThinking } from "@swcstudio/continuum-ai/dialect";
 import {
 	applyOpenRouterRoutingVariant,
 	convertMessages,
 	type OpenAICompletionsOptions,
 	parseChunkUsage,
 	streamOpenAICompletions,
-} from "@oh-my-pi/pi-ai/providers/openai-completions";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
-import type { Api, AssistantMessage, Context, Model, ModelSpec, OpenAICompat, Tool } from "@oh-my-pi/pi-ai/types";
-import { parseReasoningDetailsSignature } from "@oh-my-pi/pi-ai/utils/reasoning-source";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { withDefusedToolMarkup } from "@oh-my-pi/pi-ai/utils/tool-markup-defuse";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { clampThinkingLevelForModel, getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import type { ResolvedOpenAICompat } from "@oh-my-pi/pi-catalog/types";
-import { serializeAlibabaTokenPlanCredential } from "@oh-my-pi/pi-catalog/wire/alibaba-token-plan";
+} from "@swcstudio/continuum-ai/providers/openai-completions";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
+import type {
+	Api,
+	AssistantMessage,
+	Context,
+	Model,
+	ModelSpec,
+	OpenAICompat,
+	Tool,
+} from "@swcstudio/continuum-ai/types";
+import { parseReasoningDetailsSignature } from "@swcstudio/continuum-ai/utils/reasoning-source";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { withDefusedToolMarkup } from "@swcstudio/continuum-ai/utils/tool-markup-defuse";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { clampThinkingLevelForModel, getSupportedEfforts } from "@swcstudio/continuum-catalog/model-thinking";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import type { ResolvedOpenAICompat } from "@swcstudio/continuum-catalog/types";
+import { serializeAlibabaTokenPlanCredential } from "@swcstudio/continuum-catalog/wire/alibaba-token-plan";
 import { minimaxTokenPlanOpenAIModel } from "./helpers";
 import {
 	assistantMessage,

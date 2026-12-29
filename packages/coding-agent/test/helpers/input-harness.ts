@@ -13,9 +13,9 @@
  * input.press(ctx, "ctrl+c");
  * ```
  */
-import type { KeyEvent, UiNode } from "@oh-my-pi/pi-tui";
-import type { InputEvent } from "@oh-my-pi/pi-tui/driver/index";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { KeyEvent, UiNode } from "@swcstudio/continuum-tui";
+import type { InputEvent } from "@swcstudio/continuum-tui/driver/index";
+import type { ImageContent } from "@swcstudio/continuum-ai";
 import { Composer } from "../../src/ui/composer/composer";
 
 type Interceptor = (event: InputEvent) => boolean;

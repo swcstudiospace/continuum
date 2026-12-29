@@ -5,7 +5,7 @@
 
 import type { ChartSeries } from "../charts/types";
 import { OTHER_COLOR, SERIES_COLORS } from "./colors";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Index of the last bucket starting at or before `timestamp`, or -1 before the

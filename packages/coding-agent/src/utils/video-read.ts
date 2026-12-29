@@ -11,11 +11,11 @@
  */
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
-import type { VideoMetadataWireOutput, VideoReadFrameOptions, VideoReadMediaWireOutput } from "@oh-my-pi/pi-ai";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
+import type { VideoMetadataWireOutput, VideoReadFrameOptions, VideoReadMediaWireOutput } from "@swcstudio/continuum-ai";
+import { TempDir } from "@swcstudio/continuum-utils/temp";
 import { inlineDataUrlLength } from "./audio";
 import { parseFrameRate, requireMediaBinary, VideoError, waitForMediaProcess } from "./video";
-import { BREAK, each, iterateAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, iterateAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Maximum combined inline media data URLs per Responses request (512 MiB - 1). */
 export const MAX_VIDEO_INLINE_BYTES = 512 * 1024 * 1024 - 1;

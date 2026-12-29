@@ -1,6 +1,6 @@
-import { isOfficialAnthropicApiUrl, resolveAnthropicApiVersion } from "@oh-my-pi/pi-catalog/compat/anthropic";
-import { isAnthropicOAuthToken } from "@oh-my-pi/pi-catalog/utils";
-import { $env, logger } from "@oh-my-pi/pi-utils";
+import { isOfficialAnthropicApiUrl, resolveAnthropicApiVersion } from "@swcstudio/continuum-catalog/compat/anthropic";
+import { isAnthropicOAuthToken } from "@swcstudio/continuum-catalog/utils";
+import { $env, logger } from "@swcstudio/continuum-utils";
 import { NO_AUTH_SENTINEL } from "../auth-retry";
 import * as AIError from "../error";
 import { getHeaderCaseInsensitive } from "../utils";
@@ -8,7 +8,7 @@ import { isFoundryEnabled } from "../utils/foundry";
 import { THINKING_BINDING_CONTROLS_BETA } from "./anthropic-wire";
 import { claudeCodeSdkVersion, getClaudeCodeUserAgent } from "./claude-code-fingerprint";
 import { type ClaudeCodeTurn, claudeCodeTurnHeaders } from "./claude-code-turn";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export type AnthropicHeaderOptions = {
 	apiKey: string;
@@ -148,7 +148,7 @@ export function buildClaudeCodeBetas(profile: ClaudeCodeBetaProfile): string[] {
 	if (profile.extendedCacheTtl && !dropPromptCacheBetas) betas.push(extendedCacheTtlBeta);
 	betas.push(cacheDiagnosisBeta);
 	if (agentRequest && profile.cacheKeepalive) betas.push(cacheKeepaliveBeta);
-	// Claude Code latches this only once a refusal-fallback lane is armed; omp
+	// Claude Code latches this only once a refusal-fallback lane is armed; continuum
 	// keeps it on so a refusal can always mint a redeemable credit.
 	if (agentRequest) betas.push(fallbackCreditBeta);
 	return betas;

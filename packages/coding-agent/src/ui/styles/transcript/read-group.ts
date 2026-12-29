@@ -11,12 +11,12 @@
  * a concise read (`display.toolActivity: concise`) is its recent-activity row.
  * Reads {@link ReadGroupTerm}.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { languageFromPath } from "@oh-my-pi/pi-tui/text/lang";
-import { renderMarkdown } from "@oh-my-pi/pi-tui/text/markdown/index";
-import { truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { languageFromPath } from "@swcstudio/continuum-tui/text/lang";
+import { renderMarkdown } from "@swcstudio/continuum-tui/text/markdown/index";
+import { truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
 import { terminalPaddingX } from "../terminal-padding";
 import {
 	READ_PREVIEW_LINES,
@@ -32,7 +32,7 @@ import { fileLink, webLink } from "../tools/file-common";
 import { frameInner, hangingWrap, statusIcon } from "../tools/frame";
 import { defineToolLook, toolProps } from "../tools/look";
 import { pathText } from "../tools/search";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 function bold(text: string): string {
 	return `\x1b[1m${text}\x1b[22m`;

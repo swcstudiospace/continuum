@@ -8,8 +8,8 @@
 //! each `comptest` input and its report, and the file operations of the
 //! test script; the reports equal the file's expected output (all of its
 //! tests pass under `/bin/zsh`) except where zsh itself is expected to fail
-//! (`f` flag), which are pinned to zsh's actual report. `PI_COMP_ORACLE=1`
-//! runs them against `/bin/zsh` through this harness.
+//! (`f` flag), which are pinned to zsh's actual report.
+//! `CONTINUUM_COMP_ORACLE=1` runs them against `/bin/zsh` through this harness.
 
 #![cfg(unix)]
 

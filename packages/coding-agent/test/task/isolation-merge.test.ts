@@ -2,9 +2,9 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { mergeIsolatedChanges } from "@oh-my-pi/pi-coding-agent/task/isolation-runner";
-import type { SingleResult } from "@oh-my-pi/pi-coding-agent/task/task-details";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { mergeIsolatedChanges } from "@swcstudio/continuum-coding-agent/task/isolation-runner";
+import type { SingleResult } from "@swcstudio/continuum-coding-agent/task/task-details";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
 
 const tempDirs: string[] = [];
@@ -15,7 +15,7 @@ afterEach(async () => {
 
 /** A repo with `filename` committed as `content`; `patch(edited, name)` writes the diff of an edit and reverts it. */
 async function repoWith(filename: string, content: string) {
-	const repo = await fs.mkdtemp(path.join(os.tmpdir(), "omp-isolation-merge-"));
+	const repo = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-isolation-merge-"));
 	tempDirs.push(repo);
 	const file = path.join(repo, filename);
 	await Bun.write(file, content);

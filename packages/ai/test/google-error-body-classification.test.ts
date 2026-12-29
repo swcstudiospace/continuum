@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { streamGoogle } from "@oh-my-pi/pi-ai/providers/google";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { streamGoogle } from "@swcstudio/continuum-ai/providers/google";
 import { modelFixture, userContext } from "./helpers/uai9";
 
 const model = modelFixture({

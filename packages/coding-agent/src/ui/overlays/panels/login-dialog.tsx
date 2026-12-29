@@ -1,6 +1,6 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
- * The OAuth sign-in sheet (`omp.overlay.login`): a modal glass sheet over the
+ * The OAuth sign-in sheet (`continuum.overlay.login`): a modal glass sheet over the
  * composer. Top to bottom: one sentence saying what to do, the device code
  * (click to copy), the sign-in link with Copy, the questions (answered ones as
  * label/value lines, the live one as a field), and the flow's status —
@@ -13,20 +13,20 @@
  * terminal draws the flow's transcript in a titled box, the sign-in link
  * under it unframed so it copies cleanly.
  */
-import { getOAuthProviders } from "@oh-my-pi/pi-ai/oauth";
-import type { OAuthPrompt } from "@oh-my-pi/pi-ai/oauth/types";
-import { type JSXNode, nativeRendering, type Signal, signal, type TextEdit, untrack } from "@oh-my-pi/pi-tui";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import { getOAuthProviders } from "@swcstudio/continuum-ai/oauth";
+import type { OAuthPrompt } from "@swcstudio/continuum-ai/oauth/types";
+import { type JSXNode, nativeRendering, type Signal, signal, type TextEdit, untrack } from "@swcstudio/continuum-tui";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import "../../styles/panels/login-dialog";
 import { editLine } from "../settings/line-edit";
 import { ActionButton, applyEdit, applyMaskedEdit } from "./common";
 import { matchesSelectCancel } from "../../../config/keybindings/matchers";
 import { getKeybindings } from "../../../config/keybindings/keybindings";
-import { keyHintPlatform } from "@oh-my-pi/pi-tui/theme/keys";
+import { keyHintPlatform } from "@swcstudio/continuum-tui/theme/keys";
 import { actionKbd, actionKeyId, formatKeyHint, kbdOf } from "../../keys/hints";
 import { bindingGlyph, keyTitle } from "../../styles/panels/common";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** `Enter code: ABCD-1234` device instructions: the lead-in and the code. */
 const DEVICE_CODE_INSTRUCTIONS = /^(.*\bcode:?\s+)([A-Za-z0-9][A-Za-z0-9-]{3,})\s*$/s;
@@ -345,7 +345,7 @@ export class LoginDialogState {
 function FieldNode(props: { readonly state: LoginDialogState; readonly field: LoginField }): JSXNode {
 	const { field, state } = props;
 	return (
-		<col role="omp.form.field" gap="sm">
+		<col role="continuum.form.field" gap="sm">
 			<input
 				prompt="> "
 				placeholder={field.placeholder}
@@ -364,7 +364,7 @@ function FieldNode(props: { readonly state: LoginDialogState; readonly field: Lo
 
 function Live(props: { readonly message: string; readonly nodeKey: string }): JSXNode {
 	return (
-		<row key={props.nodeKey} role="omp.login.waiting" gap="sm" align="center">
+		<row key={props.nodeKey} role="continuum.login.waiting" gap="sm" align="center">
 			<spinner style="orbit" label={sheetText(props.message)} tone="muted" />
 		</row>
 	);
@@ -373,7 +373,13 @@ function Live(props: { readonly message: string; readonly nodeKey: string }): JS
 function Done(props: { readonly message: string; readonly nodeKey: string }): JSXNode {
 	const problem = PROGRESS_PROBLEM.test(props.message);
 	return (
-		<row key={props.nodeKey} role="omp.login.done" gap="sm" align="baseline" tone={problem ? "warning" : undefined}>
+		<row
+			key={props.nodeKey}
+			role="continuum.login.done"
+			gap="sm"
+			align="baseline"
+			tone={problem ? "warning" : undefined}
+		>
 			<icon key="icon" name={problem ? "warn" : "check"} />
 			<text key="text" wrap="word" text={sheetText(props.message).replace(/…$/, "")} />
 		</row>
@@ -390,7 +396,7 @@ export function LoginDialog(props: { readonly state: LoginDialogState }): JSXNod
 				caret: state.focused() && !state.terminalCursor(),
 			})}
 			// The terminal's dialog box; Tern draws the sheet alone and gets a bare column where it is mounted.
-			role={() => (nativeRendering() ? undefined : "omp.login")}
+			role={() => (nativeRendering() ? undefined : "continuum.login")}
 			onKey={key => {
 				if (matchesSelectCancel(key)) state.cancel();
 				else if (getKeybindings().matches(key, "tui.input.submit")) state.submit();
@@ -412,9 +418,9 @@ export function LoginDialog(props: { readonly state: LoginDialogState }): JSXNod
 				else if (act === "submit" && untrack(() => state.activeField())) state.submit();
 			}}
 		>
-			<overlay key="sheet" role="omp.overlay.login" head={state.sheetTitle} anchor="center" size="md" modal>
+			<overlay key="sheet" role="continuum.overlay.login" head={state.sheetTitle} anchor="center" size="md" modal>
 				<col gap="lg">
-					<col key="body" role="omp.login.body" gap="md">
+					<col key="body" role="continuum.login.body" gap="md">
 						{() => {
 							const auth = state.auth();
 							const steps = state.steps();
@@ -426,12 +432,12 @@ export function LoginDialog(props: { readonly state: LoginDialogState }): JSXNod
 									: auth.instructions
 										? sheetText(auth.instructions)
 										: "Continue in your browser. If it didn't open, open or copy the link below.";
-								body.push(<text key="lead" role="omp.login.lead" wrap="word" text={lead} />);
+								body.push(<text key="lead" role="continuum.login.lead" wrap="word" text={lead} />);
 								if (auth.device) {
 									body.push(
 										<row
 											key="code"
-											role="omp.login.code"
+											role="continuum.login.code"
 											align="center"
 											actions={{ click: "copy" }}
 											href={auth.device}
@@ -443,11 +449,11 @@ export function LoginDialog(props: { readonly state: LoginDialogState }): JSXNod
 									);
 								}
 								body.push(
-									<row key="link" role="omp.login.link" gap="sm" align="center">
+									<row key="link" role="continuum.login.link" gap="sm" align="center">
 										<icon key="icon" name="link" />
 										<text
 											key="url"
-											role="omp.login.url"
+											role="continuum.login.url"
 											truncate="middle"
 											lines={1}
 											title={auth.label ?? auth.url}
@@ -466,7 +472,7 @@ export function LoginDialog(props: { readonly state: LoginDialogState }): JSXNod
 									body.push(
 										<text
 											key="shortcut"
-											role="omp.login.shortcut"
+											role="continuum.login.shortcut"
 											truncate="middle"
 											lines={1}
 											title={auth.launchUrl}
@@ -501,13 +507,13 @@ export function LoginDialog(props: { readonly state: LoginDialogState }): JSXNod
 								const label = step.message.trim().replace(PRESS_KEY_SUFFIX, "").replace(/:$/, "");
 								body.push(
 									step.answer !== undefined ? (
-										<row key={`a${index}`} role="omp.login.answer" gap="sm" align="baseline">
+										<row key={`a${index}`} role="continuum.login.answer" gap="sm" align="baseline">
 											<text key="label" truncate="end" lines={1} text={label} />
 											<text key="value" truncate="end" lines={1} text={step.answer || "—"} />
 										</row>
 									) : (
-										<col key={`i${index}`} role="omp.login.prompt" gap="sm">
-											<text key="label" role="omp.login.label" wrap="word" text={label} />
+										<col key={`i${index}`} role="continuum.login.prompt" gap="sm">
+											<text key="label" role="continuum.login.label" wrap="word" text={label} />
 											<FieldNode state={state} field={step.field} />
 										</col>
 									),
@@ -516,7 +522,7 @@ export function LoginDialog(props: { readonly state: LoginDialogState }): JSXNod
 							if (auth && live === -1 && !field) status.push(<Live message={BROWSER_WAIT} nodeKey="browser" />);
 							if (status.length > 0) {
 								body.push(
-									<col key="status" role="omp.login.status" gap="xs">
+									<col key="status" role="continuum.login.status" gap="xs">
 										{status}
 									</col>,
 								);
@@ -548,7 +554,7 @@ export function LoginDialog(props: { readonly state: LoginDialogState }): JSXNod
 							/>
 						);
 						return (
-							<row key="actions" role="omp.actions" align="center" gap="sm">
+							<row key="actions" role="continuum.actions" align="center" gap="sm">
 								{field && open}
 								<spacer grow={1} />
 								{cancel}

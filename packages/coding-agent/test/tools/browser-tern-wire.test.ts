@@ -5,7 +5,7 @@ import {
 	TernError,
 	TernFrameReader,
 	TernSocketClient,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/tern/wire";
+} from "@swcstudio/continuum-coding-agent/tools/browser/tern/wire";
 import { type FakeDaemon, frame, jsonPayload, startFakeDaemon } from "./tern-fake-daemon";
 
 let daemon: FakeDaemon | undefined;
@@ -95,7 +95,7 @@ describe("TernSocketClient", () => {
 	});
 
 	it("fails to connect to a missing socket with an unavailable error", async () => {
-		client = new TernSocketClient({ socketPath: "/tmp/omp-tern-missing-daemon.sock" });
+		client = new TernSocketClient({ socketPath: "/tmp/continuum-tern-missing-daemon.sock" });
 		const failure = await client.connect().catch((error: unknown) => error);
 		expect(isTernUnavailable(failure)).toBe(true);
 		expect((failure as TernError).kind).toBe("connect");

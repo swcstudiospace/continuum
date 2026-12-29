@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import {
 	editInEditorLive,
 	getEditorCommand,
@@ -51,7 +51,7 @@ describe("editInEditorLive", () => {
 	it("hands over each save while the editor is open, including one that replaces the file", async () => {
 		const tempDir = TempDir.createSync("live-editor-");
 		try {
-			// An editor that saves, waits until omp has taken that save, then saves again by replacing the file.
+			// An editor that saves, waits until continuum has taken that save, then saves again by replacing the file.
 			const marker = path.join(tempDir.path(), "taken");
 			const editor = path.join(tempDir.path(), "editor.ts");
 			await Bun.write(
@@ -120,7 +120,7 @@ describe("openInEditor", () => {
 	});
 
 	it("passes the cmd.exe command line verbatim on Windows", () => {
-		const tmpFile = String.raw`C:\Users\Example User\AppData\Local\Temp\omp-editor-123.omp.md`;
+		const tmpFile = String.raw`C:\Users\Example User\AppData\Local\Temp\continuum-editor-123.continuum.md`;
 
 		expect(resolveEditorSpawnCommand('"C:\\Program Files\\Code.exe" --wait', tmpFile, "win32")).toEqual({
 			cmd: [
@@ -128,7 +128,7 @@ describe("openInEditor", () => {
 				"/d",
 				"/s",
 				"/c",
-				String.raw`""C:\Program Files\Code.exe" --wait "C:\Users\Example User\AppData\Local\Temp\omp-editor-123.omp.md""`,
+				String.raw`""C:\Program Files\Code.exe" --wait "C:\Users\Example User\AppData\Local\Temp\continuum-editor-123.continuum.md""`,
 			],
 			windowsVerbatimArguments: true,
 		});

@@ -1,6 +1,6 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
- * The assistant's turn: a `col` (role `omp.assistant`) of the reply's blocks
+ * The assistant's turn: a `col` (role `continuum.assistant`) of the reply's blocks
  * in order, keyed by content index so streamed deltas reach a native terminal
  * as appends to the same node.
  *
@@ -13,7 +13,7 @@
  * - A standalone `<img>` / `<iframe>` line leaves the Markdown as an embed:
  *   in a terminal once the reply settles, in a native terminal as soon as
  *   its tag closes (so a picture streams in at the size it keeps). There,
- *   consecutive pictures share a `col` (role `omp.embeds`) Tern lays out
+ *   consecutive pictures share a `col` (role `continuum.embeds`) Tern lays out
  *   side by side.
  * - A run of thinking items shares one collapsible `section`: "Thinking…" with a starburst,
  *   a ticking timer and tok/s while it streams, then "Thought for 12s"
@@ -31,10 +31,10 @@
  * - A reply that opens with an emoji reacts on the prompt before it: the
  *   emoji leaves the prose (`onReaction`).
  *
- * Terminal look: `omp.assistant` (`src/ui/styles/messages/assistant.ts`).
+ * Terminal look: `continuum.assistant` (`src/ui/styles/messages/assistant.ts`).
  */
-import type { AssistantMessage, ImageContent, ThinkingContent } from "@oh-my-pi/pi-ai";
-import { presentNarrationAsAnswer } from "@oh-my-pi/pi-ai/utils/narration";
+import type { AssistantMessage, ImageContent, ThinkingContent } from "@swcstudio/continuum-ai";
+import { presentNarrationAsAnswer } from "@swcstudio/continuum-ai/utils/narration";
 import {
 	computed,
 	effect,
@@ -47,12 +47,12 @@ import {
 	read,
 	signal,
 	untrack,
-} from "@oh-my-pi/pi-tui";
-import { holdPartialTableRow, speculativeStreamingSource } from "@oh-my-pi/pi-tui/text/markdown/index";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { formatDuration, formatNumber, logger } from "@oh-my-pi/pi-utils";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-tui";
+import { holdPartialTableRow, speculativeStreamingSource } from "@swcstudio/continuum-tui/text/markdown/index";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { formatDuration, formatNumber, logger } from "@swcstudio/continuum-utils";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import type { RichTextTermChip } from "../../../atoms";
 import type { SecretObfuscator } from "../../../secrets/obfuscator";
 import {
@@ -93,7 +93,14 @@ import type { RequestTrace } from "../../../session/request-trace";
 import { cardExpansion } from "../expansion";
 import { turnHoldEntries } from "./turn-actions";
 import type { FleetView } from "../../fleet/types";
-import { type Break, type Returned, BREAK, each as eachKernel, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each as eachKernel,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Wrapped rows an error keeps while collapsed. */
 export const ERROR_PREVIEW_ROWS = 8;
@@ -789,7 +796,7 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 
 	return (
 		<col
-			role={() => (rewound() ? "omp.assistant.rewound" : "omp.assistant")}
+			role={() => (rewound() ? "continuum.assistant.rewound" : "continuum.assistant")}
 			at={() => reply()?.answer.timestamp}
 			// Aborted, a user's interrupt included (it draws no label); a silent abort ends the reply as done.
 			interrupted={() => {
@@ -880,7 +887,9 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 				const label = note();
 				return label && <RequestNote label={label} />;
 			}}
-			{() => rewound() && <badge key="rewound" text="↺ rewound" tone="muted" role="omp.assistant.rewound-tag" />}
+			{() =>
+				rewound() && <badge key="rewound" text="↺ rewound" tone="muted" role="continuum.assistant.rewound-tag" />
+			}
 			{() => {
 				const summary = usage();
 				if (!summary) return undefined;
@@ -892,7 +901,7 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 				return (
 					<row
 						key="turn-usage"
-						role="omp.turn.usage"
+						role="continuum.turn.usage"
 						gap="xs"
 						align="center"
 						title={facts ? `${line.title} · ${facts}` : line?.title}
@@ -901,7 +910,7 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 							<icon
 								key="copy"
 								name="copy"
-								role="omp.turn.copy"
+								role="continuum.turn.copy"
 								title="Copy answer"
 								aria="Copy answer"
 								actions={{ click: "copy-answer" }}
@@ -963,7 +972,7 @@ function LiveThinkingHead(props: {
 }): JSXNode {
 	return (
 		<row key={props.key} role={props.role} gap="sm" title={() => thinkingTokenTitle(props.progress()?.tokens)}>
-			<spinner style="starburst" role="omp.thinking.spin" />
+			<spinner style="starburst" role="continuum.thinking.spin" />
 			<text spans={[{ t: "Thinking…", s: "muted" }]} />
 			<elapsed
 				age={() => {
@@ -1000,7 +1009,7 @@ function ReplyPart(props: {
 		return (
 			<text
 				key={slot}
-				role="omp.assistant.spoken"
+				role="continuum.assistant.spoken"
 				wrap="word"
 				spans={() => {
 					const part = props.part();
@@ -1094,7 +1103,7 @@ function ReplyPart(props: {
 		};
 		// By position: a streaming reply only appends pictures, so each keeps its node (and its loaded blob).
 		return (
-			<col key={slot} role="omp.embeds">
+			<col key={slot} role="continuum.embeds">
 				<Index each={html}>
 					{(source, n) => (
 						<EmbedFigure
@@ -1115,7 +1124,7 @@ function ReplyPart(props: {
 		return (
 			<LiveThinkingHead
 				key={slot}
-				role="omp.thinking.live"
+				role="continuum.thinking.live"
 				progress={() => {
 					const part = props.part();
 					return part?.kind === "thinkingStatus" ? part : undefined;
@@ -1134,7 +1143,7 @@ function ReplyPart(props: {
 		return (
 			<section
 				key={slot}
-				role={() => (live() ? "omp.thinking.live" : "omp.thinking")}
+				role={() => (live() ? "continuum.thinking.live" : "continuum.thinking")}
 				collapsible
 				collapsed={() => thinking()?.collapsed ?? true}
 				took={() => {
@@ -1176,7 +1185,7 @@ function ReplyPart(props: {
 		const revision = signal(0);
 		const requestRender = (): void => revision.set(untrack(revision) + 1);
 		return (
-			<col key={slot} role="omp.thinking.extension">
+			<col key={slot} role="continuum.thinking.extension">
 				{() => {
 					revision();
 					const part = props.part();
@@ -1235,7 +1244,7 @@ function ErrorPartNode(props: { part: () => Part | undefined }): JSXNode {
 				return untrack(() => (
 					<text
 						propKey="error"
-						role="omp.assistant.abort"
+						role="continuum.assistant.abort"
 						spans={() => {
 							const e = error();
 							return e?.kind === "abort" ? [{ t: e.text, s: "error" }] : [];
@@ -1252,7 +1261,7 @@ function ErrorPartNode(props: { part: () => Part | undefined }): JSXNode {
 					return (
 						<section
 							propKey="error"
-							role="omp.assistant.recovered"
+							role="continuum.assistant.recovered"
 							head={() => {
 								const attempt = recovered()?.attempt ?? 1;
 								return [
@@ -1285,7 +1294,7 @@ function FailedTurn(props: { error: () => ErrorPart | undefined }): JSXNode {
 		return e?.kind === "failed" ? e : undefined;
 	};
 	const button = (act: string, label: string, keys: readonly string[], title: string): JSXNode => (
-		<row key={act} gap="xs" role="omp.error.action" actions={{ click: act }} title={title}>
+		<row key={act} gap="xs" role="continuum.error.action" actions={{ click: act }} title={title}>
 			<text text={label} />
 			{keys.length > 0 && <kbd keys={keys} />}
 		</row>
@@ -1293,7 +1302,7 @@ function FailedTurn(props: { error: () => ErrorPart | undefined }): JSXNode {
 	return (
 		<card
 			propKey="error"
-			role="omp.error"
+			role="continuum.error"
 			tone="error"
 			term={() => ({
 				preview: failed()?.preview,
@@ -1304,19 +1313,19 @@ function FailedTurn(props: { error: () => ErrorPart | undefined }): JSXNode {
 				<text spans={[{ t: "Request failed", s: "error strong" }]} />
 				{() => {
 					const code = failed()?.code;
-					return code && <badge text={code} tone="error" role="omp.error.code" />;
+					return code && <badge text={code} tone="error" role="continuum.error.code" />;
 				}}
 			</row>
 			<text
 				propKey="message"
-				role="omp.error.message"
+				role="continuum.error.message"
 				spans={(): TspSpan[] => [{ t: failed()?.text ?? "", s: "mono" }]}
 				wrap="word"
 				lines={() => failed()?.lines}
 			/>
 			{() =>
 				failed()?.actions && (
-					<row key="actions" gap="sm" role="omp.error.actions">
+					<row key="actions" gap="sm" role="continuum.error.actions">
 						{button("retry", "Retry", ["F5"], "Retry the failed turn")}
 						{button("copy-error", "Copy error", [], "Copy the error message")}
 						{button("switch-model", "Switch model", ["⌥P"], "Pick another model for this session")}

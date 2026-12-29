@@ -61,7 +61,7 @@ Continuum lists the models the server reports and uses the context size vLLM adv
 
 ## Add a custom provider
 
-Create `~/.omp/agent/models.yml`. This is the smallest setup for a server that implements the OpenAI Chat Completions API and needs no key:
+Create `~/.continuum/agent/models.yml`. This is the smallest setup for a server that implements the OpenAI Chat Completions API and needs no key:
 
 ```yaml
 providers:
@@ -248,7 +248,7 @@ A model's `compat` is merged over its provider's. A key Continuum does not know 
 |---|---|
 | **Warning: models.yml validation failed — custom providers disabled** | The file has an error. Built-in providers keep working. Run `continuum models` to see which field failed. A provider with `models` needs `baseUrl`, an `api`, and either `apiKey` or `auth: none`. |
 | A local engine's models are missing from `/model`. | Check the server is running on the default port, or set the address variable from the table above. Then run `continuum models refresh`. |
-| Your provider does not appear. | Run `continuum models <provider>`. Check that the top-level key is `providers` and the file is `~/.omp/agent/models.yml`. |
+| Your provider does not appear. | Run `continuum models <provider>`. Check that the top-level key is `providers` and the file is `~/.continuum/agent/models.yml`. |
 | Requests return 401 or 403. | The key did not resolve. Check that the variable named in `apiKey` is exported. If the gateway expects a Bearer header, add `authHeader: true`. |
 | Requests return 404. | `api` and `baseUrl` do not match the server. `openai-completions` needs a Chat Completions endpoint, and the base URL usually ends in `/v1`. |
 | Discovery returns no models. | Confirm the server is up and the `discovery.type` matches it, then run `continuum models refresh <provider>`. Raise `discovery.timeoutMs` for a slow server. |

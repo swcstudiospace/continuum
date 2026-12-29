@@ -1,6 +1,6 @@
 import * as os from "node:os";
 import * as path from "node:path";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Filesystem workspace of a session: one current/default directory plus a

@@ -23,10 +23,10 @@ import type {
 	Question,
 	Questions,
 	ScoreQuestion,
-} from "@oh-my-pi/pi-ai";
-import { idMap } from "@oh-my-pi/pi-ai";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { isEmbeddedImageContent } from "@oh-my-pi/pi-ai/images/shared";
+} from "@swcstudio/continuum-ai";
+import { idMap } from "@swcstudio/continuum-ai";
+import { isRecord } from "@swcstudio/continuum-utils";
+import { isEmbeddedImageContent } from "@swcstudio/continuum-ai/images/shared";
 import type { LoadedImageInput } from "../utils/image-loading";
 import { loadImageAttachmentInput, loadImageInput, loadSvgImageInput } from "../utils/image-loading";
 import {
@@ -39,7 +39,7 @@ import {
 import { ToolError } from "../tools/tool-errors";
 import { withBridgeTimeoutPause } from "./bridge-timeout";
 import { type EvalCompletionBridgeOptions, evalRequestSlots } from "./completion-bridge";
-import { type Returned, each, first, forInKeys, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, iterateAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Synthetic bridge name reserved for the `judge()` helper across both runtimes. */
 export const EVAL_JUDGMENT_BRIDGE_NAME = "__judge__";

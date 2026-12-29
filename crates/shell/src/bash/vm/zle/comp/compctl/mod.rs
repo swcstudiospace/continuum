@@ -465,15 +465,15 @@ fn get_compctl<'s>(
 	}
 
 	let mut cct = Cct::new();
-	if let Some(value) =
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Option<Result<(), ()>>>, ()> {
+	if let Some(value) = continuum_kernel::try_unfold(
+		|| -> Result<std::ops::ControlFlow<Option<Result<(), ()>>>, ()> {
 			if !(ready == 0 && p.has(*a) && p.ch(*a, 0) == b'-' && (p.ch(*a, 1) != 0 || !first)) {
 				return Ok(std::ops::ControlFlow::Break(None));
 			}
 			if p.ch(*a, 1) == 0 {
 				p.set(*a, b"-+");
 			}
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 				|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, ()> {
 					if !(ready == 0 && {
 						p.words[*a].off += 1;
@@ -749,7 +749,8 @@ fn get_compctl<'s>(
 				}
 			}
 			Ok(std::ops::ControlFlow::Continue(()))
-		})? {
+		},
+	)? {
 		return value;
 	}
 	let cc = held.expect("`cc` is held between alternatives");
@@ -774,7 +775,7 @@ fn get_xcompctl(
 ) -> Result<(), ()> {
 	let mut ready = false;
 	let mut ext: Vec<Cc> = Vec::new();
-	let result = omp_continuum::unfold(|| {
+	let result = continuum_kernel::unfold(|| {
 		if ready {
 			return Some(Ok(()));
 		}
@@ -837,11 +838,11 @@ fn parse_cond(ctx: &mut Ctx<'_, '_>, word: Vec<u8>) -> Result<Vec<Vec<Cond>>, ()
 	};
 	// The string from `tt` to the NUL written at `t`.
 	let cut = |s: &[u8], tt: usize, t: usize| BString::from(&s[tt..t]);
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ()> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ()> {
 		if g(&s, t) == 0 {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if g(&s, t) != b' ' {
 				return Some(());
 			}
@@ -876,13 +877,13 @@ fn parse_cond(ctx: &mut Ctx<'_, '_>, word: Vec<u8>) -> Result<Vec<Vec<Cond>>, ()
 		// Count the `[…]`s, marking the active `]`s and `,`s.
 		let mut l = 0;
 		let mut tt = t;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if g(&s, tt) != b'[' {
 				return Some(());
 			}
 			l = 1;
 			tt += 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(g(&s, tt) != 0 && l != 0) {
 					return Some(());
 				}
@@ -909,12 +910,12 @@ fn parse_cond(ctx: &mut Ctx<'_, '_>, word: Vec<u8>) -> Result<Vec<Vec<Cond>>, ()
 			return Err(());
 		}
 		let mut cond = Cond { ty, args: Vec::new() };
-		if omp_continuum::unfold(|| {
+		if continuum_kernel::unfold(|| {
 			if g(&s, t) != b'[' {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			t += 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if g(&s, t) != b' ' {
 					return Some(());
 				}
@@ -924,7 +925,7 @@ fn parse_cond(ctx: &mut Ctx<'_, '_>, word: Vec<u8>) -> Result<Vec<Vec<Cond>>, ()
 			let mut tt = t;
 			let arg = match ty {
 				cct::POS | cct::NUMWORDS => {
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if matches!(g(&s, t), 0 | COMMA | CLOSE) {
 							return Some(());
 						}
@@ -942,7 +943,7 @@ fn parse_cond(ctx: &mut Ctx<'_, '_>, word: Vec<u8>) -> Result<Vec<Vec<Cond>>, ()
 					} else {
 						t += 1;
 						tt = t;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if matches!(g(&s, t), 0 | CLOSE) {
 								return Some(());
 							}
@@ -958,7 +959,7 @@ fn parse_cond(ctx: &mut Ctx<'_, '_>, word: Vec<u8>) -> Result<Vec<Vec<Cond>>, ()
 					Arg::Range(a, b)
 				},
 				cct::CURSUF | cct::CURPRE | cct::QUOTE => {
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if matches!(g(&s, t), 0 | CLOSE) {
 							return Some(());
 						}
@@ -975,7 +976,7 @@ fn parse_cond(ctx: &mut Ctx<'_, '_>, word: Vec<u8>) -> Result<Vec<Vec<Cond>>, ()
 					Arg::Str(cut(&s, tt, t))
 				},
 				cct::RANGESTR | cct::RANGEPAT => {
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if matches!(g(&s, t), 0 | COMMA | CLOSE) {
 							return Some(());
 						}
@@ -991,7 +992,7 @@ fn parse_cond(ctx: &mut Ctx<'_, '_>, word: Vec<u8>) -> Result<Vec<Vec<Cond>>, ()
 					let b = if hc {
 						t += 1;
 						tt = t;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if matches!(g(&s, t), 0 | CLOSE) {
 								return Some(());
 							}
@@ -1012,7 +1013,7 @@ fn parse_cond(ctx: &mut Ctx<'_, '_>, word: Vec<u8>) -> Result<Vec<Vec<Cond>>, ()
 					Arg::Pair(a, b)
 				},
 				_ => {
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if matches!(g(&s, t), 0 | CLOSE | COMMA) {
 							return Some(());
 						}
@@ -1026,7 +1027,7 @@ fn parse_cond(ctx: &mut Ctx<'_, '_>, word: Vec<u8>) -> Result<Vec<Vec<Cond>>, ()
 					let n = atoi(&s[tt..t]) as i32;
 					t += 1;
 					tt = t;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if matches!(g(&s, t), 0 | CLOSE) {
 							return Some(());
 						}
@@ -1053,7 +1054,7 @@ fn parse_cond(ctx: &mut Ctx<'_, '_>, word: Vec<u8>) -> Result<Vec<Vec<Cond>>, ()
 		if let Some(last) = ors.last_mut().and_then(|g| g.last_mut()) {
 			*last = cond;
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if g(&s, t) != b' ' {
 				return Some(());
 			}

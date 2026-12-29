@@ -1,14 +1,23 @@
 import * as os from "node:os";
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { getAgentDir, isEnoent, isProjectTrusted, logger, prompt } from "@oh-my-pi/pi-utils";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import {
+	CONFIG_DIR_NAME,
+	getAgentDir,
+	getProjectAgentDir,
+	isEnoent,
+	isProjectTrusted,
+	LEGACY_CONFIG_DIR_NAME,
+	logger,
+	prompt,
+} from "@swcstudio/continuum-utils";
 import { expandAtImports } from "../discovery/at-imports";
 import activeRepoWatchdogTemplate from "../prompts/advisor/active-repo-watchdog.md" with { type: "text" };
 import contextFilesTemplate from "../prompts/advisor/context-files.md" with { type: "text" };
 import memoryContextTemplate from "../prompts/advisor/memory-context.md" with { type: "text" };
 import type { ActiveRepoContext } from "../modes/view-model/status-line/host";
 import { normalizePromptPath } from "../utils/prompt-path";
-import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, eachAsync, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export function formatActiveRepoWatchdogPrompt(activeRepoContext: ActiveRepoContext): string {
 	return prompt
@@ -58,7 +67,7 @@ export interface ConfigCandidate {
 /**
  * Walk the watchdog/advisor config search path — the user agent dir plus every
  * directory from `cwd` up to the repo root (or home), probing both `<F>` and
- * `.omp/<F>` for each given filename — and return the readable candidates with
+ * `.continuum/<F>` for each given filename — and return the readable candidates with
  * their raw content, sorted user-first then project ancestor→leaf (depth
  * descending, so the leaf directory is most specific/last). Shared by
  * {@link discoverWatchdogFiles} and `discoverAdvisorConfigs`. Content is returned
@@ -81,7 +90,7 @@ export async function collectConfigCandidates(
 
 	const candidates = new Set<string>();
 
-	// 1. User level: ~/.omp/<F> (or active profile agent dir)
+	// 1. User level: ~/.continuum/<F> (or active profile agent dir)
 	if (resolvedAgentDir) {
 		each(filenames, filename => {
 			const userPath = path.resolve(resolvedAgentDir, filename);
@@ -90,13 +99,14 @@ export async function collectConfigCandidates(
 		});
 	}
 
-	// 2. Project levels (both standalone and native config .omp/): walk up from cwd to repoRoot / home
+	// 2. Project levels (both standalone and native config .continuum/): walk up from cwd to repoRoot / home
 	let current = cwd;
 	{
 		const spin = (budget: number): Break | undefined => {
 			if (!isProjectTrusted()) return BREAK;
+			const configDir = getProjectAgentDir(current);
 			each(filenames, filename => {
-				candidates.add(path.resolve(current, ".omp", filename));
+				candidates.add(path.resolve(configDir, filename));
 				candidates.add(path.resolve(current, filename));
 			});
 			if (current === (repoRoot ?? home)) return BREAK;
@@ -116,9 +126,10 @@ export async function collectConfigCandidates(
 			const parent = path.dirname(candidate);
 			const baseName = parent.split(path.sep).pop() ?? "";
 			const isUser = userPaths.has(candidate);
-			const ownerDir = baseName === ".omp" ? path.dirname(parent) : parent;
+			const inConfigDir = baseName === CONFIG_DIR_NAME || baseName === LEGACY_CONFIG_DIR_NAME;
+			const ownerDir = inConfigDir ? path.dirname(parent) : parent;
 			const ownerBaseName = ownerDir.split(path.sep).pop() ?? "";
-			if (isUser || !ownerBaseName.startsWith(".") || baseName === ".omp") {
+			if (isUser || !ownerBaseName.startsWith(".") || inConfigDir) {
 				const relative = path.relative(cwd, ownerDir);
 				const depth = relative === "" ? 0 : relative.split(path.sep).filter(Boolean).length;
 				items.push({ path: candidate, content, level: isUser ? "user" : "project", depth });
@@ -141,7 +152,7 @@ export async function collectConfigCandidates(
 }
 
 /**
- * Discover and load WATCHDOG.md files walking up from cwd, project .omp folder, and user agent dir.
+ * Discover and load WATCHDOG.md files walking up from cwd, project .continuum folder, and user agent dir.
  * Returns formatted watchdog file blocks ready to be appended to the advisor system prompt.
  */
 export async function discoverWatchdogFiles(cwd: string, agentDir?: string): Promise<string[]> {

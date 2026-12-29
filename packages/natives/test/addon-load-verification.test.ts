@@ -1,7 +1,7 @@
 /**
  * `scripts/bazel-natives.ts` installed whatever the backend produced without checking that the host loader
  * accepts it, so an unloadable addon (macOS 26 → 27: `mis-aligned LINKEDIT string pool`) surfaced far away as
- * a bare `Failed to load pi_natives native addon`. `verifyHostAddonLoads` fails the build instead.
+ * a bare `Failed to load continuum_natives native addon`. `verifyHostAddonLoads` fails the build instead.
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
@@ -29,7 +29,10 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 
 describe("verifyHostAddonLoads", () => {
 	test("rejects an installed addon the host loader refuses, naming the file and the loader message", async () => {
-		const addon = path.join(tempDir("omp-addon-load-"), `pi_natives.${process.platform}-${process.arch}.node`);
+		const addon = path.join(
+			tempDir("continuum-addon-load-"),
+			`continuum_natives.${process.platform}-${process.arch}.node`,
+		);
 		await Bun.write(addon, "this is not a shared library\n");
 
 		const failure = await failureOf(verifyHostAddonLoads(addon));
@@ -51,7 +54,7 @@ describe("verifyHostAddonLoads", () => {
 	test.skipIf(!existsSync(hostAddon) || !hasVersionStampSlot(readFileSync(hostAddon)))(
 		"requires the loaded addon to report the version stamped into it",
 		async () => {
-			const addon = path.join(tempDir("omp-addon-load-"), path.basename(hostAddon));
+			const addon = path.join(tempDir("continuum-addon-load-"), path.basename(hostAddon));
 			await fs.copyFile(hostAddon, addon);
 			await stampNativeVersion(addon, "0.0.0-probe");
 
@@ -66,7 +69,7 @@ describe("verifyHostAddonLoads", () => {
 	test.skipIf(process.platform === "win32")(
 		"fails a load that never finishes instead of hanging the build",
 		async () => {
-			const addon = path.join(tempDir("omp-addon-load-"), "pi_natives.hang.node");
+			const addon = path.join(tempDir("continuum-addon-load-"), "continuum_natives.hang.node");
 			expect(Bun.spawnSync(["mkfifo", addon]).exitCode).toBe(0);
 			const failure = await failureOf(verifyHostAddonLoads(addon, 500));
 			expect(failure).toBeInstanceOf(Error);
@@ -87,13 +90,13 @@ describe("hostProbeFilename", () => {
 		// dlopening a musl image on glibc fails and would fail a valid release.
 		["a musl addon on a glibc host", ["linux-musl-arm64"], glibcArm64, null],
 		["a musl x64 addon on a glibc host", ["linux-musl-x64"], glibcX64, null],
-		["the musl addon on a musl host", ["linux-musl-arm64"], muslArm64, "pi_natives.linux-arm64.node"],
+		["the musl addon on a musl host", ["linux-musl-arm64"], muslArm64, "continuum_natives.linux-arm64.node"],
 		["the gnu addon on a musl host", ["linux-arm64"], muslArm64, null],
-		["win32-arm64 on a Windows ARM64 host", ["win32-arm64"], windowsArm64, "pi_natives.win32-arm64.node"],
+		["win32-arm64 on a Windows ARM64 host", ["win32-arm64"], windowsArm64, "continuum_natives.win32-arm64.node"],
 		["win32-x64 on a Windows ARM64 host", ["win32-x64"], windowsArm64, null],
-		["the host's own target", ["linux-arm64"], glibcArm64, "pi_natives.linux-arm64.node"],
-		["the host target requested as `host`", ["host"], glibcArm64, "pi_natives.linux-arm64.node"],
-		["the host's own x64 target", ["linux-x64"], glibcX64, "pi_natives.linux-x64.node"],
+		["the host's own target", ["linux-arm64"], glibcArm64, "continuum_natives.linux-arm64.node"],
+		["the host target requested as `host`", ["host"], glibcArm64, "continuum_natives.linux-arm64.node"],
+		["the host's own x64 target", ["linux-x64"], glibcX64, "continuum_natives.linux-x64.node"],
 		["cross-compiled targets", ["win32-x64", "darwin-arm64"], glibcArm64, null],
 	])("%s probes %p", (_label, targets, info, expected) => {
 		expect(hostProbeFilename(targets, info)).toBe(expected);

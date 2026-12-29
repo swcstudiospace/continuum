@@ -455,7 +455,7 @@ fn drop_nameref(
 /// Whether a function scope (not a temporary environment) of `vp` binds
 /// `name`.
 fn func_binds(k: &Kernel, cx: &mut Cx<'_>, vp: &Vproc, name: &[u8]) -> Result<bool, StoreError> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		0..state::scope_count(&k.root, vp),
 		|i| -> Result<std::ops::ControlFlow<_>, StoreError> {
 			if state::scope_binds(cx.store, vp, i, name)?
@@ -727,7 +727,7 @@ fn set_value_plain(
 					_ => Var { attrs, value: VarValue::Indexed(Default::default()) },
 				};
 				let mut i = if lhs.append { tmp.next_index() } else { 0 };
-				let _ = omp_continuum::try_each(
+				let _ = continuum_kernel::try_each(
 					IntoIterator::into_iter(elems),
 					|(key, eappend, v)| -> Result<std::ops::ControlFlow<_>, Diag> {
 						if let Some(mut key) = key {
@@ -1500,11 +1500,11 @@ fn split_assignment(arg: &[u8], flat: bool) -> AssignParts<'_> {
 pub fn parse_compound(text: &[u8]) -> Vec<(Option<BString>, bool, BString)> {
 	let mut out = Vec::new();
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= text.len() {
 			return Some(());
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i < text.len() && text[i].is_ascii_whitespace()) {
 				return Some(());
 			}
@@ -1542,7 +1542,7 @@ pub fn parse_compound(text: &[u8]) -> Vec<(Option<BString>, bool, BString)> {
 /// Unquote shell text from `i` until an unquoted byte of `stop`.
 fn unquote_until(text: &[u8], mut i: usize, stop: &[u8]) -> (BString, usize) {
 	let mut out = Vec::new();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= text.len() || stop.contains(&text[i]) {
 			return Some(());
 		}
@@ -1556,7 +1556,7 @@ fn unquote_until(text: &[u8], mut i: usize, stop: &[u8]) -> (BString, usize) {
 			},
 			b'$' if text.get(i + 1) == Some(&b'\'') => {
 				let mut j = i + 2;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(j < text.len() && text[j] != b'\'') {
 						return Some(());
 					}
@@ -1571,7 +1571,7 @@ fn unquote_until(text: &[u8], mut i: usize, stop: &[u8]) -> (BString, usize) {
 			},
 			b'"' => {
 				i += 1;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(i < text.len() && text[i] != b'"') {
 						return Some(());
 					}
@@ -1755,692 +1755,695 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 	let first = args.len() - o.rest.len();
 	// `Break(None)` abandons the remaining words, `Break(Some(_))` returns at
 	// once.
-	let ended = omp_continuum::try_each(o.rest.iter().enumerate(), |(j, arg)| -> Result<_, Need> {
-		let compound_word = ctx.compound.contains(&((1 + first + j) as u32));
-		if kind == DeclareKind::Local && arg.as_slice() == b"-" {
-			// `local -`: the `set` options, restored when the function
-			// returns.
-			let saved = state::set_options_on(&mut ctx.k.root, ctx.cx.store, ctx.vp)?;
-			ctx.set_var(b"-", Some(Var::scalar(saved, Attrs::NONE)), Level::Local);
-			super::emit_assignment(ctx.k, ctx.cx, ctx.vp, b"-", Level::Local);
-			return Ok(std::ops::ControlFlow::Continue(()));
-		}
-		let flat = match arg.find_byte(b'[') {
-			Some(open) if ctx.option(OptId::AssocExpandOnce)? => {
-				on.contains(Attrs::ASSOC)
-					|| declared(ctx, &arg[..open])?.is_some_and(|v| {
-						matches!(v.value, VarValue::Assoc(_)) || v.attrs.contains(Attrs::ASSOC)
-					})
-			},
-			_ => false,
-		};
-		let (name, index, append, value) = split_assignment(arg, flat);
-		if on.contains(Attrs::NAMEREF)
-			&& (index.is_some() || (value.is_none() && arg.contains(&b'[')))
-		{
-			let shown = match index {
-				Some(i) => element_text(name, i),
-				None => arg.clone(),
-			};
-			ctx.usage(format!("{}: reference variable cannot be an array", shown.as_bstr()));
-			status = 1;
-			return Ok(std::ops::ControlFlow::Continue(()));
-		}
-		// `declare -n a=(…)` written as a compound: bash reports the
-		// reference as an array and assigns the array.
-		let on = if on.contains(Attrs::NAMEREF)
-			&& compound_word
-			&& value.is_some_and(|v| v.starts_with(b"("))
-		{
-			ctx.usage(format!("{}: reference variable cannot be an array", name.as_bstr()));
-			status = 1;
-			on.without(Attrs::NAMEREF)
-		} else {
-			on
-		};
-		// bash checks a reference's new value before the variable it
-		// changes (`declare -n array='(one)'` on an array).
-		if on.contains(Attrs::NAMEREF)
-			&& !append
-			&& let Some(v) = value
-			&& !v.is_empty()
-			&& !valid_ref_target(v)
-		{
-			ctx.usage(format!("`{}': invalid variable name for name reference", v.as_bstr()));
-			status = 1;
-			return Ok(std::ops::ControlFlow::Continue(()));
-		}
-		// `declare -r c[100]` declares an indexed array; `readonly a[5]`
-		// and `export a[5]` are no names.
-		let subscripted = value.is_none() && name.len() < arg.len();
-		let special = matches!(kind, DeclareKind::Readonly | DeclareKind::Export);
-		if subscripted && special {
-			ctx.err(Diag::InvalidIdent { name: arg.clone() });
-			// A POSIX shell exits on a special builtin's usage error.
-			ctx.usage_error = true;
-			status = 1;
-			// A posix shell stops (and exits) at the first one.
-			if ctx.option(OptId::Posix)? {
-				return Ok(std::ops::ControlFlow::Break(None));
+	let ended =
+		continuum_kernel::try_each(o.rest.iter().enumerate(), |(j, arg)| -> Result<_, Need> {
+			let compound_word = ctx.compound.contains(&((1 + first + j) as u32));
+			if kind == DeclareKind::Local && arg.as_slice() == b"-" {
+				// `local -`: the `set` options, restored when the function
+				// returns.
+				let saved = state::set_options_on(&mut ctx.k.root, ctx.cx.store, ctx.vp)?;
+				ctx.set_var(b"-", Some(Var::scalar(saved, Attrs::NONE)), Level::Local);
+				super::emit_assignment(ctx.k, ctx.cx, ctx.vp, b"-", Level::Local);
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
-			return Ok(std::ops::ControlFlow::Continue(()));
-		}
-		let on = if subscripted && !on.contains(Attrs::ASSOC) {
-			on.with(Attrs::INDEXED)
-		} else {
-			on
-		};
-		if !is_ident(name) {
-			ctx.usage_error |= special;
-			ctx.err(Diag::InvalidIdent { name: arg.clone() });
-			status = 1;
-			if special && ctx.option(OptId::Posix)? {
-				return Ok(std::ops::ControlFlow::Break(None));
-			}
-			return Ok(std::ops::ControlFlow::Continue(()));
-		}
-		// The binding this declaration acts on: a new local shadows rather
-		// than follows an outer reference.
-		let new_local = level == Level::Local && !func_binds_local(ctx, name)?;
-		// `declare -g` acts on the global variable, past a function's own
-		// reference of that name.
-		let global = level == Level::Global && o.has(b'g');
-		let mut raw = if new_local {
-			None
-		} else if global {
-			state::binding(&ctx.k.root, ctx.cx.store, ctx.vp, name, Level::Global)?.cloned()
-		} else {
-			state::lookup_declared(&ctx.k.root, ctx.cx.store, ctx.vp, name)?.cloned()
-		};
-		let mut raw_ref = raw
-			.as_ref()
-			.is_some_and(|v| v.attrs.contains(Attrs::NAMEREF));
-		// `declare -n xref; declare -a xref[1]=one`: an element assignment
-		// to a reference whose target does not exist makes the reference
-		// a plain array (bash warns and drops its value); so does a
-		// compound value to a reference naming no target (`declare -n b;
-		// declare b=(y)`). A compound value to a named but unset target
-		// assigns the target (`declare -n ref=var; declare ref=(X)`).
-		let element_or_compound =
-			index.is_some() || (compound_word && value.is_some_and(|v| v.starts_with(b"(")));
-		if raw_ref && element_or_compound && value.is_some() && !on.contains(Attrs::NAMEREF) {
-			let target_set = match state::deref(&ctx.k.root, ctx.cx.store, ctx.vp, name)? {
-				state::Deref::To { name: t, index: None } => {
-					index.is_none()
-						|| declared(ctx, &t)?.is_some_and(|v| !v.attrs.contains(Attrs::INVISIBLE))
+			let flat = match arg.find_byte(b'[') {
+				Some(open) if ctx.option(OptId::AssocExpandOnce)? => {
+					on.contains(Attrs::ASSOC)
+						|| declared(ctx, &arg[..open])?.is_some_and(|v| {
+							matches!(v.value, VarValue::Assoc(_)) || v.attrs.contains(Attrs::ASSOC)
+						})
 				},
 				_ => false,
 			};
-			if !target_set && let Some(mut r) = raw.clone() {
-				ctx.diag(Diag::Warning {
-					msg: format!("warning: {}: removing nameref attribute", name.as_bstr()).into(),
-				});
-				r.attrs = r.attrs.without(Attrs::NAMEREF).with(Attrs::INVISIBLE);
-				r.value = VarValue::Str(BString::default());
-				ctx.set_var(name, Some(r.clone()), Level::Dynamic);
-				super::emit_assignment(ctx.k, ctx.cx, ctx.vp, name, Level::Dynamic);
-				raw = Some(r);
-				raw_ref = false;
+			let (name, index, append, value) = split_assignment(arg, flat);
+			if on.contains(Attrs::NAMEREF)
+				&& (index.is_some() || (value.is_none() && arg.contains(&b'[')))
+			{
+				let shown = match index {
+					Some(i) => element_text(name, i),
+					None => arg.clone(),
+				};
+				ctx.usage(format!("{}: reference variable cannot be an array", shown.as_bstr()));
+				status = 1;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
-		}
-		if on.contains(Attrs::NAMEREF)
-			&& raw
-				.as_ref()
-				.is_some_and(|v| !matches!(v.value, VarValue::Str(_)))
-		{
-			ctx.usage(format!("{}: reference variable cannot be an array", name.as_bstr()));
-			status = 1;
-			return Ok(std::ops::ControlFlow::Continue(()));
-		}
-		// A readonly reference with a target keeps being one (bash
-		// `sh_readonly`); `+r` on one without a target follows it to
-		// nothing and changes nothing.
-		let raw_unset = raw
-			.as_ref()
-			.is_some_and(|v| v.attrs.contains(Attrs::INVISIBLE));
-		let raw_readonly = raw
-			.as_ref()
-			.is_some_and(|v| v.attrs.contains(Attrs::READONLY));
-		if off.contains(Attrs::NAMEREF) && raw_ref && raw_readonly && !raw_unset {
-			ctx.err(Diag::Readonly { name: BString::from(name) });
-			status = 1;
-			return Ok(std::ops::ControlFlow::Continue(()));
-		}
-		if off.contains(Attrs::READONLY)
-			&& !off.contains(Attrs::NAMEREF)
-			&& raw_ref
-			&& raw_unset
-			&& value.is_none()
-		{
-			return Ok(std::ops::ControlFlow::Continue(()));
-		}
-		if off.contains(Attrs::NAMEREF) && raw_ref {
-			// `declare +n ref=v`: the value goes to the target first, then
-			// `ref` stops being a reference (keeping the target's name).
-			// The other attributes given apply to the target too
-			// (`declare +n -i foo=7+4` makes the target 11).
-			let mut ref_on = on;
-			if let Some(value) = value {
-				if let state::Deref::To { name: t, index: None } =
-					state::deref(&ctx.k.root, ctx.cx.store, ctx.vp, name)?
-				{
-					let mut target =
-						declared(ctx, &t)?.unwrap_or_else(|| Var::scalar("", Attrs::INVISIBLE));
-					target.attrs = target
-						.attrs
-						.without(off.without(Attrs::NAMEREF))
-						.with(on.without(Attrs::READONLY));
-					ctx.set_var(&t, Some(target), Level::Dynamic);
-					ref_on = Attrs::NONE;
+			// `declare -n a=(…)` written as a compound: bash reports the
+			// reference as an array and assigns the array.
+			let on = if on.contains(Attrs::NAMEREF)
+				&& compound_word
+				&& value.is_some_and(|v| v.starts_with(b"("))
+			{
+				ctx.usage(format!("{}: reference variable cannot be an array", name.as_bstr()));
+				status = 1;
+				on.without(Attrs::NAMEREF)
+			} else {
+				on
+			};
+			// bash checks a reference's new value before the variable it
+			// changes (`declare -n array='(one)'` on an array).
+			if on.contains(Attrs::NAMEREF)
+				&& !append
+				&& let Some(v) = value
+				&& !v.is_empty()
+				&& !valid_ref_target(v)
+			{
+				ctx.usage(format!("`{}': invalid variable name for name reference", v.as_bstr()));
+				status = 1;
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			// `declare -r c[100]` declares an indexed array; `readonly a[5]`
+			// and `export a[5]` are no names.
+			let subscripted = value.is_none() && name.len() < arg.len();
+			let special = matches!(kind, DeclareKind::Readonly | DeclareKind::Export);
+			if subscripted && special {
+				ctx.err(Diag::InvalidIdent { name: arg.clone() });
+				// A POSIX shell exits on a special builtin's usage error.
+				ctx.usage_error = true;
+				status = 1;
+				// A posix shell stops (and exits) at the first one.
+				if ctx.option(OptId::Posix)? {
+					return Ok(std::ops::ControlFlow::Break(None));
 				}
-				let lhs = Lhs { name, index, append };
-				if let Err(d) = set_value(
-					ctx.k,
-					ctx.cx,
-					ctx.vp,
-					lhs,
-					AssignValue::Scalar(BString::from(value)),
-					level,
-				) {
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			let on = if subscripted && !on.contains(Attrs::ASSOC) {
+				on.with(Attrs::INDEXED)
+			} else {
+				on
+			};
+			if !is_ident(name) {
+				ctx.usage_error |= special;
+				ctx.err(Diag::InvalidIdent { name: arg.clone() });
+				status = 1;
+				if special && ctx.option(OptId::Posix)? {
+					return Ok(std::ops::ControlFlow::Break(None));
+				}
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			// The binding this declaration acts on: a new local shadows rather
+			// than follows an outer reference.
+			let new_local = level == Level::Local && !func_binds_local(ctx, name)?;
+			// `declare -g` acts on the global variable, past a function's own
+			// reference of that name.
+			let global = level == Level::Global && o.has(b'g');
+			let mut raw = if new_local {
+				None
+			} else if global {
+				state::binding(&ctx.k.root, ctx.cx.store, ctx.vp, name, Level::Global)?.cloned()
+			} else {
+				state::lookup_declared(&ctx.k.root, ctx.cx.store, ctx.vp, name)?.cloned()
+			};
+			let mut raw_ref = raw
+				.as_ref()
+				.is_some_and(|v| v.attrs.contains(Attrs::NAMEREF));
+			// `declare -n xref; declare -a xref[1]=one`: an element assignment
+			// to a reference whose target does not exist makes the reference
+			// a plain array (bash warns and drops its value); so does a
+			// compound value to a reference naming no target (`declare -n b;
+			// declare b=(y)`). A compound value to a named but unset target
+			// assigns the target (`declare -n ref=var; declare ref=(X)`).
+			let element_or_compound =
+				index.is_some() || (compound_word && value.is_some_and(|v| v.starts_with(b"(")));
+			if raw_ref && element_or_compound && value.is_some() && !on.contains(Attrs::NAMEREF) {
+				let target_set = match state::deref(&ctx.k.root, ctx.cx.store, ctx.vp, name)? {
+					state::Deref::To { name: t, index: None } => {
+						index.is_none()
+							|| declared(ctx, &t)?.is_some_and(|v| !v.attrs.contains(Attrs::INVISIBLE))
+					},
+					_ => false,
+				};
+				if !target_set && let Some(mut r) = raw.clone() {
+					ctx.diag(Diag::Warning {
+						msg: format!("warning: {}: removing nameref attribute", name.as_bstr()).into(),
+					});
+					r.attrs = r.attrs.without(Attrs::NAMEREF).with(Attrs::INVISIBLE);
+					r.value = VarValue::Str(BString::default());
+					ctx.set_var(name, Some(r.clone()), Level::Dynamic);
+					super::emit_assignment(ctx.k, ctx.cx, ctx.vp, name, Level::Dynamic);
+					raw = Some(r);
+					raw_ref = false;
+				}
+			}
+			if on.contains(Attrs::NAMEREF)
+				&& raw
+					.as_ref()
+					.is_some_and(|v| !matches!(v.value, VarValue::Str(_)))
+			{
+				ctx.usage(format!("{}: reference variable cannot be an array", name.as_bstr()));
+				status = 1;
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			// A readonly reference with a target keeps being one (bash
+			// `sh_readonly`); `+r` on one without a target follows it to
+			// nothing and changes nothing.
+			let raw_unset = raw
+				.as_ref()
+				.is_some_and(|v| v.attrs.contains(Attrs::INVISIBLE));
+			let raw_readonly = raw
+				.as_ref()
+				.is_some_and(|v| v.attrs.contains(Attrs::READONLY));
+			if off.contains(Attrs::NAMEREF) && raw_ref && raw_readonly && !raw_unset {
+				ctx.err(Diag::Readonly { name: BString::from(name) });
+				status = 1;
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			if off.contains(Attrs::READONLY)
+				&& !off.contains(Attrs::NAMEREF)
+				&& raw_ref
+				&& raw_unset
+				&& value.is_none()
+			{
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			if off.contains(Attrs::NAMEREF) && raw_ref {
+				// `declare +n ref=v`: the value goes to the target first, then
+				// `ref` stops being a reference (keeping the target's name).
+				// The other attributes given apply to the target too
+				// (`declare +n -i foo=7+4` makes the target 11).
+				let mut ref_on = on;
+				if let Some(value) = value {
+					if let state::Deref::To { name: t, index: None } =
+						state::deref(&ctx.k.root, ctx.cx.store, ctx.vp, name)?
+					{
+						let mut target =
+							declared(ctx, &t)?.unwrap_or_else(|| Var::scalar("", Attrs::INVISIBLE));
+						target.attrs = target
+							.attrs
+							.without(off.without(Attrs::NAMEREF))
+							.with(on.without(Attrs::READONLY));
+						ctx.set_var(&t, Some(target), Level::Dynamic);
+						ref_on = Attrs::NONE;
+					}
+					let lhs = Lhs { name, index, append };
+					if let Err(d) = set_value(
+						ctx.k,
+						ctx.cx,
+						ctx.vp,
+						lhs,
+						AssignValue::Scalar(BString::from(value)),
+						level,
+					) {
+						ctx.err(d);
+						status = 1;
+						return Ok(std::ops::ControlFlow::Continue(()));
+					}
+				}
+				if let Some(mut v) = raw {
+					v.attrs = v.attrs.without(Attrs::NAMEREF).without(off).with(ref_on);
+					ctx.set_var(name, Some(v), Level::Dynamic);
+				}
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			// Other attributes given to a reference act on its target. A
+			// reference to an element (`declare -n r=a[0]`) is no name for
+			// `readonly`/`export`; `declare -r r` makes its array `a`.
+			let target_name;
+			let mut on = on;
+			let name = if raw_ref && !on.contains(Attrs::NAMEREF) && index.is_none() {
+				let target = if global {
+					// One step from the global reference.
+					match raw
+						.as_ref()
+						.and_then(Var::as_scalar)
+						.map(super::split_subscript)
+					{
+						Some((t, i)) => state::Deref::To { name: t.into(), index: i.map(BString::from) },
+						None => state::Deref::Plain,
+					}
+				} else {
+					state::deref(&ctx.k.root, ctx.cx.store, ctx.vp, name)?
+				};
+				match target {
+					state::Deref::To { name: t, index: None } => {
+						target_name = t;
+						target_name.as_slice()
+					},
+					state::Deref::To { name: t, index: Some(i) } if value.is_none() => {
+						if special {
+							ctx.err(Diag::InvalidIdent { name: element_text(&t, &i) });
+							status = 1;
+							return Ok(std::ops::ControlFlow::Continue(()));
+						}
+						if !on.contains(Attrs::ASSOC) {
+							on = on.with(Attrs::INDEXED);
+						}
+						target_name = t;
+						target_name.as_slice()
+					},
+					_ => name,
+				}
+			} else {
+				name
+			};
+			// Outside a function, a variable of this command's temporary
+			// environment is the one acted on (then copied out, see
+			// `propagate_temp`).
+			let in_temp = match temp_scope(ctx)? {
+				Some(top) => state::scope_binds(ctx.cx.store, ctx.vp, top, name)?,
+				None => false,
+			};
+			let level = if in_temp && level == Level::Global && !o.has(b'g') {
+				Level::Dynamic
+			} else {
+				level
+			};
+			let mut cur = match current(ctx.k, ctx.cx, ctx.vp, name, level) {
+				Ok(v) => v,
+				Err(d) => {
 					ctx.err(d);
+					status = 1;
+					return Ok(std::ops::ControlFlow::Continue(()));
+				},
+			};
+			let mut binds_value = false;
+			if cur.is_none() && level == Level::Local && in_function {
+				// bash will not shadow a readonly global with a local one
+				// (`old_var->context == 0`).
+				let in_scope = state::binding_scope(&ctx.k.root, ctx.cx.store, ctx.vp, name)?.is_some();
+				let global = state::binding(&ctx.k.root, ctx.cx.store, ctx.vp, name, Level::Global)?
+					.is_some_and(|v| v.attrs.contains(Attrs::READONLY));
+				if !in_scope && global {
+					if compound_word {
+						// The array assignment fails first, bare.
+						ctx.diag(Diag::Readonly { name: name.into() });
+					}
+					ctx.err(Diag::Readonly { name: name.into() });
+					status = 1;
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				cur = new_local_start(ctx, name, o.has(b'I'))?;
+				binds_value = cur
+					.as_ref()
+					.is_some_and(|v| !v.attrs.contains(Attrs::INVISIBLE));
+			} else if level == Level::Local
+				&& in_function
+				&& value.is_none()
+				&& let Some(top) = temp_scope(ctx)?
+				&& let Some(Some(temp)) = state::scope_var(ctx.cx.store, ctx.vp, top, name)?
+			{
+				// `z=y typeset z` in a function whose own call bound `z`: the
+				// innermost temporary value wins.
+				cur = Some(Var {
+					attrs: cur.as_ref().map_or(Attrs::NONE, |v| v.attrs),
+					value: temp.value,
+				});
+				binds_value = true;
+			}
+			if cur
+				.as_ref()
+				.is_some_and(|v| v.attrs.contains(Attrs::READONLY))
+				&& (value.is_some() || off.contains(Attrs::READONLY))
+			{
+				let d = Diag::Readonly { name: name.into() };
+				let array_flag = on.contains(Attrs::INDEXED) || on.contains(Attrs::ASSOC);
+				if compound_word {
+					// bash reports a compound word's failed array assignment
+					// bare, or, with `-a`/`-A` inside a function, under the
+					// function's name.
+					let func = state::func_name(&ctx.k.root, ctx.cx.store, ctx.vp)?;
+					match func.filter(|_| array_flag) {
+						Some(f) => {
+							let f = String::from_utf8_lossy(&f).into_owned();
+							ctx.diag(d.by(f));
+						},
+						None => ctx.diag(d),
+					}
+				} else if value.is_some()
+					&& matches!(kind, DeclareKind::Readonly | DeclareKind::Export)
+					&& !array_flag
+				{
+					// A plain value through `readonly`/`export` fails as an
+					// assignment would.
+					ctx.diag(d);
+				} else {
+					ctx.err(d);
+				}
+				status = 1;
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			if (off.contains(Attrs::INDEXED) || off.contains(Attrs::ASSOC))
+				&& cur
+					.as_ref()
+					.is_some_and(|v| !matches!(v.value, VarValue::Str(_)))
+			{
+				// A readonly array reports that first.
+				if cur
+					.as_ref()
+					.is_some_and(|v| v.attrs.contains(Attrs::READONLY))
+				{
+					ctx.err(Diag::Readonly { name: BString::from(name) });
+				} else {
+					ctx.usage(format!("{}: cannot destroy array variables in this way", name.as_bstr()));
+				}
+				status = 1;
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			let conversion = match cur.as_ref().map(|v| &v.value) {
+				Some(VarValue::Indexed(_)) if on.contains(Attrs::ASSOC) => {
+					Some("cannot convert indexed to associative array")
+				},
+				Some(VarValue::Assoc(_)) if on.contains(Attrs::INDEXED) => {
+					Some("cannot convert associative to indexed array")
+				},
+				_ => None,
+			};
+			if let Some(msg) = conversion {
+				let msg = format!("{}: {msg}", name.as_bstr());
+				if compound_word {
+					// bash reports a failed compound assignment bare at top
+					// level, and in a function under the function's name and
+					// again under `declare`'s.
+					let func = state::func_name(&ctx.k.root, ctx.cx.store, ctx.vp)?;
+					match func.map(|f| String::from_utf8_lossy(&f).into_owned()) {
+						Some(f) => {
+							ctx.diag(Diag::Usage { msg: msg.clone().into() }.by(f));
+							ctx.err(Diag::Usage { msg: msg.into() });
+						},
+						None => ctx.diag(Diag::Usage { msg: msg.into() }),
+					}
+				} else {
+					ctx.err(Diag::Usage { msg: msg.into() });
+				}
+				// The (inherited) local still comes into being.
+				if let Some(var) = cur
+					&& level == Level::Local
+					&& current(ctx.k, ctx.cx, ctx.vp, name, level)
+						.ok()
+						.flatten()
+						.is_none()
+				{
+					ctx.set_var(name, Some(var), level);
+					if binds_value {
+						super::emit_assignment(ctx.k, ctx.cx, ctx.vp, name, level);
+					}
+				}
+				status = 1;
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			let exists = cur.is_some();
+			let mut var = cur.unwrap_or_else(|| {
+				let value = if on.contains(Attrs::ASSOC) {
+					VarValue::Assoc(Default::default())
+				} else if on.contains(Attrs::INDEXED) {
+					VarValue::Indexed(Default::default())
+				} else {
+					VarValue::Str(BString::default())
+				};
+				Var { attrs: Attrs::NONE, value }
+			});
+			// A declared local is no longer the call's prefix variable.
+			if level == Level::Local {
+				var.attrs = var.attrs.without(Attrs::TEMP);
+			}
+			let on_value = on.without(Attrs::READONLY);
+			// ksh93: turning a variable into a reference turns off the `-ilu`
+			// it had (`declare -ni` keeps its own `-i`).
+			if on.contains(Attrs::NAMEREF) {
+				var.attrs = var
+					.attrs
+					.without(Attrs::INTEGER)
+					.without(Attrs::UPPER)
+					.without(Attrs::LOWER)
+					.without(Attrs::CAPITALIZE);
+			}
+			var.attrs = var
+				.attrs
+				.without(off)
+				.with(on_value.without(Attrs::INDEXED).without(Attrs::ASSOC));
+			// An unset reference made an array stops being a reference
+			// (`declare -n foo; declare -a foo`).
+			if on.bits() & (Attrs::INDEXED.bits() | Attrs::ASSOC.bits()) != 0
+				&& !on.contains(Attrs::NAMEREF)
+			{
+				var.attrs = var.attrs.without(Attrs::NAMEREF);
+			}
+			if on.contains(Attrs::INDEXED)
+				&& let VarValue::Str(s) = &var.value
+			{
+				let items = if exists && !var.attrs.contains(Attrs::INVISIBLE) {
+					vec![(0, s.clone())]
+				} else {
+					Vec::new()
+				};
+				var.value = VarValue::Indexed(items.into());
+			}
+			// `declare -A` on a scalar keeps its value as key `0`.
+			if on.contains(Attrs::ASSOC)
+				&& let VarValue::Str(s) = &var.value
+			{
+				let items = if exists && !var.attrs.contains(Attrs::INVISIBLE) {
+					vec![(BString::from("0"), s.clone())]
+				} else {
+					Vec::new()
+				};
+				var.value = VarValue::Assoc(items.into());
+				// bash's `convert_var_to_assoc` makes a default-size table.
+				if exists {
+					var.attrs = var.attrs.with(Attrs::SMALL_HASH);
+				}
+			}
+			// `declare -n name` on a set variable: its value becomes the
+			// target, so it must be a variable name; a readonly one stays.
+			if value.is_none()
+				&& on.contains(Attrs::NAMEREF)
+				&& !raw_ref
+				&& let Some(r) = raw.as_ref().filter(|r| !r.attrs.contains(Attrs::INVISIBLE))
+			{
+				if r.attrs.contains(Attrs::READONLY) {
+					ctx.err(Diag::Readonly { name: BString::from(name) });
+					status = 1;
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				if let Some(s) = r.as_scalar()
+					&& !valid_ref_target(s)
+				{
+					ctx.usage(format!("`{}': invalid variable name for name reference", s.as_bstr()));
 					status = 1;
 					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 			}
-			if let Some(mut v) = raw {
-				v.attrs = v.attrs.without(Attrs::NAMEREF).without(off).with(ref_on);
-				ctx.set_var(name, Some(v), Level::Dynamic);
-			}
-			return Ok(std::ops::ControlFlow::Continue(()));
-		}
-		// Other attributes given to a reference act on its target. A
-		// reference to an element (`declare -n r=a[0]`) is no name for
-		// `readonly`/`export`; `declare -r r` makes its array `a`.
-		let target_name;
-		let mut on = on;
-		let name = if raw_ref && !on.contains(Attrs::NAMEREF) && index.is_none() {
-			let target = if global {
-				// One step from the global reference.
-				match raw
-					.as_ref()
-					.and_then(Var::as_scalar)
-					.map(super::split_subscript)
-				{
-					Some((t, i)) => state::Deref::To { name: t.into(), index: i.map(BString::from) },
-					None => state::Deref::Plain,
-				}
-			} else {
-				state::deref(&ctx.k.root, ctx.cx.store, ctx.vp, name)?
-			};
-			match target {
-				state::Deref::To { name: t, index: None } => {
-					target_name = t;
-					target_name.as_slice()
-				},
-				state::Deref::To { name: t, index: Some(i) } if value.is_none() => {
-					if special {
-						ctx.err(Diag::InvalidIdent { name: element_text(&t, &i) });
-						status = 1;
-						return Ok(std::ops::ControlFlow::Continue(()));
+			match value {
+				None => {
+					if !exists {
+						// `declare -i x`, `local x`, `declare -a x`: declared
+						// with attributes, unset.
+						var.attrs = var.attrs.with(Attrs::INVISIBLE);
 					}
-					if !on.contains(Attrs::ASSOC) {
-						on = on.with(Attrs::INDEXED);
+					if on.contains(Attrs::READONLY) {
+						var.attrs = var.attrs.with(Attrs::READONLY);
 					}
-					target_name = t;
-					target_name.as_slice()
+					ctx.set_var(name, Some(var), level);
+					if binds_value {
+						super::emit_assignment(ctx.k, ctx.cx, ctx.vp, name, level);
+					}
+					propagate_temp(ctx, name, kind, on, level);
 				},
-				_ => name,
-			}
-		} else {
-			name
-		};
-		// Outside a function, a variable of this command's temporary
-		// environment is the one acted on (then copied out, see
-		// `propagate_temp`).
-		let in_temp = match temp_scope(ctx)? {
-			Some(top) => state::scope_binds(ctx.cx.store, ctx.vp, top, name)?,
-			None => false,
-		};
-		let level = if in_temp && level == Level::Global && !o.has(b'g') {
-			Level::Dynamic
-		} else {
-			level
-		};
-		let mut cur = match current(ctx.k, ctx.cx, ctx.vp, name, level) {
-			Ok(v) => v,
-			Err(d) => {
-				ctx.err(d);
-				status = 1;
-				return Ok(std::ops::ControlFlow::Continue(()));
-			},
-		};
-		let mut binds_value = false;
-		if cur.is_none() && level == Level::Local && in_function {
-			// bash will not shadow a readonly global with a local one
-			// (`old_var->context == 0`).
-			let in_scope = state::binding_scope(&ctx.k.root, ctx.cx.store, ctx.vp, name)?.is_some();
-			let global = state::binding(&ctx.k.root, ctx.cx.store, ctx.vp, name, Level::Global)?
-				.is_some_and(|v| v.attrs.contains(Attrs::READONLY));
-			if !in_scope && global {
-				if compound_word {
-					// The array assignment fails first, bare.
-					ctx.diag(Diag::Readonly { name: name.into() });
-				}
-				ctx.err(Diag::Readonly { name: name.into() });
-				status = 1;
-				return Ok(std::ops::ControlFlow::Continue(()));
-			}
-			cur = new_local_start(ctx, name, o.has(b'I'))?;
-			binds_value = cur
-				.as_ref()
-				.is_some_and(|v| !v.attrs.contains(Attrs::INVISIBLE));
-		} else if level == Level::Local
-			&& in_function
-			&& value.is_none()
-			&& let Some(top) = temp_scope(ctx)?
-			&& let Some(Some(temp)) = state::scope_var(ctx.cx.store, ctx.vp, top, name)?
-		{
-			// `z=y typeset z` in a function whose own call bound `z`: the
-			// innermost temporary value wins.
-			cur =
-				Some(Var { attrs: cur.as_ref().map_or(Attrs::NONE, |v| v.attrs), value: temp.value });
-			binds_value = true;
-		}
-		if cur
-			.as_ref()
-			.is_some_and(|v| v.attrs.contains(Attrs::READONLY))
-			&& (value.is_some() || off.contains(Attrs::READONLY))
-		{
-			let d = Diag::Readonly { name: name.into() };
-			let array_flag = on.contains(Attrs::INDEXED) || on.contains(Attrs::ASSOC);
-			if compound_word {
-				// bash reports a compound word's failed array assignment
-				// bare, or, with `-a`/`-A` inside a function, under the
-				// function's name.
-				let func = state::func_name(&ctx.k.root, ctx.cx.store, ctx.vp)?;
-				match func.filter(|_| array_flag) {
-					Some(f) => {
-						let f = String::from_utf8_lossy(&f).into_owned();
-						ctx.diag(d.by(f));
-					},
-					None => ctx.diag(d),
-				}
-			} else if value.is_some()
-				&& matches!(kind, DeclareKind::Readonly | DeclareKind::Export)
-				&& !array_flag
-			{
-				// A plain value through `readonly`/`export` fails as an
-				// assignment would.
-				ctx.diag(d);
-			} else {
-				ctx.err(d);
-			}
-			status = 1;
-			return Ok(std::ops::ControlFlow::Continue(()));
-		}
-		if (off.contains(Attrs::INDEXED) || off.contains(Attrs::ASSOC))
-			&& cur
-				.as_ref()
-				.is_some_and(|v| !matches!(v.value, VarValue::Str(_)))
-		{
-			// A readonly array reports that first.
-			if cur
-				.as_ref()
-				.is_some_and(|v| v.attrs.contains(Attrs::READONLY))
-			{
-				ctx.err(Diag::Readonly { name: BString::from(name) });
-			} else {
-				ctx.usage(format!("{}: cannot destroy array variables in this way", name.as_bstr()));
-			}
-			status = 1;
-			return Ok(std::ops::ControlFlow::Continue(()));
-		}
-		let conversion = match cur.as_ref().map(|v| &v.value) {
-			Some(VarValue::Indexed(_)) if on.contains(Attrs::ASSOC) => {
-				Some("cannot convert indexed to associative array")
-			},
-			Some(VarValue::Assoc(_)) if on.contains(Attrs::INDEXED) => {
-				Some("cannot convert associative to indexed array")
-			},
-			_ => None,
-		};
-		if let Some(msg) = conversion {
-			let msg = format!("{}: {msg}", name.as_bstr());
-			if compound_word {
-				// bash reports a failed compound assignment bare at top
-				// level, and in a function under the function's name and
-				// again under `declare`'s.
-				let func = state::func_name(&ctx.k.root, ctx.cx.store, ctx.vp)?;
-				match func.map(|f| String::from_utf8_lossy(&f).into_owned()) {
-					Some(f) => {
-						ctx.diag(Diag::Usage { msg: msg.clone().into() }.by(f));
-						ctx.err(Diag::Usage { msg: msg.into() });
-					},
-					None => ctx.diag(Diag::Usage { msg: msg.into() }),
-				}
-			} else {
-				ctx.err(Diag::Usage { msg: msg.into() });
-			}
-			// The (inherited) local still comes into being.
-			if let Some(var) = cur
-				&& level == Level::Local
-				&& current(ctx.k, ctx.cx, ctx.vp, name, level)
-					.ok()
-					.flatten()
-					.is_none()
-			{
-				ctx.set_var(name, Some(var), level);
-				if binds_value {
-					super::emit_assignment(ctx.k, ctx.cx, ctx.vp, name, level);
-				}
-			}
-			status = 1;
-			return Ok(std::ops::ControlFlow::Continue(()));
-		}
-		let exists = cur.is_some();
-		let mut var = cur.unwrap_or_else(|| {
-			let value = if on.contains(Attrs::ASSOC) {
-				VarValue::Assoc(Default::default())
-			} else if on.contains(Attrs::INDEXED) {
-				VarValue::Indexed(Default::default())
-			} else {
-				VarValue::Str(BString::default())
-			};
-			Var { attrs: Attrs::NONE, value }
-		});
-		// A declared local is no longer the call's prefix variable.
-		if level == Level::Local {
-			var.attrs = var.attrs.without(Attrs::TEMP);
-		}
-		let on_value = on.without(Attrs::READONLY);
-		// ksh93: turning a variable into a reference turns off the `-ilu`
-		// it had (`declare -ni` keeps its own `-i`).
-		if on.contains(Attrs::NAMEREF) {
-			var.attrs = var
-				.attrs
-				.without(Attrs::INTEGER)
-				.without(Attrs::UPPER)
-				.without(Attrs::LOWER)
-				.without(Attrs::CAPITALIZE);
-		}
-		var.attrs = var
-			.attrs
-			.without(off)
-			.with(on_value.without(Attrs::INDEXED).without(Attrs::ASSOC));
-		// An unset reference made an array stops being a reference
-		// (`declare -n foo; declare -a foo`).
-		if on.bits() & (Attrs::INDEXED.bits() | Attrs::ASSOC.bits()) != 0
-			&& !on.contains(Attrs::NAMEREF)
-		{
-			var.attrs = var.attrs.without(Attrs::NAMEREF);
-		}
-		if on.contains(Attrs::INDEXED)
-			&& let VarValue::Str(s) = &var.value
-		{
-			let items = if exists && !var.attrs.contains(Attrs::INVISIBLE) {
-				vec![(0, s.clone())]
-			} else {
-				Vec::new()
-			};
-			var.value = VarValue::Indexed(items.into());
-		}
-		// `declare -A` on a scalar keeps its value as key `0`.
-		if on.contains(Attrs::ASSOC)
-			&& let VarValue::Str(s) = &var.value
-		{
-			let items = if exists && !var.attrs.contains(Attrs::INVISIBLE) {
-				vec![(BString::from("0"), s.clone())]
-			} else {
-				Vec::new()
-			};
-			var.value = VarValue::Assoc(items.into());
-			// bash's `convert_var_to_assoc` makes a default-size table.
-			if exists {
-				var.attrs = var.attrs.with(Attrs::SMALL_HASH);
-			}
-		}
-		// `declare -n name` on a set variable: its value becomes the
-		// target, so it must be a variable name; a readonly one stays.
-		if value.is_none()
-			&& on.contains(Attrs::NAMEREF)
-			&& !raw_ref
-			&& let Some(r) = raw.as_ref().filter(|r| !r.attrs.contains(Attrs::INVISIBLE))
-		{
-			if r.attrs.contains(Attrs::READONLY) {
-				ctx.err(Diag::Readonly { name: BString::from(name) });
-				status = 1;
-				return Ok(std::ops::ControlFlow::Continue(()));
-			}
-			if let Some(s) = r.as_scalar()
-				&& !valid_ref_target(s)
-			{
-				ctx.usage(format!("`{}': invalid variable name for name reference", s.as_bstr()));
-				status = 1;
-				return Ok(std::ops::ControlFlow::Continue(()));
-			}
-		}
-		match value {
-			None => {
-				if !exists {
-					// `declare -i x`, `local x`, `declare -a x`: declared
-					// with attributes, unset.
-					var.attrs = var.attrs.with(Attrs::INVISIBLE);
-				}
-				if on.contains(Attrs::READONLY) {
-					var.attrs = var.attrs.with(Attrs::READONLY);
-				}
-				ctx.set_var(name, Some(var), level);
-				if binds_value {
-					super::emit_assignment(ctx.k, ctx.cx, ctx.vp, name, level);
-				}
-				propagate_temp(ctx, name, kind, on, level);
-			},
-			Some(value) if on.contains(Attrs::NAMEREF) && index.is_none() => {
-				// `declare -n ref=target`: the reference itself, never its
-				// old target.
-				// `declare -n ref+=x` appends to the reference's own value;
-				// bash checks the result as `bind_variable_value` does, with
-				// messages that carry no builtin name.
-				let joined;
-				let value: &[u8] = if append {
-					let mut j = var.as_scalar().map_or_else(BString::default, BString::from);
-					j.extend_from_slice(value);
-					joined = j;
-					&joined
-				} else {
-					value
-				};
-				// bash `check_selfref`: the name itself, or an element of it
-				// (`local -n a=a[0]`).
-				let element_of_self = value
-					.strip_prefix(name)
-					.is_some_and(|rest| rest.starts_with(b"[") && rest.ends_with(b"]"));
-				if append && (value == name || element_of_self) {
-					if !in_function {
-						ctx.diag(Diag::Usage {
-							msg: format!(
+				Some(value) if on.contains(Attrs::NAMEREF) && index.is_none() => {
+					// `declare -n ref=target`: the reference itself, never its
+					// old target.
+					// `declare -n ref+=x` appends to the reference's own value;
+					// bash checks the result as `bind_variable_value` does, with
+					// messages that carry no builtin name.
+					let joined;
+					let value: &[u8] = if append {
+						let mut j = var.as_scalar().map_or_else(BString::default, BString::from);
+						j.extend_from_slice(value);
+						joined = j;
+						&joined
+					} else {
+						value
+					};
+					// bash `check_selfref`: the name itself, or an element of it
+					// (`local -n a=a[0]`).
+					let element_of_self = value
+						.strip_prefix(name)
+						.is_some_and(|rest| rest.starts_with(b"[") && rest.ends_with(b"]"));
+					if append && (value == name || element_of_self) {
+						if !in_function {
+							ctx.diag(Diag::Usage {
+								msg: format!(
+									"{}: nameref variable self references not allowed",
+									name.as_bstr()
+								)
+								.into(),
+							});
+							status = 1;
+							return Ok(std::ops::ControlFlow::Continue(()));
+						}
+						ctx.diag(Diag::CircularNameref { name: name.into() });
+					} else if value == name || element_of_self {
+						if level != Level::Local || !in_function {
+							ctx.usage(format!(
 								"{}: nameref variable self references not allowed",
 								name.as_bstr()
-							)
-							.into(),
-						});
+							));
+							status = 1;
+							return Ok(std::ops::ControlFlow::Continue(()));
+						}
+						// In a function bash warns and makes the reference (a
+						// reference to the name itself warns twice, and later
+						// resolves to the global of that name).
+						ctx.err(Diag::CircularNameref { name: name.into() });
+						if value == name {
+							ctx.diag(Diag::CircularNameref { name: name.into() });
+						}
+					}
+					if value.is_empty() {
+						ctx.err(Diag::InvalidIdent { name: BString::default() });
 						status = 1;
 						return Ok(std::ops::ControlFlow::Continue(()));
 					}
-					ctx.diag(Diag::CircularNameref { name: name.into() });
-				} else if value == name || element_of_self {
-					if level != Level::Local || !in_function {
+					// `declare -in b='a[0]'`: the integer attribute evaluates the
+					// value first; a number names no variable, and bash drops
+					// the reference it was making without a message.
+					if var.attrs.contains(Attrs::INTEGER) {
+						match arith_value(ctx.k, ctx.cx, ctx.vp, value) {
+							Err(d) => ctx.err(d),
+							Ok(_) if !exists => ctx.set_var(name, None, level),
+							Ok(_) => {},
+						}
+						status = 1;
+						return Ok(std::ops::ControlFlow::Continue(()));
+					}
+					if !valid_ref_target(value) {
 						ctx.usage(format!(
-							"{}: nameref variable self references not allowed",
-							name.as_bstr()
+							"`{}': invalid variable name for name reference",
+							value.as_bstr()
 						));
 						status = 1;
 						return Ok(std::ops::ControlFlow::Continue(()));
 					}
-					// In a function bash warns and makes the reference (a
-					// reference to the name itself warns twice, and later
-					// resolves to the global of that name).
-					ctx.err(Diag::CircularNameref { name: name.into() });
-					if value == name {
-						ctx.diag(Diag::CircularNameref { name: name.into() });
+					var.value = VarValue::Str(BString::from(value));
+					var.attrs = var.attrs.without(Attrs::INVISIBLE);
+					if on.contains(Attrs::READONLY) {
+						var.attrs = var.attrs.with(Attrs::READONLY);
 					}
-				}
-				if value.is_empty() {
-					ctx.err(Diag::InvalidIdent { name: BString::default() });
-					status = 1;
-					return Ok(std::ops::ControlFlow::Continue(()));
-				}
-				// `declare -in b='a[0]'`: the integer attribute evaluates the
-				// value first; a number names no variable, and bash drops
-				// the reference it was making without a message.
-				if var.attrs.contains(Attrs::INTEGER) {
-					match arith_value(ctx.k, ctx.cx, ctx.vp, value) {
-						Err(d) => ctx.err(d),
-						Ok(_) if !exists => ctx.set_var(name, None, level),
-						Ok(_) => {},
+					ctx.set_var(name, Some(var), level);
+					super::emit_assignment(ctx.k, ctx.cx, ctx.vp, name, level);
+				},
+				Some(value)
+					if index.is_none()
+						&& !valid_ref_target(value)
+						&& raw.as_ref().is_some_and(|r| {
+							r.attrs.contains(Attrs::NAMEREF) && r.attrs.contains(Attrs::INVISIBLE)
+						}) =>
+				{
+					// An unset reference given a value that is no name: in the
+					// function that declared it bash refuses it as a reference
+					// target; elsewhere the variable bash made for the value is
+					// deleted again with the reference (`declare -n x; declare
+					// x=42` leaves no `x`).
+					let own_local = level == Level::Local && func_binds_local(ctx, name)?;
+					if own_local {
+						ctx.usage(format!(
+							"`{}': invalid variable name for name reference",
+							value.as_bstr()
+						));
+					} else {
+						ctx.err(Diag::InvalidIdent { name: BString::from(value) });
+						ctx.set_var(name, None, level);
 					}
 					status = 1;
-					return Ok(std::ops::ControlFlow::Continue(()));
-				}
-				if !valid_ref_target(value) {
-					ctx.usage(format!(
-						"`{}': invalid variable name for name reference",
-						value.as_bstr()
-					));
-					status = 1;
-					return Ok(std::ops::ControlFlow::Continue(()));
-				}
-				var.value = VarValue::Str(BString::from(value));
-				var.attrs = var.attrs.without(Attrs::INVISIBLE);
-				if on.contains(Attrs::READONLY) {
-					var.attrs = var.attrs.with(Attrs::READONLY);
-				}
-				ctx.set_var(name, Some(var), level);
-				super::emit_assignment(ctx.k, ctx.cx, ctx.vp, name, level);
-			},
-			Some(value)
-				if index.is_none()
-					&& !valid_ref_target(value)
-					&& raw.as_ref().is_some_and(|r| {
-						r.attrs.contains(Attrs::NAMEREF) && r.attrs.contains(Attrs::INVISIBLE)
-					}) =>
-			{
-				// An unset reference given a value that is no name: in the
-				// function that declared it bash refuses it as a reference
-				// target; elsewhere the variable bash made for the value is
-				// deleted again with the reference (`declare -n x; declare
-				// x=42` leaves no `x`).
-				let own_local = level == Level::Local && func_binds_local(ctx, name)?;
-				if own_local {
-					ctx.usage(format!(
-						"`{}': invalid variable name for name reference",
-						value.as_bstr()
-					));
-				} else {
-					ctx.err(Diag::InvalidIdent { name: BString::from(value) });
-					ctx.set_var(name, None, level);
-				}
-				status = 1;
-			},
-			Some(value) => {
-				// `declare -a e[10]='(test)'`: with an array attribute the
-				// subscript is ignored and the value is a compound one.
-				let array_flag = on.bits() & (Attrs::INDEXED.bits() | Attrs::ASSOC.bits()) != 0;
-				let array_exists = exists && !matches!(var.value, VarValue::Str(_));
-				let parens = value.starts_with(b"(") && value.ends_with(b")");
-				let compound = parens
-					&& (index.is_none() || array_flag)
-					&& (compound_word
+				},
+				Some(value) => {
+					// `declare -a e[10]='(test)'`: with an array attribute the
+					// subscript is ignored and the value is a compound one.
+					let array_flag = on.bits() & (Attrs::INDEXED.bits() | Attrs::ASSOC.bits()) != 0;
+					let array_exists = exists && !matches!(var.value, VarValue::Str(_));
+					let parens = value.starts_with(b"(") && value.ends_with(b")");
+					let compound = parens
+						&& (index.is_none() || array_flag)
+						&& (compound_word
 						|| on.contains(Attrs::INDEXED)
 						|| on.contains(Attrs::ASSOC)
 						// `declare a='(…)'` on an array is still compound;
 						// `readonly`/`export` assign the text.
 						|| (matches!(kind, DeclareKind::Declare | DeclareKind::Local)
 							&& !matches!(var.value, VarValue::Str(_))));
-				let assign_value = if !compound {
-					AssignValue::Scalar(BString::from(value))
-				} else if compound_word {
-					// Expanded already, and rebuilt as quoted text.
-					AssignValue::Array(parse_compound(&value[1..value.len() - 1]))
-				} else {
-					// A string: its words are expanded now (bash
-					// `expand_compound_array_assignment`), before anything
-					// changes, since a command substitution re-runs `declare`.
-					let assoc = on.contains(Attrs::ASSOC) || matches!(var.value, VarValue::Assoc(_));
-					match compound_from_string(ctx, &value[1..value.len() - 1], assoc)? {
-						Ok(elems) => AssignValue::Array(elems),
+					let assign_value = if !compound {
+						AssignValue::Scalar(BString::from(value))
+					} else if compound_word {
+						// Expanded already, and rebuilt as quoted text.
+						AssignValue::Array(parse_compound(&value[1..value.len() - 1]))
+					} else {
+						// A string: its words are expanded now (bash
+						// `expand_compound_array_assignment`), before anything
+						// changes, since a command substitution re-runs `declare`.
+						let assoc = on.contains(Attrs::ASSOC) || matches!(var.value, VarValue::Assoc(_));
+						match compound_from_string(ctx, &value[1..value.len() - 1], assoc)? {
+							Ok(elems) => AssignValue::Array(elems),
+							Err(d) => {
+								ctx.err(d);
+								status = 1;
+								return Ok(std::ops::ControlFlow::Continue(()));
+							},
+						}
+					};
+					// `declare a[1]='(var)'` on no array: a plain element value,
+					// with bash's warning naming the word.
+					if parens && !compound_word && index.is_some() && !array_flag && !array_exists {
+						ctx.diag(Diag::Warning {
+							msg: format!(
+								"warning: {}: quoted compound array assignment deprecated",
+								arg.as_bstr()
+							)
+							.into(),
+						});
+					}
+					// `declare a[1]=v` makes `a` an indexed array.
+					if index.is_some()
+						&& !array_flag
+						&& let VarValue::Str(s) = &var.value
+					{
+						let items = if exists && !var.attrs.contains(Attrs::INVISIBLE) {
+							vec![(0, s.clone())]
+						} else {
+							Vec::new()
+						};
+						var.value = VarValue::Indexed(items.into());
+					}
+					ctx.set_var(name, Some(var), level);
+					// bash expands a `declare` argument's subscript again (quote
+					// removal), unlike an assignment word's.
+					let index = index
+						.filter(|_| !compound)
+						.map(|i| unquote_until(i, 0, b"").0);
+					// `declare a[]=v` / `declare 'a[""]=v'`: the array is made,
+					// the element is a bad subscript.
+					if index.as_ref().is_some_and(|i| i.is_empty()) {
+						ctx.err(Diag::BadSubscript { shown: element_text(name, b"") });
+						status = 1;
+						return Ok(std::ops::ControlFlow::Continue(()));
+					}
+					let lhs = Lhs { name, index: index.as_ref().map(|i| i.as_slice()), append };
+					match set_value(ctx.k, ctx.cx, ctx.vp, lhs, assign_value, level) {
+						Ok(()) => {},
+						// An arithmetic error in a subscript abandons the rest of
+						// the line (bash `jump_to_top_level (DISCARD)`).
+						Err(d @ Diag::ArithSubscript { .. }) => {
+							ctx.diag(d);
+							return Ok(std::ops::ControlFlow::Break(Some(super::Outcome {
+								status:  1,
+								control: super::Control::DiscardAll,
+							})));
+						},
 						Err(d) => {
 							ctx.err(d);
 							status = 1;
 							return Ok(std::ops::ControlFlow::Continue(()));
 						},
 					}
-				};
-				// `declare a[1]='(var)'` on no array: a plain element value,
-				// with bash's warning naming the word.
-				if parens && !compound_word && index.is_some() && !array_flag && !array_exists {
-					ctx.diag(Diag::Warning {
-						msg: format!(
-							"warning: {}: quoted compound array assignment deprecated",
-							arg.as_bstr()
-						)
-						.into(),
-					});
-				}
-				// `declare a[1]=v` makes `a` an indexed array.
-				if index.is_some()
-					&& !array_flag
-					&& let VarValue::Str(s) = &var.value
-				{
-					let items = if exists && !var.attrs.contains(Attrs::INVISIBLE) {
-						vec![(0, s.clone())]
-					} else {
-						Vec::new()
-					};
-					var.value = VarValue::Indexed(items.into());
-				}
-				ctx.set_var(name, Some(var), level);
-				// bash expands a `declare` argument's subscript again (quote
-				// removal), unlike an assignment word's.
-				let index = index
-					.filter(|_| !compound)
-					.map(|i| unquote_until(i, 0, b"").0);
-				// `declare a[]=v` / `declare 'a[""]=v'`: the array is made,
-				// the element is a bad subscript.
-				if index.as_ref().is_some_and(|i| i.is_empty()) {
-					ctx.err(Diag::BadSubscript { shown: element_text(name, b"") });
-					status = 1;
-					return Ok(std::ops::ControlFlow::Continue(()));
-				}
-				let lhs = Lhs { name, index: index.as_ref().map(|i| i.as_slice()), append };
-				match set_value(ctx.k, ctx.cx, ctx.vp, lhs, assign_value, level) {
-					Ok(()) => {},
-					// An arithmetic error in a subscript abandons the rest of
-					// the line (bash `jump_to_top_level (DISCARD)`).
-					Err(d @ Diag::ArithSubscript { .. }) => {
-						ctx.diag(d);
-						return Ok(std::ops::ControlFlow::Break(Some(super::Outcome {
-							status:  1,
-							control: super::Control::DiscardAll,
-						})));
-					},
-					Err(d) => {
-						ctx.err(d);
-						status = 1;
-						return Ok(std::ops::ControlFlow::Continue(()));
-					},
-				}
-				if on.contains(Attrs::READONLY)
-					&& let Some(mut v) = current(ctx.k, ctx.cx, ctx.vp, name, level).ok().flatten()
-				{
-					v.attrs = v.attrs.with(Attrs::READONLY);
-					ctx.set_var(name, Some(v), level);
-				}
-				propagate_temp(ctx, name, kind, on, level);
-			},
-		}
-		Ok(std::ops::ControlFlow::Continue(()))
-	})?;
+					if on.contains(Attrs::READONLY)
+						&& let Some(mut v) = current(ctx.k, ctx.cx, ctx.vp, name, level).ok().flatten()
+					{
+						v.attrs = v.attrs.with(Attrs::READONLY);
+						ctx.set_var(name, Some(v), level);
+					}
+					propagate_temp(ctx, name, kind, on, level);
+				},
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	if let std::ops::ControlFlow::Break(Some(outcome)) = ended {
 		return Ok(outcome);
 	}
@@ -2667,7 +2670,7 @@ fn declare_functions(
 		ctx.out(&out);
 		return done(0);
 	}
-	let _ = omp_continuum::try_each(o.rest, |name| -> Result<std::ops::ControlFlow<()>, Need> {
+	let _ = continuum_kernel::try_each(o.rest, |name| -> Result<std::ops::ControlFlow<()>, Need> {
 		// bash will not put a function whose name has `=` or `/` in the
 		// environment.
 		if kind == DeclareKind::Export && name.iter().any(|&c| matches!(c, b'=' | b'/')) {
@@ -2810,7 +2813,7 @@ fn subscript_end(s: &[u8], mut i: usize, flat: bool) -> Option<usize> {
 		return s[i..].find_byte(b']').map(|e| i + e);
 	}
 	let mut depth = 1usize;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			match s.get(i) {
 				Some(&c) => {
@@ -2820,7 +2823,7 @@ fn subscript_end(s: &[u8], mut i: usize, flat: bool) -> Option<usize> {
 						b'\'' => i += s.get(i + 1..)?.find_byte(b'\'')? + 2,
 						b'"' => {
 							i += 1;
-							omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+							continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 								match *s.get(i)? {
 									b'\\' => i += 2,
 									b'"' => return Some(std::ops::ControlFlow::Break(())),
@@ -2838,7 +2841,7 @@ fn subscript_end(s: &[u8], mut i: usize, flat: bool) -> Option<usize> {
 							};
 							let mut d = 1usize;
 							i += 2;
-							omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+							continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 								if d == 0 {
 									return Some(std::ops::ControlFlow::Break(()));
 								}
@@ -2892,218 +2895,223 @@ pub fn unset(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let first = args.len() - o.rest.len();
 	let expand_once = ctx.option(OptId::AssocExpandOnce)?;
 	let words = o.rest.iter().enumerate();
-	let _ = omp_continuum::try_each(words, |(j, arg)| -> Result<std::ops::ControlFlow<()>, Need> {
-		// bash's variables with the `nounset` attribute.
-		if !o.has(b'f')
-			&& matches!(arg.as_slice(), b"BASH_LINENO" | b"BASH_SOURCE" | b"BASH_ARGC" | b"BASH_ARGV")
-		{
-			ctx.usage(format!("{}: cannot unset", arg.as_bstr()));
-			status = 1;
-			return Ok(std::ops::ControlFlow::Continue(()));
-		}
-		// A word written as an array reference (bash's `W_ARRAYREF`) names
-		// its key verbatim; otherwise the key is expanded again unless
-		// `assoc_expand_once`.
-		let arrayref = ctx.arrayref.contains(&((1 + first + j) as u32));
-		let noexpand = arrayref || expand_once;
-		let (name, index) = if o.has(b'f') || o.has(b'n') {
-			(arg.as_slice(), None)
-		} else {
-			match array_reference(ctx, arg, noexpand, arrayref)? {
-				Some((open, close)) => (&arg[..open], Some(&arg[open + 1..close])),
-				None => (arg.as_slice(), None),
+	let _ =
+		continuum_kernel::try_each(words, |(j, arg)| -> Result<std::ops::ControlFlow<()>, Need> {
+			// bash's variables with the `nounset` attribute.
+			if !o.has(b'f')
+				&& matches!(
+					arg.as_slice(),
+					b"BASH_LINENO" | b"BASH_SOURCE" | b"BASH_ARGC" | b"BASH_ARGV"
+				) {
+				ctx.usage(format!("{}: cannot unset", arg.as_bstr()));
+				status = 1;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
-		};
-		// Without `-v`, a name that cannot be a variable may still name a
-		// function (`unset /bin/sh` is silent).
-		if o.has(b'f') || (!is_ident(name) && !o.has(b'v') && index.is_none()) {
-			status |= unset_function(ctx, arg)?;
-			return Ok(std::ops::ControlFlow::Continue(()));
-		}
-		if !is_ident(name) {
-			ctx.err(Diag::InvalidIdent { name: arg.clone() });
-			ctx.usage_error = true;
-			status = 1;
-			return Ok(std::ops::ControlFlow::Continue(()));
-		}
-		// `unset ref` unsets the reference's target; `unset -n ref` the
-		// reference itself.
-		let deref_target;
-		let mut via_ref = false;
-		let (name, index) = if o.has(b'n') {
-			(name, index)
-		} else if index.is_some() {
-			// `unset 'ref[1]'`: an element of the reference's target.
-			match state::deref(&ctx.k.root, ctx.cx.store, ctx.vp, name)? {
-				state::Deref::To { name: target, index: None } => {
-					deref_target = (target, None);
-					(deref_target.0.as_slice(), index)
-				},
-				_ => (name, index),
+			// A word written as an array reference (bash's `W_ARRAYREF`) names
+			// its key verbatim; otherwise the key is expanded again unless
+			// `assoc_expand_once`.
+			let arrayref = ctx.arrayref.contains(&((1 + first + j) as u32));
+			let noexpand = arrayref || expand_once;
+			let (name, index) = if o.has(b'f') || o.has(b'n') {
+				(arg.as_slice(), None)
+			} else {
+				match array_reference(ctx, arg, noexpand, arrayref)? {
+					Some((open, close)) => (&arg[..open], Some(&arg[open + 1..close])),
+					None => (arg.as_slice(), None),
+				}
+			};
+			// Without `-v`, a name that cannot be a variable may still name a
+			// function (`unset /bin/sh` is silent).
+			if o.has(b'f') || (!is_ident(name) && !o.has(b'v') && index.is_none()) {
+				status |= unset_function(ctx, arg)?;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
-		} else {
-			match state::deref(&ctx.k.root, ctx.cx.store, ctx.vp, name)? {
-				state::Deref::To { name: target, index: tindex } => {
-					via_ref = true;
-					deref_target = (target, tindex);
-					(deref_target.0.as_slice(), deref_target.1.as_ref().map(|i| i.as_slice()))
-				},
-				state::Deref::Plain | state::Deref::Circular => (name, index),
+			if !is_ident(name) {
+				ctx.err(Diag::InvalidIdent { name: arg.clone() });
+				ctx.usage_error = true;
+				status = 1;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
-		};
-		let var = state::lookup_declared(&ctx.k.root, ctx.cx.store, ctx.vp, name)?.map(|v| {
-			(
-				v.attrs,
-				matches!(v.value, VarValue::Assoc(_)),
-				matches!(v.value, VarValue::Str(_)),
-				v.next_index(),
-			)
-		});
-		if var.is_none() && !o.has(b'v') && !o.has(b'n') && index.is_none() {
-			status |= unset_function(ctx, name)?;
-			return Ok(std::ops::ControlFlow::Continue(()));
-		}
-		let Some((attrs, assoc, scalar, next)) = var else {
-			return Ok(std::ops::ControlFlow::Continue(()));
-		};
-		// `unset -n` acts on a name reference only (bash
-		// `find_variable_last_nameref`, `unbind_nameref`): any other
-		// variable stays.
-		if o.has(b'n') && !attrs.contains(Attrs::NAMEREF) {
-			return Ok(std::ops::ControlFlow::Continue(()));
-		}
-		if attrs.contains(Attrs::READONLY) {
-			ctx.err(Diag::Usage {
-				msg: format!("{}: cannot unset: readonly variable", name.as_bstr()).into(),
+			// `unset ref` unsets the reference's target; `unset -n ref` the
+			// reference itself.
+			let deref_target;
+			let mut via_ref = false;
+			let (name, index) = if o.has(b'n') {
+				(name, index)
+			} else if index.is_some() {
+				// `unset 'ref[1]'`: an element of the reference's target.
+				match state::deref(&ctx.k.root, ctx.cx.store, ctx.vp, name)? {
+					state::Deref::To { name: target, index: None } => {
+						deref_target = (target, None);
+						(deref_target.0.as_slice(), index)
+					},
+					_ => (name, index),
+				}
+			} else {
+				match state::deref(&ctx.k.root, ctx.cx.store, ctx.vp, name)? {
+					state::Deref::To { name: target, index: tindex } => {
+						via_ref = true;
+						deref_target = (target, tindex);
+						(deref_target.0.as_slice(), deref_target.1.as_ref().map(|i| i.as_slice()))
+					},
+					state::Deref::Plain | state::Deref::Circular => (name, index),
+				}
+			};
+			let var = state::lookup_declared(&ctx.k.root, ctx.cx.store, ctx.vp, name)?.map(|v| {
+				(
+					v.attrs,
+					matches!(v.value, VarValue::Assoc(_)),
+					matches!(v.value, VarValue::Str(_)),
+					v.next_index(),
+				)
 			});
-			// Fatal to a posix shell.
-			ctx.usage_error = true;
-			status = 1;
-			return Ok(std::ops::ControlFlow::Continue(()));
-		}
-		match index {
-			None => {
-				let keep = ctx.option(OptId::LocalvarUnset)?;
-				state::unset_var(&mut ctx.k.root, ctx.cx.store, ctx.vp, name, keep);
-				if super::names::resets_hash(ctx.k.engine.config().platform, name) {
-					super::names::flush_hash(&mut ctx.k.root, ctx.cx.store, ctx.vp)?;
-				}
-				if is_posix_var(name) {
-					match var_option(name) {
-						OptId::Posix => state::set_posix(&mut ctx.k.root, ctx.cx.store, ctx.vp, false)?,
-						opt => ctx.set_option(opt, false),
+			if var.is_none() && !o.has(b'v') && !o.has(b'n') && index.is_none() {
+				status |= unset_function(ctx, name)?;
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			let Some((attrs, assoc, scalar, next)) = var else {
+				return Ok(std::ops::ControlFlow::Continue(()));
+			};
+			// `unset -n` acts on a name reference only (bash
+			// `find_variable_last_nameref`, `unbind_nameref`): any other
+			// variable stays.
+			if o.has(b'n') && !attrs.contains(Attrs::NAMEREF) {
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			if attrs.contains(Attrs::READONLY) {
+				ctx.err(Diag::Usage {
+					msg: format!("{}: cannot unset: readonly variable", name.as_bstr()).into(),
+				});
+				// Fatal to a posix shell.
+				ctx.usage_error = true;
+				status = 1;
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			match index {
+				None => {
+					let keep = ctx.option(OptId::LocalvarUnset)?;
+					state::unset_var(&mut ctx.k.root, ctx.cx.store, ctx.vp, name, keep);
+					if super::names::resets_hash(ctx.k.engine.config().platform, name) {
+						super::names::flush_hash(&mut ctx.k.root, ctx.cx.store, ctx.vp)?;
 					}
-					state::sync_option_vars(&mut ctx.k.root, ctx.cx.store, ctx.vp)?;
-				}
-			},
-			Some(idx) => {
-				// Without `assoc_expand_once`, bash expands an associative
-				// key again (`unset 'assoc[$var]'` removes `assoc[x123]`),
-				// and an index's expansions before evaluating it
-				// (`unset 'b[$(echo 1)]'`; a substitution may park).
-				let expanded;
-				let again = if assoc {
-					!noexpand
-				} else {
-					!noexpand && idx.iter().any(|c| matches!(c, b'$' | b'`'))
-				};
-				let idx = if again {
-					// An index is expanded as arithmetic text (bash's
-					// `array_expand_index`).
-					let res = if assoc {
-						ctx.expand_subscript(idx)?
+					if is_posix_var(name) {
+						match var_option(name) {
+							OptId::Posix => {
+								state::set_posix(&mut ctx.k.root, ctx.cx.store, ctx.vp, false)?;
+							},
+							opt => ctx.set_option(opt, false),
+						}
+						state::sync_option_vars(&mut ctx.k.root, ctx.cx.store, ctx.vp)?;
+					}
+				},
+				Some(idx) => {
+					// Without `assoc_expand_once`, bash expands an associative
+					// key again (`unset 'assoc[$var]'` removes `assoc[x123]`),
+					// and an index's expansions before evaluating it
+					// (`unset 'b[$(echo 1)]'`; a substitution may park).
+					let expanded;
+					let again = if assoc {
+						!noexpand
 					} else {
-						ctx.expand_index_subscript(idx)?
+						!noexpand && idx.iter().any(|c| matches!(c, b'$' | b'`'))
 					};
-					match res {
-						Ok(k) => {
-							expanded = k;
-							expanded.as_slice()
-						},
-						Err(d) => {
-							ctx.err(d);
+					let idx = if again {
+						// An index is expanded as arithmetic text (bash's
+						// `array_expand_index`).
+						let res = if assoc {
+							ctx.expand_subscript(idx)?
+						} else {
+							ctx.expand_index_subscript(idx)?
+						};
+						match res {
+							Ok(k) => {
+								expanded = k;
+								expanded.as_slice()
+							},
+							Err(d) => {
+								ctx.err(d);
+								status = 1;
+								return Ok(std::ops::ControlFlow::Continue(()));
+							},
+						}
+					} else {
+						idx
+					};
+					let elem = if assoc {
+						Elem::Key(BStr::new(idx))
+					} else {
+						if matches!(idx, b"@" | b"*") && !scalar {
+							// bash 5.3 empties the array (attributes kept);
+							// `BASH_COMPAT` 5.1 and before unset it.
+							let compat = ctx.var(b"BASH_COMPAT")?.and_then(|v| {
+								let s = v.as_scalar()?;
+								let digits: Vec<u8> = s.iter().copied().filter(|&c| c != b'.').collect();
+								std::str::from_utf8(&digits).ok()?.parse::<u32>().ok()
+							});
+							if compat.is_some_and(|c| c <= 51) {
+								ctx.set_var(name, None, Level::Dynamic);
+								return Ok(std::ops::ControlFlow::Continue(()));
+							}
+							if let Some(mut var) = declared(ctx, name)? {
+								if let VarValue::Indexed(items) = &mut var.value {
+									items.clear();
+								}
+								ctx.set_var(name, Some(var), Level::Dynamic);
+							}
+							return Ok(std::ops::ControlFlow::Continue(()));
+						}
+						let i = match subscript_value(ctx.k, ctx.cx, ctx.vp, idx) {
+							// Through a reference bash ignores it silently.
+							Ok(i) if via_ref && scalar && i != 0 => {
+								return Ok(std::ops::ControlFlow::Continue(()));
+							},
+							Ok(i) if scalar && (i != 0 || matches!(idx, b"@" | b"*")) => {
+								ctx.err(Diag::Usage {
+									msg: format!("{}: not an array variable", name.as_bstr()).into(),
+								});
+								status = 1;
+								return Ok(std::ops::ControlFlow::Continue(()));
+							},
+							Ok(i) => i,
+							Err(_) if scalar && matches!(idx, b"@" | b"*") => {
+								ctx.err(Diag::Usage {
+									msg: format!("{}: not an array variable", name.as_bstr()).into(),
+								});
+								status = 1;
+								return Ok(std::ops::ControlFlow::Continue(()));
+							},
+							Err(d) => {
+								ctx.err(d);
+								status = 1;
+								return Ok(std::ops::ControlFlow::Continue(()));
+							},
+						};
+						let i = if i < 0 { next + i } else { i };
+						if i < 0 {
+							ctx.err(Diag::Usage {
+								msg: format!("[{}]: bad array subscript", idx.as_bstr()).into(),
+							});
 							status = 1;
 							return Ok(std::ops::ControlFlow::Continue(()));
-						},
-					}
-				} else {
-					idx
-				};
-				let elem = if assoc {
-					Elem::Key(BStr::new(idx))
-				} else {
-					if matches!(idx, b"@" | b"*") && !scalar {
-						// bash 5.3 empties the array (attributes kept);
-						// `BASH_COMPAT` 5.1 and before unset it.
-						let compat = ctx.var(b"BASH_COMPAT")?.and_then(|v| {
-							let s = v.as_scalar()?;
-							let digits: Vec<u8> = s.iter().copied().filter(|&c| c != b'.').collect();
-							std::str::from_utf8(&digits).ok()?.parse::<u32>().ok()
-						});
-						if compat.is_some_and(|c| c <= 51) {
+						}
+						if scalar && i == 0 {
 							ctx.set_var(name, None, Level::Dynamic);
 							return Ok(std::ops::ControlFlow::Continue(()));
 						}
-						if let Some(mut var) = declared(ctx, name)? {
-							if let VarValue::Indexed(items) = &mut var.value {
-								items.clear();
-							}
-							ctx.set_var(name, Some(var), Level::Dynamic);
-						}
-						return Ok(std::ops::ControlFlow::Continue(()));
-					}
-					let i = match subscript_value(ctx.k, ctx.cx, ctx.vp, idx) {
-						// Through a reference bash ignores it silently.
-						Ok(i) if via_ref && scalar && i != 0 => {
-							return Ok(std::ops::ControlFlow::Continue(()));
-						},
-						Ok(i) if scalar && (i != 0 || matches!(idx, b"@" | b"*")) => {
-							ctx.err(Diag::Usage {
-								msg: format!("{}: not an array variable", name.as_bstr()).into(),
-							});
-							status = 1;
-							return Ok(std::ops::ControlFlow::Continue(()));
-						},
-						Ok(i) => i,
-						Err(_) if scalar && matches!(idx, b"@" | b"*") => {
-							ctx.err(Diag::Usage {
-								msg: format!("{}: not an array variable", name.as_bstr()).into(),
-							});
-							status = 1;
-							return Ok(std::ops::ControlFlow::Continue(()));
-						},
-						Err(d) => {
-							ctx.err(d);
-							status = 1;
-							return Ok(std::ops::ControlFlow::Continue(()));
-						},
+						Elem::Index(i)
 					};
-					let i = if i < 0 { next + i } else { i };
-					if i < 0 {
-						ctx.err(Diag::Usage {
-							msg: format!("[{}]: bad array subscript", idx.as_bstr()).into(),
-						});
-						status = 1;
-						return Ok(std::ops::ControlFlow::Continue(()));
-					}
-					if scalar && i == 0 {
-						ctx.set_var(name, None, Level::Dynamic);
-						return Ok(std::ops::ControlFlow::Continue(()));
-					}
-					Elem::Index(i)
-				};
-				state::edit_var(
-					&mut ctx.k.root,
-					ctx.cx.store,
-					ctx.vp,
-					name,
-					Level::Dynamic,
-					VarEdit::Remove(elem),
-				)?;
-			},
-		}
-		Ok(std::ops::ControlFlow::Continue(()))
-	})?;
+					state::edit_var(
+						&mut ctx.k.root,
+						ctx.cx.store,
+						ctx.vp,
+						name,
+						Level::Dynamic,
+						VarEdit::Remove(elem),
+					)?;
+				},
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	done(status)
 }
 
@@ -3165,7 +3173,7 @@ pub fn set(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut changes: Vec<(OptId, bool)> = Vec::new();
 	let mut positional = None;
 	// `Break(None)` ends the options, `Break(Some(_))` returns at once.
-	let stopped = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
+	let stopped = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
 		let Some(a) = args.get(i) else {
 			return Ok(std::ops::ControlFlow::Break(None));
 		};
@@ -3190,7 +3198,7 @@ pub fn set(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			return Ok(std::ops::ControlFlow::Break(None));
 		}
 		i += 1;
-		let failed = omp_continuum::try_each(&a[1..], |&c| -> Result<_, Need> {
+		let failed = continuum_kernel::try_each(&a[1..], |&c| -> Result<_, Need> {
 			if c == b'o' {
 				// A following option word is no option name: bash lists
 				// the options, then goes on (`set -o -B`).
@@ -3360,7 +3368,7 @@ pub fn shopt(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		named
 	};
 	let mut out = Vec::new();
-	let _ = omp_continuum::try_each(listed, |opt| -> Result<std::ops::ControlFlow<()>, Need> {
+	let _ = continuum_kernel::try_each(listed, |opt| -> Result<std::ops::ControlFlow<()>, Need> {
 		let on = ctx.option(opt)?;
 		if (set || unset) && on != set {
 			return Ok(std::ops::ControlFlow::Continue(()));

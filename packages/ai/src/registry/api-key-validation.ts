@@ -1,5 +1,5 @@
-import { resolveAnthropicApiVersion } from "@oh-my-pi/pi-catalog/compat/anthropic";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { resolveAnthropicApiVersion } from "@swcstudio/continuum-catalog/compat/anthropic";
+import { isRecord } from "@swcstudio/continuum-utils";
 import systemOneQuestionsFile from "../prompts/judge/systemone.json" with { type: "json" };
 import { judgeQuestions } from "../judgment/question-file";
 import { OpenAIHttpError, ProviderHttpError } from "../error/classes";

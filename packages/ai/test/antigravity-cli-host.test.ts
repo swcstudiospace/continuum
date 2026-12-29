@@ -3,14 +3,14 @@ import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { completeSimple } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { streamAntigravityCli } from "@oh-my-pi/pi-ai/providers/antigravity-cli";
-import * as agyBinary from "@oh-my-pi/pi-ai/providers/antigravity-cli/binary";
-import { conversationStorePath } from "@oh-my-pi/pi-ai/providers/antigravity-cli/conversation-store";
-import * as agyCredentials from "@oh-my-pi/pi-ai/providers/antigravity-cli/credentials";
-import * as agyHostModule from "@oh-my-pi/pi-ai/providers/antigravity-cli/host";
+import { type } from "@swcstudio/continuum-schema";
+import { completeSimple } from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { streamAntigravityCli } from "@swcstudio/continuum-ai/providers/antigravity-cli";
+import * as agyBinary from "@swcstudio/continuum-ai/providers/antigravity-cli/binary";
+import { conversationStorePath } from "@swcstudio/continuum-ai/providers/antigravity-cli/conversation-store";
+import * as agyCredentials from "@swcstudio/continuum-ai/providers/antigravity-cli/credentials";
+import * as agyHostModule from "@swcstudio/continuum-ai/providers/antigravity-cli/host";
 import {
 	AgyHost,
 	type AgyConnection,
@@ -18,10 +18,10 @@ import {
 	type AgyScheduler,
 	type AgyTransport,
 	type AgyTransportOptions,
-} from "@oh-my-pi/pi-ai/providers/antigravity-cli/host";
-import type { McpToolOutput } from "@oh-my-pi/pi-ai/providers/antigravity-cli/mcp-bridge";
-import { StepWriter } from "@oh-my-pi/pi-ai/providers/antigravity-cli/step-writer";
-import * as builtins from "@oh-my-pi/pi-ai/providers/register-builtins";
+} from "@swcstudio/continuum-ai/providers/antigravity-cli/host";
+import type { McpToolOutput } from "@swcstudio/continuum-ai/providers/antigravity-cli/mcp-bridge";
+import { StepWriter } from "@swcstudio/continuum-ai/providers/antigravity-cli/step-writer";
+import * as builtins from "@swcstudio/continuum-ai/providers/register-builtins";
 import type {
 	AssistantMessage,
 	Context,
@@ -30,10 +30,10 @@ import type {
 	ProviderSessionState,
 	Tool,
 	ToolResultMessage,
-} from "@oh-my-pi/pi-ai/types";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/types";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { TempDir } from "@swcstudio/continuum-utils";
 import {
 	type ContentBlock,
 	type PromptRequest,
@@ -41,7 +41,7 @@ import {
 	RequestError,
 	type SessionConfigOption,
 	type Usage as AgyUsage,
-} from "@oh-my-pi/pi-utils/acp";
+} from "@swcstudio/continuum-utils/acp";
 import { assistantMessage, testModel, toolResultMessage } from "./helpers/uai2";
 
 const IDLE_MS = 5 * 60_000;
@@ -812,7 +812,7 @@ describe("AgyHost idle stop", () => {
 });
 
 describe("AgyHost sibling tool calls", () => {
-	it("hands parallel MCP calls to omp one step at a time on the same live conversation", async () => {
+	it("hands parallel MCP calls to continuum one step at a time on the same live conversation", async () => {
 		const harness = new Harness();
 		const outputs: McpToolOutput[] = [];
 		const host = new AgyHost({
@@ -972,7 +972,7 @@ describe("AgyHost usage of prompts that end without a live step", () => {
 			const messages: Message[] = [user("read a, then b")];
 			const parked = await step(harness, host, messages);
 			expect(parked.output.usage.totalTokens).toBe(0);
-			// omp's tool outlives the hold limit: the host cancels agy's prompt and keeps running the tool.
+			// continuum's tool outlives the hold limit: the host cancels agy's prompt and keeps running the tool.
 			const hold = harness.timers.find(timer => timer.delayMs === holdLimitMs && !timer.cancelled);
 			hold!.callback();
 			messages.push(parked.output, readResult(parked.output, "A"));

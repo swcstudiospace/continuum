@@ -1,9 +1,9 @@
-import { type } from "@oh-my-pi/omptype";
-import type { AgentToolResult, ToolApprovalDecision } from "@oh-my-pi/pi-agent-core";
-import type { ModelCost } from "@oh-my-pi/pi-catalog/types";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentToolResult, ToolApprovalDecision } from "@swcstudio/continuum-agent-core";
+import type { ModelCost } from "@swcstudio/continuum-catalog/types";
 import type { ExtensionAskDialogResult } from "../modes/view-model/overlays/ask-dialog";
 import { ToolError } from "../tools/tool-errors";
-import { untilAborted } from "@oh-my-pi/pi-utils";
+import { untilAborted } from "@swcstudio/continuum-utils";
 import type { EvalPreludeContext, HostEvalPreludeDefinition } from "../eval/preludes";
 import { cfgRatchetEnabled } from "../tools/settings";
 import ratchetDocumentation from "../prompts/tools/ratchet.md" with { type: "text" };
@@ -27,7 +27,7 @@ import {
 	stageDigest,
 	trainView,
 } from "./ratchet";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const direction = type("'higher' | 'lower'");
 const price = type({
@@ -81,7 +81,7 @@ const paramsSchema = type({
 
 type RatchetParams = typeof paramsSchema.infer;
 
-/** Read-only actions never mutate flow state; everything else writes `.omp/ratchet/<flow>/`. */
+/** Read-only actions never mutate flow state; everything else writes `.continuum/ratchet/<flow>/`. */
 export function ratchetApproval(args: unknown): ToolApprovalDecision {
 	if (args === null || typeof args !== "object" || !("action" in args)) return "write";
 	return args.action === "status" || args.action === "check" || args.action === "train" ? "read" : "write";

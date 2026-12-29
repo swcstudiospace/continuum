@@ -76,7 +76,7 @@ fn escape_literal_braces(pattern: &str) -> String {
 	let mut open: Vec<(usize, bool)> = Vec::new();
 	let mut literal: Vec<usize> = Vec::new();
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= bytes.len() {
 			return Some(());
 		}
@@ -387,7 +387,7 @@ async fn resolve_links(fs: &Fs, root: &Path, filter: FileType, order: &mut Vec<E
 	let mut session = fs.session();
 	let kept = Vec::with_capacity(order.len());
 	let state = (order.drain(..), &mut session, kept);
-	let kept = omp_continuum::drive(state, |(mut entries, session, mut kept)| async move {
+	let kept = continuum_kernel::drive(state, |(mut entries, session, mut kept)| async move {
 		let Some(mut entry) = entries.next() else {
 			return std::ops::ControlFlow::Break(kept);
 		};
@@ -726,7 +726,7 @@ mod tests {
 
 	#[tokio::test(flavor = "multi_thread")]
 	async fn provider_url_trees_list_raw_relative_paths() {
-		let (_mem, vfs) = omp_vfs::testing::MemFs::with_files(&[
+		let (_mem, vfs) = continuum_vfs::testing::MemFs::with_files(&[
 			("mem://root/dir/a.rs", "fn a() {}\n"),
 			("mem://root/dir/a%20b.rs", "fn ab() {}\n"),
 			("mem://root/dir/sub/b.rs", "fn b() {}\n"),

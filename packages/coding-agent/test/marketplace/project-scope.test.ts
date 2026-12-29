@@ -8,13 +8,13 @@ import {
 	listClaudePluginRoots,
 	resolveActiveProjectRegistryPath,
 	resolveOrDefaultProjectRegistryPath,
-} from "@oh-my-pi/pi-coding-agent/discovery/helpers";
-import { getEnabledPlugins } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/loader";
-import type { InstalledPluginEntry } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/marketplace";
-import { writeInstalledPluginsRegistry } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/marketplace";
-import { MarketplaceManager } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/marketplace/manager";
-import * as piUtils from "@oh-my-pi/pi-utils";
-import { removeSyncWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/discovery/helpers";
+import { getEnabledPlugins } from "@swcstudio/continuum-coding-agent/extensibility/plugins/loader";
+import type { InstalledPluginEntry } from "@swcstudio/continuum-coding-agent/extensibility/plugins/marketplace";
+import { writeInstalledPluginsRegistry } from "@swcstudio/continuum-coding-agent/extensibility/plugins/marketplace";
+import { MarketplaceManager } from "@swcstudio/continuum-coding-agent/extensibility/plugins/marketplace/manager";
+import * as piUtils from "@swcstudio/continuum-utils";
+import { removeSyncWithRetries } from "@swcstudio/continuum-utils";
 import { restoreEnvValue } from "../helpers/settings-test-state";
 
 function makeEntry(installPath: string, scope: InstalledPluginEntry["scope"] = "user"): InstalledPluginEntry {
@@ -22,9 +22,9 @@ function makeEntry(installPath: string, scope: InstalledPluginEntry["scope"] = "
 	return { scope, installPath, version: "1.0.0", installedAt: at, lastUpdated: at };
 }
 
-/** `<anchor>/.omp/plugins/installed_plugins.json`. */
+/** `<anchor>/.continuum/plugins/installed_plugins.json`. */
 function registryAt(anchor: string): string {
-	return path.join(anchor, ".omp", "plugins", "installed_plugins.json");
+	return path.join(anchor, ".continuum", "plugins", "installed_plugins.json");
 }
 
 function writeUserRegistry(registryPath: string, installPath: string): Promise<void> {
@@ -44,25 +44,31 @@ describe("project registry resolution", () => {
 	const mockHome = (home = at("isolated-home")) => vi.spyOn(os, "homedir").mockReturnValue(home);
 
 	beforeEach(() => {
-		originalConfigDir = process.env.PI_CONFIG_DIR;
-		tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-proj-scope-"));
+		originalConfigDir = process.env.CONTINUUM_CONFIG_DIR;
+		tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-proj-scope-"));
 	});
 
 	afterEach(() => {
 		clearClaudePluginRootsCache();
 		vi.restoreAllMocks();
-		restoreEnvValue("PI_CONFIG_DIR", originalConfigDir);
+		restoreEnvValue("CONTINUUM_CONFIG_DIR", originalConfigDir);
 		removeSyncWithRetries(tmpDir);
 	});
 
 	// [name, dirs, cwd, expected anchor, mocked os.tmpdir()]; every row is full-length so Bun never passes `done`.
 	it.each<[string, string[], string, string | null, string | null]>([
-		["walk-up stops at the nearest .omp/", [".omp", "sub/.omp"], "sub/nested", "sub", null],
-		["falls back to the .git root without .omp/", [".git"], "sub", "", null],
-		["prefers a plain ancestor .omp above the git root", [".omp", "project/.git"], "project", "", null],
-		["ignores a temp root's .omp/plugins", ["tmp/.omp/plugins"], "tmp/scratch/work", null, "tmp"],
+		["walk-up stops at the nearest .continuum/", [".continuum", "sub/.continuum"], "sub/nested", "sub", null],
+		["falls back to the .git root without .continuum/", [".git"], "sub", "", null],
+		["prefers a plain ancestor .continuum above the git root", [".continuum", "project/.git"], "project", "", null],
+		["ignores a temp root's .continuum/plugins", ["tmp/.continuum/plugins"], "tmp/scratch/work", null, "tmp"],
 		["ignores a temp root's .git", ["tmp/.git"], "tmp/scratch/work", null, "tmp"],
-		["finds a project's .omp below the temp root", ["tmp/project/.omp"], "tmp/project/sub", "tmp/project", "tmp"],
+		[
+			"finds a project's .continuum below the temp root",
+			["tmp/project/.continuum"],
+			"tmp/project/sub",
+			"tmp/project",
+			"tmp",
+		],
 	])("%s", async (_name, dirs, cwd, anchor, tmp) => {
 		mkdirs(...dirs, cwd);
 		if (tmp) vi.spyOn(os, "tmpdir").mockReturnValue(at(tmp));
@@ -82,7 +88,7 @@ describe("project registry resolution", () => {
 	});
 
 	it("does not create a default project registry at an aliased temporary root", async () => {
-		mkdirs("tmp/.omp");
+		mkdirs("tmp/.continuum");
 		fs.symlinkSync(at("tmp"), at("tmp-link"), "dir");
 		vi.spyOn(os, "tmpdir").mockReturnValue(`${at("tmp-link")}${path.sep}`);
 		mockHome();
@@ -100,53 +106,56 @@ describe("project registry resolution", () => {
 		},
 	);
 
-	it.each([true, false])("skips another account's inactive .omp/agent root (cwd git anchor: %p)", async hasGit => {
-		const cwd = at("other-user", "work", "project");
-		mkdirs(
-			"other-user/.omp/agent",
-			"other-user/.omp/plugins",
-			hasGit ? "other-user/work/project/.git" : "other-user/work/project",
-		);
-		vi.spyOn(os, "tmpdir").mockReturnValue(tmpDir);
-		mockHome();
-		vi.spyOn(piUtils, "getAgentDir").mockReturnValue(at("isolated-agent"));
+	it.each([true, false])(
+		"skips another account's inactive .continuum/agent root (cwd git anchor: %p)",
+		async hasGit => {
+			const cwd = at("other-user", "work", "project");
+			mkdirs(
+				"other-user/.continuum/agent",
+				"other-user/.continuum/plugins",
+				hasGit ? "other-user/work/project/.git" : "other-user/work/project",
+			);
+			vi.spyOn(os, "tmpdir").mockReturnValue(tmpDir);
+			mockHome();
+			vi.spyOn(piUtils, "getAgentDir").mockReturnValue(at("isolated-agent"));
 
-		expect(await resolveActiveProjectRegistryPath(cwd)).toBe(hasGit ? registryAt(cwd) : null);
-		expect(await resolveOrDefaultProjectRegistryPath(at("other-user"))).toBeUndefined();
-	});
+			expect(await resolveActiveProjectRegistryPath(cwd)).toBe(hasGit ? registryAt(cwd) : null);
+			expect(await resolveOrDefaultProjectRegistryPath(at("other-user"))).toBeUndefined();
+		},
+	);
 
-	it("keeps an active repo-local .omp/agent directory in project scope", async () => {
-		mkdirs("project/.omp/agent");
+	it("keeps an active repo-local .continuum/agent directory in project scope", async () => {
+		mkdirs("project/.continuum/agent");
 		mockHome();
-		vi.spyOn(piUtils, "getAgentDir").mockReturnValue(`${at("project", ".omp", "agent")}${path.sep}`);
+		vi.spyOn(piUtils, "getAgentDir").mockReturnValue(`${at("project", ".continuum", "agent")}${path.sep}`);
 
 		expect(await resolveActiveProjectRegistryPath(at("project"))).toBe(registryAt(at("project")));
 		expect(await resolveOrDefaultProjectRegistryPath(at("project"))).toBe(registryAt(at("project")));
 	});
 
-	it.each([".", "nested"])("keeps .omp/agent at or below a git root (%s) in project scope", async subdir => {
+	it.each([".", "nested"])("keeps .continuum/agent at or below a git root (%s) in project scope", async subdir => {
 		const anchor = at("project", subdir);
 		const cwd = path.join(anchor, "work");
 		const home = at("isolated-home");
-		const pluginsDir = path.join(anchor, ".omp", "plugins");
-		const pluginDir = path.join(pluginsDir, "node_modules", "omp-project-agent");
-		mkdirs("project/.git", path.join("project", subdir, ".omp", "agent"), path.relative(tmpDir, cwd));
+		const pluginsDir = path.join(anchor, ".continuum", "plugins");
+		const pluginDir = path.join(pluginsDir, "node_modules", "continuum-project-agent");
+		mkdirs("project/.git", path.join("project", subdir, ".continuum", "agent"), path.relative(tmpDir, cwd));
 		await Bun.write(
 			path.join(pluginsDir, "package.json"),
-			JSON.stringify({ dependencies: { "omp-project-agent": "*" } }),
+			JSON.stringify({ dependencies: { "continuum-project-agent": "*" } }),
 		);
 		await Bun.write(
 			path.join(pluginDir, "package.json"),
-			JSON.stringify({ name: "omp-project-agent", version: "1.0.0", omp: { tools: "tools" } }),
+			JSON.stringify({ name: "continuum-project-agent", version: "1.0.0", continuum: { tools: "tools" } }),
 		);
 		mockHome(home);
-		vi.spyOn(piUtils, "getAgentDir").mockReturnValue(path.join(home, ".omp", "agent"));
+		vi.spyOn(piUtils, "getAgentDir").mockReturnValue(path.join(home, ".continuum", "agent"));
 
 		expect(await resolveActiveProjectRegistryPath(cwd)).toBe(registryAt(anchor));
 		expect(await resolveOrDefaultProjectRegistryPath(anchor)).toBe(registryAt(anchor));
 		const plugins = await getEnabledPlugins(cwd, { home });
 		expect(plugins.map(plugin => [plugin.name, plugin.scope, plugin.path])).toEqual([
-			["omp-project-agent", "project", pluginDir],
+			["continuum-project-agent", "project", pluginDir],
 		]);
 	});
 
@@ -162,7 +171,7 @@ describe("project registry resolution", () => {
 			mockHome(alias);
 			expect(await resolveActiveProjectRegistryPath(cwd)).toBeNull();
 			const manager = new MarketplaceManager({
-				marketplacesRegistryPath: path.join(home, ".omp", "plugins", "marketplaces.json"),
+				marketplacesRegistryPath: path.join(home, ".continuum", "plugins", "marketplaces.json"),
 				installedRegistryPath: registryPath,
 				projectInstalledRegistryPath: await resolveOrDefaultProjectRegistryPath(cwd),
 				marketplacesCacheDir: at("marketplaces"),
@@ -175,19 +184,19 @@ describe("project registry resolution", () => {
 	});
 
 	it("does not use an aliased relocated user config as a project registry even at a git root", async () => {
-		const userConfigDir = path.join(".config", "omp");
-		restoreEnvValue("PI_CONFIG_DIR", userConfigDir);
+		const userConfigDir = path.join(".config", "continuum");
+		restoreEnvValue("CONTINUUM_CONFIG_DIR", userConfigDir);
 		mkdirs(path.join("home", userConfigDir), "home/work/.git");
-		fs.symlinkSync(at("home", userConfigDir), at("home", "work", ".omp"), "dir");
+		fs.symlinkSync(at("home", userConfigDir), at("home", "work", ".continuum"), "dir");
 		mockHome(at("home"));
 
 		expect(await resolveActiveProjectRegistryPath(at("home", "work"))).toBeNull();
 		expect(await resolveOrDefaultProjectRegistryPath(at("home", "work"))).toBeUndefined();
 	});
 
-	it("defaults a fresh directory's project registry to .omp with a relocated user root", async () => {
+	it("defaults a fresh directory's project registry to .continuum with a relocated user root", async () => {
 		mkdirs("fresh");
-		restoreEnvValue("PI_CONFIG_DIR", path.join(".config", "omp"));
+		restoreEnvValue("CONTINUUM_CONFIG_DIR", path.join(".config", "continuum"));
 		vi.spyOn(os, "tmpdir").mockReturnValue(tmpDir);
 		mockHome();
 
@@ -195,11 +204,11 @@ describe("project registry resolution", () => {
 		expect(await resolveOrDefaultProjectRegistryPath(at("fresh"))).toBe(registryAt(at("fresh")));
 	});
 
-	it("keeps reading a registry an older build wrote under the relocated config dir until .omp has one", async () => {
+	it("keeps reading a registry an older build wrote under the relocated config dir until .continuum has one", async () => {
 		const project = at("legacy-project");
-		const userConfigDir = path.join(".config", "omp");
+		const userConfigDir = path.join(".config", "continuum");
 		mkdirs("legacy-project/.git");
-		restoreEnvValue("PI_CONFIG_DIR", userConfigDir);
+		restoreEnvValue("CONTINUUM_CONFIG_DIR", userConfigDir);
 		mockHome();
 		const legacy = path.join(project, userConfigDir, "plugins", "installed_plugins.json");
 		await writeInstalledPluginsRegistry(legacy, { version: 2, plugins: {} });
@@ -213,8 +222,8 @@ describe("project registry resolution", () => {
 
 	it("keeps a custom-home plugin in user scope during discovery", async () => {
 		const home = at("sdk-home");
-		const userConfigDir = path.join(".config", "omp");
-		restoreEnvValue("PI_CONFIG_DIR", userConfigDir);
+		const userConfigDir = path.join(".config", "continuum");
+		restoreEnvValue("CONTINUUM_CONFIG_DIR", userConfigDir);
 		mkdirs("sdk-home/work");
 		await writeUserRegistry(path.join(home, userConfigDir, "plugins", "installed_plugins.json"), at("sample"));
 
@@ -225,7 +234,7 @@ describe("project registry resolution", () => {
 	it("listClaudePluginRoots lets a project entry shadow the user entry with the same plugin ID", async () => {
 		const home = at("shadow-home");
 		const project = at("shadow-project");
-		mkdirs("shadow-project/.omp/plugins");
+		mkdirs("shadow-project/.continuum/plugins");
 		const pluginId = "shared-plugin@test-mkt";
 		await writeInstalledPluginsRegistry(registryAt(home), {
 			version: 2,

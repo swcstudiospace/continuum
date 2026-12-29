@@ -2,14 +2,14 @@ import { afterAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { resetSettingsForTest, Settings, settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgContextFilesExtra } from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { cfgDevAutoqa } from "@oh-my-pi/pi-coding-agent/tools/settings";
-import type { TestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
-import { getProjectAgentDir, removeWithRetries } from "@oh-my-pi/pi-utils";
+import { resetSettingsForTest, Settings, settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgContextFilesExtra } from "@swcstudio/continuum-coding-agent/session/context-settings";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { cfgDevAutoqa } from "@swcstudio/continuum-coding-agent/tools/settings";
+import type { TestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
+import { getProjectAgentDir, removeWithRetries } from "@swcstudio/continuum-utils";
 import { settingsScreen, setupSettingsWindow } from "../../helpers/settings-window";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 
 const restoreTheme = currentTheme();
 afterAll(() => setCurrentTheme(restoreTheme));
@@ -79,7 +79,7 @@ describe("extra context filenames editor", () => {
 	});
 
 	it("is not offered when the project config sets the list, so it cannot be copied to global", async () => {
-		const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-extra-ctx-"));
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-extra-ctx-"));
 		try {
 			const cwd = path.join(root, "repo");
 			const agentDir = path.join(root, "agent");

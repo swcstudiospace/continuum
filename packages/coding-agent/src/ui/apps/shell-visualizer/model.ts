@@ -4,11 +4,11 @@
  * `seek:3`, …) for the host that owns the presentation and replay, plus the
  * terminal's own scroll positions (body and selected-details pane).
  */
-import { signal } from "@oh-my-pi/pi-tui";
-import type { UiEvent } from "@oh-my-pi/pi-tui";
-import type { ShellVizLayer, ShellVizPreferences, ShellVizPresentation, ShellVizView } from "@oh-my-pi/pi-wire";
+import { signal } from "@swcstudio/continuum-tui";
+import type { UiEvent } from "@swcstudio/continuum-tui";
+import type { ShellVizLayer, ShellVizPreferences, ShellVizPresentation, ShellVizView } from "@swcstudio/continuum-wire";
 import { isShellVizNode } from "../../../tools/shell-viz";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Views in key order (`1`, `2`). */
 export const SHELL_VIZ_VIEWS: readonly ShellVizView[] = ["raw", "pseudo"];

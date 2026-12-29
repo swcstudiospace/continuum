@@ -51,7 +51,7 @@ fn parse_updates<'a>(
 	wrapped: bool,
 ) -> EditResult<Vec<Update<'a>>> {
 	let mut updates = Vec::new();
-	omp_continuum::try_unfold(|| -> EditResult<std::ops::ControlFlow<Vec<Update<'a>>>> {
+	continuum_kernel::try_unfold(|| -> EditResult<std::ops::ControlFlow<Vec<Update<'a>>>> {
 		let header = match lines.next() {
 			Some(header) => header,
 			None if !wrapped => {
@@ -69,14 +69,14 @@ fn parse_updates<'a>(
 				EditError::parse("Expected an explicit *** Update File: path or a final *** End Patch.")
 			})?;
 		let mut rows = Vec::new();
-		if omp_continuum::unfold(|| {
+		if continuum_kernel::unfold(|| {
 			if lines.next_if_eq(&"@@").is_none() {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			rows.push("@@");
 			let mut has_old = false;
 			let mut has_change = false;
-			omp_continuum::unfold(|| match lines.next_if(|row| row.starts_with([' ', '-', '+'])) {
+			continuum_kernel::unfold(|| match lines.next_if(|row| row.starts_with([' ', '-', '+'])) {
 				Some(row) => {
 					has_old |= !row.starts_with('+');
 					has_change |= !row.starts_with(' ');

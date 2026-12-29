@@ -192,7 +192,7 @@ approval: args => (isForbidden(args) ? { tier: "exec", policy: "deny", reason: "
 
 ## ACP sessions
 
-ACP (`continuum acp`) uses the same settings resolver as normal Continuum launches. Global `~/.omp/agent/config.yml` applies, project config for the ACP session `cwd` applies, and any `--config <file>` overlays passed to the ACP server process apply to sessions created by that process.
+ACP (`continuum acp`) uses the same settings resolver as normal Continuum launches. Global `~/.continuum/agent/config.yml` applies, project config for the ACP session `cwd` applies, and any `--config <file>` overlays passed to the ACP server process apply to sessions created by that process.
 
 To auto-approve ACP tool calls, set the mode in global or project config:
 

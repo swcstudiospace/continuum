@@ -1,21 +1,24 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { ExtensionRuntime, loadExtensionFromFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import type { LiveSessionControllerOptions } from "@oh-my-pi/pi-coding-agent/live/controller";
-import type { RpcDictationController } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-dictation";
-import type { RpcLiveSession } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-live";
-import { runRpcMode } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-mode";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { SttCallbacks, SttState, SttTarget } from "@oh-my-pi/pi-coding-agent/stt";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import {
+	ExtensionRuntime,
+	loadExtensionFromFactory,
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import type { LiveSessionControllerOptions } from "@swcstudio/continuum-coding-agent/live/controller";
+import type { RpcDictationController } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-dictation";
+import type { RpcLiveSession } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-live";
+import { runRpcMode } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-mode";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import type { SttCallbacks, SttState, SttTarget } from "@swcstudio/continuum-coding-agent/stt";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
 
 // Real RPC dispatch with a scripted live controller (no audio or realtime socket).
 // Stopping the fake writes `live-stopped.json` (its options) so tests can observe teardown after stdin ends.

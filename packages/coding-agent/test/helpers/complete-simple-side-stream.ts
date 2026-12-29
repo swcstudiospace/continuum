@@ -1,6 +1,6 @@
-import type { StreamFn } from "@oh-my-pi/pi-agent-core";
-import * as ai from "@oh-my-pi/pi-ai";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
+import type { StreamFn } from "@swcstudio/continuum-agent-core";
+import * as ai from "@swcstudio/continuum-ai";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
 
 /**
  * A session `sideStreamFn` that answers each side request (compaction included) from `ai.completeSimple`,

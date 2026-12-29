@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry";
-import { getOAuthApiKey } from "@oh-my-pi/pi-ai/registry/oauth";
-import { loginGitHubCopilot } from "@oh-my-pi/pi-ai/registry/oauth/github-copilot";
+import { getProviderDefinition } from "@swcstudio/continuum-ai/registry";
+import { getOAuthApiKey } from "@swcstudio/continuum-ai/registry/oauth";
+import { loginGitHubCopilot } from "@swcstudio/continuum-ai/registry/oauth/github-copilot";
 
 afterEach(() => {
 	vi.restoreAllMocks();

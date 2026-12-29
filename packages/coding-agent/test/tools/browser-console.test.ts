@@ -3,26 +3,26 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { disposeAllVmContexts } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { disposeAllVmContexts } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import { createBrowserPrelude } from "@swcstudio/continuum-coding-agent/tools/browser";
 import {
 	CMUX_CONSOLE_CAPTURE_SCRIPT,
 	isLocalDocumentUrl,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/console-capture";
-import { releaseAllTabs } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
+} from "@swcstudio/continuum-coding-agent/tools/browser/console-capture";
+import { releaseAllTabs } from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
-const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-browser-console-"));
+const root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-browser-console-"));
 const session: ToolSession = {
 	cwd: root,
 	hasUI: false,
 	getSessionFile: () => null,
 	getSessionSpawns: () => "*",
 	settings: Settings.isolated({
-		// Managed Chromium, whether or not omp's WebKit engine is installed on this machine.
+		// Managed Chromium, whether or not continuum's WebKit engine is installed on this machine.
 		"browser.webkit": false,
 		"browser.enabled": true,
 		"browser.headless": true,
@@ -75,7 +75,7 @@ const RUNTIME_PROBE = `(() => {
 	return hits;
 })()`;
 
-/** A page whose first script records the probe in its title, before any omp call can touch it. */
+/** A page whose first script records the probe in its title, before any continuum call can touch it. */
 function probePage(label: string): string {
 	return `<!doctype html><title>pending</title><script>
 		console.log(${JSON.stringify(`${label} loaded`)});
@@ -317,7 +317,7 @@ await wait(5_000);`,
 			await call("evaluate", [
 				`(() => {
 				setTimeout(() => {
-					Promise.reject({ name: "ProbeObject", message: "OMP_OBJECT_DETAILS", code: "SAFE_TEST", detail: { stage: "synthetic" } });
+					Promise.reject({ name: "ProbeObject", message: "CONTINUUM_OBJECT_DETAILS", code: "SAFE_TEST", detail: { stage: "synthetic" } });
 					Promise.reject("plain rejection reason");
 					Promise.reject({ blob: "x".repeat(20000) });
 				}, 0);
@@ -330,7 +330,7 @@ await wait(5_000);`,
 				entries = ((await call("errors")) as CaptureResult).entries;
 			}
 			expect(entries.map(entry => entry.text).slice(0, 2)).toEqual([
-				'{"name":"ProbeObject","message":"OMP_OBJECT_DETAILS","code":"SAFE_TEST","detail":{"stage":"synthetic"}}',
+				'{"name":"ProbeObject","message":"CONTINUUM_OBJECT_DETAILS","code":"SAFE_TEST","detail":{"stage":"synthetic"}}',
 				"plain rejection reason",
 			]);
 			const oversized = entries[2]?.text ?? "";
@@ -348,9 +348,9 @@ await wait(5_000);`,
 					const { proxy, revoke } = Proxy.revocable({}, {});
 					revoke();
 					console.log("revoked", proxy);
-					Promise.reject({ name: "ProbeObject", message: "OMP_OBJECT_DETAILS", code: "SAFE_TEST" });
+					Promise.reject({ name: "ProbeObject", message: "CONTINUUM_OBJECT_DETAILS", code: "SAFE_TEST" });
 					Promise.reject(new Error("native rejection"));
-					const capture = globalThis.__ompConsoleCapture;
+					const capture = globalThis.__continuumConsoleCapture;
 					for (let attempt = 0; attempt < 100 && capture.entries.length < 4; attempt++) {
 						await new Promise(resolve => setTimeout(resolve, 10));
 					}
@@ -369,7 +369,7 @@ await wait(5_000);`,
 					args: ["revoked", "[unserializable]"],
 				}),
 				expect.objectContaining({
-					text: '{"name":"ProbeObject","message":"OMP_OBJECT_DETAILS","code":"SAFE_TEST"}',
+					text: '{"name":"ProbeObject","message":"CONTINUUM_OBJECT_DETAILS","code":"SAFE_TEST"}',
 				}),
 				expect.objectContaining({ text: "native rejection" }),
 			]);

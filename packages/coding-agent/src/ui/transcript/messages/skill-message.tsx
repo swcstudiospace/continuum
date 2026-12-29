@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * A user-invoked skill: a user-toned card headed by the skill chip (linked to
  * its SKILL.md) and the prompt's size, the user's draft always visible, and
@@ -10,10 +10,10 @@
  * draft as a plain user bubble with the chip inline when it sat mid-prompt
  * (the callout then only holds the expanded prompt).
  *
- * Terminal look: `omp.skill` (`src/ui/styles/messages/skill.ts`).
+ * Terminal look: `continuum.skill` (`src/ui/styles/messages/skill.ts`).
  */
-import { type JSXNode, type Reactive, read } from "@oh-my-pi/pi-tui";
-import type { RichTextAtom } from "@oh-my-pi/pi-wire";
+import { type JSXNode, type Reactive, read } from "@swcstudio/continuum-tui";
+import type { RichTextAtom } from "@swcstudio/continuum-wire";
 import { expandUnwrappedPastes, legacyTextToRichText, richTextToMarkdownView, richTextToSpans } from "../../../atoms";
 import { buildAtomHovercard } from "../atom-hovercard";
 import { skillPromptModelRichText, type SkillPromptDetails } from "../../../session/messages";
@@ -88,7 +88,7 @@ export function SkillMessage(props: SkillMessageProps): JSXNode {
 	const { expanded, toggle } = cardExpansion(props.expanded, props.onToggle);
 	return (
 		<card
-			role="omp.skill"
+			role="continuum.skill"
 			tone="user"
 			head={head}
 			term={() => ({
@@ -113,7 +113,7 @@ export function SkillMessage(props: SkillMessageProps): JSXNode {
 			<section
 				key="prompt"
 				head={[{ t: "prompt", s: "muted" }]}
-				role="omp.skill.prompt"
+				role="continuum.skill.prompt"
 				collapsible
 				collapsed={() => !expanded()}
 				onToggle={toggle}

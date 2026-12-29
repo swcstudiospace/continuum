@@ -1,11 +1,11 @@
-import { ptree } from "@oh-my-pi/pi-utils";
+import { ptree } from "@swcstudio/continuum-utils";
 import {
 	TerminalLaunchError,
 	type TerminalLaunchCliResult,
 	type TerminalLaunchCliRunner,
 	type TerminalLaunchRequest,
 } from "./types";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export const processCli: TerminalLaunchCliRunner = async (argv, cwd, env) => {
 	const result = await ptree.exec([...argv], { cwd, env, allowNonZero: true });

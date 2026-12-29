@@ -4,22 +4,22 @@
  * registers from that hook must still reach the revived session's first request.
  */
 import { expect, it, vi } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import type { ExtensionFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { runSubprocess } from "@oh-my-pi/pi-coding-agent/task/executor";
-import { createPersistedSubagentReviverFactory } from "@oh-my-pi/pi-coding-agent/task/persisted-revive";
+import { type } from "@swcstudio/continuum-schema";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import type { ExtensionFactory } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { runSubprocess } from "@swcstudio/continuum-coding-agent/task/executor";
+import { createPersistedSubagentReviverFactory } from "@swcstudio/continuum-coding-agent/task/persisted-revive";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { localSession } from "../helpers/local-session";
 import { quietWorkerSettings, useMockWorkspace } from "../helpers/Ucodingagen10";
 
 const AGENT_ID = "ReviveTools";
 const MOCK_API_SOURCE = "test/revived-subagent-extension-tools";
-const workspace = useMockWorkspace("omp-revive-ext-tools-", MOCK_API_SOURCE);
+const workspace = useMockWorkspace("continuum-revive-ext-tools-", MOCK_API_SOURCE);
 
 /** Holds the extension's tool discovery open while set, as a slow MCP server start would. */
 let discoveryGate: (() => Promise<void>) | undefined;

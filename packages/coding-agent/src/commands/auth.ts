@@ -1,13 +1,13 @@
 /**
  * Copy stored provider credentials between machines.
  *
- * `omp auth export` prints every active credential in the local credential
+ * `continuum auth export` prints every active credential in the local credential
  * store (`agent.db`) as JSON — API keys and OAuth logins, refresh tokens
- * included. `omp auth import <file>` merges such a file into the local store:
+ * included. `continuum auth import <file>` merges such a file into the local store:
  * an imported OAuth login replaces the stored login of the same provider
  * account, an imported API key replaces the provider's stored API key, and
- * everything else is kept. `omp auth key` prints the master key that encrypts
- * `agent.db`; `omp auth key <key|->` installs one and re-encrypts under it.
+ * everything else is kept. `continuum auth key` prints the master key that encrypts
+ * `agent.db`; `continuum auth key <key|->` installs one and re-encrypts under it.
  */
 import {
 	type AuthCredential,
@@ -19,20 +19,20 @@ import {
 	REMOTE_REFRESH_SENTINEL,
 	resolveCredentialIdentityKey,
 	SqliteAuthCredentialStore,
-} from "@oh-my-pi/pi-ai";
-import { openLocalAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-broker";
-import { readCredentialMasterKey } from "@oh-my-pi/pi-ai/auth/credential-cipher";
-import { getAgentDbPath, isEnoent, isRecord } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
-import { Args, CliUsageError, Command } from "@oh-my-pi/pi-utils/cli";
+} from "@swcstudio/continuum-ai";
+import { openLocalAuthCredentialStore } from "@swcstudio/continuum-ai/auth-broker";
+import { readCredentialMasterKey } from "@swcstudio/continuum-ai/auth/credential-cipher";
+import { getAgentDbPath, isEnoent, isRecord } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
+import { Args, CliUsageError, Command } from "@swcstudio/continuum-utils/cli";
 import { authHelp as commandHelp } from "../cli/command-help";
 import { resolveAuthBrokerConfig } from "../session/auth-broker-config";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
-/** Format version of the `omp auth export` document. */
+/** Format version of the `continuum auth export` document. */
 export const AUTH_EXPORT_VERSION = 1;
 
-/** One stored credential in an `omp auth export` document. */
+/** One stored credential in an `continuum auth export` document. */
 export interface AuthExportEntry {
 	/** Provider id the credential authenticates (e.g. `anthropic`). */
 	provider: string;
@@ -40,7 +40,7 @@ export interface AuthExportEntry {
 	credential: AuthCredential;
 }
 
-/** The document `omp auth export` prints and `omp auth import` reads. */
+/** The document `continuum auth export` prints and `continuum auth import` reads. */
 export interface AuthExport {
 	version: typeof AUTH_EXPORT_VERSION;
 	credentials: AuthExportEntry[];
@@ -99,7 +99,7 @@ function parseCredential(value: unknown, where: string): AuthCredential {
 }
 
 /**
- * Parse and validate an `omp auth export` document. Throws
+ * Parse and validate an `continuum auth export` document. Throws
  * {@link AuthTransferError} naming the first offending entry.
  */
 export function parseAuthExport(text: string, source = "credential file"): AuthExport {
@@ -170,7 +170,7 @@ export async function importAuthCredentials(
 }
 
 /**
- * `omp auth key`: print the credential master key from the OS vault, or, given
+ * `continuum auth key`: print the credential master key from the OS vault, or, given
  * a key (or `-` to read it from stdin), make it this machine's key and re-seal
  * every encrypted credential in agent.db under it.
  */

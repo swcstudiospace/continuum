@@ -3,10 +3,10 @@
  * (held at its peak and decaying per animation frame), the animation frame
  * and the user's streaming transcript.
  */
-import { type Accessor, batch, signal } from "@oh-my-pi/pi-tui";
-import { stripControl } from "@oh-my-pi/pi-tui/text/sanitize";
-import { flattenLine } from "@oh-my-pi/pi-utils";
-import type { TspTone } from "@oh-my-pi/pi-wire";
+import { type Accessor, batch, signal } from "@swcstudio/continuum-tui";
+import { stripControl } from "@swcstudio/continuum-tui/text/sanitize";
+import { flattenLine } from "@swcstudio/continuum-utils";
+import type { TspTone } from "@swcstudio/continuum-wire";
 import type { LivePhase } from "../../../modes/view-model/apps/live-visualizer";
 
 export type { LivePhase };

@@ -3,15 +3,15 @@
  * order, search ranking, and the price/mark facts every model list shows
  * (the alt+p picker, the /models hub, setup, RPC `get_model_picker`).
  */
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
-import { resolveCatalogAxis } from "@oh-my-pi/pi-catalog/compat/resolve";
-import { getEffectiveTokenCost, getModelPricingStatus, modelsAreEqual } from "@oh-my-pi/pi-catalog/models";
-import { type ModelKind, type ModelPricingStatus, modelKind } from "@oh-my-pi/pi-catalog/types";
-import { joinText } from "@oh-my-pi/pi-tui/text/spans";
-import { errorMessage } from "@oh-my-pi/pi-utils";
-import type { TspPickerColumn, TspPickerMark, TspText } from "@oh-my-pi/pi-wire";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core/thinking";
+import type { Model } from "@swcstudio/continuum-ai";
+import { providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
+import { resolveCatalogAxis } from "@swcstudio/continuum-catalog/compat/resolve";
+import { getEffectiveTokenCost, getModelPricingStatus, modelsAreEqual } from "@swcstudio/continuum-catalog/models";
+import { type ModelKind, type ModelPricingStatus, modelKind } from "@swcstudio/continuum-catalog/types";
+import { joinText } from "@swcstudio/continuum-tui/text/spans";
+import { errorMessage } from "@swcstudio/continuum-utils";
+import type { TspPickerColumn, TspPickerMark, TspText } from "@swcstudio/continuum-wire";
 import { configuredProviderIcon, logoIcon } from "../../../config/provider-icons";
 import { AUTO_THINKING, automaticThinkingLevel, parseConfiguredThinkingLevel } from "../../../thinking/levels";
 import { type FuzzyFilterResult, type FuzzyMatch, FuzzyQuery, FuzzyText, fuzzyRank } from "../../../utils/fuzzy";
@@ -26,8 +26,8 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
-import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
+} from "@swcstudio/continuum-kernel/unfold";
+import { flatMapLazy } from "@swcstudio/continuum-kernel/generate";
 
 /** Canonical display ordering of built-in model roles. */
 export type ModelRole =

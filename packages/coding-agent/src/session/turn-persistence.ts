@@ -17,8 +17,8 @@
  * the persistence-ordering logic is unit-testable without standing up an
  * `AgentSession`.
  */
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Stable identity for messages that pass through {@link AgentSession}'s

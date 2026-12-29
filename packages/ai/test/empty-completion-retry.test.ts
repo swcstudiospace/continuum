@@ -5,14 +5,14 @@ import { assistant as replayedAssistant } from "./helpers/tai7";
  * so output is never duplicated.
  */
 import { describe, expect, it } from "bun:test";
-import type { AssistantMessage, AssistantMessageEvent, Context, ToolCall } from "@oh-my-pi/pi-ai/types";
+import type { AssistantMessage, AssistantMessageEvent, Context, ToolCall } from "@swcstudio/continuum-ai/types";
 import {
 	MAX_EMPTY_COMPLETION_RETRIES,
 	type ReplaySafeStreamRetryPolicy,
 	type StreamRetryOptions,
 	withReplaySafeStreamRetry,
-} from "@oh-my-pi/pi-ai/utils/empty-completion-retry";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
+} from "@swcstudio/continuum-ai/utils/empty-completion-retry";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
 
 import { createCodexModel } from "./helpers";
 import { usage } from "./helpers/tai7";

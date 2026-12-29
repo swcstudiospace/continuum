@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, io, rc::{Rc, Weak}};
 
-use omp_vfs::{OpenOptions, TempOptions};
+use continuum_vfs::{OpenOptions, TempOptions};
 
 use crate::{
 	openfile::OpenFile,
@@ -180,7 +180,7 @@ fn glob_slot(interp: &mut Interp<'_>, gv: Gv, anonymous: bool) -> Slot {
 
 pub(super) fn select_slot(interp: &mut Interp<'_>, expr: &Expr) -> PResult<Io> {
 	let mut expr = expr;
-	omp_continuum::unfold(|| match &expr.kind {
+	continuum_kernel::unfold(|| match &expr.kind {
 		ExprKind::Group(inner) => { expr = inner;
 		None
 	}
@@ -468,7 +468,7 @@ fn temp_dir(interp: &Interp<'_>) -> Vec<u8> {
 
 fn open_temp(interp: &mut Interp<'_>, mode: crate::perl::io::OpenMode, layers: Layers) -> io::Result<Handle> {
 	let cwd = interp.resolve_path(b".");
-	let dir = if omp_vfs::is_virtual_path(&cwd) { cwd } else { interp.resolve_path(&temp_dir(interp)) };
+	let dir = if continuum_vfs::is_virtual_path(&cwd) { cwd } else { interp.resolve_path(&temp_dir(interp)) };
 	let fs = interp.host().fs();
 	let (path, mut file) = fs.create_temp(&dir, &TempOptions::new().prefix(".perl-open.").random_len(16))?;
 	if mode.append {
@@ -510,7 +510,7 @@ pub(super) fn open_path(interp: &mut Interp<'_>, mode: crate::perl::io::OpenMode
 		let fs = interp.host().fs();
 		match fs.open_with(&path, &opts) {
 			Ok(file) => {
-				file.set_permissions(omp_vfs::Permissions::from_mode(perms))?;
+				file.set_permissions(continuum_vfs::Permissions::from_mode(perms))?;
 				file
 			},
 			Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {

@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { type AuthCredentialStore, AuthStorage } from "@oh-my-pi/pi-ai/auth-storage";
+import { type AuthCredentialStore, AuthStorage } from "@swcstudio/continuum-ai/auth-storage";
 
 it("registers Ollama and Ollama Cloud in the default usage resolver", async () => {
 	const store: AuthCredentialStore = {

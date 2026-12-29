@@ -2,7 +2,7 @@
  * Credential-rotation handling for a retained `providerSessionState` map.
  *
  * A host that keeps one provider-session map per logical conversation (the
- * auth-gateway's server-owned store, an in-process omp session) can outlive the
+ * auth-gateway's server-owned store, an in-process continuum session) can outlive the
  * credential that filled it: `AuthStorage.limits.markReached` and the
  * auth-retry resolver both switch a session to a sibling account mid-flight.
  * Most of what a provider learns is a property of the *endpoint*, so rebuilding
@@ -41,11 +41,11 @@
  *   very turn that rotated; it stays on its existing session-close path.
  */
 
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { clearAnthropicFastModeFallback, resetAnthropicAccountState } from "./providers/anthropic-state";
 import { resetOpenAIResponsesAccountScopedState } from "./providers/openai-responses-state";
 import type { ProviderSessionState, ServerManagedContextQuery } from "./types";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Reset the account-dependent lessons in `states`, keeping everything a

@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { compact, prepareCompaction } from "@oh-my-pi/pi-agent-core/compaction";
-import { type AssistantMessage, createAssistantMessageEventStream, type Message } from "@oh-my-pi/pi-ai";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { reportPromptResult, RpcPromptResults } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-prompt-results";
-import type { RpcPromptResultFrame } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-types";
-import { createAgentSession, type ExtensionFactory } from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir, withTimeout } from "@oh-my-pi/pi-utils";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { compact, prepareCompaction } from "@swcstudio/continuum-agent-core/compaction";
+import { type AssistantMessage, createAssistantMessageEventStream, type Message } from "@swcstudio/continuum-ai";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { reportPromptResult, RpcPromptResults } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-prompt-results";
+import type { RpcPromptResultFrame } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-types";
+import { createAgentSession, type ExtensionFactory } from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir, withTimeout } from "@swcstudio/continuum-utils";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import { createAssistantMessage, createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { bareSessionOptions, initializeRunnerForTest } from "./helpers/sdk-bare-session";
 import { archiveResult, latestArchive } from "./helpers/t-agent-session-6";
@@ -72,7 +72,7 @@ describe("SDK provider-directed recovery", () => {
 			errorText?: string;
 		} = {},
 	) {
-		const dir = TempDir.createSync("omp-provider-recovery-");
+		const dir = TempDir.createSync("continuum-provider-recovery-");
 		cleanup.push(() => dir.remove());
 		const auth = createInMemoryAuthStorage();
 		cleanup.push(() => auth.close());

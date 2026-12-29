@@ -1,15 +1,15 @@
 /** The move dialog: a `Move to directory` box with the path field, the suggestions and the key hints. */
-import { type Block, defineRolePainter, EMPTY_BLOCK } from "@oh-my-pi/pi-tui/term/paint";
-import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { inputLine } from "@oh-my-pi/pi-tui/term/painters/prefs";
-import { truncate } from "@oh-my-pi/pi-tui/text/width";
-import type { TspCardProps, TspInputProps, TspItemProps, TspListProps } from "@oh-my-pi/pi-wire";
+import { type Block, defineRolePainter, EMPTY_BLOCK } from "@swcstudio/continuum-tui/term/paint";
+import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import { inputLine } from "@swcstudio/continuum-tui/term/painters/prefs";
+import { truncate } from "@swcstudio/continuum-tui/text/width";
+import type { TspCardProps, TspInputProps, TspItemProps, TspListProps } from "@swcstudio/continuum-wire";
 import { keyLabel } from "../../keys/hints";
 import { bindingGlyph, boxRows, plainText, propsOf, selectNavGlyphs } from "./common";
 import { findNode } from "../../node-tree";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
-defineRolePainter("card", "omp.dialog.move", (node, cx): Block => {
+defineRolePainter("card", "continuum.dialog.move", (node, cx): Block => {
 	const theme = cx.theme;
 	if (cx.width < 6) return EMPTY_BLOCK;
 	const inner = cx.width - 4;

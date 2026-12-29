@@ -1,9 +1,13 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
-import { buildSpec, type CompletionSpec, generateCompletion } from "@oh-my-pi/pi-coding-agent/cli/completion-gen";
-import { generateLiveCompletion } from "@oh-my-pi/pi-coding-agent/commands/completions";
-import { $which, TempDir } from "@oh-my-pi/pi-utils";
-import type { CliConfig, CommandCtor } from "@oh-my-pi/pi-utils/cli";
+import {
+	buildSpec,
+	type CompletionSpec,
+	generateCompletion,
+} from "@swcstudio/continuum-coding-agent/cli/completion-gen";
+import { generateLiveCompletion } from "@swcstudio/continuum-coding-agent/commands/completions";
+import { $which, TempDir } from "@swcstudio/continuum-utils";
+import type { CliConfig, CommandCtor } from "@swcstudio/continuum-utils/cli";
 
 type Flag = CompletionSpec["root"]["flags"][number];
 const flag = (name: string, description: string, value: Flag["value"], extra: Partial<Flag> = {}): Flag => ({
@@ -17,7 +21,7 @@ const flag = (name: string, description: string, value: Flag["value"], extra: Pa
 // A compact spec exercising every value-source kind and an aliased subcommand; the generators are
 // pure functions of it, so this pins the bytes each shell parses without booting the CLI.
 const spec: CompletionSpec = {
-	bin: "omp",
+	bin: "continuum",
 	root: {
 		flags: [
 			flag("model", "Model to use", { kind: "models", multiple: false }),
@@ -49,51 +53,51 @@ describe("generateCompletion", () => {
 		[
 			"bash",
 			[
-				"complete -F _omp omp",
+				"complete -F _continuum continuum",
 				// An alias dispatches to the canonical handler.
 				"worktree|wt)",
 				'--thinking)\n\t\t\tCOMPREPLY=( $(compgen -W "low high"',
-				'--model)\n\t\t\tCOMPREPLY=( $(compgen -W "$(command omp __complete models -- "$cur"',
+				'--model)\n\t\t\tCOMPREPLY=( $(compgen -W "$(command continuum __complete models -- "$cur"',
 				"--resume|-r)",
-				"command omp __complete sessions",
+				"command continuum __complete sessions",
 				// Static comma lists and multi-value models go through the comma-aware helper.
-				'--tools)\n\t\t\t_omp_comma "read bash"',
-				"--models)\n\t\t\t_omp_comma",
-				"_omp_cmd_worktree()",
+				'--tools)\n\t\t\t_continuum_comma "read bash"',
+				"--models)\n\t\t\t_continuum_comma",
+				"_continuum_cmd_worktree()",
 				'compgen -W "list clear"',
-				"_omp_cmd_commit()",
+				"_continuum_cmd_commit()",
 				'compgen -W "--push"',
 			],
 		],
 		[
 			"zsh",
 			[
-				'if [ "$funcstack[1]" = "_omp" ]; then',
-				"compdef _omp omp",
-				"'--model[Model to use]:model:_omp_call models'",
-				"'--models[Model list]:models:_omp_models_list'",
+				'if [ "$funcstack[1]" = "_continuum" ]; then',
+				"compdef _continuum continuum",
+				"'--model[Model to use]:model:_continuum_call models'",
+				"'--models[Model list]:models:_continuum_models_list'",
 				"'--thinking[Effort]:value:(low high)'",
-				"'--tools[Tools]:value:_omp_tools'",
-				"'(-r --resume)'{-r,--resume}'[Resume]:session:_omp_call sessions'",
+				"'--tools[Tools]:value:_continuum_tools'",
+				"'(-r --resume)'{-r,--resume}'[Resume]:session:_continuum_call sessions'",
 				"'--session-dir[Dir]:dir:_files -/'",
 				// A repeatable short+long flag uses the `*{...}` form.
 				"'*'{-e,--extension}'[Ext]:file:_files'",
-				"_omp_tools() { _values -s , 'tools' read bash }",
-				"worktree|wt) _omp_cmd_worktree ;;",
+				"_continuum_tools() { _values -s , 'tools' read bash }",
+				"worktree|wt) _continuum_cmd_worktree ;;",
 				"':action:(list clear)'",
 			],
 		],
 		[
 			"fish",
 			[
-				"function __fish_omp_no_subcommand",
+				"function __fish_continuum_no_subcommand",
 				"if contains -- $i commit worktree wt",
 				"-a 'commit' -d 'Commit'",
 				"-a 'wt' -d 'Worktrees'",
-				"-l model -d 'Model to use' -x -a '(command omp __complete models -- (commandline -ct))'",
+				"-l model -d 'Model to use' -x -a '(command continuum __complete models -- (commandline -ct))'",
 				"-l thinking -d 'Effort' -x -a 'low high'",
 				"-l tools -d 'Tools' -x -a 'read bash'",
-				"-s r -l resume -d 'Resume' -x -a '(command omp __complete sessions",
+				"-s r -l resume -d 'Resume' -x -a '(command continuum __complete sessions",
 				"-s p -l print -d 'Print'",
 				"-n '__fish_seen_subcommand_from worktree wt' -a 'list clear'",
 			],
@@ -106,7 +110,7 @@ describe("generateCompletion", () => {
 	it("emits shell-specific structure that substring checks cannot express", () => {
 		// bash offers subcommand names and root flags at the top level.
 		expect(generateCompletion("bash", spec)).toMatch(/compgen -W "commit worktree wt [^"]*--model/);
-		expect(generateCompletion("zsh", spec).startsWith("#compdef omp")).toBe(true);
+		expect(generateCompletion("zsh", spec).startsWith("#compdef continuum")).toBe(true);
 		// A bare boolean fish flag takes no value.
 		expect(generateCompletion("fish", spec)).not.toContain("-l print -d 'Print' -x");
 	});
@@ -133,15 +137,15 @@ describe.skipIf(!hasBash)("Bash path completion", () => {
 		["--extension", "Note", "Note Draft.ts"],
 		["read", "Note", "Note Draft.ts"],
 	])("preserves spaces in a path candidate for %s", async (arg, prefix, expected) => {
-		await using dir = await TempDir.create("omp-bash-completion-");
+		await using dir = await TempDir.create("continuum-bash-completion-");
 		await fs.promises.mkdir(dir.join("Work Space"));
 		await Bun.write(dir.join("Note Draft.ts"), "");
 		// Drive the dispatcher with Bash's completion variables; compopt only works on a real Tab.
 		const script = `${completion}
 compopt() { :; }
-COMP_WORDS=(omp "$@")
+COMP_WORDS=(continuum "$@")
 COMP_CWORD=2
-_omp
+_continuum
 printf '%s\\n' "\${COMPREPLY[@]}"
 `;
 		const result = Bun.spawnSync(["bash", "--noprofile", "--norc", "-c", script, "bash", arg, prefix], {
@@ -153,16 +157,16 @@ printf '%s\\n' "\${COMPREPLY[@]}"
 	});
 
 	it("limits absolute file flags to absolute and tilde-home path candidates", async () => {
-		await using dir = await TempDir.create("omp-bash-absolute-completion-");
+		await using dir = await TempDir.create("continuum-bash-absolute-completion-");
 		const absolute = dir.join("absolute.ts");
 		await Bun.write(absolute, "");
 		await Bun.write(dir.join("relative.ts"), "");
 		await Bun.write(dir.join("~rel.ts"), "");
 		const script = `${completion}
 compopt() { :; }
-COMP_WORDS=(omp --trusted-extension "$1")
+COMP_WORDS=(continuum --trusted-extension "$1")
 COMP_CWORD=2
-_omp
+_continuum
 for candidate in "\${COMPREPLY[@]}"; do printf '%s\\n' "$candidate"; done
 `;
 		// Interactive mode initializes readline's tilde expansion inside `compgen -f`.
@@ -192,17 +196,17 @@ const hasZsh = process.platform !== "win32" && $which("zsh") !== null;
 describe.skipIf(!hasZsh)("zsh action helper under _arguments' calling convention", () => {
 	it("reads the completion kind past the compadd options zsh prepends", async () => {
 		const script = generateCompletion("zsh", spec);
-		const start = script.indexOf("_omp_call() {");
+		const start = script.indexOf("_continuum_call() {");
 		expect(start).toBeGreaterThanOrEqual(0);
 		const fn = script.slice(start, script.indexOf("\n}\n", start) + 3);
 
-		await using dir = await TempDir.create("omp-zsh-action-");
-		// `command omp` bypasses shell functions, so the stub must be an executable on PATH.
-		fs.writeFileSync(dir.join("omp"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${dir.join("argv.log")}"\n`, {
+		await using dir = await TempDir.create("continuum-zsh-action-");
+		// `command continuum` bypasses shell functions, so the stub must be an executable on PATH.
+		fs.writeFileSync(dir.join("continuum"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${dir.join("argv.log")}"\n`, {
 			mode: 0o755,
 		});
 		// _describe only exists inside a completion context.
-		await Bun.write(dir.join("harness.zsh"), `_describe() { :; }\n${fn}\n_omp_call -n -J -default- sessions\n`);
+		await Bun.write(dir.join("harness.zsh"), `_describe() { :; }\n${fn}\n_continuum_call -n -J -default- sessions\n`);
 
 		const result = Bun.spawnSync(["zsh", "-f", dir.join("harness.zsh")], {
 			cwd: dir.path(),
@@ -215,17 +219,17 @@ describe.skipIf(!hasZsh)("zsh action helper under _arguments' calling convention
 		expect(argv).not.toContain("__complete -n");
 	});
 
-	it("allows absolute and tilde-home prefixes in _omp_absolute_files", async () => {
+	it("allows absolute and tilde-home prefixes in _continuum_absolute_files", async () => {
 		const script = generateCompletion("zsh", spec);
-		const start = script.indexOf("_omp_absolute_files() {");
+		const start = script.indexOf("_continuum_absolute_files() {");
 		expect(start).toBeGreaterThanOrEqual(0);
 		const fn = script.slice(start, script.indexOf("\n}\n", start) + 3);
 
-		await using dir = await TempDir.create("omp-zsh-absolute-");
+		await using dir = await TempDir.create("continuum-zsh-absolute-");
 		const harness = `${fn}
 _files() { printf 'CALL:%s\\n' "$PREFIX"; }
 for PREFIX in "$@"; do
-	_omp_absolute_files
+	_continuum_absolute_files
 done
 `;
 		const prefixes = ["/abs/ext", "~", "~/ext", "~user/ext", "relative", "~rel.ts", ""];
@@ -237,7 +241,7 @@ done
 
 describe("buildSpec", () => {
 	const config = (commands: Array<[string, Partial<CommandCtor>]>): CliConfig => ({
-		bin: "omp",
+		bin: "continuum",
 		version: "0",
 		commands: new Map(commands.map(([name, props]) => [name, props as unknown as CommandCtor])),
 	});

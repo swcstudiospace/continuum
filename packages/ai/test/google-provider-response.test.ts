@@ -1,13 +1,13 @@
 import { describe, expect, it } from "bun:test";
-import { streamGoogle } from "@oh-my-pi/pi-ai/providers/google";
-import { streamGoogleVertex } from "@oh-my-pi/pi-ai/providers/google-vertex";
+import { streamGoogle } from "@swcstudio/continuum-ai/providers/google";
+import { streamGoogleVertex } from "@swcstudio/continuum-ai/providers/google-vertex";
 import type {
 	AssistantMessage,
 	Context,
 	FetchImpl,
 	ProviderResponseMetadata,
 	StreamOptions,
-} from "@oh-my-pi/pi-ai/types";
+} from "@swcstudio/continuum-ai/types";
 import { geminiModel, userMessage } from "./helpers/uai7";
 
 const context: Context = { messages: [userMessage("hi", 1)] };
@@ -169,7 +169,7 @@ describe("direct Google response observers", () => {
 	it(
 		vertexFallbackTestName,
 		async () => {
-			if (Bun.env.OMP_TEST_VERTEX_RESPONSE_OBSERVER_CHILD !== "1") {
+			if (Bun.env.CONTINUUM_TEST_VERTEX_RESPONSE_OBSERVER_CHILD !== "1") {
 				// Only an ambient location enables global fallback. Keep it out of this
 				// runner's shared environment by exercising that path in a child process.
 				const child = Bun.spawn(
@@ -178,7 +178,7 @@ describe("direct Google response observers", () => {
 						env: {
 							...process.env,
 							GOOGLE_VERTEX_LOCATION: "us-central1",
-							OMP_TEST_VERTEX_RESPONSE_OBSERVER_CHILD: "1",
+							CONTINUUM_TEST_VERTEX_RESPONSE_OBSERVER_CHILD: "1",
 						},
 						stdout: "pipe",
 						stderr: "pipe",

@@ -1,25 +1,25 @@
 /**
  * End-to-end exercise of the subprocess-backed Python runner.
  *
- * Gated by `PI_PYTHON_INTEGRATION=1` so CI without a real Python interpreter
+ * Gated by `CONTINUUM_PYTHON_INTEGRATION=1` so CI without a real Python interpreter
  * (or sandboxes where subprocess spawning is restricted) does not fail.
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	disposeAllKernelSessions,
 	executePython,
 	executePythonWithKernel,
 	type PythonExecutorOptions,
-} from "@oh-my-pi/pi-coding-agent/eval/py/executor";
-import { PythonKernel } from "@oh-my-pi/pi-coding-agent/eval/py/kernel";
-import { filterEnv, resolvePythonRuntime } from "@oh-my-pi/pi-coding-agent/eval/py/runtime";
-import type { EvalDisplayOutput } from "@oh-my-pi/pi-coding-agent/eval/types";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/eval/py/executor";
+import { PythonKernel } from "@swcstudio/continuum-coding-agent/eval/py/kernel";
+import { filterEnv, resolvePythonRuntime } from "@swcstudio/continuum-coding-agent/eval/py/runtime";
+import type { EvalDisplayOutput } from "@swcstudio/continuum-coding-agent/eval/types";
+import { TempDir } from "@swcstudio/continuum-utils";
 
-const SHOULD_RUN = Bun.env.PI_PYTHON_INTEGRATION === "1";
+const SHOULD_RUN = Bun.env.CONTINUUM_PYTHON_INTEGRATION === "1";
 const PROJECT_CWD = process.cwd();
 
 async function hasModule(module: string): Promise<boolean> {
@@ -311,7 +311,7 @@ describe.skipIf(!SHOULD_RUN)("python runner subprocess", () => {
 		expect(failed.output).toContain(filename);
 		expect(failed.output).toContain("raise RuntimeError('from loaded file')");
 
-		const missing = await k.run("import omp_definitely_missing_module");
+		const missing = await k.run("import continuum_definitely_missing_module");
 		expect(missing.exitCode).toBe(1);
 		expect(missing.output).toContain("Distribution names can differ");
 		expect(missing.output).toContain("%pip install <distribution-name>");
@@ -457,7 +457,7 @@ describe.skipIf(!SHOULD_RUN)("python runner subprocess", () => {
 				" started off the main thread",
 				lines(
 					"import contextvars, threading",
-					"worker = threading.Thread(target=contextvars.copy_context().run, args=(__omp_magic, 'pip', 'install six'))",
+					"worker = threading.Thread(target=contextvars.copy_context().run, args=(__continuum_magic, 'pip', 'install six'))",
 					"worker.start()",
 					"worker.join()",
 				),

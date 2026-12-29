@@ -12,7 +12,7 @@
  * {@link chatTextBackend}, or an on-device worker — so this file never
  * depends on chat transports.
  */
-import { escapeXmlAttribute, escapeXmlText, prompt } from "@oh-my-pi/pi-utils";
+import { escapeXmlAttribute, escapeXmlText, prompt } from "@swcstudio/continuum-utils";
 import { YAML } from "bun";
 import * as AIError from "../error";
 import type { ImageContent, Usage } from "../types";
@@ -43,7 +43,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export interface TextPrompt {
 	system: string;

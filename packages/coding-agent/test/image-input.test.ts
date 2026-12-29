@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { InvalidImageDataError } from "@oh-my-pi/pi-coding-agent/utils/image-input";
-import { readImageMetadata, TempDir } from "@oh-my-pi/pi-utils";
+import { InvalidImageDataError } from "@swcstudio/continuum-coding-agent/utils/image-input";
+import { readImageMetadata, TempDir } from "@swcstudio/continuum-utils";
 import { loadImageAttachmentInput, loadImageInput } from "../src/utils/image-loading";
 
 const GRAY_1X1_PNG = Buffer.from(
@@ -14,7 +14,7 @@ afterEach(() => {
 });
 /** Writes `bytes` to a fresh temp file; returns its dir and path. */
 async function fixture(name: string, bytes: Uint8Array | string) {
-	const dir = TempDir.createSync("omp-image-input-");
+	const dir = TempDir.createSync("continuum-image-input-");
 	dirs.push(dir);
 	await Bun.write(dir.join(name), bytes);
 	return { cwd: dir.path(), path: dir.join(name) };

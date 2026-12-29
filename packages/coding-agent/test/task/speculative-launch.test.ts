@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import type { AgentToolCall, SpeculativeLaunchAuthorizer } from "@oh-my-pi/pi-agent-core";
-import type { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createSpeculativeToolExecutionConfig } from "@oh-my-pi/pi-coding-agent/speculation/host";
-import { TaskTool } from "@oh-my-pi/pi-coding-agent/task";
-import * as executorModule from "@oh-my-pi/pi-coding-agent/task/executor";
-import { BatchArgsScanner, type TaskLaunchSession } from "@oh-my-pi/pi-coding-agent/task/speculative-launch";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
+import type { AgentToolCall, SpeculativeLaunchAuthorizer } from "@swcstudio/continuum-agent-core";
+import type { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async/job-manager";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createSpeculativeToolExecutionConfig } from "@swcstudio/continuum-coding-agent/speculation/host";
+import { TaskTool } from "@swcstudio/continuum-coding-agent/task";
+import * as executorModule from "@swcstudio/continuum-coding-agent/task/executor";
+import { BatchArgsScanner, type TaskLaunchSession } from "@swcstudio/continuum-coding-agent/task/speculative-launch";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
 import { mockDiscovery, taskResult, taskSession, testAgent, useJobManagers } from "../helpers/Ucodingagen10";
 import { fakeSession, mockCreateAgentSession } from "../helpers/ucodingagen9";
 

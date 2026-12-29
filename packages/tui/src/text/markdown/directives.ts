@@ -1,5 +1,5 @@
 /**
- * omp's rich blocks as marked extensions, all producing one token shape:
+ * continuum's rich blocks as marked extensions, all producing one token shape:
  * `:::name Title` directives (flat and Pandoc closer styles), GitHub/Obsidian
  * `> [!KIND] Title` alerts, HTML `<details><summary>…</summary>` folds
  * (spanning form included), and inline tags (`[INFERENCE]`).
@@ -10,8 +10,8 @@ import {
 	type Token,
 	type TokenizerAndRendererExtension,
 	type TokenizerThis,
-} from "@oh-my-pi/pi-utils/marked";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-utils/marked";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A rich block's canonical name (aliases resolved). */
 export type DirectiveName =
@@ -377,7 +377,7 @@ function implicitGroup(lexer: Lexer, src: string, first: DirectiveToken): Direct
 
 /** `:::name Title` … `:::` blocks. */
 export const directiveExtension: TokenizerAndRendererExtension = {
-	name: "omp-directive",
+	name: "continuum-directive",
 	level: "block",
 	childTokens: ["titleTokens", "tokens"],
 	start(src) {
@@ -412,7 +412,7 @@ const ALERT = /^ {0,3}>[ \t]*\[!([A-Za-z][A-Za-z0-9-]*)\]([^\n]*)/;
 
 /** A quote whose first line is `[!KIND]` (a callout name or alias), with the rest of that line as its title. */
 export const alertExtension: TokenizerAndRendererExtension = {
-	name: "omp-alert",
+	name: "continuum-alert",
 	level: "block",
 	childTokens: ["titleTokens", "tokens"],
 	tokenizer(this: TokenizerThis, src) {
@@ -436,7 +436,7 @@ const DETAILS_TAG = /<(\/?)details(?:\s[^>]*)?>/gi;
 
 /** HTML `<details>`, its `<summary>` on the opener line or the next, as the fold `:::details Summary` is. */
 export const detailsExtension: TokenizerAndRendererExtension = {
-	name: "omp-details",
+	name: "continuum-details",
 	level: "block",
 	childTokens: ["titleTokens", "tokens"],
 	tokenizer(this: TokenizerThis, src) {
@@ -521,7 +521,7 @@ const TAG_SCAN = new RegExp(`\\[(?:${TAG_NAMES})\\]`, "gi");
  * Code spans and code blocks never reach it.
  */
 export const inlineTagExtension: TokenizerAndRendererExtension = {
-	name: "omp-inline-tag",
+	name: "continuum-inline-tag",
 	level: "inline",
 	startFrom(src, from) {
 		TAG_SCAN.lastIndex = from;

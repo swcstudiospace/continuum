@@ -394,7 +394,7 @@ impl Reader<'_> {
 		let mut first = true;
 		let mut title = String::new();
 		let mut nodes = selected_nodes(self.dom, self.dropped, tag.children.clone()).peekable();
-		omp_continuum::unfold(|| match nodes.next() {
+		continuum_kernel::unfold(|| match nodes.next() {
 			Some((_, node)) => {
 				let Node::Tag(option) = node else { return None };
 				if option.name() != "option" {
@@ -403,7 +403,7 @@ impl Reader<'_> {
 				title.clear();
 				// Lynx collects character data until the next OPTION or /SELECT,
 				// not /OPTION.
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					match nodes
 						.next_if(|(_, node)| !matches!(node, Node::Tag(el) if el.name() == "option"))
 					{

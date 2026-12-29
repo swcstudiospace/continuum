@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "bun:test";
-import type { ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
-import { TRUNCATE_LENGTHS } from "@oh-my-pi/pi-coding-agent/utils/render-utils";
-import { isSettled } from "@oh-my-pi/pi-tui";
+import type { ToolResultMessage } from "@swcstudio/continuum-ai";
+import { EventController } from "@swcstudio/continuum-coding-agent/modes/controllers/event-controller";
+import { TRUNCATE_LENGTHS } from "@swcstudio/continuum-coding-agent/utils/render-utils";
+import { isSettled } from "@swcstudio/continuum-tui";
 import type { TranscriptBlock } from "../src/ui/shell";
 import { createInteractiveModeContext } from "./helpers/interactive-mode-context";
 import { sessionEvent, useEventControllerEnv } from "./helpers/t-coding-agen-1";

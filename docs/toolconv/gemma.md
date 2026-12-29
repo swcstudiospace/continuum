@@ -107,7 +107,7 @@ The current weather in Tokyo is 15 degrees Celsius and sunny.<turn|>
 
 ## Continuum / pi converter behavior
 
-Set `tools.format` to `gemma` to force this dialect. The default `auto` keeps native tools unless `supportsTools === false`, then uses the model-class affinity. `PI_DIALECT=gemma` is consulted only when the configured dialect resolver returns no owned dialect.
+Set `tools.format` to `gemma` to force this dialect. The default `auto` keeps native tools unless `supportsTools === false`, then uses the model-class affinity. `CONTINUUM_DIALECT=gemma` is consulted only when the configured dialect resolver returns no owned dialect.
 
 With tools present, owned mode appends the compact catalog and format guide, omits native tools/`tool_choice`, and uses `encodeInbandToolHistory`, not `renderTranscript`. Assistant turns with calls become prose plus call blocks, without their thinking/image blocks; call-free assistant turns stay unchanged. Result runs become synthetic **user** messages containing response blocks, with result images retained separately. They are not merged into model turns on this provider-request path.
 

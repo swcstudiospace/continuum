@@ -1,8 +1,8 @@
 // Executors stop sending clock-only snapshots, so a running agent's time advances from the last snapshot's arrival.
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { resetSettingsForTest, Settings, settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { agentTranscriptSource } from "@oh-my-pi/pi-coding-agent/modes/agent-hub-runtime";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
+import { resetSettingsForTest, Settings, settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { agentTranscriptSource } from "@swcstudio/continuum-coding-agent/modes/agent-hub-runtime";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
 import { AgentTranscriptViewerModel } from "../src/ui/overlays/panels/agent-transcript-viewer-model";
 
 const AGENT_ID = "Main/worker";

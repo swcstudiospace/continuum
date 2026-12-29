@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { streamAzureOpenAIResponses } from "@oh-my-pi/pi-ai/providers/azure-openai-responses";
-import { streamOpenAICodexResponses } from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
-import { type OpenAICompletionsOptions, streamOpenAICompletions } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import { type OpenAIResponsesOptions, streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import type { Context, Message, Model, ModelSpec, Tool, ToolChoice } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import * as piUtils from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import { streamAzureOpenAIResponses } from "@swcstudio/continuum-ai/providers/azure-openai-responses";
+import { streamOpenAICodexResponses } from "@swcstudio/continuum-ai/providers/openai-codex-responses";
+import {
+	type OpenAICompletionsOptions,
+	streamOpenAICompletions,
+} from "@swcstudio/continuum-ai/providers/openai-completions";
+import { type OpenAIResponsesOptions, streamOpenAIResponses } from "@swcstudio/continuum-ai/providers/openai-responses";
+import type { Context, Message, Model, ModelSpec, Tool, ToolChoice } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import * as piUtils from "@swcstudio/continuum-utils";
 import { type Body, capturePayload } from "./helpers/tai12";
 
 const tool = (name: string, parameters: Tool["parameters"] = type({ text: "string" })): Tool => ({

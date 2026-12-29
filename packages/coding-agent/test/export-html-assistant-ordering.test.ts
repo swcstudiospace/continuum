@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as vm from "node:vm";
-import { Element } from "@oh-my-pi/pi-utils/dom";
+import { Element } from "@swcstudio/continuum-utils/dom";
 import type { SessionEntry } from "../src/session/session-entries";
 import type { SubSession } from "../src/session/sub-sessions";
 import { messageEntry, type RenderedViewer, renderExportViewer } from "./helpers/codingagen-18";
@@ -74,7 +74,7 @@ function renderAssistant(
 
 function toolName(element: Element, context: vm.Context): string {
 	const key = element.getAttribute("data-key")!;
-	const payload = vm.runInContext(`globalThis.__OMP_TOOL_VIEW_DATA.get(${JSON.stringify(key)})`, context) as {
+	const payload = vm.runInContext(`globalThis.__CONTINUUM_TOOL_VIEW_DATA.get(${JSON.stringify(key)})`, context) as {
 		name: string;
 	};
 	return payload.name;
@@ -89,7 +89,7 @@ function renderedBlockOrder({ document, context }: RenderedViewer): string[] {
 			order.push(child.querySelector(".thinking-text")?.textContent?.trim() ?? "");
 		} else if (child.classList.contains("message-images")) {
 			order.push("image");
-		} else if (child.tagName.toLowerCase() === "omp-tool-view") {
+		} else if (child.tagName.toLowerCase() === "continuum-tool-view") {
 			order.push(toolName(child, context));
 		}
 	}

@@ -14,9 +14,9 @@
  * A call without the intent its tool asks for is refused even when allowed. One with an intent gains
  * nothing by it: whoever wrote the call can write an intent.
  */
-import type { Api, Model } from "@oh-my-pi/pi-ai";
-import { hasKnownNativeToolCalls } from "@oh-my-pi/pi-catalog/compat/native-tool-calls";
-import { logger, sanitizeText } from "@oh-my-pi/pi-utils";
+import type { Api, Model } from "@swcstudio/continuum-ai";
+import { hasKnownNativeToolCalls } from "@swcstudio/continuum-catalog/compat/native-tool-calls";
+import { logger, sanitizeText } from "@swcstudio/continuum-utils";
 import type { Settings } from "../config/settings";
 import type { ExtensionUIContext } from "../extensibility/extensions/types";
 import { singleLine, truncateToWidth } from "../utils/text-width";

@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
 import { BUN_STUB_MESSAGE, bunStubPathEntry, jsKernelEnv } from "../../src/eval/js/kernel-env";
 
@@ -15,7 +15,7 @@ describe("JS eval kernel env", () => {
 	});
 
 	it("makes Bun.$`bun` reach the stub instead of the running executable when no bun is on PATH", async () => {
-		using dir = TempDir.createSync("omp-bun-stub-");
+		using dir = TempDir.createSync("continuum-bun-stub-");
 		const env = jsKernelEnv(
 			{ PATH: systemPath ?? dir.path() },
 			{ compiled: true, stubDir: dir.join("stub"), which: () => null },
@@ -28,7 +28,7 @@ describe("JS eval kernel env", () => {
 	});
 
 	it("leaves the env alone when bun already resolves or in a source run", () => {
-		using dir = TempDir.createSync("omp-bun-stub-");
+		using dir = TempDir.createSync("continuum-bun-stub-");
 		const base = { PATH: "/x" };
 		const stubDir = dir.join("stub");
 		expect(jsKernelEnv(base, { compiled: true, stubDir, which: () => "/x/bun" })).toEqual(base);
@@ -37,13 +37,13 @@ describe("JS eval kernel env", () => {
 	});
 
 	it.skipIf(!isWindows)("moves a Windows `Path` key to `PATH` so a Worker's Bun.$ searches the stub", () => {
-		using dir = TempDir.createSync("omp-bun-stub-");
+		using dir = TempDir.createSync("continuum-bun-stub-");
 		const env = jsKernelEnv({ Path: "C:\\x" }, { compiled: true, stubDir: dir.join("stub"), which: () => null });
 		expect(env).toEqual({ PATH: `C:\\x;${dir.join("stub")}` });
 	});
 
 	it("keeps using a stub another version left when it cannot be replaced", () => {
-		using dir = TempDir.createSync("omp-bun-stub-");
+		using dir = TempDir.createSync("continuum-bun-stub-");
 		const stubDir = dir.join("stub");
 		fs.mkdirSync(stubDir);
 		fs.writeFileSync(path.join(stubDir, isWindows ? "bun.cmd" : "bun"), "older stub", { mode: 0o755 });
@@ -54,7 +54,7 @@ describe("JS eval kernel env", () => {
 	});
 
 	it("starts the kernel without a stub, leaving no staging file, when publishing fails", () => {
-		using dir = TempDir.createSync("omp-bun-stub-");
+		using dir = TempDir.createSync("continuum-bun-stub-");
 		spyOn(fs, "renameSync").mockImplementation(() => {
 			throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
 		});

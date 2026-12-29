@@ -8,7 +8,7 @@
 import { forEachEscape } from "../../text/ansi";
 import { textSizedRows } from "../../text/osc";
 import { replaceTabs, truncate, visibleWidth } from "../../text/width";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const CSI = "\x1b[";
 /** Begin / end synchronized update (DEC 2026). */

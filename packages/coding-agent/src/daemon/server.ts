@@ -1,11 +1,11 @@
 /**
- * The single per-user omp daemon process (`__omp_worker_daemon`): one
+ * The single per-user continuum daemon process (`__continuum_worker_daemon`): one
  * control listener with hello/token auth, dispatch into the {@link UnitTable},
  * raw tunnels after `attach`, board/completion fan-out, a local touch broker,
  * idle exit, and in-place re-exec into a newer client's build on `upgrade`.
  */
 import * as fs from "node:fs/promises";
-import { execReplace, FileLock, type IpcConnection, IpcServer, TouchBroker } from "@oh-my-pi/pi-natives";
+import { execReplace, FileLock, type IpcConnection, IpcServer, TouchBroker } from "@swcstudio/continuum-natives";
 import {
 	errorMessage,
 	isEnoent,
@@ -15,7 +15,7 @@ import {
 	postmortem,
 	setProcessName,
 	withTimeout,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { daemonBuildId } from "./build";
 import { processStartTime } from "./children";
 import { liveHandover } from "./launch";
@@ -53,7 +53,7 @@ import {
 import { DaemonStartError, recordStartFailure } from "./start-failure";
 import { DaemonStore } from "./store";
 import { type UnitConnection, UnitTable } from "./units";
-import { type Returned, each, eachAsync, forInKeys, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, eachAsync, forInKeys, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Control lines carry whole launch environments; tunnels are unframed. */
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
@@ -256,7 +256,7 @@ class Daemon {
 		this.#server = tcp
 			? await IpcServer.listenTcp(tcp.host, tcp.port, LISTEN_OPTIONS, accept)
 			: await IpcServer.listen(daemonEndpoint(), LISTEN_OPTIONS, accept);
-		logger.debug("omp daemon listening", { pid: process.pid, build: daemonBuildId(), tcp });
+		logger.debug("continuum daemon listening", { pid: process.pid, build: daemonBuildId(), tcp });
 	}
 
 	/** Stop every non-detached unit, close everything, and let the process exit. */
@@ -522,7 +522,7 @@ class Daemon {
 		await this.#units.releaseLogs();
 		// From here to the exec nothing awaits: no callback of this image can run in between.
 		const keepFds = this.#units.reexecFds();
-		logger.debug("omp daemon re-exec", { from: daemonBuildId(), to: hello.client.build, keepFds });
+		logger.debug("continuum daemon re-exec", { from: daemonBuildId(), to: hello.client.build, keepFds });
 		try {
 			// Closed explicitly so no store fd crosses the exec, whatever its close-on-exec flag.
 			this.#store.close();
@@ -598,7 +598,7 @@ async function acquireDaemonLock(retryMs: number): Promise<FileLock | undefined>
 						return returning(lock);
 					}
 					lock.release();
-					logger.debug("Another omp daemon is re-executing; stepping aside", { pid: handover.pid });
+					logger.debug("Another continuum daemon is re-executing; stepping aside", { pid: handover.pid });
 					return returning(undefined);
 				}
 				if (Date.now() >= deadline) return returning(undefined);
@@ -616,10 +616,10 @@ export async function startDaemonFromEnvironment(): Promise<void> {
 	// Native lock: the OS releases it however this process ends. A re-exec'd image waits out a daemon stepping aside.
 	const lock = await acquireDaemonLock(resumed ? LOCK_HANDOVER_TIMEOUT_MS : 0);
 	if (!lock) {
-		logger.debug("Another omp daemon holds the lock");
+		logger.debug("Another continuum daemon holds the lock");
 		return;
 	}
-	setProcessName("omp daemon");
+	setProcessName("continuum daemon");
 	let store: DaemonStore | undefined;
 	let daemon: Daemon | undefined;
 	let started = false;
@@ -634,7 +634,7 @@ export async function startDaemonFromEnvironment(): Promise<void> {
 			graceMsFromEnv(DAEMON_RESUME_LEASE_GRACE_ENV, DAEMON_RESUME_LEASE_GRACE_MS),
 			graceMsFromEnv(DAEMON_IDLE_EXIT_GRACE_ENV, DAEMON_IDLE_EXIT_GRACE_MS, { allowInfinite: true }),
 		);
-		const cancelCleanup = postmortem.register("omp-daemon", () => daemon?.shutdown());
+		const cancelCleanup = postmortem.register("continuum-daemon", () => daemon?.shutdown());
 		try {
 			await daemon.start();
 			started = true;

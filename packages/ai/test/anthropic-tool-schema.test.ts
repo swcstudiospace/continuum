@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { normalizeAnthropicToolSchema, streamAnthropic } from "@oh-my-pi/pi-ai/providers/anthropic";
-import type { MessageCreateParams } from "@oh-my-pi/pi-ai/providers/anthropic-wire";
-import type { Tool } from "@oh-my-pi/pi-ai/types";
+import { normalizeAnthropicToolSchema, streamAnthropic } from "@swcstudio/continuum-ai/providers/anthropic";
+import type { MessageCreateParams } from "@swcstudio/continuum-ai/providers/anthropic-wire";
+import type { Tool } from "@swcstudio/continuum-ai/types";
 import { inspectPayload, modelFixture, userContext } from "./helpers/uai9";
 
 // One refused name fails the whole request, so Claude gets the other tools; hosts with other rules get them all.

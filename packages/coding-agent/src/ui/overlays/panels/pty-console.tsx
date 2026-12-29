@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The interactive console: a program on a pseudo-terminal the user drives
  * (`bash` with `pty`). The head names the command and its state, the body is
@@ -13,14 +13,14 @@
  * output and reads `cursorAfterText()` for its input-wait heuristic; keys and
  * pastes leave through `onInput` as the bytes a terminal would send.
  */
-import { type JSXNode, type KeyEvent, nativeRendering, type Signal, signal } from "@oh-my-pi/pi-tui";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import { type JSXNode, type KeyEvent, nativeRendering, type Signal, signal } from "@swcstudio/continuum-tui";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import { ActionButton } from "./common";
 import { consoleStateLabel, type PtyConsoleTerm } from "../../styles/panels/pty-console";
 import { PtyReplay, styleReplayedRow } from "../../transcript/pty-replay";
 import { rowsRole, type SheetAttributes } from "../sheet";
-import { drain, each } from "@oh-my-pi/pi-continuum/unfold";
+import { drain, each } from "@swcstudio/continuum-kernel/unfold";
 
 /** The run's state: running, then how it ended. */
 export type PtyConsoleState = "running" | "complete" | "timed_out" | "killed";
@@ -240,7 +240,7 @@ function stateSpan(state: PtyConsoleState, exitCode: number | undefined): TspSpa
  * the keyboard from the program (a password prompt's keys must not reach the composer).
  */
 export const CONSOLE_SHEET: SheetAttributes = {
-	role: "omp.overlay.console",
+	role: "continuum.overlay.console",
 	anchor: "top",
 	size: "lg",
 	aria: "Console",
@@ -257,7 +257,7 @@ export function PtyConsole(props: {
 	const native = nativeRendering();
 	return (
 		<col
-			role={rowsRole("omp.overlay.console")}
+			role={rowsRole("continuum.overlay.console")}
 			gap="sm"
 			term={(): PtyConsoleTerm => ({
 				command: model.command,
@@ -273,11 +273,11 @@ export function PtyConsole(props: {
 			}}
 		>
 			{native ? (
-				<row key="head" role="omp.console.head" gap="sm" align="center">
+				<row key="head" role="continuum.console.head" gap="sm" align="center">
 					<icon key="icon" name="terminal" tone="muted" />
 					<text
 						key="command"
-						role="omp.console.command"
+						role="continuum.console.command"
 						grow={1}
 						wrap="none"
 						truncate="end"
@@ -341,7 +341,7 @@ export function PtyConsole(props: {
 			)}
 			{() =>
 				native ? null : model.state() === "running" ? (
-					<row key="footer" role="omp.actions" align="center" gap="sm">
+					<row key="footer" role="continuum.actions" align="center" gap="sm">
 						<text spans={[{ s: "dim", t: "Input forwarded to PTY" }]} />
 						<spacer grow={1} />
 						<ActionButton

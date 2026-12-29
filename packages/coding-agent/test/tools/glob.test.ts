@@ -1,12 +1,12 @@
 import { describe, expect, test, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import type { GlobToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/glob";
-import { postProcessToolResult } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
-import { formatOutputNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta-format";
-import { FileType } from "@oh-my-pi/pi-natives";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import type { GlobToolDetails } from "@swcstudio/continuum-coding-agent/tools/details/glob";
+import { postProcessToolResult } from "@swcstudio/continuum-coding-agent/tools/output-meta";
+import { formatOutputNotice } from "@swcstudio/continuum-coding-agent/tools/output-meta-format";
+import { FileType } from "@swcstudio/continuum-natives";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { Settings } from "../../src/config/settings";
 import type { ToolSession } from "../../src/tools";
 import { GlobTool, type GlobToolInput } from "../../src/tools/glob";

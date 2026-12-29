@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { clearOmpExtensionCliRoots } from "@oh-my-pi/pi-coding-agent/discovery/omp-extension-roots";
-import { runRootCommand } from "@oh-my-pi/pi-coding-agent/main";
-import { type CreateAgentSessionOptions, createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { clearContinuumExtensionCliRoots } from "@swcstudio/continuum-coding-agent/discovery/continuum-extension-roots";
+import { runRootCommand } from "@swcstudio/continuum-coding-agent/main";
+import { type CreateAgentSessionOptions, createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 
 const STOP = "stop after the first session";
 
 // `runRootCommand` registers the CLI's extension roots (`--no-extensions` → explicit-only) process-wide.
-afterEach(() => clearOmpExtensionCliRoots());
+afterEach(() => clearContinuumExtensionCliRoots());
 
 /**
  * Runs startup for `argv` with `settings` configured, hands the first session's options to `onSession`, then stops
@@ -47,7 +47,7 @@ async function runStartup(
  * name the model can reach.
  */
 async function startupToolNames(argv: string[], settings: Readonly<Record<string, unknown>> = {}): Promise<string[]> {
-	using agentDir = TempDir.createSync("omp-headless-tools-");
+	using agentDir = TempDir.createSync("continuum-headless-tools-");
 	let toolNames: string[] | undefined;
 	await runStartup(argv, settings, async options => {
 		const { session } = await createAgentSession({

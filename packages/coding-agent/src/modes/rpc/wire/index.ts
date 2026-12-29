@@ -1,7 +1,7 @@
 /**
  * RPC wire schema: the single source the client libraries are generated from.
  *
- * Definitions are omptype schemas grouped by domain (`content`, `state`,
+ * Definitions are continuum-schema schemas grouped by domain (`content`, `state`,
  * `events`, `frames`) plus the command table (`commands`). `buildRpcWireBundle`
  * resolves them in one scope and emits a JSON Schema 2020-12 bundle with an
  * `x-rpc` section (commands and notification union) that language generators
@@ -13,14 +13,14 @@
  * `rpc-types.ts` stays the server's hand-written view; the conformance test in
  * `test/rpc-wire` keeps the generated TypeScript types and it in agreement.
  */
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import { type RpcCommandSpec, rpcCommands } from "./commands";
 import { messageDefs, modelDefs } from "./content";
 import { doc, type WireDefs } from "./dsl";
 import { eventDefs } from "./events";
 import { frameDefs } from "./frames";
 import { stateDefs } from "./state";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 export type { RpcCommandSpec } from "./commands";
 

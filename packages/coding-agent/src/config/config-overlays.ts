@@ -1,18 +1,18 @@
 /**
- * `--config` / `PI_CONFIG_FILES` overlay files, located and read without the settings registry so the
+ * `--config` / `CONTINUUM_CONFIG_FILES` overlay files, located and read without the settings registry so the
  * CLI can check them before its first frame (`overlaysKeepPrepaint` in `modes/startup-composer.ts`);
  * `Settings` migrates and merges them into its overlay layer.
  */
 import * as path from "node:path";
-import { isEnoent } from "@oh-my-pi/pi-utils/fs-error";
-import { expandTilde } from "@oh-my-pi/pi-utils/path";
-import { configBaseDir } from "@oh-my-pi/pi-utils/project-trust";
-import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
+import { isEnoent } from "@swcstudio/continuum-utils/fs-error";
+import { expandTilde } from "@swcstudio/continuum-utils/path";
+import { configBaseDir } from "@swcstudio/continuum-utils/project-trust";
+import { isRecord } from "@swcstudio/continuum-utils/type-guards";
 import { YAML } from "bun";
 
-/** Overlay files in merge order: `PI_CONFIG_FILES` entries, then `files` (the `--config` values), resolved against `cwd`. */
+/** Overlay files in merge order: `CONTINUUM_CONFIG_FILES` entries, then `files` (the `--config` values), resolved against `cwd`. */
 export function configOverlayPaths(cwd: string, files: readonly string[] = []): string[] {
-	const env = process.env.PI_CONFIG_FILES?.split(path.delimiter).filter(Boolean) ?? [];
+	const env = process.env.CONTINUUM_CONFIG_FILES?.split(path.delimiter).filter(Boolean) ?? [];
 	const base = configBaseDir(cwd);
 	return [...env, ...files].map(file => path.resolve(base, expandTilde(file)));
 }

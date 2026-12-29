@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { type AuthStorage, createAssistantMessageEventStream } from "@oh-my-pi/pi-ai";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgRetryFallbackChains } from "@oh-my-pi/pi-coding-agent/session/settings";
-import { runSearchQuery } from "@oh-my-pi/pi-coding-agent/web/search";
-import type { SearchParams } from "@oh-my-pi/pi-coding-agent/web/search/provider";
+import { type AuthStorage, createAssistantMessageEventStream } from "@swcstudio/continuum-ai";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgRetryFallbackChains } from "@swcstudio/continuum-coding-agent/session/settings";
+import { runSearchQuery } from "@swcstudio/continuum-coding-agent/web/search";
+import type { SearchParams } from "@swcstudio/continuum-coding-agent/web/search/provider";
 import { createInMemoryAuthStorage } from "../../helpers/agent-session-setup";
 
 const sourceId = "test://extension-provider-search";

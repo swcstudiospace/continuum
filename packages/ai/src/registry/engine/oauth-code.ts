@@ -3,8 +3,12 @@
  * through the configured callback transport, followed by the declared token
  * exchange, credential projection, userinfo enrichment and after-exchange hook.
  */
-import type { CompiledAuthProvider, CompiledCallback, CompiledOAuthCodeLogin } from "@oh-my-pi/pi-catalog/compat/types";
-import { $env } from "@oh-my-pi/pi-utils";
+import type {
+	CompiledAuthProvider,
+	CompiledCallback,
+	CompiledOAuthCodeLogin,
+} from "@swcstudio/continuum-catalog/compat/types";
+import { $env } from "@swcstudio/continuum-utils";
 import * as AIError from "../../error";
 import type { FetchImpl } from "../../types";
 import { validateApiKeyAgainstModelsEndpoint } from "../api-key-validation";
@@ -22,7 +26,7 @@ import {
 	type TemplateVars,
 	throwIfCancelled,
 } from "./common";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 function isLoopbackHost(hostname: string): boolean {
 	return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
@@ -32,7 +36,7 @@ function isLoopbackHost(hostname: string): boolean {
  * Set on the remote command by `auth-broker login --via` to the one port its SSH tunnel forwards:
  * a configurable listener binds it, and no login moves to another port.
  */
-export const BROKER_CALLBACK_PORT_ENV = "OMP_AUTH_BROKER_CALLBACK_PORT";
+export const BROKER_CALLBACK_PORT_ENV = "CONTINUUM_AUTH_BROKER_CALLBACK_PORT";
 
 function portFromEnv(name: string | undefined, provider: string, min: number): number | undefined {
 	const raw = name && $env[name]?.trim();

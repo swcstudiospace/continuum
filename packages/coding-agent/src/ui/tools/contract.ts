@@ -5,11 +5,11 @@
  * and its result to a {@link ToolView}: the head facts of the `tool` node and
  * a body of TSP nodes. The transcript's tool block wraps that in one `tool`
  * node; a Tern terminal draws it natively and the terminal backend paints it
- * with the `omp.tool.*` styles (`src/ui/styles/tools/*`). A presenter never
+ * with the `continuum.tool.*` styles (`src/ui/styles/tools/*`). A presenter never
  * draws rows, measures widths or picks colors.
  */
-import type { TspPickerAction, TspPreview, TspText, TspTone, TspToolProps } from "@oh-my-pi/pi-wire";
-import type { JSXNode } from "@oh-my-pi/pi-tui";
+import type { TspPickerAction, TspPreview, TspText, TspTone, TspToolProps } from "@swcstudio/continuum-wire";
+import type { JSXNode } from "@swcstudio/continuum-tui";
 
 /** What the transcript knows about a call while presenting it. */
 export interface ToolViewState {

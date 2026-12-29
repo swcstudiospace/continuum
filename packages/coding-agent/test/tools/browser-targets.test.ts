@@ -2,25 +2,29 @@ import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:te
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createBrowserPrelude, resolveBrowserKind } from "@oh-my-pi/pi-coding-agent/tools/browser";
-import { cdpTargets, findFreeCdpPort, findRelayForTarget } from "@oh-my-pi/pi-coding-agent/tools/browser/attach";
-import * as discovery from "@oh-my-pi/pi-coding-agent/tools/browser/relay/discovery";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createBrowserPrelude, resolveBrowserKind } from "@swcstudio/continuum-coding-agent/tools/browser";
+import {
+	cdpTargets,
+	findFreeCdpPort,
+	findRelayForTarget,
+} from "@swcstudio/continuum-coding-agent/tools/browser/attach";
+import * as discovery from "@swcstudio/continuum-coding-agent/tools/browser/relay/discovery";
 import {
 	DISCARDED_TABS_PROTOCOL_VERSION,
 	type TabSnapshot,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/relay/protocol";
-import { type RelayServer, startRelayServer } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/server";
-import { relayNativeHostLauncher } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/native-host-manifest";
-import * as registry from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
-import * as windowsDiscovery from "@oh-my-pi/pi-coding-agent/tools/browser/relay/windows-discovery";
-import * as networking from "@oh-my-pi/pi-coding-agent/tools/browser/relay/wsl-networking";
-import type { WorkerInbound, WorkerOutbound } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-protocol";
-import * as tabSupervisor from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import { getTab, releaseTab, type TabSession } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { getBrowserRelayInstallRegistryFile } from "@oh-my-pi/pi-utils/dirs";
+} from "@swcstudio/continuum-coding-agent/tools/browser/relay/protocol";
+import { type RelayServer, startRelayServer } from "@swcstudio/continuum-coding-agent/tools/browser/relay/server";
+import { relayNativeHostLauncher } from "@swcstudio/continuum-coding-agent/tools/browser/relay/native-host-manifest";
+import * as registry from "@swcstudio/continuum-coding-agent/tools/browser/registry";
+import * as windowsDiscovery from "@swcstudio/continuum-coding-agent/tools/browser/relay/windows-discovery";
+import * as networking from "@swcstudio/continuum-coding-agent/tools/browser/relay/wsl-networking";
+import type { WorkerInbound, WorkerOutbound } from "@swcstudio/continuum-coding-agent/tools/browser/tab-protocol";
+import * as tabSupervisor from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import { getTab, releaseTab, type TabSession } from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
+import { isRecord } from "@swcstudio/continuum-utils";
+import { getBrowserRelayInstallRegistryFile } from "@swcstudio/continuum-utils/dirs";
 import { rejectionOf } from "../helpers/rejection";
 import { type FakeAnswer, type FakeDaemon, startFakeDaemon } from "./tern-fake-daemon";
 
@@ -32,14 +36,14 @@ const BLOCKS = [
 	{ block: 7, url: "https://docs.example/c", title: "Docs C", owner: null, shown: true, driven: false },
 ];
 
-// PI_CONFIG_DIR is cleared too, so a mocked home holds the relay's files.
+// CONTINUUM_CONFIG_DIR is cleared too, so a mocked home holds the relay's files.
 const ENV_KEYS = [
 	"TERN_PANE_SOCKET",
 	"TERN_PANE",
-	"PI_BROWSER_TERN",
-	"PI_BROWSER_RELAY",
-	"PI_PANEL_RELAY_URL",
-	"PI_CONFIG_DIR",
+	"CONTINUUM_BROWSER_TERN",
+	"CONTINUUM_BROWSER_RELAY",
+	"CONTINUUM_PANEL_RELAY_URL",
+	"CONTINUUM_CONFIG_DIR",
 ];
 let savedEnv: Map<string, string | undefined>;
 
@@ -115,7 +119,7 @@ async function invoke(tool: ToolSession, parameters: Record<string, unknown>) {
 }
 
 describe("browser targets in Tern", () => {
-	it("lists the window's browser blocks and names the omp tab holding an adopted one", async () => {
+	it("lists the window's browser blocks and names the continuum tab holding an adopted one", async () => {
 		await startWindow(BLOCKS);
 		const tool = session();
 		opened.push("docs");
@@ -236,7 +240,7 @@ async function windowsKind(port: number) {
 
 describe("browser open with a mirrored WSL relay", () => {
 	it("reuses the verified name but refuses a different relay, even on the same port", async () => {
-		process.env.PI_BROWSER_RELAY = "1";
+		process.env.CONTINUUM_BROWSER_RELAY = "1";
 		const realWorker = globalThis.Worker;
 		let workers = 0;
 		const old = startRelayServer({ port: 0 });
@@ -305,8 +309,8 @@ describe("browser open with a mirrored WSL relay", () => {
 			// The relay discovery last verified answers its identity again: no new helper launch.
 			expect(windows).toHaveBeenCalledTimes(3);
 
-			process.env.PI_BROWSER_RELAY = "only";
-			process.env.PI_PANEL_RELAY_URL = replacementKind.cdpUrl;
+			process.env.CONTINUUM_BROWSER_RELAY = "only";
+			process.env.CONTINUUM_PANEL_RELAY_URL = replacementKind.cdpUrl;
 			const panel = session({ "browser.relayUrl": "///" });
 			await expect(invoke(panel, open)).rejects.toThrow(/bound to a different browser/);
 			expect((await invoke(panel, { ...open, name: panelName })).text).toStartWith(`Opened tab "${panelName}"`);
@@ -324,7 +328,7 @@ describe("browser open with a mirrored WSL relay", () => {
 
 describe("browser targets with the relay", () => {
 	it("rediscovers a rotated Windows relay instead of listing the old browser", async () => {
-		process.env.PI_BROWSER_RELAY = "1";
+		process.env.CONTINUUM_BROWSER_RELAY = "1";
 		const mode = spyOn(networking, "getWslNetworkingMode").mockReturnValue("mirrored");
 		const local = spyOn(discovery, "discoverRelayEndpoints").mockResolvedValue([]);
 		const windows = spyOn(windowsDiscovery, "discoverWindowsRelay");
@@ -366,7 +370,7 @@ describe("browser targets with the relay", () => {
 	});
 
 	it("names a native host launcher that cannot run, and every repair, when no relay is found", async () => {
-		const home = await fs.mkdtemp(path.join(os.tmpdir(), "omp-relay-absent-"));
+		const home = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-relay-absent-"));
 		spyOn(os, "homedir").mockReturnValue(home);
 		// Mirrored WSL would look for a Windows relay instead.
 		spyOn(networking, "getWslNetworkingMode").mockReturnValue(undefined);
@@ -427,7 +431,7 @@ describe("browser targets with a relay per Chrome profile", () => {
 		olderTabs: TabSnapshot[],
 		newerTabs: TabSnapshot[],
 	): Promise<{ cleanup(): Promise<void>; newer: string; older: string }> {
-		const home = await fs.mkdtemp(path.join(os.tmpdir(), "omp-relay-profiles-"));
+		const home = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-relay-profiles-"));
 		const homedir = spyOn(os, "homedir").mockReturnValue(home);
 		const olderPort = await findFreeCdpPort();
 		const older = startRelayServer({ port: olderPort });
@@ -586,9 +590,11 @@ describe("browser targets with a relay per Chrome profile", () => {
 				kind: "connected",
 				cdpUrl: "http://127.0.0.1:9222",
 			});
-			// PI_BROWSER_RELAY=0 stays the kill switch for a relay named by URL.
+			// CONTINUUM_BROWSER_RELAY=0 stays the kill switch for a relay named by URL.
 			expect(
-				await resolveBrowserKind({ action: "open", app: relays.newer }, session(), { PI_BROWSER_RELAY: "0" }),
+				await resolveBrowserKind({ action: "open", app: relays.newer }, session(), {
+					CONTINUUM_BROWSER_RELAY: "0",
+				}),
 			).toEqual({ kind: "connected", cdpUrl: relays.newer });
 		} finally {
 			await relays.cleanup();

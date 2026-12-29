@@ -2,8 +2,8 @@
 //!
 //! A host passes a [`ShellFilesystem`] whose `handler` services filesystem
 //! operations through a promise-returning callback. The bridge implements
-//! [`omp_vfs::FileSystem`] over that callback, so shell redirections, globs,
-//! `cd`, and every in-process utility see host-provided paths as a real
+//! [`continuum_vfs::FileSystem`] over that callback, so shell redirections,
+//! globs, `cd`, and every in-process utility see host-provided paths as a real
 //! filesystem — no argv rewriting and no temporary host copies.
 //!
 //! Wire rules:
@@ -35,17 +35,17 @@ use std::{
 };
 
 use async_trait::async_trait;
+use continuum_vfs::{
+	BlockingFs, CanonicalizeOptions, DirEntry, DirOptions, File, FileHandle, FileKind, FileSystem,
+	FileTime, FileType, Fs, Metadata, MissingHandling, NodeKind, OpenOptions, Permissions, ReadDir,
+	ResolveMode, StatFs, SymlinkKind,
+};
 use napi::{
 	Env, Status,
 	bindgen_prelude::{BigInt, Buffer, Either, Promise, Uint8Array},
 	threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode, UnknownReturnValue},
 };
 use napi_derive::napi;
-use omp_vfs::{
-	BlockingFs, CanonicalizeOptions, DirEntry, DirOptions, File, FileHandle, FileKind, FileSystem,
-	FileTime, FileType, Fs, Metadata, MissingHandling, NodeKind, OpenOptions, Permissions, ReadDir,
-	ResolveMode, StatFs, SymlinkKind,
-};
 
 use super::{change_privacy::FileChangePrivacy, changes::FileChangeSink};
 
@@ -462,8 +462,9 @@ pub struct ShellFilesystem {
 	/// target of a redirection, once the command is done with it. Eligible
 	/// non-ignored host text files in Git worktrees are reported, at most
 	/// 4 MiB each. Spawned programs report writes through Linux syscall
-	/// tracking or the shared daemon route (`PI_TOUCH_SOCK`, `PI_TOUCH_ID`)
-	/// exposed to interpreter hooks and cooperative commands such as ovnfs.
+	/// tracking or the shared daemon route (`CONTINUUM_TOUCH_SOCK`,
+	/// `CONTINUUM_TOUCH_ID`) exposed to interpreter hooks and cooperative
+	/// commands such as ovnfs.
 	#[napi(ts_type = "(error: Error | null, change: ShellFileChange) => void")]
 	pub on_file_change:     Option<ShellFileChangeHandler>,
 	/// Called each time the run's work escalates: first `read` (a file read
@@ -675,7 +676,7 @@ enum Reply {
 impl JsFileSystem {
 	/// Whether `path` goes to the host callback.
 	fn routed(&self, path: &Path) -> bool {
-		!self.native_local_paths || omp_vfs::is_virtual_path(path)
+		!self.native_local_paths || continuum_vfs::is_virtual_path(path)
 	}
 
 	const fn stamp(&self, mut request: ShellFsRequest) -> ShellFsRequest {
@@ -712,7 +713,7 @@ impl JsFileSystem {
 		let resolve = |redirect: Option<String>, original: &Path| match redirect {
 			Some(local) => Ok(PathBuf::from(local)),
 			None if !self.routed(original) => Ok(original.to_path_buf()),
-			None => Err(omp_vfs::crosses_devices()),
+			None => Err(continuum_vfs::crosses_devices()),
 		};
 		Ok(Some((resolve(response.local, path)?, resolve(response.local_target, target)?)))
 	}
@@ -720,7 +721,7 @@ impl JsFileSystem {
 	/// Rebase a native listing entry under the routed directory spelling.
 	fn rebase_entry(dir: &Path, entry: DirEntry) -> DirEntry {
 		let name = entry.file_name();
-		let path = omp_vfs::child_path(dir, &name);
+		let path = continuum_vfs::child_path(dir, &name);
 		let rebased = DirEntry::new(path, name, entry.file_type().ok());
 		// One local `lstat` now instead of a host round trip per later lookup.
 		match entry.metadata() {
@@ -755,7 +756,7 @@ impl FileSystem for JsFileSystem {
 		match (response.local, response.handle) {
 			(Some(local), None) if response.readonly == Some(true) => {
 				if options.is_writable() || options.is_truncate() || options.is_create() {
-					return Err(omp_vfs::read_only_filesystem());
+					return Err(continuum_vfs::read_only_filesystem());
 				}
 				let file = self.native.open_with(Path::new(&local), options).await?;
 				Ok(File::from_handle(ReadOnlyFile { file }))
@@ -1356,7 +1357,7 @@ impl FileHandle for ReadOnlyFile {
 	}
 
 	async fn write(&self, _buf: &[u8]) -> io::Result<usize> {
-		Err(omp_vfs::read_only_filesystem())
+		Err(continuum_vfs::read_only_filesystem())
 	}
 
 	async fn seek(&self, pos: SeekFrom) -> io::Result<u64> {
@@ -1368,15 +1369,15 @@ impl FileHandle for ReadOnlyFile {
 	}
 
 	async fn set_len(&self, _size: u64) -> io::Result<()> {
-		Err(omp_vfs::read_only_filesystem())
+		Err(continuum_vfs::read_only_filesystem())
 	}
 
 	async fn set_permissions(&self, _permissions: Permissions) -> io::Result<()> {
-		Err(omp_vfs::read_only_filesystem())
+		Err(continuum_vfs::read_only_filesystem())
 	}
 
 	async fn set_times(&self, _accessed: FileTime, _modified: FileTime) -> io::Result<()> {
-		Err(omp_vfs::read_only_filesystem())
+		Err(continuum_vfs::read_only_filesystem())
 	}
 
 	async fn is_locked(&self) -> io::Result<bool> {
@@ -1566,7 +1567,7 @@ fn entry_from_wire(dir: &Path, wire: ShellFsDirEntry) -> io::Result<DirEntry> {
 		return Err(protocol_error(&format!("invalid directory entry name {:?}", wire.name)));
 	}
 	let name = OsString::from(wire.name);
-	let path = omp_vfs::child_path(dir, &name);
+	let path = continuum_vfs::child_path(dir, &name);
 	let file_type = FileType::from_kind(file_kind_from_wire(wire.file_type));
 	let entry = DirEntry::new(path, name, Some(file_type));
 	Ok(match wire.metadata {
@@ -1615,7 +1616,7 @@ fn error_from_wire(error: ShellFsError) -> io::Error {
 	}
 	#[cfg(not(unix))]
 	if error.code == "ECANCELED" {
-		return omp_vfs::cancelled();
+		return continuum_vfs::cancelled();
 	}
 	#[cfg(not(unix))]
 	let kind = kind_for_code(&error.code);

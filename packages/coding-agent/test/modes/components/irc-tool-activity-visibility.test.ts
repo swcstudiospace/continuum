@@ -1,13 +1,13 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test";
-import type { ToolCall, UserMessage } from "@oh-my-pi/pi-ai";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
-import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
-import type { CustomMessage } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
-import { jsx } from "@oh-my-pi/pi-tui/jsx-runtime";
-import { corpusEnvironment, describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
+import type { ToolCall, UserMessage } from "@swcstudio/continuum-ai";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EventController } from "@swcstudio/continuum-coding-agent/modes/controllers/event-controller";
+import { UiHelpers } from "@swcstudio/continuum-coding-agent/modes/utils/ui-helpers";
+import type { CustomMessage } from "@swcstudio/continuum-coding-agent/session/transcript/messages";
+import { jsx } from "@swcstudio/continuum-tui/jsx-runtime";
+import { corpusEnvironment, describeTree } from "@swcstudio/continuum-tui/testing/corpus";
 import { contextDisplay, createInteractiveModeContext, renderTranscript } from "../../helpers/interactive-mode-context";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { type NativeNode, nativeShell } from "../../helpers/native-shell";
 import { assistantMessage } from "../../helpers/ucodingagen12";
 
@@ -101,8 +101,8 @@ function workRuns(main: readonly NativeNode[]): NativeNode[][] {
 			node.p.hidden === true ||
 			node.p.chatPart === "note" ||
 			node.p.chatPart === "notice" ||
-			String(node.p.role).startsWith("omp.notice.") ||
-			(node.p.role === "omp.assistant" && node.c.length === 0);
+			String(node.p.role).startsWith("continuum.notice.") ||
+			(node.p.role === "continuum.assistant" && node.c.length === 0);
 		if (node.k === "tool") steps++;
 		else if (steps === 0 || !addsNothing) {
 			close();
@@ -159,7 +159,7 @@ describe("IRC tool activity visibility", () => {
 		const [block] = helpers.addMessageToChat(steer);
 		if (!block) throw new Error("the steer drew no block");
 		const tree = JSON.stringify(describeTree(block.node, corpusEnvironment("dark"), 120));
-		expect(tree).toContain('"role":"omp.irc.incoming"');
+		expect(tree).toContain('"role":"continuum.irc.incoming"');
 		expect(tree).toContain("Main");
 		expect(tree).toContain(body);
 		expect(renderTranscript(ctx).join("\n")).toContain(body);
@@ -187,8 +187,8 @@ describe("IRC tool activity visibility", () => {
 
 			const main = ui.surface().main;
 			// Wrapped coordination stands as the activity column, a parent steer as the card itself.
-			const coordination = main.find(node => node.p.role === "omp.activity");
-			const parentSteer = main.find(node => node.p.role === "omp.irc.incoming");
+			const coordination = main.find(node => node.p.role === "continuum.activity");
+			const parentSteer = main.find(node => node.p.role === "continuum.irc.incoming");
 			if (!coordination || !parentSteer) throw new Error("an IRC block is missing from main");
 			expect([coordination.p.chatPart, parentSteer.p.chatPart]).toEqual(["note", "note"]);
 			// One run from the first tool on: all three tools under one head, both IRC blocks inside it.
@@ -255,7 +255,7 @@ describe("IRC tool activity visibility", () => {
 				await toolStep(controller, "read-b", 3);
 
 				const main = ui.surface().main;
-				const block = main.find(node => node.p.role === "omp.activity");
+				const block = main.find(node => node.p.role === "continuum.activity");
 				if (!block) throw new Error(`the ${kind} notice is missing from main`);
 				expect(block.p.chatPart).toBe("note");
 				const runs = workRuns(main);

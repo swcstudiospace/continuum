@@ -1,7 +1,7 @@
-"""omp IDA worker: drives one idalib database over an NDJSON socket protocol.
+"""continuum IDA worker: drives one idalib database over an NDJSON socket protocol.
 
 Launched as `worker.py --socket PATH` (Unix socket) or `worker.py --port-file PATH` (loopback TCP;
-the bound port is written to PATH). The omp daemon connects, sends `{"token": $OMP_DISASM_WORKER_TOKEN}`
+the bound port is written to PATH). The continuum daemon connects, sends `{"token": $CONTINUUM_DISASM_WORKER_TOKEN}`
 as its first line, then speaks:
 
 Request:  {"id": int, "method": str, "params": dict}
@@ -52,7 +52,7 @@ def _listen():
     raise SystemExit("usage: worker.py --socket PATH | --port-file PATH")
 
 
-_TOKEN = os.environ.pop("OMP_DISASM_WORKER_TOKEN", "")
+_TOKEN = os.environ.pop("CONTINUUM_DISASM_WORKER_TOKEN", "")
 _listener = _listen()
 # Set by SIGTERM: the main loop saves and exits once the running request (if any) finishes.
 _terminate = False
@@ -814,7 +814,7 @@ def _accept_connections():
         except OSError:
             traceback.print_exc()
             return True
-        threading.Thread(target=_read_requests, args=(conn,), name="omp-ida-conn", daemon=True).start()
+        threading.Thread(target=_read_requests, args=(conn,), name="continuum-ida-conn", daemon=True).start()
 
     unfold(step)
 
@@ -953,7 +953,7 @@ def _handle(line):
 
 
 def main():
-    threading.Thread(target=_accept_connections, name="omp-ida-accept", daemon=True).start()
+    threading.Thread(target=_accept_connections, name="continuum-ida-accept", daemon=True).start()
     def step():
         try:
             if _terminate:

@@ -712,7 +712,7 @@ fn a_dead_sessions_mark_on_a_row_we_hold_leaves_it_typeable() {
 	let (code, _) = map.lookup(check).unwrap();
 	// A killed session's mark on the same row and keysym: its window is gone.
 	let atom = other
-		.intern_atom(false, b"_OMP_TEXT_KEYCODES")
+		.intern_atom(false, b"_CONTINUUM_TEXT_KEYCODES")
 		.unwrap()
 		.reply()
 		.unwrap()

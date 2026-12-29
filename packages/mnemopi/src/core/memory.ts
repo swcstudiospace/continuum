@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
-import type { Api, ApiKey, Model } from "@oh-my-pi/pi-ai";
-import { popLoopPhase, pushLoopPhase, withLoopPhase } from "@oh-my-pi/pi-utils";
+import type { Api, ApiKey, Model } from "@swcstudio/continuum-ai";
+import { popLoopPhase, pushLoopPhase, withLoopPhase } from "@swcstudio/continuum-utils";
 
 import { dbPath as configuredDbPath } from "../config";
 import { closeQuietly } from "../db";
@@ -20,7 +20,7 @@ import {
 	resolveEmbeddingProvider,
 	withMnemopiRuntimeOptions,
 } from "./runtime-options";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export interface MnemopiOptions {
 	readonly db?: Database;

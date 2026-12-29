@@ -2,19 +2,23 @@ import { afterAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { findFreeCdpPort } from "@oh-my-pi/pi-coding-agent/tools/browser/attach";
-import { ensureChromiumExecutable } from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
-import { acquireBrowser, type BrowserKind, releaseBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
-import { waitForRelayExtension } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/probe";
-import { startRelayServer } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/server";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { findFreeCdpPort } from "@swcstudio/continuum-coding-agent/tools/browser/attach";
+import { ensureChromiumExecutable } from "@swcstudio/continuum-coding-agent/tools/browser/launch";
+import {
+	acquireBrowser,
+	type BrowserKind,
+	releaseBrowser,
+} from "@swcstudio/continuum-coding-agent/tools/browser/registry";
+import { waitForRelayExtension } from "@swcstudio/continuum-coding-agent/tools/browser/relay/probe";
+import { startRelayServer } from "@swcstudio/continuum-coding-agent/tools/browser/relay/server";
 import {
 	acquireTab,
 	getTabsMapForTest,
 	releaseTab,
 	runInTab,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
+} from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
 import puppeteer, { type Browser, type Page, type WebWorker } from "puppeteer-core";
 import { type FixtureRelayExtension, prepareRelayExtension } from "./browser-relay-fixture";
 import { chromiumAvailable } from "./chromium-probe";
@@ -43,7 +47,7 @@ const site = Bun.serve({
 const origin = `http://127.0.0.1:${site.port}`;
 afterAll(() => site.stop(true));
 
-/** Opens the user's tab selected and the tab omp will drive in the background, which therefore reads hidden. */
+/** Opens the user's tab selected and the tab continuum will drive in the background, which therefore reads hidden. */
 async function openTabs(browser: Browser, openBackground: (url: string) => Promise<unknown>): Promise<Page> {
 	const human = await browser.newPage();
 	await human.goto(`${origin}/human`);
@@ -56,7 +60,7 @@ async function openTabs(browser: Browser, openBackground: (url: string) => Promi
 	return target;
 }
 
-/** Resolves once the page reads hidden: a session ends after omp's connection closes, a beat after the release. */
+/** Resolves once the page reads hidden: a session ends after continuum's connection closes, a beat after the release. */
 async function waitHidden(target: Page): Promise<void> {
 	// rAF polling would never fire in the hidden tab this waits for.
 	await target.waitForFunction(() => document.visibilityState === "hidden", { polling: 50, timeout: 5_000 });
@@ -77,7 +81,7 @@ async function withTabs(kind: BrowserKind, tabs: [string, string][], run: () => 
 const runCode = async (name: string, code: string) =>
 	(await runInTab(name, { code, timeoutMs: 10_000, session })).returnValue;
 
-/** Hovers and clicks the background page through omp, then releases it; hover needs a rendered frame, which a hidden tab never produces. */
+/** Hovers and clicks the background page through continuum, then releases it; hover needs a rendered frame, which a hidden tab never produces. */
 async function driveAndRelease(kind: BrowserKind, target: Page): Promise<void> {
 	const name = `background-${kind.kind}-${process.pid}`;
 	await withTabs(kind, [[name, "Target"]], async () => {
@@ -105,7 +109,7 @@ return [
 			expect.stringContaining("did not become checked"),
 		]);
 		await releaseTab(name);
-		// The page must not stay focus-emulated once omp lets it go.
+		// The page must not stay focus-emulated once continuum lets it go.
 		await waitHidden(target);
 	});
 }
@@ -114,14 +118,14 @@ interface RelayFixture {
 	cdpUrl: string;
 	/** The relay extension's service worker, for reading Chrome's own tab state. */
 	extension: WebWorker;
-	/** The page omp drives, open in a background tab. */
+	/** The page continuum drives, open in a background tab. */
 	target: Page;
 }
 
 /** Headless Chromium running the real relay extension against a relay on a free port, with the tabs of {@link openTabs}. */
 async function withRelay(run: (fixture: RelayFixture) => Promise<void>): Promise<void> {
-	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-relay-background-"));
-	const registryFile = path.join(root, "omp", "installs.json");
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-relay-background-"));
+	const registryFile = path.join(root, "continuum", "installs.json");
 	const server = startRelayServer({ port: 0, group: false, installRegistryFile: registryFile });
 	let browser: Browser | undefined;
 	let install: FixtureRelayExtension | undefined;
@@ -135,7 +139,7 @@ async function withRelay(run: (fixture: RelayFixture) => Promise<void>): Promise
 			pipe: true,
 			enableExtensions: true,
 			userDataDir,
-			env: { ...process.env, PI_CODING_AGENT_DIR: path.join(root, "omp") },
+			env: { ...process.env, CONTINUUM_CODING_AGENT_DIR: path.join(root, "continuum") },
 			args: ["--no-first-run", "--no-default-browser-check", "--use-mock-keychain"],
 		});
 		await browser.installExtension(install.dir);
@@ -166,7 +170,7 @@ async function withRelay(run: (fixture: RelayFixture) => Promise<void>): Promise
 describe.skipIf(!CHROMIUM_AVAILABLE)("background tab input", () => {
 	it("drives a relay tab in the background without selecting it", async () => {
 		await withRelay(async ({ cdpUrl, extension, target }) => {
-			// The relay keeps the tab's debugger session after omp lets go, so the release must end the emulation itself.
+			// The relay keeps the tab's debugger session after continuum lets go, so the release must end the emulation itself.
 			await driveAndRelease({ kind: "relay", cdpUrl }, target);
 			expect(
 				await extension.evaluate(
@@ -200,7 +204,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("background tab input", () => {
 	it("ends a relay page's emulation when its tab worker dies without closing", async () => {
 		await withRelay(async ({ cdpUrl, target }) => {
 			const name = `background-killed-${process.pid}`;
-			// Another live tab keeps omp's relay connection, and with it the page's debugger session, attached.
+			// Another live tab keeps continuum's relay connection, and with it the page's debugger session, attached.
 			const tabs: [string, string][] = [
 				[`background-other-${process.pid}`, "Human"],
 				[name, "Target"],

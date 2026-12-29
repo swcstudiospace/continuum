@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { corpusEnvironment } from "@oh-my-pi/pi-tui/testing/corpus";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { corpusEnvironment } from "@swcstudio/continuum-tui/testing/corpus";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { YAML } from "bun";
 import { Settings } from "../../../../src/config/settings";
 import type { Extension } from "../../../../src/extensibility/inventory/types";
@@ -15,7 +15,7 @@ const live: Settings[] = [];
 let dir: TempDir;
 
 beforeEach(() => {
-	dir = TempDir.createSync("omp-disabled-ext-");
+	dir = TempDir.createSync("continuum-disabled-ext-");
 });
 
 // Pending saves and the agent database live in the temp dir: release them before it goes.
@@ -33,7 +33,7 @@ async function load(globalDisabled: string[], project: Layer = {}, overlay?: Lay
 	const projectDir = path.join(dir.path(), "project");
 	const overlayFile = path.join(dir.path(), "overlay.yml");
 	await Bun.write(path.join(agentDir, "config.yml"), YAML.stringify({ disabledExtensions: globalDisabled }));
-	await Bun.write(path.join(projectDir, ".omp", "config.yml"), YAML.stringify(project));
+	await Bun.write(path.join(projectDir, ".continuum", "config.yml"), YAML.stringify(project));
 	if (overlay) await Bun.write(overlayFile, YAML.stringify(overlay));
 	const settings = await Settings.loadIsolated({
 		cwd: projectDir,
@@ -53,7 +53,7 @@ function skill(id: string, disabled: readonly string[]): Extension {
 		name: id,
 		displayName: id,
 		path: `/skills/${id}/SKILL.md`,
-		source: { provider: "native", providerName: "OMP", level: "user" },
+		source: { provider: "native", providerName: "CONTINUUM", level: "user" },
 		...(disabled.includes(id) ? { state: "disabled", disabledReason: "item-disabled" } : { state: "active" }),
 		raw: {},
 	};
@@ -66,8 +66,8 @@ function mcpOff(name: string): Extension {
 		kind: "mcp",
 		name,
 		displayName: name,
-		path: "/home/u/.omp/agent/mcp.json",
-		source: { provider: "native", providerName: "OMP", level: "user" },
+		path: "/home/u/.continuum/agent/mcp.json",
+		source: { provider: "native", providerName: "CONTINUUM", level: "user" },
 		state: "disabled",
 		disabledReason: "item-disabled",
 		raw: {},

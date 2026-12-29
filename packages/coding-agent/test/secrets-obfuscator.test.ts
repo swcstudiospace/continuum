@@ -7,24 +7,24 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { buildOpenAiNativeHistory } from "@oh-my-pi/pi-agent-core/compaction";
-import type { AssistantMessage, Context, ImageContent, Message } from "@oh-my-pi/pi-ai";
-import { convertMessages } from "@oh-my-pi/pi-ai/providers/google-shared";
-import { buildParams } from "@oh-my-pi/pi-ai/providers/openai-responses";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { buildOpenAiNativeHistory } from "@swcstudio/continuum-agent-core/compaction";
+import type { AssistantMessage, Context, ImageContent, Message } from "@swcstudio/continuum-ai";
+import { convertMessages } from "@swcstudio/continuum-ai/providers/google-shared";
+import { buildParams } from "@swcstudio/continuum-ai/providers/openai-responses";
 import type {
 	ResponseFileSearchToolCall,
 	ResponseFunctionWebSearch,
 	ResponseInputItem,
 	ResponseToolSearchOutputItemParam,
-} from "@oh-my-pi/pi-ai/providers/openai-responses-wire";
-import { buildResponsesInput } from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { isJsonSchemaValueValid } from "@oh-my-pi/pi-ai/utils/schema/json-schema-validator";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { richTextFromProviderText, richTextToMarkdownView } from "@oh-my-pi/pi-coding-agent/atoms/format";
-import type { AsyncJob } from "@oh-my-pi/pi-coding-agent/async";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+} from "@swcstudio/continuum-ai/providers/openai-responses-wire";
+import { buildResponsesInput } from "@swcstudio/continuum-ai/providers/openai-shared";
+import { isJsonSchemaValueValid } from "@swcstudio/continuum-ai/utils/schema/json-schema-validator";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { richTextFromProviderText, richTextToMarkdownView } from "@swcstudio/continuum-coding-agent/atoms/format";
+import type { AsyncJob } from "@swcstudio/continuum-coding-agent/async";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	buildSecretObfuscator,
 	builtinCredentialSecretEntries,
@@ -33,7 +33,7 @@ import {
 	getSecretPlaceholderKey,
 	getSecretPlaceholderKeySync,
 	loadSecrets,
-} from "@oh-my-pi/pi-coding-agent/secrets";
+} from "@swcstudio/continuum-coding-agent/secrets";
 import {
 	collectNativeReplayRegexSecretValues,
 	deobfuscateToolArguments,
@@ -42,21 +42,21 @@ import {
 	obfuscateProviderContext,
 	obfuscateToolArguments,
 	obfuscateToolResult,
-} from "@oh-my-pi/pi-coding-agent/secrets/message-transform";
-import { type SecretEntry, SecretObfuscator } from "@oh-my-pi/pi-coding-agent/secrets/obfuscator";
+} from "@swcstudio/continuum-coding-agent/secrets/message-transform";
+import { type SecretEntry, SecretObfuscator } from "@swcstudio/continuum-coding-agent/secrets/obfuscator";
 import {
 	sanitizeSecretFriendlyName,
 	secretEntriesNeedPlaceholderKey,
 	secretEntryNeedsPlaceholderKey,
 	stripPendingSecretPlaceholderSuffix,
-} from "@oh-my-pi/pi-coding-agent/secrets/placeholder";
-import { compileSecretRegex } from "@oh-my-pi/pi-coding-agent/secrets/regex";
-import { regexRematchesInContext } from "@oh-my-pi/pi-coding-agent/secrets/replacement";
-import { cfgSecretsEnabled } from "@oh-my-pi/pi-coding-agent/secrets/settings";
-import { buildAsyncResultBatchMessage } from "@oh-my-pi/pi-coding-agent/session/async-job-delivery";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import { getActiveProfile, getAgentDir, setProfile } from "@oh-my-pi/pi-utils/dirs";
+} from "@swcstudio/continuum-coding-agent/secrets/placeholder";
+import { compileSecretRegex } from "@swcstudio/continuum-coding-agent/secrets/regex";
+import { regexRematchesInContext } from "@swcstudio/continuum-coding-agent/secrets/replacement";
+import { cfgSecretsEnabled } from "@swcstudio/continuum-coding-agent/secrets/settings";
+import { buildAsyncResultBatchMessage } from "@swcstudio/continuum-coding-agent/session/async-job-delivery";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { TempDir } from "@swcstudio/continuum-utils";
+import { getActiveProfile, getAgentDir, setProfile } from "@swcstudio/continuum-utils/dirs";
 
 type AssistantContent = AssistantMessage["content"][number];
 
@@ -283,7 +283,7 @@ describe("collectEnvSecrets connection URLs", () => {
 		{ name: "short password", url: "postgres://app:pw@db.internal:5432/shop", present: [], absent: ["pw"] },
 		{ name: "non-URL value", url: "hello-world-value-123", present: [], absent: ["hello-world-value-123"] },
 	])("registers connection-URL passwords: $name", ({ name, url, present, absent }) => {
-		const envName = `OMP_TEST_CONNURL_${name.replace(/\W/g, "_").toUpperCase()}`;
+		const envName = `CONTINUUM_TEST_CONNURL_${name.replace(/\W/g, "_").toUpperCase()}`;
 		process.env[envName] = url;
 		try {
 			const entries = collectEnvSecrets();
@@ -330,7 +330,7 @@ describe("lazy placeholder key", () => {
 	});
 
 	it("getSecretPlaceholderKeySync creates the key file on demand and shares it with the async readers", async () => {
-		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-lazy-placeholder-key-"));
+		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-lazy-placeholder-key-"));
 		try {
 			expect(await getExistingSecretPlaceholderKey(dir)).toBeUndefined();
 			const key = getSecretPlaceholderKeySync(dir);
@@ -653,7 +653,7 @@ describe("getSecretPlaceholderKey", () => {
 	async function withTempAgentHome(run: () => Promise<void>): Promise<void> {
 		const originalProfile = getActiveProfile();
 		const originalHome = process.env.HOME;
-		const tempHomeDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-secret-key-"));
+		const tempHomeDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-secret-key-"));
 		process.env.HOME = tempHomeDir;
 		const homedirSpy = spyOn(os, "homedir").mockReturnValue(tempHomeDir);
 		try {
@@ -1645,13 +1645,13 @@ describe("SecretObfuscator placeholder identity", () => {
 
 describe("loadSecrets", () => {
 	async function loadYaml(yaml: string): Promise<SecretEntry[]> {
-		const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-secret-friendly-"));
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-secret-friendly-"));
 		try {
 			const project = path.join(root, "project");
 			const agentDir = path.join(root, "agent");
-			await fs.mkdir(path.join(project, ".omp"), { recursive: true });
+			await fs.mkdir(path.join(project, ".continuum"), { recursive: true });
 			await fs.mkdir(agentDir, { recursive: true });
-			await Bun.write(path.join(project, ".omp", "secrets.yml"), yaml);
+			await Bun.write(path.join(project, ".continuum", "secrets.yml"), yaml);
 			return await loadSecrets(project, agentDir);
 		} finally {
 			await fs.rm(root, { recursive: true, force: true });

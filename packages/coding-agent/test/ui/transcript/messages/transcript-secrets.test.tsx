@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /** Secret placeholders in summaries, guest prompts and message cards: shown as secrets, never as math. */
 import { describe, expect, it, vi } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { createRoot, type JSXNode, resolveChildren, type UiNode } from "@oh-my-pi/pi-tui";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { createRoot, type JSXNode, resolveChildren, type UiNode } from "@swcstudio/continuum-tui";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import { type MessageFaceEnv, messageFace } from "../../../../src/modes/interactive/messages";
 import { SecretObfuscator } from "../../../../src/secrets/obfuscator";
 import { SKILL_PROMPT_MESSAGE_TYPE, TAN_RESULT_MESSAGE_TYPE } from "../../../../src/session/messages";

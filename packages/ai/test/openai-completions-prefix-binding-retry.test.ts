@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import type { AssistantMessage, Message, ProviderSessionState } from "@oh-my-pi/pi-ai/types";
+import type { AssistantMessage, Message, ProviderSessionState } from "@swcstudio/continuum-ai/types";
 import { completionsModel, deltaStream, runStream, toolResult, type WirePayload } from "./helpers/tai8";
 import { jsonResponse } from "./helpers/uai5";
 import { userMessage } from "./helpers/uai7";

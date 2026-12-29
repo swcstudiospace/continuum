@@ -3,20 +3,20 @@
 //!
 //! The TypeScript host owns authenticated signaling and the control protocol;
 //! the realtime peer, Opus media, and speaker playback live in
-//! `omp_voice::live`. These classes adapt its callbacks to non-blocking
+//! `continuum_voice::live`. These classes adapt its callbacks to non-blocking
 //! threadsafe functions. Both own the microphone themselves.
 
 use std::{path::PathBuf, sync::Arc};
 
+use continuum_voice::live::{
+	AudioProcessing, DEFAULT_OPEN_TIMEOUT_MS, LiveCallbacks, LiveOptions, LivePeerCore,
+	OpusTocStats, SocketAudioCallbacks, SocketAudioCore, SocketAudioOptions,
+};
 use napi::{
 	bindgen_prelude::{Buffer, Result},
 	threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode, UnknownReturnValue},
 };
 use napi_derive::napi;
-use omp_voice::live::{
-	AudioProcessing, DEFAULT_OPEN_TIMEOUT_MS, LiveCallbacks, LiveOptions, LivePeerCore,
-	OpusTocStats, SocketAudioCallbacks, SocketAudioCore, SocketAudioOptions,
-};
 
 type StringCallback = ThreadsafeFunction<String, UnknownReturnValue>;
 type LevelsCallback = ThreadsafeFunction<LiveLevels, UnknownReturnValue>;
@@ -218,7 +218,7 @@ pub struct LiveAudioStats {
 }
 
 impl LiveAudioStats {
-	fn from_core(stats: &omp_voice::live::LiveAudioStats) -> Self {
+	fn from_core(stats: &continuum_voice::live::LiveAudioStats) -> Self {
 		let OpusTocStats { modes, bandwidths, frame_durations, stereo_packets } = stats.opus;
 		let count = |value: u64| value as f64;
 		Self {

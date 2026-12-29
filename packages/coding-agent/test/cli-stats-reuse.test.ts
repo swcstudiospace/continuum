@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import {
 	STATS_DASHBOARD_HEADER,
 	STATS_DASHBOARD_HOSTNAME,
@@ -15,7 +15,7 @@ const cliEntry = path.resolve(import.meta.dir, "../src/cli.ts");
 it.skipIf(process.platform === "win32")(
 	"exits successfully after opening an existing dashboard without stopping it",
 	async () => {
-		using tempDir = TempDir.createSync("omp-cli-stats-reuse-");
+		using tempDir = TempDir.createSync("continuum-cli-stats-reuse-");
 		const opener = tempDir.join(process.platform === "darwin" ? "open" : "xdg-open");
 		await Bun.write(opener, "#!/bin/sh\nexit 0\n");
 		await fs.chmod(opener, 0o755);
@@ -39,9 +39,8 @@ it.skipIf(process.platform === "win32")(
 				...env,
 				HOME: home,
 				USERPROFILE: home,
-				PI_CODING_AGENT_DIR: tempDir.join("agent"),
-				OMP_PROFILE: "",
-				PI_PROFILE: "",
+				CONTINUUM_CODING_AGENT_DIR: tempDir.join("agent"),
+				CONTINUUM_PROFILE: "",
 				XDG_CONFIG_HOME: tempDir.join("config"),
 				XDG_CACHE_HOME: tempDir.join("cache"),
 				XDG_DATA_HOME: tempDir.join("data"),

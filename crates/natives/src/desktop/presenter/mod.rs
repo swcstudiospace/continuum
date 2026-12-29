@@ -521,7 +521,7 @@ fn animate(
 	let mut next_frame = Instant::now();
 	let mut checked = Instant::now();
 	let mut closing: Option<Instant> = None;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let now = Instant::now();
 		if token.check().is_err() {
 			return Some(());

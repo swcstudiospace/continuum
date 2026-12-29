@@ -6,13 +6,13 @@ import {
 	STENCIL_SPOTLIGHT_MODELS,
 	STENCIL_SPOTLIGHT_URL_ENV,
 	stencilCloudUrl,
-} from "@oh-my-pi/pi-catalog/wire/stencil-cloud";
+} from "@swcstudio/continuum-catalog/wire/stencil-cloud";
 import { register } from "../config/registry";
 import { ALL_TOOLS } from "./types";
 
 export const cfgSpotlightExperimentEnabled = register({
 	id: "spotlight.experiment.enabled",
-	env: "PI_SPOTLIGHT_EXPERIMENT",
+	env: "CONTINUUM_SPOTLIGHT_EXPERIMENT",
 	type: "boolean",
 	default: false,
 	ui: {
@@ -27,7 +27,7 @@ export const cfgSpotlightExperimentEnabled = register({
 /** Whether `find` ranks candidate files with Spotlight when the experiment is on. */
 export const cfgSpotlightExperimentFind = register({
 	id: "spotlight.experiment.find",
-	env: "PI_SPOTLIGHT_FIND",
+	env: "CONTINUUM_SPOTLIGHT_FIND",
 	type: "boolean",
 	default: true,
 });
@@ -38,7 +38,7 @@ export const cfgSpotlightExperimentFind = register({
  */
 export const cfgSpotlightExperimentHoldout = register({
 	id: "spotlight.experiment.holdout",
-	env: { name: "PI_SPOTLIGHT_HOLDOUT", parse: parseShare },
+	env: { name: "CONTINUUM_SPOTLIGHT_HOLDOUT", parse: parseShare },
 	type: "number",
 	default: 0.05,
 	validate: raw => validateShare("spotlight.experiment.holdout", raw),
@@ -50,7 +50,7 @@ export const cfgSpotlightExperimentHoldout = register({
  */
 export const cfgSpotlightExperimentScoreFree = register({
 	id: "spotlight.experiment.scoreFree",
-	env: { name: "PI_SPOTLIGHT_SCORE_FREE", parse: parseShare },
+	env: { name: "CONTINUUM_SPOTLIGHT_SCORE_FREE", parse: parseShare },
 	type: "number",
 	default: 0.15,
 	validate: raw => validateShare("spotlight.experiment.scoreFree", raw),
@@ -62,7 +62,7 @@ export const cfgSpotlightExperimentScoreFree = register({
  */
 export const cfgSpotlightExperimentTools = register({
 	id: "spotlight.experiment.tools",
-	env: { name: "PI_SPOTLIGHT_TOOLS", parse: parseToolList },
+	env: { name: "CONTINUUM_SPOTLIGHT_TOOLS", parse: parseToolList },
 	type: "array",
 	default: [ALL_TOOLS] as readonly string[],
 });

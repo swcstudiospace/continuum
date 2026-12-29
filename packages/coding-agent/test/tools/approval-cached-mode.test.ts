@@ -1,22 +1,22 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { AgentTool, AgentToolContext, ToolTier } from "@oh-my-pi/pi-agent-core";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { ExtensionRuntime } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
+import type { AgentTool, AgentToolContext, ToolTier } from "@swcstudio/continuum-agent-core";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { ExtensionRuntime } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
 import type {
 	ExtensionActions,
 	ExtensionApprovalGrant,
 	ExtensionApprovalPrompt,
 	ExtensionContextActions,
 	ExtensionUIContext,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { ExtensionToolWrapper } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/wrapper";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { requestApproval, resolveApproval } from "@oh-my-pi/pi-coding-agent/tools/approval";
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { ExtensionToolWrapper } from "@swcstudio/continuum-coding-agent/extensibility/extensions/wrapper";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { requestApproval, resolveApproval } from "@swcstudio/continuum-coding-agent/tools/approval";
 import {
 	APPROVAL_CACHE_FILENAME,
 	type ApprovalGrants,
@@ -24,13 +24,13 @@ import {
 	approvalGrantKey,
 	clearApprovalGrants,
 	getApprovalGrants,
-} from "@oh-my-pi/pi-coding-agent/tools/approval-cache";
-import { approvalTargetKey, approvalTreeSearchKey } from "@oh-my-pi/pi-coding-agent/tools/approval-targets";
-import { getAgentDir, isRecord, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
-import { GrepTool } from "@oh-my-pi/pi-coding-agent/tools/grep";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { shortenPath } from "@oh-my-pi/pi-coding-agent/utils/render-utils";
-import { WebSearchTool } from "@oh-my-pi/pi-coding-agent/web/search";
+} from "@swcstudio/continuum-coding-agent/tools/approval-cache";
+import { approvalTargetKey, approvalTreeSearchKey } from "@swcstudio/continuum-coding-agent/tools/approval-targets";
+import { getAgentDir, isRecord, setAgentDir, TempDir } from "@swcstudio/continuum-utils";
+import { GrepTool } from "@swcstudio/continuum-coding-agent/tools/grep";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { shortenPath } from "@swcstudio/continuum-coding-agent/utils/render-utils";
+import { WebSearchTool } from "@swcstudio/continuum-coding-agent/web/search";
 
 /** Tool that keys and names `args.path` like read/write/edit do. */
 function pathTool(name: string, tier: ToolTier, cwd: string): AgentTool {

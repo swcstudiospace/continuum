@@ -1,5 +1,5 @@
 /**
- * File protocol of `omp debug`: out-of-band debug actions on a live omp process.
+ * File protocol of `continuum debug`: out-of-band debug actions on a live continuum process.
  *
  * The client writes `<pid>.json` (a {@link DebugRequest}) under
  * {@link getDebugSignalDir}, sends the process SIGUSR2, and waits for
@@ -13,8 +13,8 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getDebugSignalDir, isEnoent, isRecord, logger } from "@oh-my-pi/pi-utils";
-import * as postmortem from "@oh-my-pi/pi-utils/postmortem";
+import { getDebugSignalDir, isEnoent, isRecord, logger } from "@swcstudio/continuum-utils";
+import * as postmortem from "@swcstudio/continuum-utils/postmortem";
 import { isSameProcess, processStartTime } from "../daemon/children";
 import { writeFileAtomically } from "../utils/atomic-file";
 import type * as DebugSignal from "./debug-signal";

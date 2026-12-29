@@ -46,7 +46,7 @@ fn core_lower<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 	// A run did (nothing between it and the run end is in B).
 	let mut i = pos;
 	let mut last_b_end = None;
-	omp_continuum::unfold(|| match decode_at(units, i) {
+	continuum_kernel::unfold(|| match decode_at(units, i) {
 		Some((c, n)) => {
 			if !in_a(c) {
 				return Some(());
@@ -61,7 +61,7 @@ fn core_lower<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 	});
 	// B+ directly after the full A run.
 	let mut e = i;
-	omp_continuum::unfold(|| match decode_at(units, e) {
+	continuum_kernel::unfold(|| match decode_at(units, e) {
 		Some((c, n)) => {
 			if !in_b(c) {
 				return Some(());
@@ -81,7 +81,7 @@ fn core_lower<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 /// backtracking, so this is two greedy runs.
 fn core_upper<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 	let mut i = pos;
-	omp_continuum::unfold(|| match decode_at(units, i) {
+	continuum_kernel::unfold(|| match decode_at(units, i) {
 		Some((c, n)) => {
 			if !in_a(c) {
 				return Some(());
@@ -95,7 +95,7 @@ fn core_upper<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 		return None;
 	}
 	let mut e = i;
-	omp_continuum::unfold(|| match decode_at(units, e) {
+	continuum_kernel::unfold(|| match decode_at(units, e) {
 		Some((c, n)) => {
 			if !in_b(c) {
 				return Some(());
@@ -116,7 +116,7 @@ pub fn next_piece<U: Unit>(units: &[U], pos: usize) -> usize {
 	// 1: [\p{Han}]+
 	if cls::is_han(c0) {
 		let mut i = pos + l0;
-		omp_continuum::unfold(|| match decode_at(units, i) {
+		continuum_kernel::unfold(|| match decode_at(units, i) {
 			Some((c, n)) => {
 				if !cls::is_han(c) {
 					return Some(());

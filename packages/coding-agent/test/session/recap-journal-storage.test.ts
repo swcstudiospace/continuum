@@ -13,31 +13,31 @@ import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import type {
 	ArchiveProject,
 	ArchiveRecap,
 	ArchiveSession,
 	ArchiveSessionDetail,
-} from "@oh-my-pi/pi-coding-agent/archive/archive";
-import { createArchivePrelude } from "@oh-my-pi/pi-coding-agent/archive/prelude-definition";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { SelectorController } from "@oh-my-pi/pi-coding-agent/modes/controllers/selector-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { HistoryStorage } from "@oh-my-pi/pi-coding-agent/session/history-storage";
-import { closeSessionIndex } from "@oh-my-pi/pi-coding-agent/session/session-index";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+} from "@swcstudio/continuum-coding-agent/archive/archive";
+import { createArchivePrelude } from "@swcstudio/continuum-coding-agent/archive/prelude-definition";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { SelectorController } from "@swcstudio/continuum-coding-agent/modes/controllers/selector-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { HistoryStorage } from "@swcstudio/continuum-coding-agent/session/history-storage";
+import { closeSessionIndex } from "@swcstudio/continuum-coding-agent/session/session-index";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import {
 	FileSessionStorage,
 	MemorySessionStorage,
 	type SessionStorage,
-} from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import { SqlSessionStorage } from "@oh-my-pi/pi-coding-agent/session/sql-session-storage";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { getHistoryDbPath } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/session-storage";
+import { SqlSessionStorage } from "@swcstudio/continuum-coding-agent/session/sql-session-storage";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { getHistoryDbPath } from "@swcstudio/continuum-utils";
 import { SQL } from "bun";
 import { useTempAgentDir } from "../helpers/session-dirs-3";
 import { makeAssistantMessage } from "../session-manager/helpers";
@@ -63,7 +63,7 @@ async function sqliteStore(): Promise<SessionStorage> {
 	return SqlSessionStorage.create({ client: sqliteClient });
 }
 
-const dirs = useTempAgentDir("omp-recap-journal-");
+const dirs = useTempAgentDir("continuum-recap-journal-");
 
 const STORES: ReadonlyArray<{ name: string; open: () => Promise<SessionStorage> }> = [
 	{ name: "file storage", open: async () => new FileSessionStorage() },

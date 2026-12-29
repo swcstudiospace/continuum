@@ -4,11 +4,11 @@ import {
 	applyOpenAIExtraBody,
 	type OpenAICompletionsParams,
 	resolveOpenAICompatPolicy,
-} from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { filterModelsDevCatalogRows } from "@oh-my-pi/pi-catalog/provider-models/models-dev-policies";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { defaultSupportedEffort } from "@oh-my-pi/pi-catalog/model-thinking";
+} from "@swcstudio/continuum-ai/providers/openai-shared";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { filterModelsDevCatalogRows } from "@swcstudio/continuum-catalog/provider-models/models-dev-policies";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { defaultSupportedEffort } from "@swcstudio/continuum-catalog/model-thinking";
 import { spec } from "./helpers/ucatalog2";
 
 const buildModular = (id: string) =>
@@ -21,7 +21,7 @@ const buildModular = (id: string) =>
 		}),
 	);
 
-/** The Chat Completions body omp sends for `id` with thinking at `effort`, or off. */
+/** The Chat Completions body continuum sends for `id` with thinking at `effort`, or off. */
 function requestBody(id: string, effort: Effort | "off"): Record<string, unknown> {
 	const model = buildModular(id);
 	const params: OpenAICompletionsParams = { model: id, messages: [], stream: true };

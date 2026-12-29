@@ -2,7 +2,7 @@ import type { FileDiagnosticsResult } from "../tools/details/lsp";
 import type { ToolSession } from "../tools";
 import { getToolConversationState } from "../tools/tool-state";
 import { summarizeDiagnosticMessages } from "./utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const DIAGNOSTIC_LOCATION_PREFIX_RE = /^.*?:\d+:\d+\s+/;
 

@@ -1,4 +1,4 @@
-import { captureBrowserSession } from "@oh-my-pi/pi-coding-agent/utils/browser-session";
+import { captureBrowserSession } from "@swcstudio/continuum-coding-agent/utils/browser-session";
 
 // Starts a browser sign-in and exits 0 while it is still open, once the stub browser reports by SIGUSR2 that it was
 // launched. A sign-in that settles first exits 1.

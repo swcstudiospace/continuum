@@ -17,7 +17,7 @@
  */
 
 import { formatPct, mergeInto, type ProfileNode, type RenderTreeContext, renderProfileNode } from "./profile-tree";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Matches paths the read tool should treat as macOS sample reports. */
 export function isSampleProfilePath(filePath: string): boolean {

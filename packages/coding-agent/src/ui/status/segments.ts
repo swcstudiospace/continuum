@@ -4,13 +4,13 @@
  * or nothing while it has nothing to show.
  */
 import { pathToFileURL } from "node:url";
-import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
-import { nativeRendering } from "@oh-my-pi/pi-tui";
-import type { SymbolSet } from "@oh-my-pi/pi-tui/theme/contract";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { thinkingColor } from "@oh-my-pi/pi-tui/theme/schema";
-import { formatDuration, formatNumber } from "@oh-my-pi/pi-utils";
-import type { TspSpan, TspTone } from "@oh-my-pi/pi-wire";
+import { providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
+import { nativeRendering } from "@swcstudio/continuum-tui";
+import type { SymbolSet } from "@swcstudio/continuum-tui/theme/contract";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { thinkingColor } from "@swcstudio/continuum-tui/theme/schema";
+import { formatDuration, formatNumber } from "@swcstudio/continuum-utils";
+import type { TspSpan, TspTone } from "@swcstudio/continuum-wire";
 import type { StatusLineSegmentId } from "../../config/status-line-schema";
 import { STATUS_LINE_PRESETS } from "../../modes/view-model/status-line/presets";
 import { promptCacheLook } from "../../modes/view-model/status-line/prompt-cache";
@@ -32,7 +32,7 @@ import {
 	formatContextUsage,
 } from "./format";
 import type { IconPiece, LookPiece, SegLook, TextPiece } from "./look";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Settings after the preset is applied. */
 export interface EffectiveStatusSettings extends StatusLineSettings {
@@ -209,7 +209,7 @@ function piSeg(input: SegInput): SegView {
 		...(facts.awaitingAnswer ? { awaiting: true } : {}),
 		...(profile ? { profile } : {}),
 	};
-	return view(input, profile ? [span(profile, "muted")] : [], [piece], "omp", "muted");
+	return view(input, profile ? [span(profile, "muted")] : [], [piece], "continuum", "muted");
 }
 
 function statusSeg(input: SegInput): SegView | null {

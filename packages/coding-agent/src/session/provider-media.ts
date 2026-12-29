@@ -1,21 +1,21 @@
 import * as fs from "node:fs/promises";
-import { type AudioContent, type Context, type Model, type UserContentBlock } from "@oh-my-pi/pi-ai";
+import { type AudioContent, type Context, type Model, type UserContentBlock } from "@swcstudio/continuum-ai";
 import {
 	base64Length,
 	inlineMediaBudget,
 	sendsAudioInputOnWire,
 	sendsVideoInputOnWire,
 	takesResponsesAudio,
-} from "@oh-my-pi/pi-ai/providers/vision-guard";
-import { isUnresolvedBlobRef } from "@oh-my-pi/pi-ai/utils/blob-ref";
-import { errorMessage, logger } from "@oh-my-pi/pi-utils";
-import { untilAborted } from "@oh-my-pi/pi-utils/abortable";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
+} from "@swcstudio/continuum-ai/providers/vision-guard";
+import { isUnresolvedBlobRef } from "@swcstudio/continuum-ai/utils/blob-ref";
+import { errorMessage, logger } from "@swcstudio/continuum-utils";
+import { untilAborted } from "@swcstudio/continuum-utils/abortable";
+import { TempDir } from "@swcstudio/continuum-utils/temp";
 import { transcodeToMp3 } from "../utils/audio";
 import { type MediaFileSession, resolveSessionMediaPath } from "../utils/media-file";
 import { isInlineVideoMime, probeVideo, writeMp4 } from "../utils/video";
 import { steppedExcess } from "./provider-image-budget";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const PORTABLE_AUDIO: Record<string, true> = {
 	"audio/wav": true,

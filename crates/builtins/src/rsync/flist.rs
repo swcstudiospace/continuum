@@ -1287,7 +1287,7 @@ impl FileList {
 	/// Binary search for `probe` among the active entries in `low..=high` (flist_find).
 	fn search(&self, probe: &FileEntry, low: usize, high: usize, proto: Proto) -> Option<usize> {
 		let (mut lo, mut hi) = (low as isize, high as isize);
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(lo <= hi) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -1348,7 +1348,7 @@ impl FileList {
 			let is_dir = self.entries[i].is_active() && self.entries[i].is_dir();
 			if is_dir && depth[i] != 0 {
 				let mut j = prev_depth;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(j >= depth[i]) {
 						return Some(());
 					}
@@ -1364,7 +1364,7 @@ impl FileList {
 				prev_depth = depth[i];
 				if excluded(self.entries[i].name().as_slice()) {
 					let mut j = prev_depth - 1;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(depth[prev] < 0) {
 							return Some(());
 						}
@@ -1380,7 +1380,7 @@ impl FileList {
 				prev = i;
 			} else {
 				let mut j = prev_depth;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(depth[prev] < 0) {
 						return Some(());
 					}
@@ -1392,7 +1392,7 @@ impl FileList {
 				});
 			}
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(depth[prev] < 0) {
 				return Some(());
 			}
@@ -1527,7 +1527,7 @@ fn compare_names(a: &FileEntry, b: &FileEntry, proto: Proto) -> (Ordering, bool)
 		return (by_kind(&x), false);
 	}
 	let mut prefix = false;
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		if x.cur() == 0 {
 			x.advance();
 			if y.cur() != 0 && x.path != y.path {

@@ -1,8 +1,8 @@
 import { Database } from "bun:sqlite";
 import { beforeEach, describe, expect, it } from "bun:test";
-import { closeDb, initDb, insertMessageStats, STATS_BUSY_TIMEOUT_MS_ENV } from "@oh-my-pi/omp-stats/db";
-import type { MessageStats } from "@oh-my-pi/omp-stats/types";
-import { getStatsDbPath } from "@oh-my-pi/pi-utils";
+import { closeDb, initDb, insertMessageStats, STATS_BUSY_TIMEOUT_MS_ENV } from "@swcstudio/continuum-stats/db";
+import type { MessageStats } from "@swcstudio/continuum-stats/types";
+import { getStatsDbPath } from "@swcstudio/continuum-utils";
 import { loadDailyActivity } from "../src/stats/activity-client";
 import type { StatsActivityWorkerOutbound } from "../src/stats/activity-protocol";
 
@@ -84,7 +84,7 @@ describe("/usage activity load", () => {
 		const previousTz = process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
 		process.env.TZ = "UTC";
 		try {
-			// Strip the rollup back out, as a stats.db last opened by an omp release
+			// Strip the rollup back out, as a stats.db last opened by an continuum release
 			// without it has none of its tables, triggers or version marks.
 			const legacy = new Database(getStatsDbPath());
 			const triggers = legacy

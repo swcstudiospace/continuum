@@ -1,14 +1,14 @@
 /** Managed linked worktrees and native/task-isolation directories. */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import * as natives from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { getWorktreesDir, isEnoent } from "@oh-my-pi/pi-utils";
-import { hasLiveIsolationOwner, ISOLATION_OWNER_FILE, readRetainedMountBackend } from "../task/isolation-ownership";
+import * as natives from "@swcstudio/continuum-natives";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { getWorktreesDir, isEnoent } from "@swcstudio/continuum-utils";
+import { hasLiveIsolationOwner, isolationOwnerPath, readRetainedMountBackend } from "../task/isolation-ownership";
 import { releaseOvnfsCheckout } from "../ovnfs/task-record";
 import type { ManagedWorktree } from "./backend";
 import { OVNFS_RECORD_DIR } from "./ovnfs-records";
-import { type Returned, BREAK, eachAsync, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, eachAsync, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 type WorktreeKind = Exclude<ManagedWorktree["kind"], "ovnfs">;
 const TASK_ISOLATION_MOUNT_DIRS = ["m", "merged"] as const;
@@ -21,7 +21,7 @@ interface DiskEntry {
 	parentRepo?: string;
 	/** Branch name extracted from the parent's tracking file, when available. */
 	branch?: string;
-	/** When set, the entry is unhealthy and `omp worktree clear` will remove it. */
+	/** When set, the entry is unhealthy and `continuum worktree clear` will remove it. */
 	orphanReason?: string;
 }
 
@@ -61,7 +61,7 @@ async function stopRetainedMount(dir: string): Promise<boolean> {
 	return false;
 }
 
-/** Discover entries in the OMP worktree directory, including legacy nested entries. */
+/** Discover entries in the CONTINUUM worktree directory, including legacy nested entries. */
 export async function managedGitWorktrees(): Promise<ManagedWorktree[]> {
 	return (await scanWorktrees()).map(entry => ({ ...entry, remove: () => removeEntry(entry) }));
 }
@@ -100,7 +100,7 @@ async function scanWorktrees(): Promise<DiskEntry[]> {
 			return;
 		}
 
-		// Legacy nesting: ~/.omp/wt/<encoded-project>/<branch-or-id>
+		// Legacy nesting: ~/.continuum/wt/<encoded-project>/<branch-or-id>
 		let children: string[];
 		try {
 			children = await fs.readdir(dir);
@@ -140,7 +140,7 @@ async function classifyDir(dir: string): Promise<DiskEntry | null> {
 	// dir itself (legacy dirs and crashed pre-marker runs). Recognizing the
 	// marker alone keeps an in-progress sandbox from being mistaken for a stray
 	// during the window between marker creation and mount materialisation.
-	let isIsolation = await Bun.file(path.join(dir, ISOLATION_OWNER_FILE)).exists();
+	let isIsolation = await Bun.file(await isolationOwnerPath(dir)).exists();
 	if (!isIsolation) {
 		await firstAsync(TASK_ISOLATION_MOUNT_DIRS, async mountDir => {
 			const mountStat = await fs.stat(path.join(dir, mountDir)).catch(() => null);

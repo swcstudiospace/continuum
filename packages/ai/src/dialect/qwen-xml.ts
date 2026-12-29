@@ -3,7 +3,7 @@ import { decodeValue } from "./coercion";
 import { emitHermesToolCall } from "./hermes";
 import { literalOpeners } from "./markup";
 import type { InbandScanEvent, InbandScanner } from "./types";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const PLURAL_OPEN = "<tool_calls>";
 const PLURAL_CLOSE = "</tool_calls>";

@@ -3,23 +3,23 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { parseCodexRateLimitHeaders } from "@oh-my-pi/pi-ai";
+import { parseCodexRateLimitHeaders } from "@swcstudio/continuum-ai";
 import {
 	AuthBrokerClient,
 	RemoteAuthCredentialStore,
 	type SnapshotResponse,
 	startAuthBroker,
-} from "@oh-my-pi/pi-ai/auth-broker";
+} from "@swcstudio/continuum-ai/auth-broker";
 import {
 	type AuthCredential,
 	AuthStorage,
 	type AuthStorageOptions,
 	SqliteAuthCredentialStore,
-} from "@oh-my-pi/pi-ai/auth-storage";
-import * as oauthUtils from "@oh-my-pi/pi-ai/registry/oauth";
-import type { OAuthCredentials } from "@oh-my-pi/pi-ai/registry/oauth/types";
-import type { UsageFetchParams, UsageLimit, UsageProvider, UsageReport } from "@oh-my-pi/pi-ai/usage";
-import { openaiCodexUsageProvider } from "@oh-my-pi/pi-ai/usage/openai-codex";
+} from "@swcstudio/continuum-ai/auth-storage";
+import * as oauthUtils from "@swcstudio/continuum-ai/registry/oauth";
+import type { OAuthCredentials } from "@swcstudio/continuum-ai/registry/oauth/types";
+import type { UsageFetchParams, UsageLimit, UsageProvider, UsageReport } from "@swcstudio/continuum-ai/usage";
+import { openaiCodexUsageProvider } from "@swcstudio/continuum-ai/usage/openai-codex";
 import { OAuthRefresher } from "../src/auth/refresh";
 import { removeWithRetries } from "../../utils/src/temp";
 

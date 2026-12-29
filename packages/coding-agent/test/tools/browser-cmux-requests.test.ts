@@ -1,7 +1,7 @@
 import { expect, it, spyOn } from "bun:test";
-import { CmuxTab } from "@oh-my-pi/pi-coding-agent/tools/browser/cmux/cmux-tab";
-import { CmuxSocketClient } from "@oh-my-pi/pi-coding-agent/tools/browser/cmux/socket-client";
-import { ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
+import { CmuxTab } from "@swcstudio/continuum-coding-agent/tools/browser/cmux/cmux-tab";
+import { CmuxSocketClient } from "@swcstudio/continuum-coding-agent/tools/browser/cmux/socket-client";
+import { ToolError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
 
 const RECORDS = [
 	{ id: 1, ts: 1, method: "GET", resourceType: "fetch", url: "https://example.test/api/users", status: 200 },
@@ -12,7 +12,7 @@ it("cmux tab.requests() reads a * filter as a URL glob and rejects an invalid st
 	const request = spyOn(CmuxSocketClient.prototype, "request").mockImplementation(
 		async (_method: string, params?: Record<string, unknown>) => {
 			const script = typeof params?.script === "string" ? params.script : "";
-			return { value: script.includes("__ompCmuxResponses.records") ? RECORDS : true };
+			return { value: script.includes("__continuumCmuxResponses.records") ? RECORDS : true };
 		},
 	);
 	try {

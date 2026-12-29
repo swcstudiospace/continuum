@@ -1,11 +1,17 @@
 import { beforeAll, describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { FetchImpl, Message, Model, ProviderInputTransformation, ProviderSessionState } from "@oh-my-pi/pi-ai";
-import { streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { logger } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type {
+	FetchImpl,
+	Message,
+	Model,
+	ProviderInputTransformation,
+	ProviderSessionState,
+} from "@swcstudio/continuum-ai";
+import { streamOpenAIResponses } from "@swcstudio/continuum-ai/providers/openai-responses";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { logger } from "@swcstudio/continuum-utils";
 import { userMessage, useSessionHarness } from "./helpers/agent-session-8";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 

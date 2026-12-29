@@ -29,7 +29,7 @@ export { AnthropicApiError, AnthropicConnectionError, AnthropicConnectionTimeout
 import type { FetchImpl } from "../types";
 import { getShouldRetryFromHeaders } from "../utils/retry-after";
 import type { MessageCreateParams } from "./anthropic-wire";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Default pre-response timeout, matching the SDK's 10-minute default. */
 const DEFAULT_TIMEOUT_MS = 600_000;

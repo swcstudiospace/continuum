@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { KeybindingsManager, setKeybindings } from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
-import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { SessionInfo } from "@oh-my-pi/pi-coding-agent/session/session-listing";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { KeybindingsManager, setKeybindings } from "@swcstudio/continuum-coding-agent/config/keybindings/keybindings";
+import type { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { SessionInfo } from "@swcstudio/continuum-coding-agent/session/session-listing";
 import { createModelBrowserSource } from "../src/modes/model-browser-source";
 import { ModelHub } from "../src/ui/overlays/pickers/model-hub";
 import { SessionSelector } from "../src/ui/overlays/pickers/session-selector";

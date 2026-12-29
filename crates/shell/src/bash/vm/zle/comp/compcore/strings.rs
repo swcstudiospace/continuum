@@ -99,7 +99,7 @@ pub fn check_param(c: &mut Comp, s: &mut Vec<u8>, set: bool, test: bool) -> Opti
 	let isdollar = |ch: u8| ch == STRING || ch == QSTRING;
 	// Step back from the cursor to a `$` in the word.
 	let mut p = offs;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let ch = at(s, p);
 		if isdollar(ch)
 			&& p < offs
@@ -118,14 +118,14 @@ pub fn check_param(c: &mut Comp, s: &mut Vec<u8>, set: bool, test: bool) -> Opti
 	});
 	if found {
 		// `$$`s.
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(p > 0 && isdollar(at(s, p - 1))) {
 				return Some(());
 			}
 			p -= 1;
 			None
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(isdollar(at(s, p + 1)) && isdollar(at(s, p + 2))) {
 				return Some(());
 			}
@@ -161,7 +161,7 @@ pub fn check_param(c: &mut Comp, s: &mut Vec<u8>, set: bool, test: bool) -> Opti
 		}
 		let mut tb = isize::try_from(p).unwrap_or(0) - 1;
 		let ch = |i: isize| usize::try_from(i).map_or(0, |i| at(s, i));
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(tb > 0 && ch(tb) != OUTBRACE && ch(tb) != INBRACE) {
 				return Some(());
 			}
@@ -173,7 +173,7 @@ pub fn check_param(c: &mut Comp, s: &mut Vec<u8>, set: bool, test: bool) -> Opti
 		}
 	}
 	// Skip what comes before the name.
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(matches!(at(s, b), b'^' | HAT | b'=' | EQUALS | b'~' | TILDE)) {
 			return Some(());
 		}
@@ -185,7 +185,7 @@ pub fn check_param(c: &mut Comp, s: &mut Vec<u8>, set: bool, test: bool) -> Opti
 	}
 	let mut e = b;
 	let q = if test { DNULL } else { b'"' };
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if at(s, e) != q {
 			return Some(());
 		}
@@ -206,7 +206,7 @@ pub fn check_param(c: &mut Comp, s: &mut Vec<u8>, set: bool, test: bool) -> Opti
 	if matches!(ce, QUEST | STAR | STRING | QSTRING | b'?' | b'*' | b'$' | b'-' | b'!' | b'@') {
 		e += 1;
 	} else if ce.is_ascii_digit() {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(at(s, e).is_ascii_digit()) {
 				return Some(());
 			}
@@ -216,7 +216,7 @@ pub fn check_param(c: &mut Comp, s: &mut Vec<u8>, set: bool, test: bool) -> Opti
 	} else {
 		let mut ie = ident_end(s, e, false);
 		if ie != e {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				e = ie;
 				ie = if patmatch && (at(s, e) == STAR || at(s, e) == QUEST) {
 					e + 1
@@ -233,7 +233,7 @@ pub fn check_param(c: &mut Comp, s: &mut Vec<u8>, set: bool, test: bool) -> Opti
 	// Is the cursor inside the name?
 	if offs <= e && offs >= b {
 		let mut p = e;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if at(s, p) != q {
 				return Some(());
 			}
@@ -295,7 +295,7 @@ pub fn check_param(c: &mut Comp, s: &mut Vec<u8>, set: bool, test: bool) -> Opti
 pub fn rembslash(s: &[u8]) -> BString {
 	let mut r = Vec::with_capacity(s.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
@@ -321,7 +321,7 @@ fn remsquote_with(rcquotes: bool, s: &mut Vec<u8>) -> i32 {
 	let mut ret = 0;
 	let mut out = Vec::with_capacity(s.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
@@ -454,7 +454,7 @@ pub fn set_comp_sep(ex: &mut Expander<'_, '_>, c: &mut Comp) -> i32 {
 		},
 		qt::DOUBLE => {
 			let (mut p, mut j) = (0usize, 0i32);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if p >= tmp.len() {
 					return Some(());
 				}
@@ -510,7 +510,7 @@ pub fn set_comp_sep(ex: &mut Expander<'_, '_>, c: &mut Comp) -> i32 {
 		inwhat:    0,
 	};
 	let mut lx = ZleLex::new(&src, feat, NO_ALIASES, true, z);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		lx.ctxtlex();
 		if lx.tok() == LexTok::Lexerr {
 			let Some(ts) = lx.tokstr().map(<[u8]>::to_vec) else {
@@ -534,7 +534,7 @@ pub fn set_comp_sep(ex: &mut Expander<'_, '_>, c: &mut Comp) -> i32 {
 			Some(ts) if !ts.is_empty() => {
 				let ts = ts.to_vec();
 				let mut p = 0;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(dq != 0 && p < ts.len()) {
 						return Some(());
 					}
@@ -645,7 +645,7 @@ pub fn set_comp_sep(ex: &mut Expander<'_, '_>, c: &mut Comp) -> i32 {
 	{
 		let mut p = 0usize;
 		let mut i = swb;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if p >= ns.len() {
 				return Some(());
 			}
@@ -812,7 +812,7 @@ pub fn get_user_var(ex: &mut Expander<'_, '_>, nam: Option<&[u8]>) -> X<Option<V
 		let mut notempty = false;
 		let mut brk = false;
 		let mut i = 0usize;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			i += 1;
 			if i >= ptr.len() {
 				return Some(());

@@ -3,7 +3,7 @@
 // token or a personal `sk-omp-…` key in STENCIL_API_KEY) is the bearer on
 // every route.
 //
-// `base-url` is the Cloud origin; every `/v1/*` route omp calls (models,
+// `base-url` is the Cloud origin; every `/v1/*` route continuum calls (models,
 // inference, usage, search, spotlight, systemone) derives from it through
 // `wire/stencil-cloud.ts`. Discovery reads the curated `GET /v1/models` roster
 // (`<vendor>/<model>` ids carrying `contextWindow` and `capabilities`), and
@@ -26,7 +26,7 @@ provider "stencil" {
 	// The roster's `contextWindow` is what Cloud admits for the pass.
 	context-window-authoritative #true
 	// Cloud serves the delta tunnel at `GET /v1/tunnel` for Messages, Responses
-	// and Chat Completions; `providers.deltaTunnel` (on by default) decides whether omp uses it.
+	// and Chat Completions; `providers.deltaTunnel` (on by default) decides whether continuum uses it.
 	supports-delta-tunnel #true
 	// Cloud forwards each wire to hosts whose strictest image cap is 90 (Claude
 	// on Bedrock, the OpenRouter fallbacks); without a budget the 5-image floor

@@ -1,6 +1,6 @@
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { mcpToolNameParts } from "./tool-names";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Python keywords: never usable as a method or group name as-is. */
 export const PYTHON_KEYWORDS: ReadonlySet<string> = new Set(

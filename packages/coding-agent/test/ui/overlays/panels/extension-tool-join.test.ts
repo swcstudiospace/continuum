@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import type { LiveToolRecord } from "../../../../src/extensibility/inventory/inspector-model";
 import { listLiveToolRecords } from "../../../../src/extensibility/inventory/live-tool-session";
 import type { Extension } from "../../../../src/extensibility/inventory/types";
@@ -21,7 +21,7 @@ function toolExt(file: string): Extension {
 		name,
 		displayName: name,
 		path: file,
-		source: { provider: "native", providerName: "OMP", level: "project" },
+		source: { provider: "native", providerName: "CONTINUUM", level: "project" },
 		state: "active",
 		raw: undefined,
 	};
@@ -29,9 +29,9 @@ function toolExt(file: string): Extension {
 
 describe("/extensions tool rows", () => {
 	it("joins live tools by source file without re-resolving paths as the selection moves", () => {
-		const root = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ext-tool-join-"));
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-ext-tool-join-"));
 		try {
-			const toolsDir = path.join(root, "real", ".omp", "tools");
+			const toolsDir = path.join(root, "real", ".continuum", "tools");
 			fs.mkdirSync(toolsDir, { recursive: true });
 			const linked = path.join(root, "linked");
 			fs.symlinkSync(path.join(root, "real"), linked, "junction");
@@ -42,7 +42,7 @@ describe("/extensions tool rows", () => {
 				["a", "b", "c"].map(suffix => ({
 					name: `tool${i}_${suffix}`,
 					source: "extension" as const,
-					sourcePath: path.join(linked, ".omp", "tools", path.basename(file)),
+					sourcePath: path.join(linked, ".continuum", "tools", path.basename(file)),
 				})),
 			);
 			const model = new ExtensionListModel(files.map(toolExt), {
@@ -89,7 +89,7 @@ describe("/extensions tool rows", () => {
 			listLiveTools: () => listLiveToolRecords(session),
 		};
 		const skills: Extension[] = Array.from({ length: 20 }, (_, i) => ({
-			...toolExt(`/proj/.omp/skills/skill${i}.ts`),
+			...toolExt(`/proj/.continuum/skills/skill${i}.ts`),
 			id: `skill:skill${i}`,
 			kind: "skill",
 		}));
@@ -100,7 +100,7 @@ describe("/extensions tool rows", () => {
 		skillsOnly.pickerView();
 		expect(listings).toBe(0);
 
-		const mixed = new ExtensionListModel([toolExt("/proj/.omp/tools/live0.ts"), ...skills], { toolSource });
+		const mixed = new ExtensionListModel([toolExt("/proj/.continuum/tools/live0.ts"), ...skills], { toolSource });
 		const rows = listRows(mixed, 120, theme, 30);
 		expect(listings).toBe(1);
 		expect(rows.some(line => line.includes("hidden"))).toBe(true);

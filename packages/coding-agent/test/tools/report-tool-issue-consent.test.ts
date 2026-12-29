@@ -1,11 +1,11 @@
 import { afterEach, expect, it, mock } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	type AutoQaGrievance,
 	resolveAutoQaConsent,
 	setAutoQaConsentHandler,
-} from "@oh-my-pi/pi-coding-agent/tools/report-tool-issue";
-import { cfgDevAutoqaConsent } from "@oh-my-pi/pi-coding-agent/tools/settings";
+} from "@swcstudio/continuum-coding-agent/tools/report-tool-issue";
+import { cfgDevAutoqaConsent } from "@swcstudio/continuum-coding-agent/tools/settings";
 
 const grievance: AutoQaGrievance = {
 	tool: "read",

@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const cliEntry = path.resolve(import.meta.dir, "../src/cli.ts");
 
 /**
- * Runs `omp -p` against a scripted OpenAI-compatible server: the first request answers with one
+ * Runs `continuum -p` against a scripted OpenAI-compatible server: the first request answers with one
  * foreground `bash` call that outlives the auto-background threshold, every later one with text.
  * Returns the bash tool result the model received.
  */
@@ -14,7 +14,7 @@ async function runSlowBashCall(
 	extraArgs: string[],
 	timeoutSeconds = 1.3,
 ): Promise<{ exitCode: number; toolResult: string | undefined }> {
-	using tempDir = TempDir.createSync("omp-print-auto-bg-");
+	using tempDir = TempDir.createSync("continuum-print-auto-bg-");
 	let toolResult: string | undefined;
 	const chunk = (delta: object, finish: string | null) =>
 		`data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
@@ -44,7 +44,7 @@ async function runSlowBashCall(
 		},
 	});
 	try {
-		const agentDir = tempDir.join("home", ".omp", "agent");
+		const agentDir = tempDir.join("home", ".continuum", "agent");
 		await Bun.write(
 			path.join(agentDir, "models.yml"),
 			JSON.stringify({
@@ -79,7 +79,7 @@ async function runSlowBashCall(
 					USERPROFILE: tempDir.join("home"),
 					TMPDIR: process.env.TMPDIR,
 					NO_COLOR: "1",
-					PI_TEST_RUNTIME: "1",
+					CONTINUUM_TEST_RUNTIME: "1",
 				},
 				stdin: "ignore",
 				stdout: "ignore",

@@ -1,5 +1,5 @@
 /**
- * `omp login [provider]` — the terminal counterpart of the in-session `/login`.
+ * `continuum login [provider]` — the terminal counterpart of the in-session `/login`.
  *
  * Authenticates against the same credential store sessions read (local
  * `agent.db`, or the configured auth broker), including OAuth providers
@@ -7,17 +7,17 @@
  * the next session sees the models the credential unlocked.
  */
 import * as readline from "node:readline";
-import { getOAuthProviders, isLoginListed } from "@oh-my-pi/pi-ai";
-import { LoginCancelledError } from "@oh-my-pi/pi-ai/error";
-import { CLI_NAME, getProjectDir } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
-import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
+import { getOAuthProviders, isLoginListed } from "@swcstudio/continuum-ai";
+import { LoginCancelledError } from "@swcstudio/continuum-ai/error";
+import { CLI_NAME, getProjectDir } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
+import { providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
 import { ModelRegistry } from "../config/model-registry";
 import { Settings } from "../config/settings";
 import { discoverAuthStorage, loadCliExtensionProviders } from "../sdk";
 import { credentialStoreLabel } from "../session/auth-broker-config";
 import { formatLoginIdentity, loginFollowUps, pickOAuthProvider, runTerminalOAuthLogin } from "./oauth-terminal";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Log in to `provider`, or to one picked interactively when omitted.

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
-import { kimiCodeModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
-import type { FetchImpl } from "@oh-my-pi/pi-catalog/types";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { resolveProviderModels } from "@swcstudio/continuum-catalog/model-manager";
+import { calculateCost } from "@swcstudio/continuum-catalog/models";
+import { kimiCodeModelManagerOptions } from "@swcstudio/continuum-catalog/provider-models/openai-compat";
+import type { FetchImpl } from "@swcstudio/continuum-catalog/types";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { applyGeneratedModelPolicies } from "../scripts/generated-policies";
 
 const LIVE_K3 = {

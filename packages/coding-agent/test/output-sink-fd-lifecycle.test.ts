@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
-import { outputMeta } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
-import { formatOutputNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta-format";
-import { OutputSink, type OutputSummary } from "@oh-my-pi/pi-coding-agent/tools/streaming-output";
-import { sanitizeText, TempDir } from "@oh-my-pi/pi-utils";
+import { outputMeta } from "@swcstudio/continuum-coding-agent/tools/output-meta";
+import { formatOutputNotice } from "@swcstudio/continuum-coding-agent/tools/output-meta-format";
+import { OutputSink, type OutputSummary } from "@swcstudio/continuum-coding-agent/tools/streaming-output";
+import { sanitizeText, TempDir } from "@swcstudio/continuum-utils";
 import { flush } from "./helpers/fake-clock";
 import { spillTo } from "./helpers/spill";
 import { toolText } from "./helpers/tool-text";

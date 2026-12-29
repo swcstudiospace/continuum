@@ -7,15 +7,15 @@ import type {
 	Model,
 	SimpleStreamOptions,
 	Usage,
-} from "@oh-my-pi/pi-ai/types";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
+} from "@swcstudio/continuum-ai/types";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
 import { withEnv } from "../../ai/test/helpers";
 import { encodeBedrockFrame as encodeBedrockTestFrame } from "../../ai/test/helpers/bedrock-stream";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { setRuntimeProviderRule } from "@oh-my-pi/pi-catalog/compat/cascade";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import type { Api, ModelSpec } from "@oh-my-pi/pi-catalog/types";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { setRuntimeProviderRule } from "@swcstudio/continuum-catalog/compat/cascade";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import type { Api, ModelSpec } from "@swcstudio/continuum-catalog/types";
+import { isRecord } from "@swcstudio/continuum-utils";
 import {
 	CacheWarmer,
 	type CacheWarmerDeps,
@@ -321,7 +321,7 @@ describe("cache warmer provider replay behavior", () => {
 			const provider = "replay-test-openrouter";
 			setRuntimeProviderRule(provider, { "prompt-cache-refresh": "replay" });
 			try {
-				await withEnv({ PI_OPENROUTER_RESPONSES: responses ? "1" : "0" }, async () => {
+				await withEnv({ CONTINUUM_OPENROUTER_RESPONSES: responses ? "1" : "0" }, async () => {
 					const model = makeModel({
 						api: "openrouter",
 						provider,

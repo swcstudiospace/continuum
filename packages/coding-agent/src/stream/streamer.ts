@@ -1,5 +1,5 @@
 import * as readline from "node:readline";
-import { IpcConnection, IpcServer } from "@oh-my-pi/pi-natives";
+import { IpcConnection, IpcServer } from "@swcstudio/continuum-natives";
 import {
 	STREAM_CHAT_TEXT_MAX,
 	STREAM_CLOSE_HOST_CONFLICT,
@@ -9,7 +9,7 @@ import {
 	type StreamChatMessage,
 	type StreamPaneFrame,
 	type StreamServerToHost,
-} from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-wire";
 import {
 	applyScreenFrame,
 	isSessionFrame,
@@ -22,8 +22,8 @@ import {
 import { streamSocketEndpoint } from "./paths";
 import { runStreamTui, type StreamTuiInfo } from "./console-tui";
 import { StreamServerClient, type StreamServerFatalError } from "./server-client";
-import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { flatMapLazy } from "@swcstudio/continuum-kernel/generate";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 interface PaneState extends StreamScreen {
 	id: number;

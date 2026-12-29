@@ -1,6 +1,6 @@
 import * as AIError from "../../error";
 import type { OAuthController, OAuthCredentials } from "./types";
-import { type Break, type Returned, BREAK, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const KILO_DEVICE_AUTH_BASE_URL = "https://api.kilo.ai/api/device-auth";
 const POLL_INTERVAL_MS = 5000;

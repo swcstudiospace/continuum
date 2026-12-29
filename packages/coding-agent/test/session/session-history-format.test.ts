@@ -9,10 +9,10 @@
  * - No system prompt / tool catalog sections.
  */
 import { describe, expect, it } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { renderAdvisorDeltaChunks } from "@oh-my-pi/pi-coding-agent/advisor/delta-split";
-import { formatSessionHistoryMarkdown } from "@oh-my-pi/pi-coding-agent/session/session-history-format";
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { renderAdvisorDeltaChunks } from "@swcstudio/continuum-coding-agent/advisor/delta-split";
+import { formatSessionHistoryMarkdown } from "@swcstudio/continuum-coding-agent/session/session-history-format";
+import { INTENT_FIELD } from "@swcstudio/continuum-wire";
 
 /** An assistant tool call and its paired result; `result` overrides result fields (isError, details). */
 function toolPair(name: string, args: Record<string, unknown>, text: string, result: object = {}): unknown[] {

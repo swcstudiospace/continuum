@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import {
 	type Agent,
 	type AgentMessage,
@@ -7,16 +7,16 @@ import {
 	type AgentToolContext,
 	type StreamFn,
 	type ToolCallContext,
-} from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Context, Model, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import type { AdvisorConfig } from "@oh-my-pi/pi-coding-agent/advisor/advisor-config-types";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { finalizeSubagentLifecycle } from "@oh-my-pi/pi-coding-agent/task/executor";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, Context, Model, ToolResultMessage } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import type { AdvisorConfig } from "@swcstudio/continuum-coding-agent/advisor/advisor-config-types";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { finalizeSubagentLifecycle } from "@swcstudio/continuum-coding-agent/task/executor";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { AdvisorLoopGuard } from "../src/advisor/loop-guard";
 import { cfgAdvisorReviewInterval } from "../src/advisor/settings";
 import { activateTodoTool, createInMemoryAuthStorage, fixedAdvisorTools } from "./helpers/agent-session-setup";

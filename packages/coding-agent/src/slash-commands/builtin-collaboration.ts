@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import { clearSubmittedText } from "./helpers/draft";
-import { CLI_NAME, errorMessage, formatAge } from "@oh-my-pi/pi-utils";
+import { CLI_NAME, errorMessage, formatAge } from "@swcstudio/continuum-utils";
 import { formatKeyHint } from "../ui/keys/hints";
 import { CollabGuestLink } from "../collab/guest";
 import type { CollabHost } from "../collab/host";
@@ -27,8 +27,8 @@ import type { SlashCommandSpec } from "./types";
 
 import { cfgBrowserEnabled, cfgBrowserHeadless } from "../tools/browser/settings";
 import { cfgShareRedactSecrets, cfgShareServerUrl, cfgShareStore } from "../commands/settings";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Scheme-less display form of a collab browser deep link, OSC 8 linked to it. */
 function collabBrowserLink(webLink: string, label?: string): string {
@@ -241,7 +241,7 @@ export const BUILTIN_COLLABORATION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpe
 			try {
 				// Lazy: the stats dashboard (server + sqlite) loads on demand only,
 				// matching src/cli/stats-cli.ts, to keep CLI startup fast.
-				const { formatStatsDashboardUrl, startServer } = await import("@oh-my-pi/omp-stats");
+				const { formatStatsDashboardUrl, startServer } = await import("@swcstudio/continuum-stats");
 				const { hostname, port } = await startServer();
 				await runtime.output(
 					`${formatStatsDashboardUrl(hostname, port)}/#/traces?s=${encodeURIComponent(sessionFile)}`,
@@ -367,8 +367,8 @@ export const BUILTIN_COLLABORATION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpe
 				return;
 			}
 			if (verb === "list") {
-				// Same registry as `omp collab list`: metadata only, never a link. A
-				// link is a deliberate per-host act (`omp collab link <id> [--view]`),
+				// Same registry as `continuum collab list`: metadata only, never a link. A
+				// link is a deliberate per-host act (`continuum collab link <id> [--view]`),
 				// so a listing can be shown or logged without granting anything.
 				if (rest.trim()) {
 					ctx.showError(`Usage: /collab list — for links or JSON use \`${CLI_NAME} collab link|list\``);

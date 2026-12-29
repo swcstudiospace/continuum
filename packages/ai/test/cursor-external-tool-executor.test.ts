@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "bun:test";
 import * as http2 from "node:http2";
-import { AuthGatewaySessionStateStore } from "@oh-my-pi/pi-ai/auth-gateway";
+import { AuthGatewaySessionStateStore } from "@swcstudio/continuum-ai/auth-gateway";
 import {
 	buildCursorAllowedToolsHeader,
 	buildGrpcRequest,
 	type CursorOptions,
 	streamCursor,
-} from "@oh-my-pi/pi-ai/providers/cursor";
+} from "@swcstudio/continuum-ai/providers/cursor";
 import type {
 	AssistantMessage,
 	Message,
@@ -14,10 +14,10 @@ import type {
 	Tool,
 	ToolCall,
 	ToolResultMessage,
-} from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import * as proto from "@oh-my-pi/pi-catalog/discovery/cursor-proto";
-import { create, encodeJsonValue, fromBinary, toBinary } from "@oh-my-pi/pi-catalog/discovery/protobuf";
+} from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import * as proto from "@swcstudio/continuum-catalog/discovery/cursor-proto";
+import { create, encodeJsonValue, fromBinary, toBinary } from "@swcstudio/continuum-catalog/discovery/protobuf";
 
 // An auth-gateway runs Cursor for a client that owns every tool and is reached
 // only through the pi-native wire, which carries no `kCursorExecResolved`
@@ -327,7 +327,7 @@ describe("Cursor runs whose tools an external executor owns", () => {
 		},
 		{
 			// A local bridge answers native frames, so Cursor keeps only the native
-			// tools OMP granted and bridges (plus MCP for the remaining tools), and
+			// tools CONTINUUM granted and bridges (plus MCP for the remaining tools), and
 			// the bridged ones are not offered twice. Only `bash` is re-included:
 			// `resolve`/`reject` run as its commands, so a staged preview can
 			// otherwise never be finalized.

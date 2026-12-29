@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { BiomeClient } from "../src/lsp/clients/biome-client";
 import { writeFakeExecutable } from "./helpers/fake-executable";
 
@@ -27,7 +27,7 @@ let tmp: TempDir;
 let dir: string;
 
 beforeEach(() => {
-	tmp = TempDir.createSync("omp-biome-client-test-");
+	tmp = TempDir.createSync("continuum-biome-client-test-");
 	dir = fs.realpathSync(tmp.path());
 });
 afterEach(() => tmp.remove());

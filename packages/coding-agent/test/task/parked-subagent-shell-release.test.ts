@@ -5,10 +5,10 @@
  * the process, and a revived subagent silently inherits the old shell state.
  */
 import { expect, it, vi } from "bun:test";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { runSubprocess } from "@oh-my-pi/pi-coding-agent/task/executor";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { runSubprocess } from "@swcstudio/continuum-coding-agent/task/executor";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { quietWorkerSettings, useMockWorkspace } from "../helpers/Ucodingagen10";
 
@@ -16,7 +16,7 @@ const AGENT_ID = "ParkedShell";
 const MOCK_API_SOURCE = "test/parked-subagent-shell-release";
 const CHECK_PROMPT = "check the shell";
 
-const workspace = useMockWorkspace("omp-parked-shell-", MOCK_API_SOURCE);
+const workspace = useMockWorkspace("continuum-parked-shell-", MOCK_API_SOURCE);
 
 it("releases a parked subagent's persistent shell so a revive starts a fresh one", async () => {
 	const cwd = workspace.join("home", "work");

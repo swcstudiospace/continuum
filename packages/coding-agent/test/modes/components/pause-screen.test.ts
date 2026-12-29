@@ -1,26 +1,26 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import {
 	type AgentEvent,
 	type AgentTool,
 	type AgentToolContext,
 	agentLoop,
 	agentPauseGate,
-} from "@oh-my-pi/pi-agent-core";
-import type { Message } from "@oh-my-pi/pi-ai";
-import { createMockModel, type MockContent, type MockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+} from "@swcstudio/continuum-agent-core";
+import type { Message } from "@swcstudio/continuum-ai";
+import { createMockModel, type MockContent, type MockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async/job-manager";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
 // Through the registry, as production loads it: importing builtin-control first enters the
 // builtin-control → vibe → agent-session → builtin-registry cycle before control's commands exist.
-import { lookupBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-registry";
-import type { TuiSlashCommandRuntime } from "@oh-my-pi/pi-coding-agent/slash-commands/types";
-import { VibeWaitTool } from "@oh-my-pi/pi-coding-agent/tools/vibe";
-import { VibeSessionRegistry } from "@oh-my-pi/pi-coding-agent/vibe/runtime";
-import type { TestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { lookupBuiltinSlashCommand } from "@swcstudio/continuum-coding-agent/slash-commands/builtin-registry";
+import type { TuiSlashCommandRuntime } from "@swcstudio/continuum-coding-agent/slash-commands/types";
+import { VibeWaitTool } from "@swcstudio/continuum-coding-agent/tools/vibe";
+import { VibeSessionRegistry } from "@swcstudio/continuum-coding-agent/vibe/runtime";
+import type { TestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { Settings } from "../../../src/config/settings";
 import { attachTerminal, createInteractiveModeContext } from "../../helpers/interactive-mode-context";
 import { vibeParent } from "../../helpers/Ucodingagen20";

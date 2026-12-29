@@ -1,12 +1,12 @@
 import * as path from "node:path";
-import { registerCustomApi } from "@oh-my-pi/pi-ai";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
+import { registerCustomApi } from "@swcstudio/continuum-ai";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
 import {
 	__providerInFlightForTesting,
 	configureProviderMaxInFlightRequests,
 	streamSimple,
-} from "@oh-my-pi/pi-ai/stream";
-import { isBunTestRuntime, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/stream";
+import { isBunTestRuntime, TempDir } from "@swcstudio/continuum-utils";
 import { ModelRegistry } from "../../src/config/model-registry";
 import { Settings } from "../../src/config/settings";
 import { createAgentSession } from "../../src/sdk";
@@ -22,8 +22,8 @@ const mode = Bun.argv[2];
 if (mode !== "supplied" && mode !== "root" && mode !== "metered" && mode !== "queued")
 	throw new Error(`Unknown mode: ${mode}`);
 // Without the store no compression starts, so `supplied`/`root` would pass vacuously and `metered` would fail.
-if (isBunTestRuntime()) throw new Error("Run this fixture outside the test runtime (unset PI_TEST_RUNTIME)");
-using dir = TempDir.createSync("omp-skill-cap-probe-");
+if (isBunTestRuntime()) throw new Error("Run this fixture outside the test runtime (unset CONTINUUM_TEST_RUNTIME)");
+using dir = TempDir.createSync("continuum-skill-cap-probe-");
 let calls = 0;
 const originalFetch = globalThis.fetch;
 const rejectingFetch = async () => {

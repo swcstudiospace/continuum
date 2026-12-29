@@ -8,8 +8,8 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { Model } from "@oh-my-pi/pi-catalog/types";
-import { isEnoent, parseImageMetadata, prompt } from "@oh-my-pi/pi-utils";
+import type { Model } from "@swcstudio/continuum-catalog/types";
+import { isEnoent, parseImageMetadata, prompt } from "@swcstudio/continuum-utils";
 import { withAuth } from "../auth-retry";
 import {
 	FINAL_NOTICE,
@@ -26,9 +26,9 @@ import agentDefinition from "./antigravity-cli-agent.md" with { type: "text" };
 import requestTemplate from "./antigravity-cli-request.md" with { type: "text" };
 import { emptyUsage, ImageApiError, validateImageInput } from "./shared";
 import type { GeneratedImage, ImageGenerationOptions, ImageGenerationRequest, ImageGenerationResult } from "./types";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
-const AGENT_NAME = "omp-image";
+const AGENT_NAME = "continuum-image";
 
 /**
  * Generate (or edit, with `request.inputImages`) images with agy's `generate_image`.
@@ -63,7 +63,7 @@ async function runImageSession(
 	await writeAgentDefinition(geminiDir, AGENT_NAME, agentDefinition);
 	const binary = await resolveAgyBinary();
 	signal?.throwIfAborted();
-	const workDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-agy-image-"));
+	const workDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-agy-image-"));
 	let reply = "";
 	const agy = spawnAgyAcp({
 		binary,

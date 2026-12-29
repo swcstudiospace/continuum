@@ -19,12 +19,12 @@ import {
 	truncateToWidth,
 	visibleWidth as nativeVisibleWidth,
 	wrapTextWithAnsi,
-} from "@oh-my-pi/pi-natives";
-import { DEFAULT_TAB_WIDTH } from "@oh-my-pi/pi-utils";
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
-import { escapeLength } from "@oh-my-pi/pi-utils/ansi-escape";
+} from "@swcstudio/continuum-natives";
+import { DEFAULT_TAB_WIDTH } from "@swcstudio/continuum-utils";
+import { segmentGraphemes } from "@swcstudio/continuum-utils/graphemes";
+import { escapeLength } from "@swcstudio/continuum-utils/ansi-escape";
 import { SgrState, tokens } from "./ansi";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Cells one tab occupies. */
 export const TAB_WIDTH = DEFAULT_TAB_WIDTH;

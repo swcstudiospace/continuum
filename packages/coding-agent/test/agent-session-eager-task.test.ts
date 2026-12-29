@@ -1,12 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { Message } from "@oh-my-pi/pi-ai";
-import type { MockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { TodoTool } from "@oh-my-pi/pi-coding-agent/tools";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import type { Message } from "@swcstudio/continuum-ai";
+import type { MockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { TodoTool } from "@swcstudio/continuum-coding-agent/tools";
 import { useSessionHarness } from "./helpers/agent-session-8";
 
 const PROMPT = "refactor the parser across modules";

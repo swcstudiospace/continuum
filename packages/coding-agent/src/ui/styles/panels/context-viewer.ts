@@ -7,9 +7,9 @@
  * its metadata and content, scrolled. Short terminals keep the top border,
  * the hints and the bottom border, in that priority.
  */
-import { type Block, defineRolePainter, EMPTY_BLOCK } from "@oh-my-pi/pi-tui/term/paint";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { padTo, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
+import { type Block, defineRolePainter, EMPTY_BLOCK } from "@swcstudio/continuum-tui/term/paint";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { padTo, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
 import {
 	CONTEXT_PRESENTATION,
 	type ContextPresentationId,
@@ -25,7 +25,7 @@ import {
 	type Run,
 } from "../../overlays/panels/context-viewer";
 import { bindingGlyph, boxRows, selectNavGlyphs, termOf } from "./common";
-import { type Break, BREAK, each, first as firstKernel, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first as firstKernel, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const MAP_MIN_WIDTH = 52;
 const MAP_GAP_MIN_WIDTH = 72;
@@ -306,7 +306,7 @@ function hints(model: ContextViewerModel): string {
 		.join(" · ");
 }
 
-defineRolePainter("col", "omp.context", (node, cx): Block => {
+defineRolePainter("col", "continuum.context", (node, cx): Block => {
 	const theme = cx.theme;
 	const model = termOf<{ model: ContextViewerModel }>(node).model;
 	if (!model || cx.width < 6) return EMPTY_BLOCK;

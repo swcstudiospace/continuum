@@ -58,7 +58,7 @@ impl X11Capture {
 		const MAX_CHILDREN: usize = 256;
 		let mut parents = vec![client];
 		let mut count: usize = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 			|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				match parents.pop() {
 					Some(parent) => {
@@ -75,7 +75,7 @@ impl X11Capture {
 								unavailable(),
 							))));
 						}
-						if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+						if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 							IntoIterator::into_iter(tree.children),
 							|child| -> CoreResult<std::ops::ControlFlow<_>> {
 								let attr = self

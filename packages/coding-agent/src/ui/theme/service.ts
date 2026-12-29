@@ -7,13 +7,19 @@
  * was transient (preview, terminal appearance) or should also redraw history.
  */
 import * as path from "node:path";
-import { getCustomThemesDir } from "@oh-my-pi/pi-utils/dirs";
-import { capabilitiesFromEnv, isWsl } from "@oh-my-pi/pi-tui/driver/caps/env";
-import { detectTerminalId } from "@oh-my-pi/pi-tui/driver/caps/identity";
-import type { TerminalDriver } from "@oh-my-pi/pi-tui/driver/contract";
-import { colorHex, isLightColor, paletteHex } from "@oh-my-pi/pi-tui/theme/color";
-import { builtinThemes, listThemes, loadTheme, loadThemeJson, loadThemeJsonSync } from "@oh-my-pi/pi-tui/theme/loader";
-import { untrack } from "@oh-my-pi/pi-tui/reactive";
+import { getCustomThemesDir } from "@swcstudio/continuum-utils/dirs";
+import { capabilitiesFromEnv, isWsl } from "@swcstudio/continuum-tui/driver/caps/env";
+import { detectTerminalId } from "@swcstudio/continuum-tui/driver/caps/identity";
+import type { TerminalDriver } from "@swcstudio/continuum-tui/driver/contract";
+import { colorHex, isLightColor, paletteHex } from "@swcstudio/continuum-tui/theme/color";
+import {
+	builtinThemes,
+	listThemes,
+	loadTheme,
+	loadThemeJson,
+	loadThemeJsonSync,
+} from "@swcstudio/continuum-tui/theme/loader";
+import { untrack } from "@swcstudio/continuum-tui/reactive";
 import {
 	currentTheme,
 	setCurrentTheme,
@@ -22,11 +28,11 @@ import {
 	ThemeController,
 	type ThemeLoadError,
 	type ThemeResult,
-} from "@oh-my-pi/pi-tui/theme/runtime";
-export type { ThemeCapabilities } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { ColorValue, SymbolPreset, ThemeJson } from "@oh-my-pi/pi-tui/theme/schema";
-import { type ResolvedTheme, resolveColorValue } from "@oh-my-pi/pi-tui/theme/theme";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-tui/theme/runtime";
+export type { ThemeCapabilities } from "@swcstudio/continuum-tui/theme/runtime";
+import type { ColorValue, SymbolPreset, ThemeJson } from "@swcstudio/continuum-tui/theme/schema";
+import { type ResolvedTheme, resolveColorValue } from "@swcstudio/continuum-tui/theme/theme";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Theme preferences (the `theme.dark`, `theme.light`, `symbolPreset` and `colorBlindMode` settings). */
 export interface ThemePreferences {
@@ -216,7 +222,7 @@ export async function setSymbolPreset(preset: SymbolPreset | undefined): Promise
 /**
  * Symbol preset the terminal itself dictates, outranking the `symbolPreset` preference across
  * {@link initTheme} restarts and preference writes; `undefined` hands the preference back. The app
- * frame sets `nerd` while Tern renders it natively (Tern draws omp's icons with its own Nerd Font).
+ * frame sets `nerd` while Tern renders it natively (Tern draws continuum's icons with its own Nerd Font).
  */
 export async function setTerminalSymbolPreset(preset: SymbolPreset | undefined): Promise<void> {
 	if (preset === terminalSymbolPreset) return;

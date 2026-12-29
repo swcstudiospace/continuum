@@ -10,12 +10,11 @@
  *   product omp
  *   version 19.4.11
  *   channel stable
- *   source can1357/oh-my-pi@<40 hex commit>
+ *   source swcstudiospace/continuum@<40 hex commit>
  *   file <sha256> <size> <target> <name>
  *   ```
  *   with one `file` line per file of the build. Readers ignore lines whose key they do
  *   not know (forward-compatible additions) and reject duplicate or missing singletons;
- *   the shell and PowerShell installers parse it with nothing but `read` and `-split`;
  * - its signature: RSA PKCS #1 v1.5 over SHA-256 of {@link BUILD_MANIFEST_CONTEXT}
  *   followed by the manifest bytes, made with Stencil Labs' Cloud KMS signing key.
  *   A key rotation would publish a second signature (`….sig.k2`) during the overlap.
@@ -27,7 +26,7 @@
  * so the release scripts can import it.
  */
 import * as crypto from "node:crypto";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Prefix of every signed message, so a manifest signature can never stand for another kind of signature. */
 export const BUILD_MANIFEST_CONTEXT = "stencil.build-manifest.v1\n";
@@ -41,8 +40,8 @@ export const MAX_BUILD_MANIFEST_SIGNATURE_BYTES = 1024;
 /**
  * Public keys (SPKI PEM) of Stencil Labs, Inc.'s Cloud KMS signing key
  * (`stencil-labs-authenticode`, RSA 3072), which also signs the Windows binaries and
- * `SHA256SUMS.txt`. A key rotation adds the new key here, and in `scripts/install.sh` and
- * `scripts/install.ps1`, a release before CI signs with it. CI signs through the key's
+ * `SHA256SUMS.txt`. A key rotation adds the new key here,
+ * a release before CI signs with it. CI signs through the key's
  * certificate (`scripts/codesign-chain.pem`, valid to 2027-12-03): renewing it must keep this
  * key or rotate it as above, else releases cannot be signed.
  */

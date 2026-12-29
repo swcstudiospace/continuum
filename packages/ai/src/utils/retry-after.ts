@@ -1,6 +1,6 @@
-import { retryResetTimezoneOffsetFor } from "@oh-my-pi/pi-catalog/compat/behavior";
-import { extractRetryHint } from "@oh-my-pi/pi-utils";
-import { type Returned, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { retryResetTimezoneOffsetFor } from "@swcstudio/continuum-catalog/compat/behavior";
+import { extractRetryHint } from "@swcstudio/continuum-utils";
+import { type Returned, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export type HeadersLike = Headers | Record<string, string | undefined> | undefined | null;
 

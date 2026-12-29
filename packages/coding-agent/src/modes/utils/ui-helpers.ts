@@ -1,12 +1,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type AgentMessage, isSyntheticToolResultMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, ImageContent, ToolResultMessage, Usage } from "@oh-my-pi/pi-ai";
-import { getStreamingPartialJson } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { providerActiveNotice } from "@oh-my-pi/pi-catalog/compat/auth";
-import { batch, jsx } from "@oh-my-pi/pi-tui";
-import { logger } from "@oh-my-pi/pi-utils";
-import type { RichText, RichTextPart } from "@oh-my-pi/pi-wire";
+import { type AgentMessage, isSyntheticToolResultMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, ImageContent, ToolResultMessage, Usage } from "@swcstudio/continuum-ai";
+import { getStreamingPartialJson } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { providerActiveNotice } from "@swcstudio/continuum-catalog/compat/auth";
+import { batch, jsx } from "@swcstudio/continuum-tui";
+import { logger } from "@swcstudio/continuum-utils";
+import type { RichText, RichTextPart } from "@swcstudio/continuum-wire";
 import { legacyTextToRichText, richTextToLlmText, richTextToPlainCopy } from "../../atoms";
 import { settings } from "../../config/settings";
 import { logoIcon } from "../../config/provider-icons";
@@ -103,8 +103,8 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
-import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+} from "@swcstudio/continuum-kernel/unfold";
+import { emit, end, generate } from "@swcstudio/continuum-kernel/generate";
 
 /** What a history replay draws into and reads: the live mode, or a replica with a transcript of its own. */
 export type ReplayTarget = Pick<
@@ -246,7 +246,7 @@ export async function materializeImageChipLinks(
 	);
 }
 
-const kActiveModelNotice = Symbol("omp.activeModelNotice");
+const kActiveModelNotice = Symbol("continuum.activeModelNotice");
 
 /** Focus preserves each session's last announcement; /new can reuse the handle with a different id. */
 interface NoticeSession extends AgentViewSession {

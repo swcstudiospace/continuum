@@ -2,10 +2,10 @@
  * The side panel: owns which session is showing, turns composer output into prompts with the tab context block,
  * keeps each conversation's tabs grouped and their page overlays in step with the session, and hosts the sheets.
  */
-import { ContinuumMark } from "@oh-my-pi/collab-web/src/components/shell/ContinuumMark";
-import type { Notice } from "@oh-my-pi/collab-web/src/lib/client";
-import { each, first } from "@oh-my-pi/pi-continuum/unfold";
-import { errorMessage, isRecord } from "@oh-my-pi/pi-utils/type-guards";
+import { ContinuumMark } from "@swcstudio/continuum-collab-web/src/components/shell/ContinuumMark";
+import type { Notice } from "@swcstudio/continuum-collab-web/src/lib/client";
+import { each, first } from "@swcstudio/continuum-kernel/unfold";
+import { errorMessage, isRecord } from "@swcstudio/continuum-utils/type-guards";
 import { ImagePlus, X } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type {
@@ -55,7 +55,7 @@ import type { WorkerClient } from "./worker-client";
 /** Name the panel joins collab rooms under; the terminal shows it next to panel prompts. */
 const GUEST_NAME = "chrome";
 /** chrome.storage.local key (panel-owned): directories recent panel sessions started in, newest first. */
-const RECENT_DIRS_KEY = "omp.recentDirs";
+const RECENT_DIRS_KEY = "omp.recentDirs"; // rename:keep
 /** chrome.storage.session key (panel-owned): tabs and tab group of each conversation, by session id. */
 const CONVERSATIONS_KEY = "omp.panel.conversations";
 const TOAST_MS = 3000;
@@ -99,7 +99,7 @@ function basename(path: string): string {
 	return trimmed.slice(trimmed.lastIndexOf("/") + 1) || path;
 }
 
-/** The most recently started omp the panel may control. */
+/** The most recently started continuum the panel may control. */
 function newestHost(hosts: readonly PanelCollabHost[]): PanelCollabHost | undefined {
 	return hosts.filter(host => host.access === "control").sort((a, b) => b.startedAt - a.startedAt)[0];
 }
@@ -436,7 +436,7 @@ export function App({ worker, windowId }: { worker: WorkerClient; windowId: numb
 	}, [show, activeTab]);
 
 	const newChat = useCallback((): void => {
-		// Already on the newest omp: a new chat is then a blank panel chat, never a hop to some other terminal.
+		// Already on the newest continuum: a new chat is then a blank panel chat, never a hop to some other terminal.
 		const host = settings.value.newChat === "attach" ? newestHost(hosts) : undefined;
 		const invoker = document.activeElement;
 		if (host !== undefined && !(attached?.kind === "collab" && attached.instanceId === host.instanceId)) {
@@ -472,7 +472,7 @@ export function App({ worker, windowId }: { worker: WorkerClient; windowId: numb
 				setHosts(list);
 				return list;
 			},
-			// No relay, no running omp to list.
+			// No relay, no running continuum to list.
 			() => {
 				setHosts([]);
 				return [];
@@ -980,7 +980,7 @@ export function App({ worker, windowId }: { worker: WorkerClient; windowId: numb
 	}, [session, exited, view.phase, view.endedReason, contextPercent, compacting, compact, show]);
 	const shownStrip = strip ?? (derivedStrip !== null && derivedStrip.key !== dismissedStrip ? derivedStrip : null);
 
-	// No relay banner: chat runs over the native host, and the relay is down whenever no omp is driving a tab.
+	// No relay banner: chat runs over the native host, and the relay is down whenever no continuum is driving a tab.
 	const banner =
 		session !== null && (view.phase === "connecting" || view.phase === "waiting")
 			? "Joining session…"

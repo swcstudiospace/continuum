@@ -289,7 +289,7 @@ fn zstrtol(s: &[u8]) -> i64 {
 /// zsh `zstrtol(s, &end, 10)`: the number and where it ended.
 fn zstrtol_end(s: &[u8]) -> (i64, usize) {
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(matches!(s.get(i), Some(b' ' | b'\t'))) {
 			return Some(());
 		}
@@ -308,7 +308,7 @@ fn zstrtol_end(s: &[u8]) -> (i64, usize) {
 		_ => false,
 	};
 	let mut n: i64 = 0;
-	omp_continuum::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
+	continuum_kernel::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
 		Some(&c) => {
 			n = n.wrapping_mul(10).wrapping_add(i64::from(c - b'0'));
 			i += 1;
@@ -323,7 +323,7 @@ fn zstrtol_end(s: &[u8]) -> (i64, usize) {
 /// value and the rest, or `None` without digits.
 fn scan_int(s: &[u8]) -> Option<(i64, &[u8])> {
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(s.get(i).is_some_and(u8::is_ascii_whitespace)) {
 			return Some(());
 		}
@@ -335,7 +335,7 @@ fn scan_int(s: &[u8]) -> Option<(i64, &[u8])> {
 		i += 1;
 	}
 	let digits = i;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(s.get(i).is_some_and(u8::is_ascii_digit)) {
 			return Some(());
 		}
@@ -712,7 +712,7 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 			self.out(2, l)?;
 		}
 		let mut last = line;
-		omp_continuum::try_unfold(|| -> Z<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> Z<std::ops::ControlFlow<_>> {
 			if self.st.cfinish == 2 || stopit {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -926,14 +926,14 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 			self.set_status(s);
 			let msg = self.st.lastmsg.clone();
 			if let Some(mut p) = msg.find("bytes") {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if p == 0 || msg[p].is_ascii_digit() {
 						return Some(());
 					}
 					p -= 1;
 					None
 				});
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(p > 0 && msg[p - 1].is_ascii_digit()) {
 						return Some(());
 					}
@@ -986,7 +986,7 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 		let block = st & ST_MMSK == ST_BLOC;
 		let interact = self.ctx.zsh_option(ZshOpt::Interactive)?;
 		let mut eof = false;
-		let mut ret = omp_continuum::try_unfold(|| -> Z<std::ops::ControlFlow<_>> {
+		let mut ret = continuum_kernel::try_unfold(|| -> Z<std::ops::ControlFlow<_>> {
 			let one = progress && self.func("zftp_progress")?;
 			let spec = XferSpec {
 				recv,
@@ -1176,7 +1176,7 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 		}
 		let msg = self.st.lastmsg.clone();
 		let mut p = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if msg.get(p) != Some(&b' ') {
 				return Some(());
 			}
@@ -1473,7 +1473,7 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 			None
 		};
 		let mut connected = None;
-		if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(Some(value)) = continuum_kernel::try_each(
 			IntoIterator::into_iter([true, false]),
 			|v6| -> Z<std::ops::ControlFlow<_>> {
 				let addrs = match self.ask(ZftpOp::Resolve { host: hostnam.clone(), v6, deadline })? {
@@ -1494,7 +1494,7 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 				// The socket counts as open from here.
 				self.st.nopen += 1;
 				let mut err = None;
-				if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(
+				if let std::ops::ControlFlow::Break(Some(value)) = continuum_kernel::try_each(
 					IntoIterator::into_iter(&addrs),
 					|addr| -> Z<std::ops::ControlFlow<_>> {
 						let sa = SocketAddr::new(*addr, tcp_port);
@@ -1708,7 +1708,7 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 		if self.sendcmd(&cmd)? == 6 {
 			stopit = 2;
 		}
-		omp_continuum::try_unfold(|| -> Z<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> Z<std::ops::ControlFlow<_>> {
 			if stopit != 0 {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -1890,8 +1890,8 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 		let dofd = args.is_empty();
 		let mut ret = 0;
 		let mut i = 0;
-		if let std::ops::ControlFlow::Break(value) =
-			omp_continuum::try_unfold(|| -> Z<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
+			|| -> Z<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				if !(i < args.len() || dofd) {
 					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 				}
@@ -1926,7 +1926,8 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 				}
 				i += 1;
 				Ok(std::ops::ControlFlow::Continue(()))
-			})? {
+			},
+		)? {
 			return value;
 		}
 		Ok(ret)
@@ -1949,7 +1950,7 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 		let ty = self.status() & ST_TMSK;
 		self.settype(ty)?;
 		let mut i = 0;
-		omp_continuum::try_unfold(|| -> Z<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> Z<std::ops::ControlFlow<_>> {
 			if i >= args.len() {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -2173,7 +2174,7 @@ fn epsv_port(msg: &[u8]) -> Option<u16> {
 		return None;
 	}
 	let mut digits = &body[..end];
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if digits.first() != Some(&b'0') {
 			return Some(());
 		}

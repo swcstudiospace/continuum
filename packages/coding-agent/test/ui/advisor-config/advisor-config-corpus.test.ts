@@ -4,9 +4,9 @@
  * native page events and the editor sheet's picker events.
  */
 import { expect, test } from "bun:test";
-import { paintNode } from "@oh-my-pi/pi-tui/term/paint";
-import { corpusEnvironment } from "@oh-my-pi/pi-tui/testing/corpus";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { paintNode } from "@swcstudio/continuum-tui/term/paint";
+import { corpusEnvironment } from "@swcstudio/continuum-tui/testing/corpus";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { loadWatchdogConfigFile, saveWatchdogConfigFile } from "../../../src/advisor/config";
 import { fullscreenMenuView } from "../../../src/modes/controllers/selector-views";
 import { nativeShell } from "../../helpers/native-shell";
@@ -42,7 +42,7 @@ test("prefs actions under the advisor sheet open, edit and save shared instructi
 });
 
 test("an unavailable advisor model survives confirmation until a replacement is selected", async () => {
-	await using temp = await TempDir.create("omp-advisor-picker-");
+	await using temp = await TempDir.create("continuum-advisor-picker-");
 	const file = temp.join("WATCHDOG.yml");
 	const selector = "missing-provider/missing-model:high";
 	await Bun.write(file, `advisors:\n  - name: Reviewer\n    model: ${selector}\n`);

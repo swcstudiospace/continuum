@@ -4,8 +4,8 @@ import * as path from "node:path";
 import type {
 	ExtensionAskDialogQuestion,
 	ExtensionUIDialogOptions,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { MAX_RPC_FRAME_BYTES } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-frame";
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import { MAX_RPC_FRAME_BYTES } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-frame";
 import {
 	type PendingExtensionRequest,
 	type RpcExtensionUIResponse,
@@ -14,8 +14,8 @@ import {
 	requestRpcFormDialog,
 	requestRpcInput,
 	requestRpcSelect,
-} from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-mode";
-import { isRecord, readJsonl, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-mode";
+import { isRecord, readJsonl, TempDir } from "@swcstudio/continuum-utils";
 
 type Frame = Record<string, unknown>;
 
@@ -51,13 +51,13 @@ function spawnChild(temp: TempDir, args: string[], timeout = 20_000) {
 		env: {
 			PATH: Bun.env.PATH,
 			HOME: temp.join("home"),
-			PI_CODING_AGENT_DIR: temp.join("agent"),
+			CONTINUUM_CODING_AGENT_DIR: temp.join("agent"),
 			XDG_CONFIG_HOME: temp.join("config"),
 			XDG_DATA_HOME: temp.join("data"),
 			XDG_CACHE_HOME: temp.join("cache"),
 			CI: "true",
-			PI_NO_TITLE: "1",
-			PI_TEST_RUNTIME: "1",
+			CONTINUUM_NO_TITLE: "1",
+			CONTINUUM_TEST_RUNTIME: "1",
 		},
 		stdin: "pipe",
 		stdout: "pipe",
@@ -408,7 +408,7 @@ export default function(pi) {
 			await Bun.write(agy, `#!/bin/sh\nprintf '%s\\n' '${url}'\nread -r code\n`);
 			await fs.chmod(agy, 0o700);
 			const envFile = temp.join("agy.env");
-			await Bun.write(envFile, `PI_AGY_PATH=${agy}\n`);
+			await Bun.write(envFile, `CONTINUUM_AGY_PATH=${agy}\n`);
 			const child = spawnChild(temp, [
 				`--env-file=${envFile}`,
 				CLI,
@@ -452,7 +452,7 @@ export default function(pi) {
 		await Bun.write(
 			extensionPath,
 			`
-import { createAssistantMessageEventStream } from "@oh-my-pi/pi-ai";
+import { createAssistantMessageEventStream } from "@swcstudio/continuum-ai";
 export default function (pi) {
 	pi.registerProvider("scripted", {
 		baseUrl: "http://127.0.0.1:9/v1",
@@ -548,7 +548,7 @@ export default function (pi) {
 		await Bun.write(
 			extensionPath,
 			`
-import { createAssistantMessageEventStream } from "@oh-my-pi/pi-ai";
+import { createAssistantMessageEventStream } from "@swcstudio/continuum-ai";
 export default function (pi) {
 	pi.registerProvider("scripted", {
 		baseUrl: "http://127.0.0.1:9/v1",
@@ -935,7 +935,7 @@ describe("RPC form dialog", () => {
 	});
 
 	it.each([
-		["omp's timer fires", 5, undefined],
+		["continuum's timer fires", 5, undefined],
 		["the host reports its own timeout", undefined, { cancelled: true, timedOut: true }],
 	])(
 		"submits the form's defaults when %s, and resolves a plain cancel as cancelled",
@@ -1043,7 +1043,7 @@ describe("RPC ask dialog", () => {
 	});
 
 	it.each([
-		["omp's timer fires", 5, undefined],
+		["continuum's timer fires", 5, undefined],
 		["the host reports its own timeout", undefined, { cancelled: true, timedOut: true }],
 	])("answers every question with its recommended option when %s", async (_case, timeout, response) => {
 		const onTimeout = vi.fn();
@@ -1068,7 +1068,7 @@ describe("RPC ask dialog", () => {
 			],
 		});
 		expect(onTimeout).toHaveBeenCalledTimes(1);
-		// omp settled the dialog; only its own timer must tell the host to close it.
+		// continuum settled the dialog; only its own timer must tell the host to close it.
 		const cancels = dialog.output.mock.calls
 			.map(([frame]) => frame)
 			.filter(frame => "method" in frame && frame.method === "cancel");

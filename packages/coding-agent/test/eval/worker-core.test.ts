@@ -4,16 +4,16 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
-import { WorkerCore } from "@oh-my-pi/pi-coding-agent/eval/js/worker-core";
+import { WorkerCore } from "@swcstudio/continuum-coding-agent/eval/js/worker-core";
 import type {
 	SessionSnapshot,
 	Transport,
 	WorkerInbound,
 	WorkerOutbound,
-} from "@oh-my-pi/pi-coding-agent/eval/js/worker-protocol";
-import { withPreludeArguments } from "@oh-my-pi/pi-coding-agent/tools/prelude-arguments";
-import { postmortem } from "@oh-my-pi/pi-utils";
-import { consumeWorkerInbox, installWorkerInbox } from "@oh-my-pi/pi-utils/worker-host";
+} from "@swcstudio/continuum-coding-agent/eval/js/worker-protocol";
+import { withPreludeArguments } from "@swcstudio/continuum-coding-agent/tools/prelude-arguments";
+import { postmortem } from "@swcstudio/continuum-utils";
+import { consumeWorkerInbox, installWorkerInbox } from "@swcstudio/continuum-utils/worker-host";
 
 const SAME_REALM_RUN_ERROR = "Cannot run code while another same-realm JS runtime is running";
 
@@ -75,19 +75,19 @@ const snap = (sessionId: string, cwd = process.cwd(), local?: string): SessionSn
 	localRoots: local ? { local } : {},
 });
 
-/** A global gate a cell can park on: `globalThis.__omp_gate.entered(); await globalThis.__omp_gate.wait;`. */
-const GATE_CODE = "globalThis.__omp_gate.entered(); await globalThis.__omp_gate.wait;";
+/** A global gate a cell can park on: `globalThis.__continuum_gate.entered(); await globalThis.__continuum_gate.wait;`. */
+const GATE_CODE = "globalThis.__continuum_gate.entered(); await globalThis.__continuum_gate.wait;";
 function installGate() {
 	const gate = Promise.withResolvers<void>();
 	const entered = Promise.withResolvers<void>();
-	const holder = globalThis as { __omp_gate?: { entered(): void; wait: Promise<void> } };
-	holder.__omp_gate = { entered: () => entered.resolve(), wait: gate.promise };
+	const holder = globalThis as { __continuum_gate?: { entered(): void; wait: Promise<void> } };
+	holder.__continuum_gate = { entered: () => entered.resolve(), wait: gate.promise };
 	return {
 		entered: entered.promise,
 		release: () => gate.resolve(),
 		[Symbol.dispose]() {
 			gate.resolve();
-			delete holder.__omp_gate;
+			delete holder.__continuum_gate;
 		},
 	};
 }
@@ -120,7 +120,7 @@ async function tempDirs(...prefixes: string[]) {
 
 /** Runs `source` as a child Bun script and returns its output. */
 async function runProbe(source: string) {
-	await using temp = await tempDirs("omp-worker-probe-");
+	await using temp = await tempDirs("continuum-worker-probe-");
 	const probePath = path.join(temp.dirs[0]!, "probe.ts");
 	await Bun.write(probePath, source);
 	const proc = Bun.spawn([process.execPath, probePath], { cwd: process.cwd(), stdout: "pipe", stderr: "pipe" });
@@ -190,7 +190,7 @@ const rejectCall = async pending => {
 };
 for (const pending of calls.slice(0, 12)) await rejectCall(pending);
 const gateCall = waitFor(message => message.type === "tool-call" && message.runId === "second");
-const second = run("second", 'await __omp_call_tool__("read", {}); print(kept);');
+const second = run("second", 'await __continuum_call_tool__("read", {}); print(kept);');
 const gate = await gateCall;
 await rejectCall(calls[12]);
 send({ type: "tool-reply", id: gate.id, reply: { ok: true, value: null } });
@@ -286,7 +286,11 @@ console.log(JSON.stringify(messages));
 		using capture = installFatalCapture();
 		try {
 			const firstText = first.waitFor(message => message.type === "text" && message.runId === "hold-for-first-init");
-			const firstResult = first.run("hold-for-first-init", `${GATE_CODE} __omp_session__.sessionId;`, firstSnapshot);
+			const firstResult = first.run(
+				"hold-for-first-init",
+				`${GATE_CODE} __continuum_session__.sessionId;`,
+				firstSnapshot,
+			);
 			await gate.entered;
 
 			// A fresh runtime's install would Object.assign over the live runtime's globals mid-run.
@@ -311,7 +315,7 @@ console.log(JSON.stringify(messages));
 	});
 
 	it("keeps the process cwd while another cell is mid-run", async () => {
-		await using temp = await tempDirs("omp-cwd-a-", "omp-cwd-b-");
+		await using temp = await tempDirs("continuum-cwd-a-", "continuum-cwd-b-");
 		const [dirA, dirB] = temp.dirs as [string, string];
 		const chdirs: string[] = [];
 		const harness = createWorkerHarness({ chdir: cwd => chdirs.push(cwd) });
@@ -343,35 +347,35 @@ console.log(JSON.stringify(messages));
 	});
 
 	it("keeps a suspended run on its own local:// root while an overlapping run uses another", async () => {
-		await using temp = await tempDirs("omp-local-a-", "omp-local-b-");
+		await using temp = await tempDirs("continuum-local-a-", "continuum-local-b-");
 		const [dirA, dirB] = temp.dirs as [string, string];
 		await Bun.write(path.join(dirA, "5.log"), "from A");
 		await Bun.write(path.join(dirB, "5.log"), "from B");
 		const harness = createWorkerHarness();
 		using gate = installGate();
-		const probe = globalThis as { __omp_roots_probe?: Record<string, unknown> };
-		probe.__omp_roots_probe = {};
+		const probe = globalThis as { __continuum_roots_probe?: Record<string, unknown> };
+		probe.__continuum_roots_probe = {};
 		try {
 			await harness.init(snap("spill-roots", process.cwd(), dirA));
 			const holdResult = harness.run(
 				"hold",
-				`${GATE_CODE} globalThis.__omp_roots_probe.hold = await read("local://5.log");`,
+				`${GATE_CODE} globalThis.__continuum_roots_probe.hold = await read("local://5.log");`,
 				snap("spill-roots", process.cwd(), dirA),
 			);
 			await gate.entered;
 
 			const overlap = await harness.run(
 				"overlap",
-				`globalThis.__omp_roots_probe.overlap = await read("local://5.log");`,
+				`globalThis.__continuum_roots_probe.overlap = await read("local://5.log");`,
 				snap("spill-roots", process.cwd(), dirB),
 			);
 			expect(overlap).toMatchObject({ ok: true });
 
 			gate.release();
 			expect(await holdResult).toMatchObject({ ok: true });
-			expect(probe.__omp_roots_probe).toEqual({ overlap: "from B", hold: "from A" });
+			expect(probe.__continuum_roots_probe).toEqual({ overlap: "from B", hold: "from A" });
 		} finally {
-			delete probe.__omp_roots_probe;
+			delete probe.__continuum_roots_probe;
 			harness.close();
 		}
 	});

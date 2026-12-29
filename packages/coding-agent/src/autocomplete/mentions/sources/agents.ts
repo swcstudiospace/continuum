@@ -1,5 +1,5 @@
 /**
- * Peers mention source: the live omp instances of the mesh, one row each
+ * Peers mention source: the live continuum instances of the mesh, one row each
  * ({@link agentMesh}), never their subagents or this session's own — a peer
  * session is what a teammate can be addressed at.
  *
@@ -9,8 +9,8 @@
  * their folder name and rank after this project's at an equal match.
  */
 import * as path from "node:path";
-import type { TspTone } from "@oh-my-pi/pi-wire";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import type { TspTone } from "@swcstudio/continuum-wire";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { agentMesh } from "../../../irc/mesh";
 import type { MeshPeer } from "../../../irc/mesh-protocol";
 import type { AgentStatus } from "../../../registry/agent-registry";
@@ -24,7 +24,7 @@ import {
 	type MentionSourceResult,
 	rankedSourceResult,
 } from "../types";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_PEER_ITEMS = 25;
 const NO_SESSIONS: ReadonlySet<string> = new Set();

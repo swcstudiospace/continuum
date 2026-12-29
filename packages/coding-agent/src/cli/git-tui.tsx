@@ -1,6 +1,6 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { createRoot, effect, runWithOwner, type UiNode } from "@oh-my-pi/pi-tui";
+/** @jsxImportSource @swcstudio/continuum-tui */
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { createRoot, effect, runWithOwner, type UiNode } from "@swcstudio/continuum-tui";
 import { generateGitCommit } from "../commit/conventional/service";
 import type { ModelUsageLedger } from "../session/model-usage-journal";
 import { type FullscreenShell, presentFullscreen, withStandaloneShell } from "../ui/apps/fullscreen";
@@ -93,7 +93,7 @@ export async function showGitOverlay(shell: FullscreenShell, options: GitTuiOpti
 	await presentGitApp(shell, await createHost(options));
 }
 
-/** Run standalone repository review (`omp git`) until the user quits. */
+/** Run standalone repository review (`continuum git`) until the user quits. */
 export async function runGitTui(options: GitTuiOptions = {}): Promise<void> {
 	const host = await createHost(options);
 	await withStandaloneShell({ title: "continuum git" }, shell => presentGitApp(shell, host));

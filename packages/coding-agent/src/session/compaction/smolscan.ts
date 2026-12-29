@@ -18,8 +18,12 @@
  * query rather than firing speculatively on an idle timer.
  */
 
-import type { Tokenizer } from "@oh-my-pi/pi-agent-core";
-import { type CompactionResult, estimateShakeEntryTokens, type SessionEntry } from "@oh-my-pi/pi-agent-core/compaction";
+import type { Tokenizer } from "@swcstudio/continuum-agent-core";
+import {
+	type CompactionResult,
+	estimateShakeEntryTokens,
+	type SessionEntry,
+} from "@swcstudio/continuum-agent-core/compaction";
 import {
 	type AssistantMessage,
 	completeSimple,
@@ -27,11 +31,11 @@ import {
 	type Effort,
 	type Model,
 	type SimpleStreamOptions,
-} from "@oh-my-pi/pi-ai";
-import { isRecord, logger, prompt, spillUrl } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import { isRecord, logger, prompt, spillUrl } from "@swcstudio/continuum-utils";
 import smolscanMarkPrompt from "../../prompts/session/smolscan-mark.md" with { type: "text" };
 import { getEditInputPaths } from "../../tools/details/edit";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Default target token budget for `@smol` marked transcript assembly. */
 export const DEFAULT_SMOLSCAN_TARGET_TOKENS = 40_000;

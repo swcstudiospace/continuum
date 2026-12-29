@@ -1,17 +1,25 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { describe, expect, test } from "bun:test";
-import { createRoot, createSurface, isUiNode, type JSXNode, settle, signal, type UiNode } from "@oh-my-pi/pi-tui";
-import type { TerminalCapabilities } from "@oh-my-pi/pi-tui/driver/contract";
-import { RESERVED_ROW } from "@oh-my-pi/pi-tui/driver/images/anchor";
-import { kittyPlacementRows, kittyTransmit } from "@oh-my-pi/pi-tui/driver/images/kitty";
-import { TerminalImages, type TerminalImagesOptions } from "@oh-my-pi/pi-tui/driver/images/store";
-import { registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
-import { driverImages, TermBackend } from "@oh-my-pi/pi-tui/term/backend";
-import { type PaintEnvironment, paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import "@oh-my-pi/pi-tui/term/painters/index";
-import { startProcessDriver } from "@oh-my-pi/pi-tui/testing/process-driver";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import {
+	createRoot,
+	createSurface,
+	isUiNode,
+	type JSXNode,
+	settle,
+	signal,
+	type UiNode,
+} from "@swcstudio/continuum-tui";
+import type { TerminalCapabilities } from "@swcstudio/continuum-tui/driver/contract";
+import { RESERVED_ROW } from "@swcstudio/continuum-tui/driver/images/anchor";
+import { kittyPlacementRows, kittyTransmit } from "@swcstudio/continuum-tui/driver/images/kitty";
+import { TerminalImages, type TerminalImagesOptions } from "@swcstudio/continuum-tui/driver/images/store";
+import { registerBlob } from "@swcstudio/continuum-tui/native/blobs";
+import { driverImages, TermBackend } from "@swcstudio/continuum-tui/term/backend";
+import { type PaintEnvironment, paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import "@swcstudio/continuum-tui/term/painters/index";
+import { startProcessDriver } from "@swcstudio/continuum-tui/testing/process-driver";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 
 import { PNG_1PX, terminalCapabilities } from "../helpers/Utui1";
 
@@ -157,7 +165,7 @@ test("the backend paints images through its supplied image store", async () => {
 
 test("a settled block waits for its kitty PNG conversion before going to in-place history (#21150)", async () => {
 	const term = await startProcessDriver({
-		env: { PI_FORCE_IMAGE_PROTOCOL: "kitty", PI_KITTY_PLACEHOLDERS: "1" },
+		env: { CONTINUUM_FORCE_IMAGE_PROTOCOL: "kitty", CONTINUUM_KITTY_PLACEHOLDERS: "1" },
 		inPlaceResize: true,
 	});
 	const jpeg = registerBlob(await new Bun.Image(PNG_BYTES).jpeg().bytes(), "image/jpeg");

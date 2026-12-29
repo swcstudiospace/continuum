@@ -6,9 +6,9 @@
  * through the shared {@link AuthStorage} broker (Bearer token), and responses
  * are categorized result buckets rather than the legacy flat object array.
  */
-import { type AuthStorage, type FetchImpl, withAuth } from "@oh-my-pi/pi-ai";
+import { type AuthStorage, type FetchImpl, withAuth } from "@swcstudio/continuum-ai";
 import { withHardTimeout } from "./search/providers/utils";
-import { type Returned, each, first as firstKernel, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first as firstKernel, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const KAGI_SEARCH_URL = "https://kagi.com/api/v1/search";
 

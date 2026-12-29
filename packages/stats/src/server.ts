@@ -1,7 +1,7 @@
 import type { Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { isEnoent, logger } from "@swcstudio/continuum-utils";
 import { $, type Server } from "bun";
 import {
 	getCostDashboardStats,
@@ -50,20 +50,20 @@ import {
 	traceFingerprintForEtag,
 	TracePathError,
 } from "./trace";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 const CLIENT_DIR = path.join(import.meta.dir, "client");
 const STATIC_DIR = path.join(import.meta.dir, "..", "dist", "client");
 const IS_BUN_COMPILED =
-	Boolean(process.env.PI_COMPILED || Bun.env.PI_COMPILED) ||
+	Boolean(process.env.CONTINUUM_COMPILED || Bun.env.CONTINUUM_COMPILED) ||
 	import.meta.url.includes("$bunfs") ||
 	import.meta.url.includes("~BUN") ||
 	import.meta.url.includes("%7EBUN");
 // The prepacked npm bundle (coding-agent dist/cli.js) constant-folds
-// process.env.PI_BUNDLED at build time. Like compiled binaries, it ships no
+// process.env.CONTINUUM_BUNDLED at build time. Like compiled binaries, it ships no
 // dashboard sources or prebuilt dist/client next to the bundle, so the
 // embedded archive is the only viable asset source.
-const IS_PREBUILT = IS_BUN_COMPILED || Boolean(process.env.PI_BUNDLED || Bun.env.PI_BUNDLED);
+const IS_PREBUILT = IS_BUN_COMPILED || Boolean(process.env.CONTINUUM_BUNDLED || Bun.env.CONTINUUM_BUNDLED);
 // Sniff the base64 gzip magic instead of decoding: importing this module (every
 // TUI start) must not pay for a multi-megabyte archive nobody may serve.
 const USE_EMBEDDED_CLIENT = hasEmbeddedClientArchive(embeddedClientArchiveTxt) || IS_PREBUILT;
@@ -207,7 +207,7 @@ function spotlightView(range: string | null, agent: string | null): Promise<stri
 
 /**
  * Let the page close the dashboard: while `close` is set, it shows a Close
- * button (and takes Esc and Ctrl+C) that calls it. `omp stats` sets it while
+ * button (and takes Esc and Ctrl+C) that calls it. `continuum stats` sets it while
  * Tern shows the page in place of the block it runs in, where the page has no
  * way out of its own; `undefined` takes Close away again.
  */
@@ -445,7 +445,7 @@ export function formatStatsDashboardUrl(hostname: string, port: number): string 
 }
 
 /** Extra Host names (comma-separated) the dashboard answers to; `*.example.com` allows its subdomains. */
-export const STATS_ALLOWED_HOSTS_ENV = "OMP_STATS_ALLOWED_HOSTS";
+export const STATS_ALLOWED_HOSTS_ENV = "CONTINUUM_STATS_ALLOWED_HOSTS";
 
 /**
  * Suffixes no public DNS server can hand out: loopback, mDNS, private-use names, Tailscale MagicDNS, and the
@@ -520,7 +520,7 @@ function createDashboardServer(port: number, hostname: string): Server<undefined
 			}
 			const path = url.pathname;
 
-			// The identity header lets another omp session's reuse probe positively
+			// The identity header lets another continuum session's reuse probe positively
 			// recognize this dashboard without allowing cross-origin API reads.
 			const dashboardHeaders: Record<string, string> = {
 				[STATS_DASHBOARD_HEADER]: STATS_DASHBOARD_SECURITY_VERSION,

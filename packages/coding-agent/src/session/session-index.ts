@@ -8,11 +8,11 @@
  *   resume picker show its rows before reading any session file, instead of
  *   content-scanning every session file in the project directory (seconds on
  *   dirs with thousands of sessions). A title has no life beyond its session;
- *   `omp gc` drops rows of archived sessions.
+ *   `continuum gc` drops rows of archived sessions.
  * - `session_recaps`: append-only journal of idle recaps
  *   ({@link SessionManager.recordRecap}). Recaps are side-channel output that
  *   never enters the session JSONL or LLM context; this table is their only
- *   durable record. `omp gc` drops rows of archived sessions.
+ *   durable record. `continuum gc` drops rows of archived sessions.
  *
  * - `composer_prediction_offers` and `composer_prediction_accepts`: the
  *   alternatives offered after a session turn and the ones the user inserted.
@@ -33,12 +33,12 @@ import {
 	readSalvageableRows,
 	sqliteFileIdentity,
 	type SqliteFileIdentity,
-} from "@oh-my-pi/pi-utils";
-import { getHistoryDbPath, isTestOnRealAgentDir } from "@oh-my-pi/pi-utils/dirs";
-import { getDbBusyTimeoutMs } from "@oh-my-pi/pi-utils/env";
-import * as logger from "@oh-my-pi/pi-utils/logger";
+} from "@swcstudio/continuum-utils";
+import { getHistoryDbPath, isTestOnRealAgentDir } from "@swcstudio/continuum-utils/dirs";
+import { getDbBusyTimeoutMs } from "@swcstudio/continuum-utils/env";
+import * as logger from "@swcstudio/continuum-utils/logger";
 import type { TimeWindow } from "./time-window";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const SESSION_INDEX_DDL = `
 CREATE TABLE IF NOT EXISTS session_titles (

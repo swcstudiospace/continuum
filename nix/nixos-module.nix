@@ -6,17 +6,17 @@
   ...
 }:
 let
-  cfg = config.programs.omp;
+  cfg = config.programs.continuum;
 in
 {
-  options.programs.omp = {
-    enable = lib.mkEnableOption "OMP coding agent";
+  options.programs.continuum = {
+    enable = lib.mkEnableOption "CONTINUUM coding agent";
 
     package = lib.mkOption {
       type = lib.types.package;
       default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
-      defaultText = lib.literalExpression "inputs.omp.packages.${pkgs.stdenv.hostPlatform.system}.default";
-      description = "OMP package to install system-wide.";
+      defaultText = lib.literalExpression "inputs.continuum.packages.${pkgs.stdenv.hostPlatform.system}.default";
+      description = "CONTINUUM package to install system-wide.";
     };
   };
 

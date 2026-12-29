@@ -1,10 +1,10 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
- * The standalone session picker (`omp --resume`, `--from-<tool>` imports):
+ * The standalone session picker (`continuum --resume`, `--from-<tool>` imports):
  * the `/resume` selector run fullscreen before any session exists.
  */
 import * as path from "node:path";
-import { getProjectDir, logger } from "@oh-my-pi/pi-utils";
+import { getProjectDir, logger } from "@swcstudio/continuum-utils";
 import type { SessionPickerOptions } from "../modes/view-model/apps/session-picker";
 import type {
 	SessionFamilyTreeLoader,

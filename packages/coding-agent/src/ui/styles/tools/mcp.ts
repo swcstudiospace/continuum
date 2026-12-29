@@ -5,17 +5,17 @@
  * `… N more lines`), the args listed above it when expanded, an expand hint
  * while collapsed.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { jsonRows } from "@oh-my-pi/pi-tui/term/painters/json";
-import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { replaceTabs, truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { jsonRows } from "@swcstudio/continuum-tui/term/painters/json";
+import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import { replaceTabs, truncate, wrap } from "@swcstudio/continuum-tui/text/width";
 import { argsSummaryCells } from "../../tools/args";
 import type { McpTerm } from "../../tools/mcp";
 import { COLLAPSED_JSON, EXPANDED_JSON, expandHint, hangingWrap, moreLinesHint, spinnerGlyph } from "./frame";
 import { defineToolLook, toolProps } from "./look";
-import { renderMarkdownFrame } from "@oh-my-pi/pi-tui/text/markdown/index";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { renderMarkdownFrame } from "@swcstudio/continuum-tui/text/markdown/index";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Fewest cells a pending call's args summary gets. */
 const SUMMARY_MIN = 20;

@@ -1,27 +1,27 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { applyPatchShellInput } from "@oh-my-pi/pi-coding-agent/tools/bash-apply-patch";
-import { canUseInteractiveBashPty } from "@oh-my-pi/pi-coding-agent/tools/bash-pty-selection";
-import { rewriteGitWorktreeAdd } from "@oh-my-pi/pi-coding-agent/tools/bash-worktree-rewrite";
+import { applyPatchShellInput } from "@swcstudio/continuum-coding-agent/tools/bash-apply-patch";
+import { canUseInteractiveBashPty } from "@swcstudio/continuum-coding-agent/tools/bash-pty-selection";
+import { rewriteGitWorktreeAdd } from "@swcstudio/continuum-coding-agent/tools/bash-worktree-rewrite";
 
 const originalPlatform = process.platform;
-const originalNoPty = Bun.env.PI_NO_PTY;
+const originalNoPty = Bun.env.CONTINUUM_NO_PTY;
 const UI = { hasUI: true, ui: {} };
 
 afterEach(() => {
 	Object.defineProperty(process, "platform", { value: originalPlatform });
-	if (originalNoPty === undefined) delete Bun.env.PI_NO_PTY;
-	else Bun.env.PI_NO_PTY = originalNoPty;
+	if (originalNoPty === undefined) delete Bun.env.CONTINUUM_NO_PTY;
+	else Bun.env.CONTINUUM_NO_PTY = originalNoPty;
 });
 
-it("canUseInteractiveBashPty requires a request and a UI on every platform, and honors PI_NO_PTY", () => {
-	delete Bun.env.PI_NO_PTY;
+it("canUseInteractiveBashPty requires a request and a UI on every platform, and honors CONTINUUM_NO_PTY", () => {
+	delete Bun.env.CONTINUUM_NO_PTY;
 	for (const value of ["win32", "linux"]) {
 		Object.defineProperty(process, "platform", { value });
 		expect(canUseInteractiveBashPty(true, UI)).toBe(true);
 		expect(canUseInteractiveBashPty(false, UI)).toBe(false);
 		expect(canUseInteractiveBashPty(true, undefined)).toBe(false);
 	}
-	Bun.env.PI_NO_PTY = "1";
+	Bun.env.CONTINUUM_NO_PTY = "1";
 	expect(canUseInteractiveBashPty(true, UI)).toBe(false);
 });
 
@@ -43,15 +43,15 @@ describe("applyPatchShellInput", () => {
 });
 
 describe("rewriteGitWorktreeAdd", () => {
-	const OMP = ["bun", "/opt/omp cli.ts"] as const;
-	const CLI = "bun '/opt/omp cli.ts' worktree add";
+	const CONTINUUM = ["bun", "/opt/continuum cli.ts"] as const;
+	const CLI = "bun '/opt/continuum cli.ts' worktree add";
 
 	it.each([
 		["git worktree add -b feat ../wt origin/main", `${CLI} -b feat -- ../wt origin/main`],
 		["git worktree add 'path with spaces'", `${CLI} -- 'path with spaces'`],
 		["cd x && git -C repo worktree add ../wt && ls", `cd x && ${CLI} -C repo -- ../wt && ls`],
-	])("routes %s through omp with an option terminator, keeping shell structure", (command, rewritten) => {
-		expect(rewriteGitWorktreeAdd(command, OMP)).toBe(rewritten);
+	])("routes %s through continuum with an option terminator, keeping shell structure", (command, rewritten) => {
+		expect(rewriteGitWorktreeAdd(command, CONTINUUM)).toBe(rewritten);
 	});
 
 	it.each([
@@ -62,6 +62,6 @@ describe("rewriteGitWorktreeAdd", () => {
 		"printf x | git worktree add ../wt",
 		"git worktree add ../wt | cat",
 	])("leaves unsupported or unsafe %s unchanged", command => {
-		expect(rewriteGitWorktreeAdd(command, OMP)).toBe(command);
+		expect(rewriteGitWorktreeAdd(command, CONTINUUM)).toBe(command);
 	});
 });

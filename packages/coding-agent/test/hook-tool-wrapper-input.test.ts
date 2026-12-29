@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { Type } from "@oh-my-pi/omptype/typebox";
-import type { AgentTool, AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { HookRunner, type LoadedHook } from "@oh-my-pi/pi-coding-agent/extensibility/hooks";
-import { HookToolWrapper } from "@oh-my-pi/pi-coding-agent/extensibility/hooks/tool-wrapper";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Type } from "@swcstudio/continuum-schema/typebox";
+import type { AgentTool, AgentToolContext } from "@swcstudio/continuum-agent-core";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { HookRunner, type LoadedHook } from "@swcstudio/continuum-coding-agent/extensibility/hooks";
+import { HookToolWrapper } from "@swcstudio/continuum-coding-agent/extensibility/hooks/tool-wrapper";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const command = { command: "echo original" };
 const secret = [{ type: "text" as const, text: "token sk-SECRET" }];

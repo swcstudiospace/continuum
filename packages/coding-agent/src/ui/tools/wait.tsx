@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Wait: background jobs and running agents as the wait call left them.
  *
@@ -25,10 +25,10 @@
  * Terminal look: `wait` (`src/ui/styles/tools/wait.ts`), from the snapshot
  * on `term.wait`.
  */
-import type { TspSpan, TspTone } from "@oh-my-pi/pi-wire";
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import { formatCount, sanitizeText } from "@oh-my-pi/pi-utils";
+import type { TspSpan, TspTone } from "@swcstudio/continuum-wire";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
+import { formatCount, sanitizeText } from "@swcstudio/continuum-utils";
 import { jobDisplayLabel } from "../../async/job-label";
 import type { AsyncNotifyReport } from "../../session/transcript/messages";
 import type { AgentActivitySnapshot, CoordinationDetails, JobSnapshot } from "../../tools/details/wait";
@@ -39,7 +39,7 @@ import { resultText } from "./default";
 import { type JobTile, JobTiles, type TileClick, tileTitle } from "./jobs/widget";
 import { registerToolPresenter } from "./registry";
 import { NoteText, RunBox, RunFoot, RunOutput, RunSource, type RunState, runSourceLabel } from "./run";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Tiles a wait card shows before it counts the rest. */
 const TILES_SHOWN = 9;
@@ -187,11 +187,11 @@ function JobConsole(props: {
 	return (
 		<RunBox nodeKey={`console:${job.id}`} tone={state === "failed" ? "error" : undefined}>
 			{!outputOnly && run.step && (
-				<code key="input" role="omp.wait.command" text={plainText(run.step)} lang="bash" wrap />
+				<code key="input" role="continuum.wait.command" text={plainText(run.step)} lang="bash" wrap />
 			)}
-			{run.source && <RunSource label={runSourceLabel(run.source)} role="omp.wait.source" />}
+			{run.source && <RunSource label={runSourceLabel(run.source)} role="continuum.wait.source" />}
 			{output ? (
-				<RunOutput output={output} role="omp.wait.output" previewLines={CONSOLE_PREVIEW_LINES} />
+				<RunOutput output={output} role="continuum.wait.output" previewLines={CONSOLE_PREVIEW_LINES} />
 			) : (
 				<NoteText text={run.status === "running" ? "No output yet" : "(no output)"} />
 			)}
@@ -209,7 +209,7 @@ function AgentRow(props: { readonly agent: AgentActivitySnapshot; readonly live:
 	return (
 		<row
 			key={`agent:${agent.id}`}
-			role="omp.wait.agent"
+			role="continuum.wait.agent"
 			gap="sm"
 			actions={{ click: `fleet.open=${agent.id}` }}
 			title="Open its chat"
@@ -240,8 +240,12 @@ function RunReport(props: { readonly report: AsyncNotifyReport }): JSXNode {
 	const facts = `${report.id} · ${formatCount("line", report.lines.length + report.omitted)}`;
 	return (
 		<RunBox nodeKey={`notify:${report.type}:${report.id}`}>
-			<text role="omp.wait.notify" spans={[{ s: "muted", t: `${notifySourceLabel(report)} · ${facts}` }]} />
-			<RunOutput output={report.lines.join("\n")} role="omp.wait.output" previewLines={CONSOLE_PREVIEW_LINES} />
+			<text role="continuum.wait.notify" spans={[{ s: "muted", t: `${notifySourceLabel(report)} · ${facts}` }]} />
+			<RunOutput
+				output={report.lines.join("\n")}
+				role="continuum.wait.output"
+				previewLines={CONSOLE_PREVIEW_LINES}
+			/>
 			{report.stopped ? <NoteText text="Matched too often: notify is off for it" token="warning" /> : undefined}
 		</RunBox>
 	);
@@ -362,7 +366,7 @@ function jobsView(result: ToolResult<CoordinationDetails>, state: ToolViewState)
 			open ? <JobConsole job={open} run={jobRun(open, context.fleet)} live={live} /> : undefined,
 			rest > 0 ? (
 				<text
-					role="omp.wait.more"
+					role="continuum.wait.more"
 					spans={[{ s: "dim", t: `+${rest} more ${rest === 1 ? "job" : "jobs"} · /jobs` }]}
 				/>
 			) : undefined,

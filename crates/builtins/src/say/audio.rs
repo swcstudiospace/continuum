@@ -332,7 +332,7 @@ pub(super) fn decode_wave(file: &[u8]) -> io::Result<SpeechAudio> {
 	}
 	let mut format = None;
 	let mut at = 12;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match (file.get(at..at + 4), le_u32(file, at + 4)) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match (file.get(at..at + 4), le_u32(file, at + 4)) {
 		(Some(id), Some(size)) => {
 		let body = at + 8;
 		// A streamed file may declare more data than it holds.

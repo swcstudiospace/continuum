@@ -55,7 +55,7 @@ impl IsolationBackend for RcopyBackend {
 		tree::prepare_destination(&merged, "rcopy", tree::remove_existing)?;
 		if is_git_worktree(&lower) {
 			git_worktree_add(&lower, &merged)?;
-			// `worktree add --detach HEAD` lands on a clean checkout. omp
+			// `worktree add --detach HEAD` lands on a clean checkout. continuum
 			// (and friends) expect `merged` to mirror `lower`'s **live**
 			// working tree, so seed the index + working tree + untracked
 			// files exactly as they exist in lower. No applyBaseline call
@@ -260,7 +260,7 @@ fn run_program(
 		IsoError::other(format!("{}: start pipe threads: {err}", label()))
 	})?;
 	let started = Instant::now();
-	let status = match omp_continuum::unfold(|| {
+	let status = match continuum_kernel::unfold(|| {
 		match child.try_wait() {
 			Ok(Some(status)) => return Some(std::ops::ControlFlow::Continue(status)),
 			Ok(None) if started.elapsed() < limits.exit => thread::sleep(EXIT_POLL),
@@ -359,7 +359,7 @@ impl Drain {
 			thread::Builder::new().name(name.into()).spawn(move || {
 				let _done = done;
 				let mut buf = [0u8; 8 * 1024];
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					match stream.read(&mut buf) {
 						Ok(0) => return Some(()),
 						Ok(n) => sink

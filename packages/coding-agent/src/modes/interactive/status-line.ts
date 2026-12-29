@@ -22,12 +22,12 @@
  */
 import * as os from "node:os";
 import * as path from "node:path";
-import type { UsageReport } from "@oh-my-pi/pi-ai";
-import { getNextTimeBasedPricingTransition, getTimeBasedPricingPeriod } from "@oh-my-pi/pi-catalog/models";
-import type { ModelCost } from "@oh-my-pi/pi-catalog/types";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { type Accessor, computed, type Signal, signal } from "@oh-my-pi/pi-tui";
-import { getActiveProfile, getProjectDir } from "@oh-my-pi/pi-utils";
+import type { UsageReport } from "@swcstudio/continuum-ai";
+import { getNextTimeBasedPricingTransition, getTimeBasedPricingPeriod } from "@swcstudio/continuum-catalog/models";
+import type { ModelCost } from "@swcstudio/continuum-catalog/types";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { type Accessor, computed, type Signal, signal } from "@swcstudio/continuum-tui";
+import { getActiveProfile, getProjectDir } from "@swcstudio/continuum-utils";
 import { type AgentViewSession, hasOpenRun } from "../../session/agent-session-handle";
 import { type AiuTotals, sessionAiu } from "../../session/aiu-billing";
 import { latestJobWidget } from "../../tools/details/job-widget";
@@ -48,7 +48,7 @@ import {
 	detectCodexResetFireworks,
 } from "../view-model/overlays/codex-reset-fireworks";
 import { codexResetSnapshot, quotaFromReports } from "./status-quota";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Least time between the starts of two git/jj reads asked for by run starts, turn ends and user commands. */
 const VCS_READ_INTERVAL_MS = 5_000;

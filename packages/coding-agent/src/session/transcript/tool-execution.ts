@@ -1,6 +1,6 @@
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import { isRecord } from "@swcstudio/continuum-utils";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Resolves the canonical renderer key while retaining the provider's wire name in message history. */
 export function toolRenderName(wireName: string, tool: AgentTool | undefined): string {

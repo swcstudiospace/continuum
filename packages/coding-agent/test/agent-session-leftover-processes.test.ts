@@ -1,19 +1,19 @@
 import * as path from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
-import type { TextContent } from "@oh-my-pi/pi-ai";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { executeBash, heldShellProcesses } from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
-import * as sessionProcessesModule from "@oh-my-pi/pi-coding-agent/exec/session-processes";
-import { BASH_SESSION_ENV, bashSessionTag } from "@oh-my-pi/pi-coding-agent/exec/session-processes";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import * as services from "@oh-my-pi/pi-coding-agent/launch/services";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { cfgLaunchEnabled } from "@oh-my-pi/pi-coding-agent/tools/settings";
-import * as natives from "@oh-my-pi/pi-natives";
-import type { TaggedProcess } from "@oh-my-pi/pi-natives";
+import type { TextContent } from "@swcstudio/continuum-ai";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async/job-manager";
+import { executeBash, heldShellProcesses } from "@swcstudio/continuum-coding-agent/exec/bash-executor";
+import * as sessionProcessesModule from "@swcstudio/continuum-coding-agent/exec/session-processes";
+import { BASH_SESSION_ENV, bashSessionTag } from "@swcstudio/continuum-coding-agent/exec/session-processes";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import * as services from "@swcstudio/continuum-coding-agent/launch/services";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { cfgLaunchEnabled } from "@swcstudio/continuum-coding-agent/tools/settings";
+import * as natives from "@swcstudio/continuum-natives";
+import type { TaggedProcess } from "@swcstudio/continuum-natives";
 import { assistantMessage, useSessionHarness } from "./helpers/agent-session-8";
 
 function alive(pid: number): boolean {
@@ -51,9 +51,9 @@ describe.skipIf(process.platform === "win32")("AgentSession leftover background 
 			// binaries) -> tagged leaf the env scan sees but the tagged chain misses.
 			"service-tree.ts":
 				"const env: Record<string, string | undefined> = { ...process.env };\n" +
-				"const sid = env.OMP_BASH_SESSION;\n" +
-				"delete env.OMP_BASH_SESSION;\n" +
-				`Bun.spawn(["sh", "-c", \`OMP_BASH_SESSION='\${sid}' '${process.execPath}' \${import.meta.dir}/sleeper.ts svc-leaf >/dev/null 2>&1\`], { env, stdio: ["ignore", "ignore", "ignore"] });\n` +
+				"const sid = env.CONTINUUM_BASH_SESSION;\n" +
+				"delete env.CONTINUUM_BASH_SESSION;\n" +
+				`Bun.spawn(["sh", "-c", \`CONTINUUM_BASH_SESSION='\${sid}' '${process.execPath}' \${import.meta.dir}/sleeper.ts svc-leaf >/dev/null 2>&1\`], { env, stdio: ["ignore", "ignore", "ignore"] });\n` +
 				"await Bun.sleep(300_000);\n",
 		};
 		for (const [name, body] of Object.entries(scripts)) await Bun.write(path.join(harness.cwd, name), body);

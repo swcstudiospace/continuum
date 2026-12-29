@@ -8,8 +8,8 @@
  * the final shipped behavior belongs in release notes.
  *
  * For every non-empty `[Unreleased]` section this script hands the whole section
- * to a model (default `openai-codex/gpt-6.2-sol` via `@oh-my-pi/pi-ai`, falling
- * back to omp's `@smol` role model when it fails),
+ * to a model (default `openai-codex/gpt-6.2-sol` via `@swcstudio/continuum-ai`, falling
+ * back to continuum's `@smol` role model when it fails),
  * and asks for a complete replacement grouped by changelog category. The model
  * returns structured sections/items; markdown is rendered locally so only the
  * Unreleased section changes and formatting stays deterministic.
@@ -26,14 +26,14 @@
  *   bun scripts/rewrite-changelog.ts --package coding-agent
  *   bun scripts/rewrite-changelog.ts --model google/gemini-3.5-flash
  *
- * Auth: requests go through an omp auth-storage key resolver (auth broker when
- * configured, else ~/.omp/agent/agent.db, or env var fallback), so invalidated or
+ * Auth: requests go through an continuum auth-storage key resolver (auth broker when
+ * configured, else ~/.continuum/agent/agent.db, or env var fallback), so invalidated or
  * exhausted credentials are refreshed, disabled, or rotated like in a session.
  */
 
 import * as path from "node:path";
 import { parseArgs } from "node:util";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import {
 	type Api,
 	type ApiKey,
@@ -43,11 +43,11 @@ import {
 	type Model,
 	type Tool,
 	type ToolCall,
-} from "@oh-my-pi/pi-ai";
-import { discoverAuthStorage } from "@oh-my-pi/pi-ai/auth-broker";
-import { getBundledModels, getBundledProviders, resolveBundledModelSpec } from "@oh-my-pi/pi-catalog/models";
-import { expandRoleAlias, parseModelPattern } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+} from "@swcstudio/continuum-ai";
+import { discoverAuthStorage } from "@swcstudio/continuum-ai/auth-broker";
+import { getBundledModels, getBundledProviders, resolveBundledModelSpec } from "@swcstudio/continuum-catalog/models";
+import { expandRoleAlias, parseModelPattern } from "@swcstudio/continuum-coding-agent/config/model-resolver";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	type ChangelogDocument,
 	changelogPaths,
@@ -67,7 +67,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const SOURCE_LABEL = "rewrite-changelog";
 const DEFAULT_MODEL = "openai-codex/gpt-6.2-sol";
@@ -125,7 +125,7 @@ interface RewriteModel {
 }
 
 /**
- * Resolves `<provider>/<model-id>`, or a role alias (`@smol`) through omp's
+ * Resolves `<provider>/<model-id>`, or a role alias (`@smol`) through continuum's
  * `modelRoles` setting, against the bundled catalog.
  */
 function resolveModelSpec(spec: string, roles: Settings): { provider: string; model: Model<Api> } {

@@ -18,19 +18,19 @@ Source of truth in code:
 
 Continuum can discover MCP servers from other tools' project config (`.claude/`, `.codex/`, `opencode.json`), but for Continuum-native configuration you should usually use one of these primary files:
 
-- Project: `.omp/mcp.json`
-- User: `~/.omp/agent/mcp.json` (or `~/.omp/profiles/<name>/agent/mcp.json` when a named profile is active — see [Profiles](#profiles))
+- Project: `.continuum/mcp.json`
+- User: `~/.continuum/agent/mcp.json` (or `~/.continuum/profiles/<name>/agent/mcp.json` when a named profile is active — see [Profiles](#profiles))
 
-The native provider also reads `.omp/.mcp.json` and `~/.omp/agent/.mcp.json` for compatibility, but Continuum writes to the primary `mcp.json` paths above.
+The native provider also reads `.continuum/.mcp.json` and `~/.continuum/agent/.mcp.json` for compatibility, but Continuum writes to the primary `mcp.json` paths above.
 
-These user paths are defaults: `PI_CONFIG_DIR` changes the home config root, and `PI_CODING_AGENT_DIR` can override the default-profile agent directory. Named profiles derive their own agent directory rather than inheriting that override. Project config remains in `.omp/`.
+These user paths are defaults: `CONTINUUM_CONFIG_DIR` changes the home config root, and `CONTINUUM_CODING_AGENT_DIR` can override the default-profile agent directory. Named profiles derive their own agent directory rather than inheriting that override. Project config remains in `.continuum/`.
 
 Continuum also accepts fallback standalone files in the project root:
 
 - `mcp.json`
 - `.mcp.json`
 
-Use `.omp/mcp.json` or `~/.omp/agent/mcp.json` when you want Continuum to own the configuration. Use root `mcp.json` / `.mcp.json` only when you want a portable fallback file that other MCP clients may also read.
+Use `.continuum/mcp.json` or `~/.continuum/agent/mcp.json` when you want Continuum to own the configuration. Use root `mcp.json` / `.mcp.json` only when you want a portable fallback file that other MCP clients may also read.
 
 ### Imported tool configs
 
@@ -45,14 +45,14 @@ OpenCode deep-merges each server across layers: `.opencode/` overrides the proje
 
 ### Profiles
 
-Named profiles (`continuum --profile <name>` or `OMP_PROFILE`/`PI_PROFILE`) isolate user-level MCP config. `continuum --profile <name> --alias <command>` creates a shell shortcut that selects that profile. When a profile is active, the **user** scope resolves to the profile's agent directory instead of the default one:
+Named profiles (`continuum --profile <name>` or `CONTINUUM_PROFILE`/`CONTINUUM_PROFILE`) isolate user-level MCP config. `continuum --profile <name> --alias <command>` creates a shell shortcut that selects that profile. When a profile is active, the **user** scope resolves to the profile's agent directory instead of the default one:
 
-- Default profile: `~/.omp/agent/mcp.json`
-- Profile `<name>`: `~/.omp/profiles/<name>/agent/mcp.json`
+- Default profile: `~/.continuum/agent/mcp.json`
+- Profile `<name>`: `~/.continuum/profiles/<name>/agent/mcp.json`
 
-Discovery, the `/mcp` commands, and the config writer all follow the active profile, so a profile sees **only** its own user-level servers — never the default profile's `~/.omp/agent/mcp.json`. Add a server to a profile by launching under it (`continuum --profile <name>`) and running `/mcp add` → User level, or by editing `~/.omp/profiles/<name>/agent/mcp.json` directly.
+Discovery, the `/mcp` commands, and the config writer all follow the active profile, so a profile sees **only** its own user-level servers — never the default profile's `~/.continuum/agent/mcp.json`. Add a server to a profile by launching under it (`continuum --profile <name>`) and running `/mcp add` → User level, or by editing `~/.continuum/profiles/<name>/agent/mcp.json` directly.
 
-Project-scoped MCP config (`.omp/mcp.json`) is keyed to the working directory, not the profile, so it applies under every profile. External-tool project configs (`.claude/`, `.codex/`, etc.) are also profile-independent because they belong to those tools rather than to a Continuum profile.
+Project-scoped MCP config (`.continuum/mcp.json`) is keyed to the working directory, not the profile, so it applies under every profile. External-tool project configs (`.claude/`, `.codex/`, etc.) are also profile-independent because they belong to those tools rather than to a Continuum profile.
 
 MCP follows the same profile rules as the rest of Continuum-native config; see [Configuration Discovery → Profiles](./config-usage.md#profiles).
 
@@ -110,13 +110,13 @@ Shared fields for every transport:
 
 Disable instructions when a server's guidance conflicts with your tool policy or adds unwanted context to every request, including subagent requests. If no connected server contributes instructions, the MCP Server Instructions section is omitted entirely. Once a conversation has started, the system prompt keeps the instructions and mounted-command routes it was built with: servers that connect, reconnect with new instructions, or disconnect later (including `o2ctl mcp` mounts) reach the model as a hidden notice before its next request, so the cached prompt prefix survives; the next full prompt rebuild absorbs them. `instructions` does not distinguish connections: when two entries under different names describe the same endpoint, only the higher-priority entry is kept, together with its own `instructions` value, so set the option on the entry that wins (see `/mcp list`). A changed value applies to an already-connected server after `/mcp reload`.
 
-`OMP_MCP_TIMEOUT_MS` has process-wide precedence over every per-server `timeout`. Set it to `0` to disable client-side timeouts, or to a positive millisecond value such as `120000`. If it is unset or invalid, Continuum uses the server value and then the default (10 minutes for tool calls, 30 seconds otherwise); invalid values are logged and ignored.
+`CONTINUUM_MCP_TIMEOUT_MS` has process-wide precedence over every per-server `timeout`. Set it to `0` to disable client-side timeouts, or to a positive millisecond value such as `120000`. If it is unset or invalid, Continuum uses the server value and then the default (10 minutes for tool calls, 30 seconds otherwise); invalid values are logged and ignored.
 
 Claude marketplace plugins follow [Claude Code's per-server timeout rule](https://code.claude.com/docs/en/mcp): their `.mcp.json` values are milliseconds, and values below `1000` are ignored with a discovery warning so Continuum's normal timeout fallback applies. This restriction does not change Continuum-native configurations, where `0` still disables timeouts.
 
 These request deadlines also govern subagent MCP calls over borrowed parent connections. The proxy adds no independent timeout; caller cancellation still stops the subagent's wait.
 
-Initial MCP discovery returns after a 250 ms window while slower connections continue in the background. Set `mcp.startupTimeoutMs` or override it with `OMP_MCP_STARTUP_TIMEOUT_MS` to change the window; `0` waits for the initial connection attempts to settle. In print mode (`-p`, `--mode text|json`), Continuum additionally waits for all configured servers to load tools or fail before the first turn, up to `OMP_MCP_TIMEOUT_MS` (default 30 seconds). `OMP_MCP_TIMEOUT_MS=0` disables this barrier deadline too, so an unresponsive server can block print mode indefinitely. Servers still unavailable at the deadline are named on stderr; `OMP_MCP_REQUIRE_READY=1` instead exits with code 1 before the turn. These print-mode waits do not affect interactive, RPC, or ACP startup. In interactive and `--mode rpc-ui` sessions, which connect MCP servers in the background, the first turn waits up to 1.5 s for MCP startup, so its system prompt includes servers connected by then; slower servers register later and change the next turn's prompt.
+Initial MCP discovery returns after a 250 ms window while slower connections continue in the background. Set `mcp.startupTimeoutMs` or override it with `CONTINUUM_MCP_STARTUP_TIMEOUT_MS` to change the window; `0` waits for the initial connection attempts to settle. In print mode (`-p`, `--mode text|json`), Continuum additionally waits for all configured servers to load tools or fail before the first turn, up to `CONTINUUM_MCP_TIMEOUT_MS` (default 30 seconds). `CONTINUUM_MCP_TIMEOUT_MS=0` disables this barrier deadline too, so an unresponsive server can block print mode indefinitely. Servers still unavailable at the deadline are named on stderr; `CONTINUUM_MCP_REQUIRE_READY=1` instead exits with code 1 before the turn. These print-mode waits do not affect interactive, RPC, or ACP startup. In interactive and `--mode rpc-ui` sessions, which connect MCP servers in the background, the first turn waits up to 1.5 s for MCP startup, so its system prompt includes servers connected by then; slower servers register later and change the next turn's prompt.
 
 Client-generated remote protocol headers take precedence over configured headers case-insensitively. Streamable HTTP owns `MCP-Protocol-Version` (and `Mcp-Method`/`Mcp-Name` for servers on the 2026-07-28 revision): configured copies are ignored. Portable Agent Plugins' configured headers are origin-locked and are not forwarded to another origin on redirects.
 
@@ -578,9 +578,9 @@ Continuum loads providers in descending priority. The MCP-capable order is:
 
 Across providers, the first definition wins. Duplicate names are not merged; OpenCode's internal config layers are the exception described above. A differently named definition is also shadowed when its transport, endpoint/command inputs, auth, and request-id mode are equivalent to a higher-priority definition.
 
-Within Continuum native config, project `.omp/mcp.json` precedes `.omp/.mcp.json`, then the active profile's user `mcp.json` and `.mcp.json`. Root fallback `mcp.json` precedes root `.mcp.json`. In practice:
+Within Continuum native config, project `.continuum/mcp.json` precedes `.continuum/.mcp.json`, then the active profile's user `mcp.json` and `.mcp.json`. Root fallback `mcp.json` precedes root `.mcp.json`. In practice:
 
-- prefer `.omp/mcp.json` or the active profile's user `mcp.json` for a Continuum-specific override
+- prefer `.continuum/mcp.json` or the active profile's user `mcp.json` for a Continuum-specific override
 - keep names and endpoint definitions unique across tools when possible
 - use the user `disabledServers` list when a third-party config keeps reintroducing an unwanted server
 - set `mcp.enableProjectConfig: false` to exclude every project-level source before deduplication, allowing a same-named user entry to survive
@@ -616,7 +616,7 @@ A [built-in transform](#built-in-transforms) drops it while `eval` can run JavaS
 
 Continuum drops recognized browser-automation servers at config load, before any connection attempt, whenever the built-in browser prelude is callable: `browser.enabled` is true (the default), Eval is registered and active, and the session is not restricted to explicitly named tools. The filter matches servers named `playwright`, `puppeteer`, `browserbase`, `browser-tools`, `browser-use` or `browser`, stdio servers whose command or args match one of a fixed set of recognized browser-MCP package patterns (`@playwright/mcp`, `@modelcontextprotocol/server-puppeteer`, `@browserbasehq/mcp-server-browserbase`, `@agentdeskai/browser-tools-mcp`, `@agent-infra/mcp-server-browser`, `puppeteer-mcp`, `playwright-mcp`, `pptr-mcp`, `browser-use-mcp`, `mcp-browser-use`), or HTTP/SSE servers whose URL points at browserbase.com or browser-use.com. Any other package (for example `chrome-devtools-mcp` under a server name outside the list above) is not matched. This filter is separate from `disabledServers`.
 
-The drop is quiet, but not equally visible everywhere: servers from any source other than the two primary files (`~/.omp/agent/mcp.json` and `.omp/mcp.json`) never reach `/mcp list`. Third-party configs, root `mcp.json` / `.mcp.json` fallbacks, and servers from Continuum extension packages all vanish once filtered. An entry in one of the two primary files still shows up there as `not connected`, so a missing server with a primary-file entry may have been filtered. No error or warning is recorded either way.
+The drop is quiet, but not equally visible everywhere: servers from any source other than the two primary files (`~/.continuum/agent/mcp.json` and `.continuum/mcp.json`) never reach `/mcp list`. Third-party configs, root `mcp.json` / `.mcp.json` fallbacks, and servers from Continuum extension packages all vanish once filtered. An entry in one of the two primary files still shows up there as `not connected`, so a missing server with a primary-file entry may have been filtered. No error or warning is recorded either way.
 
 To run a browser MCP server instead of the native browser tool, set `browser.enabled: false` in your settings. `continuum read` does not apply this filter.
 

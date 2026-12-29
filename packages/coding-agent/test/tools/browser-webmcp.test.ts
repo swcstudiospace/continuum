@@ -1,18 +1,18 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
-import { disposeAllVmContexts } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
+import { disposeAllVmContexts } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
 import {
 	acquireBrowser,
 	holdBrowser,
 	type PuppeteerBrowserHandle,
 	releaseBrowser,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
-import { releaseTab } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
+} from "@swcstudio/continuum-coding-agent/tools/browser/registry";
+import { releaseTab } from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
 import {
 	WebMcpController,
 	type WebMcpEventsResult,
 	type WebMcpInvokeResult,
 	type WebMcpListResult,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/webmcp";
+} from "@swcstudio/continuum-coding-agent/tools/browser/webmcp";
 import type { Page } from "puppeteer-core";
 import { rejectionOf } from "../helpers/rejection";
 import { chromiumHost } from "../helpers/Ucodingagen3";
@@ -153,13 +153,13 @@ describe.skipIf(!chromium)("browser WebMCP helpers", () => {
 		async () => {
 			using site = serve("<title>secure</title>");
 			const pageView = `JSON.stringify({
-			ompGlobals: Object.getOwnPropertyNames(globalThis).filter(name => name.startsWith("__ompWebMcp")),
+			continuumGlobals: Object.getOwnPropertyNames(globalThis).filter(name => name.startsWith("__continuumWebMcp")),
 			nativeRegistration: typeof ModelContext === "undefined" ? null : /\\[native code\\]/.test(String(ModelContext.prototype.registerTool)),
 			ownModelContext: [navigator, document].some(target => Object.hasOwn(target, "modelContext")),
 			modelContext: "modelContext" in navigator || "modelContext" in document,
 		})`;
 			await tab.open(site.at());
-			const secure = { ompGlobals: [], nativeRegistration: true, ownModelContext: false, modelContext: true };
+			const secure = { continuumGlobals: [], nativeRegistration: true, ownModelContext: false, modelContext: true };
 			expect(JSON.parse(await evalPage<string>(pageView))).toEqual(secure);
 			await list();
 			expect(JSON.parse(await evalPage<string>(pageView))).toEqual(secure);

@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const fixture = (name: string) => path.resolve(import.meta.dir, "fixtures", name);
 const probePath = fixture("legacy-pi-extension-cache-probe.ts");
@@ -13,12 +13,12 @@ afterEach(async () => {
 	for (const dir of tempDirs.splice(0)) await dir.remove();
 });
 
-/** A temp dir with an `<root>/cache/omp` cache layout; returns both paths and the parse-cache db path. */
+/** A temp dir with an `<root>/cache/continuum` cache layout; returns both paths and the parse-cache db path. */
 async function cacheFixture() {
 	const tempDir = TempDir.createSync("legacy-pi-extension-cache-");
 	tempDirs.push(tempDir);
 	const cacheRoot = path.join(tempDir.path(), "cache");
-	const cachePath = path.join(cacheRoot, "omp", "cache", "legacy-pi-extension-cache.db");
+	const cachePath = path.join(cacheRoot, "continuum", "cache", "legacy-pi-extension-cache.db");
 	await fs.mkdir(path.dirname(cachePath), { recursive: true });
 	return { dir: tempDir.path(), cacheRoot, cachePath };
 }
@@ -30,12 +30,13 @@ async function runProbe(
 	extraEnv: Record<string, string> = {},
 ) {
 	const env: Record<string, string | undefined> = { ...process.env, XDG_CACHE_HOME: cacheRoot, ...extraEnv };
-	for (const key of ["PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE", "PI_CONFIG_DIR"]) delete env[key];
-	// XDG is honored only on Linux/macOS; elsewhere point the config root at the same `<cacheRoot>/omp` layout.
+	for (const key of ["CONTINUUM_CODING_AGENT_DIR", "CONTINUUM_PROFILE", "CONTINUUM_PROFILE", "CONTINUUM_CONFIG_DIR"])
+		delete env[key];
+	// XDG is honored only on Linux/macOS; elsewhere point the config root at the same `<cacheRoot>/continuum` layout.
 	if (process.platform === "win32") {
 		env.HOME = cacheRoot;
 		env.USERPROFILE = cacheRoot;
-		env.PI_CONFIG_DIR = "omp";
+		env.CONTINUUM_CONFIG_DIR = "continuum";
 	}
 	const proc = Bun.spawn([process.execPath, script, ...args], {
 		cwd: path.resolve(import.meta.dir, "../.."),
@@ -68,7 +69,7 @@ test("warm extension analysis preserves import rewriting without reparsing, in W
 	expect(await runProbe(cacheRoot, probePath, ["--expect-cache-hit", "--tag=8"])).toBe(
 		'import value from "./dependency.js?mtime=8";\n',
 	);
-	// WAL persists in the db header; delete-journal mode blocked startup for ~20s under concurrent omp processes.
+	// WAL persists in the db header; delete-journal mode blocked startup for ~20s under concurrent continuum processes.
 	const db = new Database(cachePath);
 	try {
 		expect(db.query<{ journal_mode: string }, []>("PRAGMA journal_mode").get()?.journal_mode).toBe("wal");
@@ -120,7 +121,7 @@ test("oversized-cache eviction keeps the parse cache usable when a concurrent pr
 	const seed = seedCache(cachePath, CURRENT_COLUMNS, 4);
 	seed.run("INSERT INTO extension_parse_cache VALUES ('big', 'module', ?, '[]', 0)", ["x".repeat(9 * 1024 * 1024)]);
 	seed.close();
-	// A concurrent omp holds the cache open in WAL mode with uncheckpointed frames in its `-wal`.
+	// A concurrent continuum holds the cache open in WAL mode with uncheckpointed frames in its `-wal`.
 	const concurrent = new Database(cachePath, { create: true });
 	try {
 		concurrent.run("PRAGMA busy_timeout = 5000");

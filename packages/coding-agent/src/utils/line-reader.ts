@@ -1,8 +1,8 @@
 /**
  * Split a byte stream into LF-delimited UTF-8 lines, trimmed; blank lines are skipped.
- * Shared framing for the NDJSON pipes and daemon tunnels between omp processes.
+ * Shared framing for the NDJSON pipes and daemon tunnels between continuum processes.
  */
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export function lineReader(onLine: (line: string) => void): (chunk: Uint8Array) => void {
 	const decoder = new TextDecoder();

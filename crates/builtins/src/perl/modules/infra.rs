@@ -189,7 +189,7 @@ fn attribute_stash(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 }
 fn apply_attributes(i: &mut Interp<'_>, r: &Ref, a: &[Sv]) -> PResult<Vec<Value>> {
 	let mut unhandled = Vec::new();
-	if let std::ops::ControlFlow::Break(()) = omp_continuum::try_each(IntoIterator::into_iter(a), |slot| -> PResult<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(()) = continuum_kernel::try_each(IntoIterator::into_iter(a), |slot| -> PResult<std::ops::ControlFlow<_>> {
 		let value = i.read_sv(slot)?;
 		let spelling = i.stringify(&value)?;
 		let rendered = spelling.to_string_lossy();

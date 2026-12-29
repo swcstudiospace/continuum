@@ -6,12 +6,12 @@
  *   POST /wham/rate-limit-reset-credits/consume  { credit_id, redeem_request_id, account_id? }
  */
 import { describe, expect, it } from "bun:test";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
 import {
 	consumeCodexResetCredit,
 	listCodexResetCredits,
 	pickSoonestExpiringCredit,
-} from "@oh-my-pi/pi-ai/usage/openai-codex-reset";
+} from "@swcstudio/continuum-ai/usage/openai-codex-reset";
 
 interface Captured {
 	url: string;

@@ -5,8 +5,8 @@ import * as fs from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import * as path from "node:path";
 import { createInterface } from "node:readline";
-import { type } from "@oh-my-pi/omptype";
-import { $which, isEnoent, TempDir } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import { $which, isEnoent, TempDir } from "@swcstudio/continuum-utils";
 import { quotePosixArgv } from "../src/utils/shell-quote";
 
 const element = type({ "text?": "string", "title?": "string", rect: ["number", "number", "number", "number"] });
@@ -30,7 +30,7 @@ type TernHarness = {
 };
 
 const picker = ".sf-layer > .sf-picker";
-const reviewList = '.sf-list[data-role="omp.review.text"]';
+const reviewList = '.sf-list[data-role="continuum.review.text"]';
 
 async function waitForClose(ctl: TernHarness["ctl"], selector: string, timeout: number): Promise<void> {
 	const deadline = performance.now() + timeout;
@@ -46,7 +46,7 @@ async function withTern(
 	session?: (cwd: string) => readonly unknown[],
 ): Promise<void> {
 	if (!tern || !available) throw new Error("test:tern requires Tern with `serve` and `ctl` on PATH and a POSIX shell");
-	await using dir = await TempDir.create("omp-tern-");
+	await using dir = await TempDir.create("continuum-tern-");
 	const socket = dir.join("control.sock");
 	const home = dir.join("home");
 	const agent = dir.join("agent");
@@ -155,12 +155,12 @@ async function withTern(
 				`PATH=${env.PATH}`,
 				`HOME=${home}`,
 				`LANG=${env.LANG}`,
-				`PI_CODING_AGENT_DIR=${agent}`,
+				`CONTINUUM_CODING_AGENT_DIR=${agent}`,
 				"TERM=xterm-256color",
 				"TERM_PROGRAM=tern",
-				"OMP_SKIP_SETUP=1",
-				// Test runtime: keeps omp off the OS keychain.
-				"PI_TEST_RUNTIME=1",
+				"CONTINUUM_SKIP_SETUP=1",
+				// Test runtime: keeps continuum off the OS keychain.
+				"CONTINUUM_TEST_RUNTIME=1",
 				process.execPath,
 				path.resolve(import.meta.dir, "../src/cli.ts"),
 				"--no-skills",
@@ -189,7 +189,7 @@ async function withTern(
 	}
 }
 
-test.skipIf(!available && Bun.env.OMP_REQUIRE_TERN !== "1")(
+test.skipIf(!available && Bun.env.CONTINUUM_REQUIRE_TERN !== "1")(
 	"real Tern pointer controls preserve the draft and annotate a highlighted source line",
 	async () => {
 		await withTern(async ({ ctl, visible, click, enterText }) => {
@@ -251,7 +251,7 @@ test.skipIf(!available && Bun.env.OMP_REQUIRE_TERN !== "1")(
 			await visible(`${reviewList} .sf-item`, node => node.text?.includes(annotationNote) === true, "saved note");
 			await click(
 				await visible(
-					'[data-role="omp.actions"] [data-role="omp.btn"]',
+					'[data-role="continuum.actions"] [data-role="continuum.btn"]',
 					node => node.text === "Paste into prompt",
 					"paste annotations action",
 				),
@@ -293,7 +293,7 @@ function annotationSession(cwd: string): readonly unknown[] {
 	];
 }
 
-test.skipIf(!available && Bun.env.OMP_REQUIRE_TERN !== "1")(
+test.skipIf(!available && Bun.env.CONTINUUM_REQUIRE_TERN !== "1")(
 	"`/copy` and `/annotate session` preserve block previews and exact selection on desktop and phone",
 	async () => {
 		for (const command of ["/copy", "/annotate session"] as const) {
@@ -336,7 +336,7 @@ test.skipIf(!available && Bun.env.OMP_REQUIRE_TERN !== "1")(
 					await visible(".sf-picker .pk-row.sel", isEarlierTurn, `${context}: earlier turn highlighted`, viewport);
 					await pressVisible('.sf-picker .pk-btn[title^="Blocks"]', () => true, `${context}: Blocks action`);
 
-					const preview = '.sf-section[data-role="omp.picker.block.focused"]';
+					const preview = '.sf-section[data-role="continuum.picker.block.focused"]';
 					if (mode === "desktop")
 						await visible(
 							preview,

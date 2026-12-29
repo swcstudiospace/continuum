@@ -1,4 +1,5 @@
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import "./legacy-env";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 export { once, untilAborted } from "./abortable";
 export * from "./async";

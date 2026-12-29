@@ -2,13 +2,13 @@ import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import { setImmediate } from "node:timers/promises";
-import { getSessionsDir } from "@oh-my-pi/pi-utils/dirs";
-import { type FsError, hasFsCode, isEnoent } from "@oh-my-pi/pi-utils/fs-error";
-import * as logger from "@oh-my-pi/pi-utils/logger";
-import { popLoopPhase, pushLoopPhase, withLoopPhase } from "@oh-my-pi/pi-utils/loop-phase";
-import { peekFileEnds } from "@oh-my-pi/pi-utils/peek-file";
-import { Snowflake } from "@oh-my-pi/pi-utils/snowflake";
-import { toError } from "@oh-my-pi/pi-utils/type-guards";
+import { getSessionsDir } from "@swcstudio/continuum-utils/dirs";
+import { type FsError, hasFsCode, isEnoent } from "@swcstudio/continuum-utils/fs-error";
+import * as logger from "@swcstudio/continuum-utils/logger";
+import { popLoopPhase, pushLoopPhase, withLoopPhase } from "@swcstudio/continuum-utils/loop-phase";
+import { peekFileEnds } from "@swcstudio/continuum-utils/peek-file";
+import { Snowflake } from "@swcstudio/continuum-utils/snowflake";
+import { toError } from "@swcstudio/continuum-utils/type-guards";
 import { WORK_SLICE_MS } from "../utils/sliced-work";
 import { claimLease, type LeaseHandle, localLeaseHeld, probeSessionLeases, updateSessionOwner } from "./lease-client";
 export {
@@ -30,7 +30,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Shared base flags for the held transcript descriptor; callers add `O_APPEND` or `O_TRUNC`. */
 const SESSION_WRITE_FLAGS = fs.constants.O_WRONLY | fs.constants.O_CREAT;
@@ -39,7 +39,7 @@ const utf8Decoder = new TextDecoder("utf-8");
 /**
  * Basename of a rewrite staged by {@link sessionStagingPath}; group 1 is the
  * target's basename. A live publish renames it away within milliseconds;
- * `omp gc` reclaims one a killed writer left behind.
+ * `continuum gc` reclaims one a killed writer left behind.
  */
 export const SESSION_STAGING_RE = /^\.(.+)\.[0-9a-f]{16}\.tmp$/;
 

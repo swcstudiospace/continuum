@@ -1,8 +1,8 @@
-import type { AgentOptions, AgentTelemetryConfig, AgentTool, AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import type { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
+import type { AgentOptions, AgentTelemetryConfig, AgentTool, AgentToolContext } from "@swcstudio/continuum-agent-core";
+import type { ThinkingLevel } from "@swcstudio/continuum-agent-core/thinking";
 import type { ToolConversationState } from "./tool-state";
-import type { FetchImpl, ImageContent, Message, Model, ServiceTierByFamily, ToolChoice } from "@oh-my-pi/pi-ai";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { FetchImpl, ImageContent, Message, Model, ServiceTierByFamily, ToolChoice } from "@swcstudio/continuum-ai";
+import { logger } from "@swcstudio/continuum-utils";
 import type { NamedSecretEntry } from "../secrets/obfuscator";
 import type { AsyncJobManagerApi } from "../async/job-manager";
 import type { NotifyBatch } from "../async/notify";
@@ -118,7 +118,7 @@ import { cfgTaskMaxRecursionDepth } from "../task/settings";
 import type { RawSseDebugBuffer } from "../debug/raw-sse-buffer";
 import type { StructuredSubagentSchemaMode } from "../task/task-details";
 import type { TodoApplyOutcome, TodoPhase } from "./details/todo";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Tool type (AgentTool from pi-ai) */
 export type Tool = AgentTool<any, any, any>;
@@ -196,7 +196,7 @@ export interface ToolSession {
 	/** The user approves `cfg://` writes for this session (top-level TUI session only). */
 	settingsApproval?: boolean;
 	/**
-	 * Replies render in omp's own transcript (the top-level interactive session, terminal or Tern);
+	 * Replies render in continuum's own transcript (the top-level interactive session, terminal or Tern);
 	 * false for print, RPC, ACP, and subagent sessions. See `CreateAgentSessionOptions.tuiTranscript`.
 	 */
 	tuiTranscript?: boolean;
@@ -288,7 +288,7 @@ export interface ToolSession {
 	 */
 	effectiveExtensionRoots?: () => EffectiveExtensionRoots;
 	/**
-	 * Pre-discovered custom-tool source paths from `.omp/tools/`, `.claude/tools/`,
+	 * Pre-discovered custom-tool source paths from `.continuum/tools/`, `.claude/tools/`,
 	 * plugins, etc. Forwarded to subagents so they skip the FS scan but still
 	 * re-bind tools to their own session-scoped `CustomToolAPI`.
 	 */

@@ -537,7 +537,7 @@ impl Drop for Command {
 	fn drop(&mut self) {
 		let mut owned = Vec::new();
 		self.unlink(&mut owned);
-		omp_continuum::unfold(|| match owned.pop() {
+		continuum_kernel::unfold(|| match owned.pop() {
 			Some(cmd) => {
 			// A command held elsewhere too lives on as it is.
 			if let Ok(cmd) = Rc::try_unwrap(cmd) {
@@ -914,12 +914,12 @@ fn compile_with_provider(
 fn patch_block_endings(head: Option<Rc<RefCell<Command>>>) {
 	// Each chain to walk, with the command its last command goes on to.
 	let mut chains = vec![(head, None)];
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let Some((mut cur, parent_next)) = chains.pop() else {
 			return Some(());
 		};
 		let mut tail = None;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let Some(rc_cmd) = cur.take() else {
 				return Some(());
 			};
@@ -1062,7 +1062,7 @@ fn compile_sequence(
 	let mut open_blocks = Vec::new();
 
 	{
-		omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> SedResult<std::ops::ControlFlow<_>> {
 		line.eat_ascii_spaces();
 
 		// According to POSIX: "If the first two characters in the script are
@@ -1074,7 +1074,7 @@ fn compile_sequence(
 				context.quiet = true;
 			}
 			// Ignore rest of line
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(!line.eol()) {
 					return Some(());
 				}
@@ -1086,7 +1086,7 @@ fn compile_sequence(
 		if line.eol() || line.current() == '#' {
 			match lines.next_line()? {
 				None => {
-					omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<_>> {
+					continuum_kernel::try_unfold(|| -> SedResult<std::ops::ControlFlow<_>> {
 						if !(!open_blocks.is_empty()) {
 							return Ok(std::ops::ControlFlow::Break(()));
 						}
@@ -1246,7 +1246,7 @@ fn read_argument(line: &mut ScriptCharProvider) -> String {
 	line.eat_spaces(); // Skip any leading whitespace
 
 	let mut argument = String::new();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(!line.eol()) {
 			return Some(());
 		}
@@ -1289,7 +1289,7 @@ fn compile_address(
 
 			// GNU's `I` and `M` address flags, in any order and spacing; --posix has neither.
 			let mut multiline = false;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				line.eat_blanks();
 				if context.posix || line.eol() {
 					return Some(());
@@ -1339,7 +1339,7 @@ fn parse_number(
 ) -> SedResult<Option<usize>> {
 	let mut num_str = String::new();
 
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(!line.eol() && line.current().is_ascii_digit()) {
 			return Some(());
 		}
@@ -1461,7 +1461,7 @@ fn exclude_newline_from_negated_classes(pattern: &str) -> String {
 	let mut chars = pattern.chars().peekable();
 	// Nesting depth inside a bracket class (Rust classes nest).
 	let mut depth = 0usize;
-	omp_continuum::unfold(|| match chars.next() {
+	continuum_kernel::unfold(|| match chars.next() {
 		Some(c) => {
 		result.push(c);
 		match c {
@@ -1508,7 +1508,7 @@ pub fn compile_replacement(
 	line.advance();
 
 	// Breaks with whether the closing delimiter was reached.
-	let closed = omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<bool>> {
+	let closed = continuum_kernel::try_unfold(|| -> SedResult<std::ops::ControlFlow<bool>> {
 		if line.eol() {
 			return Ok(std::ops::ControlFlow::Break(false));
 		}
@@ -1747,7 +1747,7 @@ pub fn compile_subst_flags(
 	subst.multiline = false;
 	subst.write_file = None;
 
-	omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<()>> {
+	continuum_kernel::try_unfold(|| -> SedResult<std::ops::ControlFlow<()>> {
 		line.eat_blanks();
 		if line.eol() {
 			return Ok(std::ops::ControlFlow::Break(()));
@@ -1808,7 +1808,7 @@ pub fn compile_subst_flags(
 				}
 
 				let mut number = 0usize;
-				omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<_>> {
+				continuum_kernel::try_unfold(|| -> SedResult<std::ops::ControlFlow<_>> {
 					if !(!line.eol() && line.current().is_ascii_digit()) {
 						return Ok(std::ops::ControlFlow::Break(()));
 					}
@@ -2000,7 +2000,7 @@ fn compile_label_command(
 	line.eat_blanks(); // Skip any leading blanks
 
 	let mut label = String::new();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(!line.eol() && !ends_label(line.current())) {
 			return Some(());
 		}
@@ -2091,7 +2091,7 @@ fn compile_text_command(
 
 	// Gather replacement text.  Stop on a non-escaped newline.
 	let mut text = String::new();
-	omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> SedResult<std::ops::ControlFlow<_>> {
 		if escaped_newline {
 			let next_line = if context.posix {
 				let incomplete = compilation_error::<()>(lines, line, "incomplete command").unwrap_err();
@@ -4131,7 +4131,7 @@ fn parse_character_class(
 	}
 
 	// Breaks with whether the class was closed.
-	let closed = omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<bool>> {
+	let closed = continuum_kernel::try_unfold(|| -> SedResult<std::ops::ControlFlow<bool>> {
 		if line.eol() {
 			return Ok(std::ops::ControlFlow::Break(false));
 		}
@@ -4159,7 +4159,7 @@ fn parse_character_class(
 
 				let mut terminated = false;
 
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(!line.eol()) {
 						return Some(());
 					}
@@ -4263,7 +4263,7 @@ pub fn parse_regex(
 	let mut result = String::new();
 	let mut error = None;
 	// Breaks with whether the closing delimiter was reached.
-	let closed = omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<bool>> {
+	let closed = continuum_kernel::try_unfold(|| -> SedResult<std::ops::ControlFlow<bool>> {
 		if line.eol() {
 			return Ok(std::ops::ControlFlow::Break(false));
 		}
@@ -4381,7 +4381,7 @@ fn validate_quantifier_structure(
 	let initial_pos = line.get_pos();
 	line.advance();
 
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(!line.eol() && line.current() != delimiter) {
 			return Some(());
 		}
@@ -4469,7 +4469,7 @@ fn validate_quantifier_numbers(line: &mut ScriptCharProvider) -> Result<String, 
 	// Collect m. It may be empty for the {,n} and {,} forms, which mean {0,n}
 	// and {0,} respectively.
 	let mut m = String::new();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(line.current() != ',' && line.current() != '}' && line.current() != '\\') {
 			return Some(());
 		}
@@ -4483,7 +4483,7 @@ fn validate_quantifier_numbers(line: &mut ScriptCharProvider) -> Result<String, 
 	let mut n = String::new();
 	if has_comma {
 		line.advance();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(line.current() != '}' && line.current() != '\\') {
 				return Some(());
 			}
@@ -4526,7 +4526,7 @@ pub fn parse_transliteration(
 	let mut result = String::new();
 
 	// Breaks with whether the closing delimiter was reached.
-	let closed = omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<bool>> {
+	let closed = continuum_kernel::try_unfold(|| -> SedResult<std::ops::ControlFlow<bool>> {
 		if line.eol() {
 			return Ok(std::ops::ControlFlow::Break(false));
 		}
@@ -5532,7 +5532,7 @@ use std::{
 
 #[cfg(unix)]
 use memchr::memchr;
-use omp_vfs::BlockingFs;
+use continuum_vfs::BlockingFs;
 use crate::host::Host;
 use crate::sed::error_handling::{SedResult, read_error};
 
@@ -6050,7 +6050,7 @@ impl OutputBuffer {
 		};
 
 		let mut buf = [0; 8 * 1024];
-		match omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		match continuum_kernel::try_unfold(|| -> SedResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			let len = match file.read(&mut buf) {
 				Ok(0) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 				Ok(len) => len,
@@ -7105,7 +7105,7 @@ pub fn remove_escapes(pattern: &str) -> String {
 	let mut chars = pattern.chars().peekable();
 	let mut result = String::with_capacity(pattern.len());
 
-	omp_continuum::unfold(|| match chars.next() {
+	continuum_kernel::unfold(|| match chars.next() {
 		Some(c) => {
 		if c == '\\' {
 			// Look ahead and consume the next character if present
@@ -7242,7 +7242,7 @@ impl Regex {
 			let mut region = Region::new();
 			let mut at = 0;
 			let mut previous_end = None;
-			omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_unfold(|| -> SedResult<std::ops::ControlFlow<_>> {
 				if !(at <= text.len() && raw_search(re, text, at, Some(&mut region))?) {
 					return Ok(std::ops::ControlFlow::Break(()));
 				}
@@ -7262,7 +7262,7 @@ impl Regex {
 
 		match self {
 			Self::Literal(m) => {
-				let _ = omp_continuum::try_each(m.iter(chunk.as_bytes()), |(start, end, text)| -> SedResult<std::ops::ControlFlow<_>> {
+				let _ = continuum_kernel::try_each(m.iter(chunk.as_bytes()), |(start, end, text)| -> SedResult<std::ops::ControlFlow<_>> {
 					if visit(Captures::Whole(Match { start, end, text }))?.is_break() {
 						return Ok(std::ops::ControlFlow::Break(()));
 					}
@@ -7270,7 +7270,7 @@ impl Regex {
 				})?;
 			},
 			Self::Unicode(re, _) if !needs_groups => {
-				let _ = omp_continuum::try_each(IntoIterator::into_iter(re.find_iter(chunk.as_str().unwrap())), |m| -> SedResult<std::ops::ControlFlow<_>> {
+				let _ = continuum_kernel::try_each(IntoIterator::into_iter(re.find_iter(chunk.as_str().unwrap())), |m| -> SedResult<std::ops::ControlFlow<_>> {
 					if visit(Captures::Whole(m.into()))?.is_break() {
 						return Ok(std::ops::ControlFlow::Break(()));
 					}
@@ -7278,7 +7278,7 @@ impl Regex {
 				})?;
 			},
 			Self::Unicode(re, _) => {
-				let _ = omp_continuum::try_each(IntoIterator::into_iter(re.captures_iter(chunk.as_str().unwrap())), |caps| -> SedResult<std::ops::ControlFlow<_>> {
+				let _ = continuum_kernel::try_each(IntoIterator::into_iter(re.captures_iter(chunk.as_str().unwrap())), |caps| -> SedResult<std::ops::ControlFlow<_>> {
 					if visit(Captures::Unicode(caps))?.is_break() {
 						return Ok(std::ops::ControlFlow::Break(()));
 					}
@@ -7286,7 +7286,7 @@ impl Regex {
 				})?;
 			},
 			Self::Fancy(re, _) => {
-				let _ = omp_continuum::try_each(IntoIterator::into_iter(re.captures_iter(chunk.as_str().unwrap())), |caps| -> SedResult<std::ops::ControlFlow<_>> {
+				let _ = continuum_kernel::try_each(IntoIterator::into_iter(re.captures_iter(chunk.as_str().unwrap())), |caps| -> SedResult<std::ops::ControlFlow<_>> {
 					if visit(Captures::Fancy(caps?))?.is_break() {
 						return Ok(std::ops::ControlFlow::Break(()));
 					}
@@ -7667,8 +7667,8 @@ use std::{
 };
 
 #[cfg(unix)]
-use omp_vfs::Permissions;
-use omp_vfs::{BlockingFs, File, TempOptions};
+use continuum_vfs::Permissions;
+use continuum_vfs::{BlockingFs, File, TempOptions};
 use uucore::display::Quotable;
 
 use crate::openfile::OpenFile;
@@ -7804,7 +7804,7 @@ impl InPlace {
 		}
 
 		// URL-aware: the parent of `local://out` is `local://`, not `local:`.
-		let dir = omp_vfs::parent_path(file_name).unwrap_or_else(|| Path::new("."));
+		let dir = continuum_vfs::parent_path(file_name).unwrap_or_else(|| Path::new("."));
 		let temp_file = TempFile::create_in(&self.fs, dir)
 			.map_err_context(|| format!("error creating temporary file in {}", dir.quote()))?;
 
@@ -7849,10 +7849,10 @@ impl InPlace {
 
 		// Backup original if suffix is provided
 		if let Some(suffix) = &self.in_place_suffix {
-			let file_name = omp_vfs::file_name(&orig).expect("Missing file name for backup");
+			let file_name = continuum_vfs::file_name(&orig).expect("Missing file name for backup");
 			let mut backup_name = file_name.to_os_string();
 			backup_name.push(suffix);
-			let backup_path = omp_vfs::with_file_name(&orig, backup_name);
+			let backup_path = continuum_vfs::with_file_name(&orig, backup_name);
 
 			#[cfg(windows)]
 			// Try to remove to ensure the rename won't fail on Windows.
@@ -8049,7 +8049,7 @@ use std::{
 };
 
 use crate::openfile::{DescriptorPath, STDERR_FD, STDOUT_FD};
-use omp_vfs::{File, OpenOptions};
+use continuum_vfs::{File, OpenOptions};
 use crate::host::{Host, ShellPaths, strip_errno};
 use crate::sed::{
 	command::ProcessingContext,
@@ -8106,7 +8106,7 @@ impl BlockWriter {
 	/// once.
 	fn write_buffer(&mut self) -> io::Result<()> {
 		let mut written = 0;
-		let result = omp_continuum::unfold(|| {
+		let result = continuum_kernel::unfold(|| {
 			if written == self.buffer.len() {
 				return Some(Ok(()));
 			}
@@ -8394,7 +8394,7 @@ mod tests {
 	}
 
 	#[async_trait::async_trait]
-	impl omp_vfs::FileHandle for ShortThenFailing {
+	impl continuum_vfs::FileHandle for ShortThenFailing {
 		async fn read(&self, _buf: &mut [u8]) -> io::Result<usize> {
 			Ok(0)
 		}
@@ -8413,7 +8413,7 @@ mod tests {
 			Err(io::ErrorKind::Unsupported.into())
 		}
 
-		async fn metadata(&self) -> io::Result<omp_vfs::Metadata> {
+		async fn metadata(&self) -> io::Result<continuum_vfs::Metadata> {
 			Err(io::ErrorKind::Unsupported.into())
 		}
 	}
@@ -8681,7 +8681,7 @@ fn shell_command(cmd: &[u8], host: &Host) -> io::Result<ProcessCommand> {
 // Fallback if the target OS is neither Windows nor UNIX-like
 #[cfg(not(any(unix, windows)))]
 fn shell_command(_cmd: &[u8], _host: &Host) -> io::Result<ProcessCommand> {
-	Err(omp_vfs::unsupported("the 'e' command requires a platform shell"))
+	Err(continuum_vfs::unsupported("the 'e' command requires a platform shell"))
 }
 
 /// Run `cmd` through the platform shell for `e` or `s///e` and return its standard output.
@@ -8902,7 +8902,7 @@ fn process_address_0(
 	// before any input line is read.
 	{
 		let mut current = commands;
-		omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<()>> {
+		continuum_kernel::try_unfold(|| -> SedResult<std::ops::ControlFlow<()>> {
 			let Some(cmd_rc) = current.take() else {
 				return Ok(std::ops::ControlFlow::Break(()));
 			};
@@ -8949,7 +8949,7 @@ fn process_file(
 	let separator = context.separator();
 
 	// Loop over the input lines as pattern space.
-	omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<()>> {
+	continuum_kernel::try_unfold(|| -> SedResult<std::ops::ControlFlow<()>> {
 		let Some(mut pattern) = reader.get_line().map_err(|e| read_error(&context.input_name, &e))? else {
 			return Ok(std::ops::ControlFlow::Break(()));
 		};
@@ -8977,7 +8977,7 @@ fn process_file(
 			};
 
 		// Loop over script commands.
-		let cycle = omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<Cycle>> {
+		let cycle = continuum_kernel::try_unfold(|| -> SedResult<std::ops::ControlFlow<Cycle>> {
 			let Some(command_rc) = current.take() else {
 				return Ok(std::ops::ControlFlow::Break(Cycle::End));
 			};
@@ -9354,7 +9354,7 @@ pub fn process_all_files(
 	let (mut directories, mut next) = open_next_input(&mut paths, host, context);
 	let mut first = true;
 
-	omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<()>> {
+	continuum_kernel::try_unfold(|| -> SedResult<std::ops::ControlFlow<()>> {
 		check_directories(std::mem::take(&mut directories), lookahead, context)?;
 		let Some((path, mut reader)) = next.take() else {
 			return Ok(std::ops::ControlFlow::Break(()));
@@ -9481,7 +9481,7 @@ impl ScriptCharProvider {
 
 	/// Advances the position past any whitespace characters.
 	pub fn eat_spaces(&mut self) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.pos < self.line.len() && self.line[self.pos].is_whitespace()) {
 				return Some(());
 			}
@@ -9494,7 +9494,7 @@ impl ScriptCharProvider {
 	/// characters GNU sed skips inside a command (`p #c`, `s/a/b/ g`, `b
 	/// label`).
 	pub fn eat_blanks(&mut self) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.pos < self.line.len() && matches!(self.line[self.pos], ' ' | '\t')) {
 				return Some(());
 			}
@@ -9506,7 +9506,7 @@ impl ScriptCharProvider {
 	/// Advances past ASCII whitespace, which GNU sed skips between commands;
 	/// it reads any other character, such as a no-break space, as a command.
 	pub fn eat_ascii_spaces(&mut self) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.pos < self.line.len() && matches!(self.line[self.pos], ' ' | '\t' | '\x0b' | '\x0c' | '\r')) {
 				return Some(());
 			}
@@ -9762,7 +9762,7 @@ impl ScriptLineProvider {
 
 	/// Return the next script line to process across all scripts.
 	pub fn next_line(&mut self) -> SedResult<Option<String>> {
-		return omp_continuum::try_unfold(|| -> SedResult<std::ops::ControlFlow<_>> {
+		return continuum_kernel::try_unfold(|| -> SedResult<std::ops::ControlFlow<_>> {
 			let next_index = match self.state {
 				State::NotStarted => 0,
 				State::Active { index, .. } => {
@@ -10047,7 +10047,7 @@ fn normalize_args(argv: Vec<OsString>) -> Vec<OsString> {
 		out.push(first);
 	}
 	let mut past_separator = false;
-	omp_continuum::unfold(|| match iter.next() {
+	continuum_kernel::unfold(|| match iter.next() {
 		Some(arg) => {
 		if !past_separator {
 			if arg == "--" {
@@ -11764,7 +11764,7 @@ mod tests {
 		// filesystems), `./d/o` has written nothing when `d/o` closes, and then
 		// writes all of `big`.
 		let probe = tempfile::tempfile().unwrap();
-		let block = named_writer::block_size(omp_vfs::Metadata::from_file(&probe).unwrap().blksize());
+		let block = named_writer::block_size(continuum_vfs::Metadata::from_file(&probe).unwrap().blksize());
 		let big_written =
 			if block < big.len() { format!("ZZZZ\n{}ZZZZ\n", "aaaa\n".repeat(998)) } else { big.clone() };
 		for (args, written) in [

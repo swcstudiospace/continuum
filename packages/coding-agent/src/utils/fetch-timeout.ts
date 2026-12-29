@@ -1,5 +1,5 @@
 /** Create an abort signal that fires after a timeout and preserves caller cancellation. */
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export function withTimeoutSignal(timeoutMs: number, signal?: AbortSignal): AbortSignal {
 	const timeoutSignal = AbortSignal.timeout(timeoutMs);

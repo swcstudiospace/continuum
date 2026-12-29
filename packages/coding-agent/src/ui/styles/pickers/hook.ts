@@ -3,19 +3,25 @@
  * the countdown's seconds), detail lines, the slider track, the options
  * (markers, inline markdown, descriptions; the cursor option on the
  * selection band), a search/count line once the list scrolls or filters,
- * and the key hints. Drawn for the `picker` sheet (`term.look = "omp.hook"`)
- * and for the card variants (roles `omp.overlay.hook-select` and
- * `omp.overlay.hook-confirm`, whose options the terminal lists all the same).
+ * and the key hints. Drawn for the `picker` sheet (`term.look = "continuum.hook"`)
+ * and for the card variants (roles `continuum.overlay.hook-select` and
+ * `continuum.overlay.hook-confirm`, whose options the terminal lists all the same).
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { defineRolePainter, type Block, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { boxBottom, boxRow, boxTop, definePickerLook, type PickerTerm } from "@oh-my-pi/pi-tui/term/painters/picker";
-import { padTo, replaceTabs, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { defineRolePainter, type Block, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import {
+	boxBottom,
+	boxRow,
+	boxTop,
+	definePickerLook,
+	type PickerTerm,
+} from "@swcstudio/continuum-tui/term/painters/picker";
+import { padTo, replaceTabs, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { bindingGlyph, selectNavGlyphs } from "../panels/common";
 import { hangingWrap } from "../tools/frame";
 import { caretField, inlineMarkdown } from "./common";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** One visible option. */
 export interface HookLookOption {
@@ -39,7 +45,7 @@ export interface HookLookField {
 
 /** The look's term facts (on the picker or the card). */
 export type HookLookTerm = PickerTerm & {
-	readonly look: "omp.hook";
+	readonly look: "continuum.hook";
 	/** The heading (first title line, with the countdown's seconds). */
 	readonly title: string;
 	readonly details: readonly string[];
@@ -346,6 +352,6 @@ function paintHook(node: UiNode, cx: PaintContext): Block {
 	return { rows: paintHookPanel(cx.theme, cx.width, term, cx.height), fittable: term.detailWindow !== undefined };
 }
 
-definePickerLook("omp.hook", paintHook);
-defineRolePainter("col", "omp.overlay.hook-select", paintHook);
-defineRolePainter("col", "omp.overlay.hook-confirm", paintHook);
+definePickerLook("continuum.hook", paintHook);
+defineRolePainter("col", "continuum.overlay.hook-select", paintHook);
+defineRolePainter("col", "continuum.overlay.hook-confirm", paintHook);

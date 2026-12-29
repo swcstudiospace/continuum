@@ -210,7 +210,7 @@ impl Dirs {
 	pub(super) fn handler(&self, mime: &str) -> Option<PathBuf> {
 		let mut types = vec![mime.to_owned()];
 		let mut next = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match types.get(next).cloned() {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match types.get(next).cloned() {
 			Some(mime) => {
 			if let Some(found) = self.default_application(&mime) {
 				return Some(std::ops::ControlFlow::Break(Some(found)));
@@ -364,7 +364,7 @@ fn class_contains(class: &[u8], byte: u8) -> bool {
 		_ => (false, class),
 	};
 	let mut found = false;
-	omp_continuum::unfold(|| match class.split_first() {
+	continuum_kernel::unfold(|| match class.split_first() {
 		Some((&first, rest)) => {
 		if let [b'-', last, rest @ ..] = rest {
 			found |= (first..=*last).contains(&byte);
@@ -394,7 +394,7 @@ fn sniffed(path: &Path) -> &'static str {
 	let mut head = [0u8; 4096];
 	let mut filled = 0;
 	if let Ok(mut file) = fs::File::open(path) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(filled < head.len()) {
 				return Some(());
 			}
@@ -448,7 +448,7 @@ pub(super) struct Entry {
 fn unescaped(value: &str) -> String {
 	let mut decoded = String::with_capacity(value.len());
 	let mut chars = value.chars();
-	omp_continuum::unfold(|| match chars.next() {
+	continuum_kernel::unfold(|| match chars.next() {
 		Some(c) => {
 		if c != '\\' {
 			decoded.push(c);
@@ -587,7 +587,7 @@ impl Entry {
 					let mut expanded = String::with_capacity(word.len());
 					let mut dropped = false;
 					let mut chars = word.chars();
-					omp_continuum::unfold(|| match chars.next() {
+					continuum_kernel::unfold(|| match chars.next() {
 						Some(c) => {
 						if c != '%' {
 							expanded.push(c);
@@ -641,7 +641,7 @@ fn exec_words(exec: &str) -> Option<Vec<String>> {
 	let mut started = false;
 	let mut quoted = false;
 	let mut chars = exec.chars();
-	omp_continuum::unfold(|| match chars.next() {
+	continuum_kernel::unfold(|| match chars.next() {
 		Some(c) => {
 		match c {
 			'"' => {
@@ -711,7 +711,7 @@ pub(super) fn file_url_path(url: &str) -> Option<PathBuf> {
 	}
 	let mut decoded = Vec::with_capacity(path.len());
 	let mut bytes = path.bytes();
-	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> { match bytes.next() {
+	continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> { match bytes.next() {
 		Some(byte) => {
 		if byte != b'%' {
 			decoded.push(byte);
@@ -740,7 +740,7 @@ pub(super) fn browser_commands(browser: &str, url: &str) -> Vec<Vec<String>> {
 				.map(|word| {
 					let mut expanded = String::with_capacity(word.len());
 					let mut chars = word.chars();
-					omp_continuum::unfold(|| match chars.next() {
+					continuum_kernel::unfold(|| match chars.next() {
 						Some(c) => {
 						if c != '%' {
 							expanded.push(c);

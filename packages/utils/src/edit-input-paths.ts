@@ -1,5 +1,5 @@
 /** Read-only header recognition for edit previews and saved transcripts; never validates operations. */
-import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+import { emit, end, generate } from "@swcstudio/continuum-kernel/generate";
 
 export type PatchInputDialect = "sloppy" | "historical_sloppy" | "apply_patch";
 

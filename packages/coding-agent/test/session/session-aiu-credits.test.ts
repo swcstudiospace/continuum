@@ -1,15 +1,15 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, StopReason, Usage } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { CURRENT_SESSION_VERSION } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, StopReason, Usage } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { CURRENT_SESSION_VERSION } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 
 /** Usage carrying a billing frame (`aiuNano`), a recorded miss (`missing`), or neither (a legacy transcript). */
@@ -100,7 +100,7 @@ describe("session AI-credit accounting", () => {
 	});
 
 	it("leaves a reset fork's copied calls to its parent, on fork and after reload", async () => {
-		using tempDir = TempDir.createSync("omp-session-aiu-fork-");
+		using tempDir = TempDir.createSync("continuum-session-aiu-fork-");
 		const cwd = path.join(tempDir.path(), "project");
 		const sourceFile = path.join(tempDir.path(), "sessions", "source.jsonl");
 		await writeSession(sourceFile, cwd, [reply({ aiuNano: 3_000_000_000 }), reply({ missing: true })]);
@@ -148,7 +148,7 @@ describe("resumed session AI credits", () => {
 		return session;
 	}
 
-	const tempDir = TempDir.createSync("omp-session-aiu-resume-");
+	const tempDir = TempDir.createSync("continuum-session-aiu-resume-");
 	afterAll(() => tempDir.removeSync());
 
 	/** A root billed `own` whose subagent `Worker` (an id every root uses) made `worker` calls. */

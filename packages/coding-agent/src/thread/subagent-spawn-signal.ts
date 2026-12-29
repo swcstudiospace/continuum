@@ -11,9 +11,9 @@
  * mentions `agent(` or `workpool(` (the eval subagent helpers; most cells never
  * spawn, so the name alone is no signal; counted as one spawn).
  */
-import type { AssistantMessageEvent } from "@oh-my-pi/pi-ai";
+import type { AssistantMessageEvent } from "@swcstudio/continuum-ai";
 import { BatchArgsScanner } from "../task/speculative-launch";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Eval helpers that spawn subagents, as they appear in streamed cell code. */
 const EVAL_SPAWN_CALL = /\b(?:agent|workpool)\s*\(/;

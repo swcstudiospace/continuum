@@ -1,9 +1,9 @@
 import { expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { createMockModel, type MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { createMockModel, type MockResponse } from "@swcstudio/continuum-ai/providers/mock";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import { useSessionHarness } from "./helpers/agent-session-9";
 
 const h = useSessionHarness({ mock: "test-key" });

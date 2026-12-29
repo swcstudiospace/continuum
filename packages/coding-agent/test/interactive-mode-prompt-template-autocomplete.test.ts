@@ -1,14 +1,14 @@
 /**
- * Issue #2462: prompt templates discovered from `cwd/.omp/prompts/` were never surfaced in the
+ * Issue #2462: prompt templates discovered from `cwd/.continuum/prompts/` were never surfaced in the
  * slash-command autocomplete picker; `refreshSlashCommandState` must pass `session.promptTemplates`.
  */
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as os from "node:os";
-import type { AutocompleteProvider } from "@oh-my-pi/pi-coding-agent/autocomplete/autocomplete";
-import type { PromptTemplate } from "@oh-my-pi/pi-coding-agent/config/prompt-templates";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgStartupQuiet } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { AutocompleteProvider } from "@swcstudio/continuum-coding-agent/autocomplete/autocomplete";
+import type { PromptTemplate } from "@swcstudio/continuum-coding-agent/config/prompt-templates";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgStartupQuiet } from "@swcstudio/continuum-coding-agent/modes/settings";
+import { logger } from "@swcstudio/continuum-utils";
 import { createModeHarness, type ModeHarness } from "./helpers/tcodingagen19";
 
 /** Wrap `current` like a well-behaved extension: add items for `##`, delegate everything else. */

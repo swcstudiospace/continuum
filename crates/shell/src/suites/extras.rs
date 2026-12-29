@@ -14,7 +14,9 @@ use std::{
 
 use async_trait::async_trait;
 use bstr::BString;
-use omp_vfs::{FileHandle, FileSystem, FileType, Metadata, OpenOptions, Permissions, ReadDir};
+use continuum_vfs::{
+	FileHandle, FileSystem, FileType, Metadata, OpenOptions, Permissions, ReadDir,
+};
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -182,13 +184,13 @@ async fn cancel_ends_an_extra_promptly() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn pis_switches_hand_utilities_to_path() {
 	let dir = std::env::current_dir().unwrap();
-	let mut off = session_in(&dir, &[("PI_DISABLE_UUTILS_BUILTINS", "1")]);
+	let mut off = session_in(&dir, &[("CONTINUUM_DISABLE_UUTILS_BUILTINS", "1")]);
 	assert_eq!(out(&mut off, "type -t sort").await, "file\n");
 	assert_eq!(out(&mut off, "printf 'b\\na\\n' | sort").await, "a\nb\n");
 	assert_eq!(out(&mut off, "type -t sleep").await, "builtin\n", "process builtins stay");
-	let mut rm_off = session_in(&dir, &[("PI_DISABLE_RM_BUILTIN", "1")]);
+	let mut rm_off = session_in(&dir, &[("CONTINUUM_DISABLE_RM_BUILTIN", "1")]);
 	assert_eq!(out(&mut rm_off, "type -t rm mv").await, "file\nbuiltin\n");
-	let mut destructive = session_in(&dir, &[("PI_DISABLE_UUTILS_DESTRUCTIVE", "true")]);
+	let mut destructive = session_in(&dir, &[("CONTINUUM_DISABLE_UUTILS_DESTRUCTIVE", "true")]);
 	assert_eq!(out(&mut destructive, "type -t cp cat").await, "file\nbuiltin\n");
 }
 
@@ -232,31 +234,41 @@ async fn env_clear_and_unset_remove_inherited_non_shell_entries() {
 		kept
 	};
 	let mut s = session_in(&std::env::current_dir().unwrap(), &[
-		("PI_PROBE-DASH", "1"),
-		("PI_PROBE_PLAIN", "1"),
+		("CONTINUUM_PROBE-DASH", "1"),
+		("CONTINUUM_PROBE_PLAIN", "1"),
 	]);
 	let plain = out(&mut s, "/usr/bin/env").await;
-	assert!(plain.lines().any(|line| line == "PI_PROBE-DASH=1"));
-	assert!(plain.lines().any(|line| line == "PI_PROBE_PLAIN=1"));
+	assert!(plain.lines().any(|line| line == "CONTINUUM_PROBE-DASH=1"));
+	assert!(plain.lines().any(|line| line == "CONTINUUM_PROBE_PLAIN=1"));
 	assert_eq!(own(out(&mut s, "env -i /usr/bin/env").await), "");
 	assert_eq!(own(out(&mut s, "env -i A=1 /usr/bin/env").await), "A=1\n");
-	assert_eq!(own(out(&mut s, "env -i 'PI_PROBE-DASH=2' /usr/bin/env").await), "PI_PROBE-DASH=2\n");
+	assert_eq!(
+		own(out(&mut s, "env -i 'CONTINUUM_PROBE-DASH=2' /usr/bin/env").await),
+		"CONTINUUM_PROBE-DASH=2\n"
+	);
 	// A command-prefix assignment shadows the exported global: clearing or
 	// removing the binding must not uncover the global's value.
-	assert_eq!(own(out(&mut s, "PI_PROBE_PLAIN=temp env -i /usr/bin/env").await), "");
-	let shadowed = out(&mut s, "PI_PROBE_PLAIN=temp env -u PI_PROBE_PLAIN /usr/bin/env").await;
+	assert_eq!(own(out(&mut s, "CONTINUUM_PROBE_PLAIN=temp env -i /usr/bin/env").await), "");
+	let shadowed =
+		out(&mut s, "CONTINUUM_PROBE_PLAIN=temp env -u CONTINUUM_PROBE_PLAIN /usr/bin/env").await;
 	assert!(
 		!shadowed
 			.lines()
-			.any(|line| line.starts_with("PI_PROBE_PLAIN="))
+			.any(|line| line.starts_with("CONTINUUM_PROBE_PLAIN="))
 	);
 	assert_eq!(
-		own(out(&mut s, "f() { local -x PI_PROBE_PLAIN=local; env -i /usr/bin/env; }; f").await),
+		own(
+			out(&mut s, "f() { local -x CONTINUUM_PROBE_PLAIN=local; env -i /usr/bin/env; }; f").await
+		),
 		""
 	);
-	let unset = out(&mut s, "env -u 'PI_PROBE-DASH' /usr/bin/env").await;
-	assert!(!unset.lines().any(|line| line.starts_with("PI_PROBE-DASH=")));
-	assert!(unset.lines().any(|line| line == "PI_PROBE_PLAIN=1"));
+	let unset = out(&mut s, "env -u 'CONTINUUM_PROBE-DASH' /usr/bin/env").await;
+	assert!(
+		!unset
+			.lines()
+			.any(|line| line.starts_with("CONTINUUM_PROBE-DASH="))
+	);
+	assert!(unset.lines().any(|line| line == "CONTINUUM_PROBE_PLAIN=1"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -452,14 +464,14 @@ struct Notes;
 #[async_trait]
 impl FileSystem for Notes {
 	fn is_native_local(&self, path: &Path) -> bool {
-		!omp_vfs::is_virtual_path(path)
+		!continuum_vfs::is_virtual_path(path)
 	}
 
-	async fn open(&self, path: &Path, _options: &OpenOptions) -> io::Result<omp_vfs::File> {
+	async fn open(&self, path: &Path, _options: &OpenOptions) -> io::Result<continuum_vfs::File> {
 		if path != Path::new("mem://notes") {
 			return Err(io::ErrorKind::NotFound.into());
 		}
-		Ok(omp_vfs::File::from_handle(NotesHandle { pos: Mutex::new(0) }))
+		Ok(continuum_vfs::File::from_handle(NotesHandle { pos: Mutex::new(0) }))
 	}
 
 	async fn metadata(&self, path: &Path) -> io::Result<Metadata> {
@@ -476,7 +488,7 @@ impl FileSystem for Notes {
 
 fn notes_meta() -> Metadata {
 	Metadata::new(
-		FileType::from_kind(omp_vfs::FileKind::File),
+		FileType::from_kind(continuum_vfs::FileKind::File),
 		NOTES.len() as u64,
 		Permissions::from_mode(0o644),
 	)
@@ -517,7 +529,7 @@ impl FileHandle for NotesHandle {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn utilities_read_provider_files() {
-	let vfs = VfsFs::new(omp_vfs::Fs::new(Arc::new(Notes)), tokio::runtime::Handle::current());
+	let vfs = VfsFs::new(continuum_vfs::Fs::new(Arc::new(Notes)), tokio::runtime::Handle::current());
 	let cwd = std::env::current_dir().unwrap();
 	let mut s = Session::new(SessionConfig {
 		env:             env_with(&[]),

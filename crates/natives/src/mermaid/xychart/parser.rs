@@ -133,7 +133,7 @@ fn parse_header(line: &str) -> bool {
 /// sides by JavaScript word boundaries.
 fn contains_horizontal(line: &str) -> bool {
 	let mut cursor = Cursor::new(line);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if cursor.at_end() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}

@@ -81,7 +81,7 @@ fn split_arith_for(text: &[u8], semis: &[usize]) -> Vec<(usize, usize)> {
 		.chain(core::iter::once(&text.len()))
 		.for_each(|&end| {
 			let mut s = start;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(s < end && matches!(text[s], b' ' | b'\t')) {
 					return Some(());
 				}
@@ -183,7 +183,7 @@ impl Parser<'_> {
 		self.warnings.clear();
 		self.docs.clear();
 		self.pending.clear();
-		match omp_continuum::try_unfold(
+		match continuum_kernel::try_unfold(
 			|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				match self.peek_kind()? {
 					T::Newline => {
@@ -213,7 +213,7 @@ impl Parser<'_> {
 		let lo = first.lo;
 		let line = first.line;
 		let mark = self.t.open();
-		match omp_continuum::try_unfold(
+		match continuum_kernel::try_unfold(
 			|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				let and_or = self.and_or()?;
 				match self.peek_kind()? {
@@ -276,7 +276,7 @@ impl Parser<'_> {
 	fn compound_items(&mut self) -> PResult<Id<List>> {
 		self.skip_newlines()?;
 		let mark = self.t.open();
-		match omp_continuum::try_unfold(
+		match continuum_kernel::try_unfold(
 			|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				if !starts_command(self.peek_kind()?) {
 					if self.t.opened_len(mark) == 0 {
@@ -319,7 +319,7 @@ impl Parser<'_> {
 		let mark = self.t.open();
 		let first = self.pipeline_command()?;
 		self.t.kid(mark, first);
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			let op = match self.peek_kind()? {
 				T::AndAnd => AndOrOp::And,
 				T::OrOr => AndOrOp::Or,
@@ -343,7 +343,7 @@ impl Parser<'_> {
 		// `! !` toggles back to no inversion but still allows the null
 		// command.
 		let mut prefixed = false;
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			match self.peek_kind()? {
 				T::Bang => {
 					self.take()?;
@@ -380,7 +380,7 @@ impl Parser<'_> {
 		let mark = self.t.open();
 		let first = self.command()?;
 		self.t.kid(mark, first);
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			let k = self.peek_kind()?;
 			if !matches!(k, T::Bar | T::BarAnd) {
 				return Ok(std::ops::ControlFlow::Break(()));
@@ -426,7 +426,7 @@ impl Parser<'_> {
 	fn shell_command_with_redirs(&mut self, lo: u32) -> PResult<Id<Command>> {
 		let payload = self.shell_command()?;
 		let mark = self.t.open();
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			let k = self.peek_kind()?;
 			if !(matches!(k, T::Number | T::RedirWord) || k.is_redir_op()) {
 				return Ok(std::ops::ControlFlow::Break(()));
@@ -500,7 +500,7 @@ impl Parser<'_> {
 		self.t.kid(mark, cond);
 		self.t.kid(mark, body);
 		let mut else_body = None;
-		match omp_continuum::try_unfold(
+		match continuum_kernel::try_unfold(
 			|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				let t = self.take()?;
 				match t.kind {
@@ -548,7 +548,7 @@ impl Parser<'_> {
 			self.skip_newlines()?;
 			if self.peek_kind()? == T::In {
 				self.take()?;
-				match omp_continuum::try_unfold(
+				match continuum_kernel::try_unfold(
 					|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 						match self.peek_kind()? {
 							T::Word | T::Assign | T::Number => {
@@ -699,7 +699,7 @@ impl Parser<'_> {
 		self.skip_newlines()?;
 		self.expect(T::In)?;
 		let arms = self.t.open();
-		match omp_continuum::try_unfold(
+		match continuum_kernel::try_unfold(
 			|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				self.skip_newlines()?;
 				if self.peek_kind()? == T::Esac {
@@ -710,7 +710,7 @@ impl Parser<'_> {
 					self.take()?;
 				}
 				let pats = self.t.open();
-				match omp_continuum::try_unfold(
+				match continuum_kernel::try_unfold(
 					|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 						let t = self.take()?;
 						if !matches!(t.kind, T::Word | T::Assign | T::Number) {
@@ -851,7 +851,7 @@ impl Parser<'_> {
 			self.t.kid(mark, w);
 		}
 		let mut first_elem = !have_word;
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			let k = self.peek_kind()?;
 			match k {
 				T::Word | T::Assign => {
@@ -1054,7 +1054,7 @@ impl Parser<'_> {
 	}
 
 	fn cond_skip_newlines(&mut self) -> PResult<Tok> {
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			let t = self.cond_read()?;
 			if t.kind != T::Newline {
 				return Ok(std::ops::ControlFlow::Break(Ok(t)));

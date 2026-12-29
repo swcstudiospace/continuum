@@ -32,9 +32,17 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
-import { computeDefaultSessionDir } from "@oh-my-pi/pi-coding-agent/session/session-paths";
-import { FileSessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import { type Returned, BREAK, each, first, forAwait, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { computeDefaultSessionDir } from "@swcstudio/continuum-coding-agent/session/session-paths";
+import { FileSessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
+import {
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forAwait,
+	returning,
+	unfoldAsync,
+} from "@swcstudio/continuum-kernel/unfold";
 
 const EDIT_TOOL_NAMES: Record<string, true> = { edit: true, apply_patch: true };
 const SIZE_BUCKETS: Array<[string, number]> = [

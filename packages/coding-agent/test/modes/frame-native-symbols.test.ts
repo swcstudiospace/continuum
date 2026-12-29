@@ -1,10 +1,10 @@
 /**
- * Tern draws omp's icons with its own Nerd Font, so a natively rendered frame shows `nerd` symbols
+ * Tern draws continuum's icons with its own Nerd Font, so a natively rendered frame shows `nerd` symbols
  * whatever `symbolPreset` says. The prepainted frame goes native before settings load: startup
  * re-applying the setting must not undo that.
  */
 import { afterEach, expect, it } from "bun:test";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { AppFrame } from "../../src/modes/interactive/frame";
 import { initTheme, setSymbolPreset, setTerminalSymbolPreset } from "../../src/ui/theme/service";
 import { nativeShell } from "../helpers/native-shell";

@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { streamAnthropic } from "@oh-my-pi/pi-ai/providers/anthropic";
-import { AnthropicMessagesClient } from "@oh-my-pi/pi-ai/providers/anthropic-client";
-import type { FetchImpl, ModelSpec } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { streamAnthropic } from "@swcstudio/continuum-ai/providers/anthropic";
+import { AnthropicMessagesClient } from "@swcstudio/continuum-ai/providers/anthropic-client";
+import type { FetchImpl, ModelSpec } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import {
 	sayHiContext as context,
 	contentOf,
@@ -56,7 +56,11 @@ async function settleWithinMicrotasks<T>(promise: Promise<T>, errorMessage: stri
 	return tracked;
 }
 
-const ENV_KEYS = ["PI_STREAM_IDLE_TIMEOUT_MS", "PI_OPENAI_STREAM_IDLE_TIMEOUT_MS", "PI_STREAM_FIRST_EVENT_TIMEOUT_MS"];
+const ENV_KEYS = [
+	"CONTINUUM_STREAM_IDLE_TIMEOUT_MS",
+	"CONTINUUM_OPENAI_STREAM_IDLE_TIMEOUT_MS",
+	"CONTINUUM_STREAM_FIRST_EVENT_TIMEOUT_MS",
+];
 const savedEnv = new Map<string, string | undefined>();
 
 beforeEach(() => {

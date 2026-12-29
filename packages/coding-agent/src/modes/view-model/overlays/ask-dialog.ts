@@ -1,6 +1,6 @@
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { ImageContent } from "@swcstudio/continuum-ai";
 import { sanitizeCarriageReturns } from "../../../utils/render-utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** One selectable answer in an ask dialog. */
 export interface ExtensionAskDialogOption {

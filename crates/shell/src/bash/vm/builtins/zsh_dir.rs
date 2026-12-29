@@ -196,7 +196,7 @@ fn fixdir(ctx: &mut Ctx<'_, '_>, src: &[u8]) -> Result<(BString, bool), Need> {
 	} else {
 		0
 	};
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<(BString, bool)>, Need> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<(BString, bool)>, Need> {
 		if at(i) == b'/' {
 			out.push(b'/');
 			i = past_slashes(i + 1);
@@ -270,7 +270,7 @@ fn lchdir(ctx: &Ctx<'_, '_>, path: &[u8], hard: bool) -> Result<Result<BString, 
 			full.len() - path.len()
 		};
 		let mut walked: Vec<u8> = full[..base_len].to_vec();
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			path[root..].split(|&c| c == b'/').filter(|c| !c.is_empty()),
 			|comp| -> Result<std::ops::ControlFlow<_>, Need> {
 				if walked.last() != Some(&b'/') {
@@ -425,7 +425,7 @@ fn do_chdir(ctx: &mut Ctx<'_, '_>, cd: &mut Cd, dest: &[u8]) -> Result<Option<BS
 		}
 	}
 	if !nocdpath
-		&& let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		&& let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			IntoIterator::into_iter(&cdpath),
 			|p| -> Result<std::ops::ControlFlow<_>, Need> {
 				match try_chdir(ctx, cd, Some(p), dest)? {

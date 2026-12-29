@@ -16,7 +16,7 @@ use std::{
 };
 
 use jiff::{Timestamp, tz::TimeZone};
-use omp_vfs::{BlockingFs, Metadata};
+use continuum_vfs::{BlockingFs, Metadata};
 use uucore::fsext::MetadataTimeField;
 #[cfg(unix)]
 use uucore::{
@@ -73,7 +73,7 @@ const DEVICE_PIECE_CAP: usize = 19;
 pub(super) fn is_bsd_invocation(argv: &[OsString]) -> bool {
 	let mut args = argv.iter().skip(1).map(|arg| arg.as_encoded_bytes());
 	let mut bsd = false;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match args.next() {
 		Some(arg) => {
 		let Some(cluster) = arg.strip_prefix(b"-") else {
 			return Some(std::ops::ControlFlow::Continue(()));
@@ -133,7 +133,7 @@ fn parse(args: &[OsString]) -> Result<Invocation, Vec<u8>> {
 	let mut time_format: Option<Vec<u8>> = None;
 
 	let mut index = 0;
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, Vec<u8>> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, Vec<u8>> {
 		let Some(arg) = args.get(index) else {
 			return Ok(std::ops::ControlFlow::Break(()));
 		};
@@ -146,7 +146,7 @@ fn parse(args: &[OsString]) -> Result<Invocation, Vec<u8>> {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		// `Break` here ends this cluster: the rest of it was an option's value.
-		let _ = omp_continuum::try_each(cluster.iter().enumerate(), |(k, &letter)| -> Result<std::ops::ControlFlow<()>, Vec<u8>> {
+		let _ = continuum_kernel::try_each(cluster.iter().enumerate(), |(k, &letter)| -> Result<std::ops::ControlFlow<()>, Vec<u8>> {
 			match letter {
 				b'F' => ls_f = true,
 				b'L' => follow = true,
@@ -386,7 +386,7 @@ struct Spec {
 /// what preceded it.
 fn render<'f>(format: &'f [u8], subject: &Subject, number: usize, out: &mut Vec<u8>) -> Result<(), &'f [u8]> {
 	let mut i = 0;
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, &'f [u8]> { match format.get(i) {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, &'f [u8]> { match format.get(i) {
 		Some(&c) => {
 		if c != b'%' {
 			out.push(c);
@@ -422,7 +422,7 @@ fn render<'f>(format: &'f [u8], subject: &Subject, number: usize, out: &mut Vec<
 fn parse_directive(format: &[u8], start: usize, mut i: usize) -> Result<(Spec, usize), &[u8]> {
 	let bad = |i: usize| directive_through(format, start, i);
 	let mut flags = Flags::default();
-	omp_continuum::unfold(|| match format.get(i) {
+	continuum_kernel::unfold(|| match format.get(i) {
 		Some(&c) => {
 		match c {
 			b'#' => flags.pound = true,
@@ -439,7 +439,7 @@ fn parse_directive(format: &[u8], start: usize, mut i: usize) -> Result<(Spec, u
 	});
 	let number = |i: &mut usize| -> Result<usize, ()> {
 		let mut value: i32 = 0;
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, ()> { match format.get(*i).filter(|c| c.is_ascii_digit()) {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, ()> { match format.get(*i).filter(|c| c.is_ascii_digit()) {
 			Some(&digit) => {
 			*i += 1;
 			value = value
@@ -1070,7 +1070,7 @@ fn strftime(format: &[u8], seconds: i64, time_zone: &TimeZone) -> Vec<u8> {
 /// twice or left dangling, prints its own character.
 fn strftime_into(format: &[u8], tm: &Tm, out: &mut Vec<u8>) {
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= format.len() {
 			return Some(());
 		}
@@ -1078,7 +1078,7 @@ fn strftime_into(format: &[u8], tm: &Tm, out: &mut Vec<u8>) {
 			let mut alternative = false;
 			let mut pad = Pad::Default;
 			// `true` when a conversion was appended.
-			let converted = omp_continuum::unfold(|| {
+			let converted = continuum_kernel::unfold(|| {
 				i += 1;
 				let Some(&conversion) = format.get(i) else {
 					i -= 1;

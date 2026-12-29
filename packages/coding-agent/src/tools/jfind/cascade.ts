@@ -18,9 +18,9 @@
  * a bounded-parallel dispatcher and drains fully before the next begins.
  */
 import * as path from "node:path";
-import type { Judge, JudgmentResult, NoulQuestion } from "@oh-my-pi/pi-ai";
+import type { Judge, JudgmentResult, NoulQuestion } from "@swcstudio/continuum-ai";
 import type { FindCoverage, FindHit, FindLexicalMatch, FindStats, FindTimeout } from "../details/find";
-import { formatBytes, ptree, untilAborted } from "@oh-my-pi/pi-utils";
+import { formatBytes, ptree, untilAborted } from "@swcstudio/continuum-utils";
 import { ToolError } from "../tool-errors";
 import type { InternalUrlFilesystem } from "../../internal-urls/url-filesystem";
 import { type SpotlightClient, SpotlightError } from "../../spotlight/client";
@@ -53,7 +53,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Requests in flight per dispatched phase, and per session across its concurrent searches. */
 export const PARALLEL = 16;

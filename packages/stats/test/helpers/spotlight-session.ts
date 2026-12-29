@@ -1,5 +1,5 @@
 /**
- * Builds session journals (JSONL) the way omp writes them, for Spotlight ingest tests. Each method appends entries;
+ * Builds session journals (JSONL) the way continuum writes them, for Spotlight ingest tests. Each method appends entries;
  * the clock advances on every entry.
  */
 

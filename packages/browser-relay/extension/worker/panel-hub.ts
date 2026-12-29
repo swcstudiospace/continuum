@@ -11,7 +11,7 @@ import {
 	type PanelToWorker,
 	type WorkerToPanel,
 } from "../messages";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Narrows a panel request to the one op a handler serves. */
 function isOp<Op extends PanelRequestOp>(request: PanelRequest, op: Op): request is Extract<PanelRequest, { op: Op }> {

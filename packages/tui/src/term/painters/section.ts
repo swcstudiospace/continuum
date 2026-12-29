@@ -3,13 +3,13 @@
  * after), then its children indented two cells; a collapsed section shows its
  * head only.
  */
-import { formatDuration } from "@oh-my-pi/pi-utils";
-import type { TspSectionProps, TspTone } from "@oh-my-pi/pi-wire";
+import { formatDuration } from "@swcstudio/continuum-utils";
+import type { TspSectionProps, TspTone } from "@swcstudio/continuum-wire";
 import { truncate } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK } from "../paint";
 import { bodyRows, marker } from "./card";
 import { styledText } from "./layout";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 definePainter("section", (node, cx): Block => {
 	const props = node.props() as TspSectionProps & { tone?: TspTone };

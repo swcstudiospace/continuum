@@ -11,7 +11,7 @@ import { type AsyncJobManagerApi, holdsOwnerRun } from "../async/job-manager";
 import type { AgentRegistryApi } from "../registry/agent-registry";
 import { RemoteAgentRegistry } from "../thread/services/agents-remote";
 import { RemoteAsyncJobManager } from "../thread/services/async-jobs-remote";
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 /** Main-derived wake inputs of one agent; plain data so it crosses the worker link as is. */
 export interface OwnerWake {

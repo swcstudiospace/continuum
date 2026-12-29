@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { clearCache as clearFsCache } from "@oh-my-pi/pi-coding-agent/capability/fs";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgEvalJs } from "@oh-my-pi/pi-coding-agent/eval/settings";
-import { loadAllMCPConfigs } from "@oh-my-pi/pi-coding-agent/mcp/config";
-import { cfgMcpBuiltinTransforms } from "@oh-my-pi/pi-coding-agent/mcp/settings";
-import { resolveMCPTransformContext } from "@oh-my-pi/pi-coding-agent/mcp/transforms";
-import "@oh-my-pi/pi-coding-agent/discovery";
+import { clearCache as clearFsCache } from "@swcstudio/continuum-coding-agent/capability/fs";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgEvalJs } from "@swcstudio/continuum-coding-agent/eval/settings";
+import { loadAllMCPConfigs } from "@swcstudio/continuum-coding-agent/mcp/config";
+import { cfgMcpBuiltinTransforms } from "@swcstudio/continuum-coding-agent/mcp/settings";
+import { resolveMCPTransformContext } from "@swcstudio/continuum-coding-agent/mcp/transforms";
+import "@swcstudio/continuum-coding-agent/discovery";
 import { useMcpConfigFixture } from "./helpers/Ucodingagen29";
 
 /** Codex Desktop's entries as it writes them on macOS and Windows, plus a server that only shares the name. */
@@ -63,9 +63,9 @@ describe("built-in MCP transforms", () => {
 
 	test("an explicit enable outranks the drop", async () => {
 		// `/mcp enable` on another tool's server lands in the user allowlist; on
-		// an omp-owned entry it writes `enabled: true`.
+		// an continuum-owned entry it writes `enabled: true`.
 		await writeJson(path.join(dirs.agent, "mcp.json"), { mcpServers: {}, enabledServers: ["codex_js"] });
-		await writeJson(path.join(dirs.project, ".omp", "mcp.json"), {
+		await writeJson(path.join(dirs.project, ".continuum", "mcp.json"), {
 			mcpServers: {
 				kept_repl: { command: "/opt/a/node_repl", enabled: true },
 				bare_repl: { command: "/opt/b/node_repl" },
@@ -79,9 +79,11 @@ describe("built-in MCP transforms", () => {
 	});
 
 	test("does not report a match under a name a higher-priority server owns", async () => {
-		// The omp-owned `codex_js` is the one that connects; Codex's same-named
+		// The continuum-owned `codex_js` is the one that connects; Codex's same-named
 		// entry was shadowed already, so listing it as replaced would be wrong.
-		await writeJson(path.join(dirs.project, ".omp", "mcp.json"), { mcpServers: { codex_js: { command: "mine" } } });
+		await writeJson(path.join(dirs.project, ".continuum", "mcp.json"), {
+			mcpServers: { codex_js: { command: "mine" } },
+		});
 
 		const { dropped, result } = await load(true);
 

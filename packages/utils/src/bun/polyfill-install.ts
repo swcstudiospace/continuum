@@ -1,13 +1,13 @@
 /**
  * Side-effect-free installer for a Bun-compatible `globalThis.Bun` on non-Bun runtimes.
- * The automatic install lives exclusively in `polyfill.ts`; `@oh-my-pi/pi-utils/bun` re-exports this module.
+ * The automatic install lives exclusively in `polyfill.ts`; `@swcstudio/continuum-utils/bun` re-exports this module.
  */
 import { BUN_POLYFILL_ORIGINAL } from "./detect";
 import { registerFileSystem } from "./fs";
 import { bun, env, getShell } from "./index";
 import { registerSqlite } from "./process";
 import type { BunPolyfillOptions } from "./types";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Install a Bun-compatible global object on non-Bun runtimes, returning whether it was installed. */
 export function installBunPolyfill(options?: BunPolyfillOptions): boolean {

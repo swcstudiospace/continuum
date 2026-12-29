@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
-import { prompt } from "@oh-my-pi/pi-utils";
+import { prompt } from "@swcstudio/continuum-utils";
 import { Glob } from "bun";
-import { forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 const SOURCE_DIR = `${import.meta.dir}/../src`;
 

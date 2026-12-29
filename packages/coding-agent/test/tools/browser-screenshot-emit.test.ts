@@ -2,13 +2,13 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { ImageTokenization } from "@oh-my-pi/pi-catalog/compat/image-tokenization";
-import { PointerSpace } from "@oh-my-pi/pi-coding-agent/tools/browser/pointer-space";
-import { RunOutput } from "@oh-my-pi/pi-coding-agent/tools/browser/run-output";
-import { emitScreenshot, type ScreenshotCapture } from "@oh-my-pi/pi-coding-agent/tools/browser/screenshot";
-import type { ScreenshotResult, SessionSnapshot } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-protocol";
-import { encodeRawPng } from "@oh-my-pi/pi-coding-agent/utils/png-encode";
-import { ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
+import type { ImageTokenization } from "@swcstudio/continuum-catalog/compat/image-tokenization";
+import { PointerSpace } from "@swcstudio/continuum-coding-agent/tools/browser/pointer-space";
+import { RunOutput } from "@swcstudio/continuum-coding-agent/tools/browser/run-output";
+import { emitScreenshot, type ScreenshotCapture } from "@swcstudio/continuum-coding-agent/tools/browser/screenshot";
+import type { ScreenshotResult, SessionSnapshot } from "@swcstudio/continuum-coding-agent/tools/browser/tab-protocol";
+import { encodeRawPng } from "@swcstudio/continuum-coding-agent/utils/png-encode";
+import { ToolError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
 
 /** Claude's standard tier: images past 1,568 28px patches are shrunk by the API. */
 const STANDARD: ImageTokenization = { regime: "anthropic-patch", maxEdge: 1568, maxTokens: 1568 };
@@ -80,7 +80,7 @@ async function emit(
 
 describe("emitScreenshot", () => {
 	it.each([
-		// The reported capture: a 1003x903 viewport at omp's 1.25 device scale came back 1024x922 with a factor.
+		// The reported capture: a 1003x903 viewport at continuum's 1.25 device scale came back 1024x922 with a factor.
 		{ name: "a 1.25x capture", device: [1254, 1129], scale: 1.25, css: [1003, 903] },
 		// Already in CSS pixels: nothing to resample.
 		{ name: "a 1x capture", device: [1365, 768], scale: 1, css: [1365, 768] },
@@ -175,7 +175,7 @@ describe("emitScreenshot", () => {
 	});
 
 	it("keeps the capture itself under a screenshot directory and names it", async () => {
-		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-screenshot-emit-"));
+		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-screenshot-emit-"));
 		try {
 			const shot = await emit(2730, 1536, { scale: 2 }, { session: { browserScreenshotDir: dir } });
 

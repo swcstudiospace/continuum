@@ -1,4 +1,4 @@
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import { type AdvisorSeverity, type AdvisorNote } from "../session/transcript/messages";
 export { type AdvisorSeverity, type AdvisorNote, type AdvisorMessageDetails } from "../session/transcript/messages";
 import type {
@@ -8,11 +8,11 @@ import type {
 	AgentToolContext,
 	AgentToolResult,
 	AgentToolUpdateCallback,
-} from "@oh-my-pi/pi-agent-core";
-import { escapeXmlAttribute, escapeXmlText, logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-agent-core";
+import { escapeXmlAttribute, escapeXmlText, logger } from "@swcstudio/continuum-utils";
 import adviseDescription from "../prompts/advisor/advise-tool.md" with { type: "text" };
 import { AdvisorEmissionGuard, type AdvisorSuppressionReason, normalizeAdvisorNote } from "./emission-guard";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const adviseSchema = type({
 	note: type("string").describe(

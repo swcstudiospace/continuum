@@ -1,17 +1,17 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { SessionHeader } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { findSessionFiles } from "@oh-my-pi/pi-coding-agent/session/session-listing";
-import { loadEntriesFromFile } from "@oh-my-pi/pi-coding-agent/session/session-loader";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import type { SessionHeader } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { findSessionFiles } from "@swcstudio/continuum-coding-agent/session/session-listing";
+import { loadEntriesFromFile } from "@swcstudio/continuum-coding-agent/session/session-loader";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import {
 	lastSessionTransfer,
 	markSessionMoved,
 	packSession,
 	unpackSession,
-} from "@oh-my-pi/pi-coding-agent/session/session-transfer";
-import { setAgentDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/session-transfer";
+import { setAgentDir } from "@swcstudio/continuum-utils";
 import { useTempAgentDir } from "./helpers/session-dirs-3";
 import { makeAssistantMessage } from "./session-manager/helpers";
 
@@ -30,8 +30,8 @@ async function appendTurn(session: SessionManager, text: string): Promise<void> 
 	await session.close();
 }
 
-describe("omp session unpack against a local copy", () => {
-	const dirs = useTempAgentDir("omp-session-transfer-copy-");
+describe("continuum session unpack against a local copy", () => {
+	const dirs = useTempAgentDir("continuum-session-transfer-copy-");
 
 	/** A one-turn laptop session packed to `out.tar`; returns its file and id. */
 	async function laptopSessionPacked(): Promise<{ file: string; id: string }> {

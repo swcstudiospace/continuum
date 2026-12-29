@@ -22,7 +22,7 @@
  */
 import { Database } from "bun:sqlite";
 import * as path from "node:path";
-import { isRecord, logger, parseJsonlLenient } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, parseJsonlLenient } from "@swcstudio/continuum-utils";
 import type { PerfStall, PerfWindow } from "./protocol";
 import { drainWals, type WalDrain } from "./wal";
 import {
@@ -34,7 +34,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const SCHEMA_VERSION = 1;
 const RETENTION_DAYS = 30;

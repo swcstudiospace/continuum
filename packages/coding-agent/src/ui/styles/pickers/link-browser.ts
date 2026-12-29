@@ -1,6 +1,6 @@
 /**
  * The extension link browser in the terminal (role
- * `omp.overlay.linkBrowser`): a fullscreen frame of rules around a head
+ * `continuum.overlay.linkBrowser`): a fullscreen frame of rules around a head
  * (`Extension links · pick one anywhere in the transcript`), the replies'
  * prose (indented like the transcript, a scrollbar in the last column when
  * it overflows) and the key hint.
@@ -14,13 +14,13 @@
  * Tags, the scroll range and the page height of the last paint are what the
  * screen's keys act on ({@link linkBrowserMeasure}).
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type Hit } from "@oh-my-pi/pi-tui/term/paint";
-import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
-import { takeExtensionLinks } from "@oh-my-pi/pi-tui/text/markdown/links";
-import { renderMarkdown } from "@oh-my-pi/pi-tui/text/markdown/render";
-import { padTo, pieces, sliceColumns, truncate } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type Hit } from "@swcstudio/continuum-tui/term/paint";
+import { defineRoleWidget } from "@swcstudio/continuum-tui/term/widgets";
+import { takeExtensionLinks } from "@swcstudio/continuum-tui/text/markdown/links";
+import { renderMarkdown } from "@swcstudio/continuum-tui/text/markdown/render";
+import { padTo, pieces, sliceColumns, truncate } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import {
 	type Break,
 	type Returned,
@@ -29,11 +29,11 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** The browser's term facts. */
 export type LinkBrowserTerm = {
-	readonly role: "omp.overlay.linkBrowser";
+	readonly role: "continuum.overlay.linkBrowser";
 	/** Each reply's prose. */
 	readonly replies: readonly string[];
 	/** Registered extension link schemes (lowercase, without `:`). */
@@ -280,7 +280,7 @@ function scrollbar(theme: Theme, total: number, start: number, visible: number):
 	);
 }
 
-defineRolePainter("card", "omp.overlay.linkBrowser", (node, cx): Block => {
+defineRolePainter("card", "continuum.overlay.linkBrowser", (node, cx): Block => {
 	const term = (node.props() as { term?: LinkBrowserTerm }).term;
 	const width = cx.width;
 	if (!term || width < 2) return { rows: [] };
@@ -407,7 +407,7 @@ defineRolePainter("card", "omp.overlay.linkBrowser", (node, cx): Block => {
 });
 
 /** The pointer: the wheel scrolls three rows, a click on a label picks its link. */
-defineRoleWidget("card", "omp.overlay.linkBrowser", {
+defineRoleWidget("card", "continuum.overlay.linkBrowser", {
 	mouse(_node, mouse, _at, cx, hit) {
 		if (mouse.action !== "press") return true;
 		if (mouse.button === "wheel-up" || mouse.button === "wheel-down") {

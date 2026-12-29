@@ -1,7 +1,8 @@
 //! The `obash` fault injector.
 //!
-//! `--fault=SEED:K` (or `PI_SHELL_FAULT=SEED:K`) runs the script under one of
-//! three modes, chosen by `--fault-mode` or `PI_SHELL_FAULT_MODE`:
+//! `--fault=SEED:K` (or `CONTINUUM_SHELL_FAULT=SEED:K`) runs the script under
+//! one of three modes, chosen by `--fault-mode` or
+//! `CONTINUUM_SHELL_FAULT_MODE`:
 //!
 //! - `step` (default): every K ops a coin seeded with SEED chooses between
 //!   pause → `Paused` → resume and a snapshot restored in this process
@@ -17,15 +18,15 @@
 //!
 //! A snapshot whose externalize reports something lost (externals in flight,
 //! tasks without checkpoints, open OS handles) is not restored under
-//! `PI_SHELL_FAULT_LOST=skip` (the default): the shell runs
+//! `CONTINUUM_SHELL_FAULT_LOST=skip` (the default): the shell runs
 //! on and snapshots again K ops later. Under `defer` the shell runs on too,
 //! but the snapshot is retried at every following safepoint until one loses
 //! nothing (then the next K ops count from there). Under `restore` it is
-//! restored anyway and the losses go to `PI_SHELL_LOST_LOG` as `lost …`
+//! restored anyway and the losses go to `CONTINUUM_SHELL_LOST_LOG` as `lost …`
 //! lines, which make a conformance harness exclude the run.
-//! `PI_SHELL_FAULT_STATS=PATH` appends one line of counters per process when
-//! it exits. Nested obash instances
-//! (`${THIS_SH}`) add their depth (`PI_SHELL_FAULT_DEPTH`) to the seed.
+//! `CONTINUUM_SHELL_FAULT_STATS=PATH` appends one line of counters per process
+//! when it exits. Nested obash instances
+//! (`${THIS_SH}`) add their depth (`CONTINUUM_SHELL_FAULT_DEPTH`) to the seed.
 
 use std::{
 	ffi::OsString,
@@ -35,7 +36,7 @@ use std::{
 	path::PathBuf,
 };
 
-use omp_shell::{
+use continuum_shell::{
 	bash::{
 		Budget, Cx, Engine, EngineConfig, EventMask, ExtError, ExternalizeReport, Lost, MemStore,
 		Platform, RestoreError, RestoreOpts, RunId, Shell, SigSet, Signal, Step, StoreError, Vpid,
@@ -46,10 +47,10 @@ use omp_shell::{
 };
 
 /// Environment variable counting nested obash instances under a fault run.
-pub const FAULT_DEPTH: &str = "PI_SHELL_FAULT_DEPTH";
+pub const FAULT_DEPTH: &str = "CONTINUUM_SHELL_FAULT_DEPTH";
 
 /// What the injector does at its safepoints (`--fault-mode`,
-/// `PI_SHELL_FAULT_MODE`).
+/// `CONTINUUM_SHELL_FAULT_MODE`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum Mode {
 	/// Every K ops a seeded coin: pause/resume or an in-process snapshot.
@@ -73,7 +74,7 @@ impl Mode {
 }
 
 /// What to do with a snapshot whose externalize reports losses
-/// (`PI_SHELL_FAULT_LOST`).
+/// (`CONTINUUM_SHELL_FAULT_LOST`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LostPolicy {
 	/// Keep the running shell and snapshot again later.
@@ -91,7 +92,7 @@ pub enum LostPolicy {
 pub struct FaultArgs {
 	/// Inject faults: `SEED:K` (see `--fault-mode`). A snapshot whose
 	/// externalize reports anything lost is not restored unless
-	/// `PI_SHELL_FAULT_LOST=restore` (`defer` retries it at every
+	/// `CONTINUUM_SHELL_FAULT_LOST=restore` (`defer` retries it at every
 	/// following safepoint).
 	#[arg(long, value_name = "SEED:K", value_parser = parse_fault)]
 	pub fault:        Option<(u64, u32)>,
@@ -165,17 +166,17 @@ pub enum FaultError {
 /// inherit them).
 #[derive(Debug, Default)]
 pub struct Env {
-	/// `PI_SHELL_FAULT=SEED:K`.
+	/// `CONTINUUM_SHELL_FAULT=SEED:K`.
 	pub fault:    Option<(u64, u32)>,
-	/// `PI_SHELL_FAULT_DEPTH`: nesting depth, added to the seed.
+	/// `CONTINUUM_SHELL_FAULT_DEPTH`: nesting depth, added to the seed.
 	pub depth:    u64,
-	/// `PI_SHELL_FAULT_MODE=step|pause|exec`.
+	/// `CONTINUUM_SHELL_FAULT_MODE=step|pause|exec`.
 	pub mode:     Option<Mode>,
-	/// `PI_SHELL_FAULT_LOST=skip|restore`.
+	/// `CONTINUUM_SHELL_FAULT_LOST=skip|restore`.
 	pub lost:     LostPolicy,
-	/// `PI_SHELL_LOST_LOG=PATH`: where restored losses are appended.
+	/// `CONTINUUM_SHELL_LOST_LOG=PATH`: where restored losses are appended.
 	pub lost_log: Option<PathBuf>,
-	/// `PI_SHELL_FAULT_STATS=PATH`: where the per-process counters go.
+	/// `CONTINUUM_SHELL_FAULT_STATS=PATH`: where the per-process counters go.
 	pub stats:    Option<PathBuf>,
 }
 
@@ -189,7 +190,7 @@ impl Env {
 		let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
 		let text = |name: &'static str| var(name).map(|v| (name, v.to_string_lossy().into_owned()));
 		let bad = |name: &'static str, value: String| FaultError::Env { name, value };
-		let fault = match text("PI_SHELL_FAULT") {
+		let fault = match text("CONTINUUM_SHELL_FAULT") {
 			Some((name, v)) => Some(parse_fault(&v).map_err(|_| bad(name, v))?),
 			None => None,
 		};
@@ -197,13 +198,13 @@ impl Env {
 			Some((name, v)) => v.parse().map_err(|_| bad(name, v))?,
 			None => 0,
 		};
-		let mode = match text("PI_SHELL_FAULT_MODE") {
+		let mode = match text("CONTINUUM_SHELL_FAULT_MODE") {
 			Some((name, v)) => {
 				Some(<Mode as clap::ValueEnum>::from_str(&v, false).map_err(|_| bad(name, v))?)
 			},
 			None => None,
 		};
-		let lost = match text("PI_SHELL_FAULT_LOST") {
+		let lost = match text("CONTINUUM_SHELL_FAULT_LOST") {
 			Some((_, v)) if v == "skip" => LostPolicy::Skip,
 			Some((_, v)) if v == "restore" => LostPolicy::Restore,
 			Some((_, v)) if v == "defer" => LostPolicy::Defer,
@@ -215,8 +216,8 @@ impl Env {
 			depth,
 			mode,
 			lost,
-			lost_log: var("PI_SHELL_LOST_LOG").map(PathBuf::from),
-			stats: var("PI_SHELL_FAULT_STATS").map(PathBuf::from),
+			lost_log: var("CONTINUUM_SHELL_LOST_LOG").map(PathBuf::from),
+			stats: var("CONTINUUM_SHELL_FAULT_STATS").map(PathBuf::from),
 		})
 	}
 }
@@ -230,8 +231,8 @@ struct Plan {
 	lost: LostPolicy,
 }
 
-/// Counters of one process, written to `PI_SHELL_FAULT_STATS` at exit; an
-/// `exec`-mode re-execution keeps the pid and carries them over.
+/// Counters of one process, written to `CONTINUUM_SHELL_FAULT_STATS` at exit;
+/// an `exec`-mode re-execution keeps the pid and carries them over.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Stats {
 	/// Snapshots taken (externalize calls).
@@ -341,7 +342,7 @@ impl Resume {
 			stats:    Stats::default(),
 		};
 		let mut run = None;
-		if omp_continuum::try_each(
+		if continuum_kernel::try_each(
 			text.split(','),
 			|field| -> Result<std::ops::ControlFlow<_>, FaultError> {
 				let (key, value) = field.split_once('=').ok_or_else(bad)?;
@@ -577,7 +578,7 @@ impl Injector {
 		let every_k = self.budget();
 		let mut callouts = Callouts::new(&self.parker);
 		let status =
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<i32>, FaultError> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<i32>, FaultError> {
 				let shell = running.as_mut().expect("a shell runs between restores");
 				// While a deferred snapshot waits, every op is a safepoint.
 				let budget = if self.pending {
@@ -795,7 +796,7 @@ impl Injector {
 			run,
 			events: mask.bits(),
 			depth: self.depth,
-			clock_ns: omp_shell::bash::Host::now_ns(&*host),
+			clock_ns: continuum_shell::bash::Host::now_ns(&*host),
 			ignored: bits_of_set(host.entry_ignored()),
 			sigmask: self.held.unwrap_or(0),
 			stats: self.stats,
@@ -809,8 +810,8 @@ impl Injector {
 		FaultError::Exec(os::exec(&args))
 	}
 
-	/// Append `lost …` lines for a restore's losses to `PI_SHELL_LOST_LOG`
-	/// (the kit excludes such runs), in one write.
+	/// Append `lost …` lines for a restore's losses to
+	/// `CONTINUUM_SHELL_LOST_LOG` (the kit excludes such runs), in one write.
 	fn log_lost(&self, lost: &[Lost]) {
 		let Some(path) = &self.lost_log else {
 			return;
@@ -825,8 +826,8 @@ impl Injector {
 		append(path, &text);
 	}
 
-	/// Append this process's counters to `PI_SHELL_FAULT_STATS`, if set: one
-	/// line in one write (concurrent processes do not interleave), e.g.
+	/// Append this process's counters to `CONTINUUM_SHELL_FAULT_STATS`, if set:
+	/// one line in one write (concurrent processes do not interleave), e.g.
 	/// `pid=4242 mode=exec snapshots=9 restored=7 skipped=2 skipped_ext=2
 	/// skipped_task=0 skipped_fd=1 lost=0 pauses=0`. A skipped snapshot
 	/// counts once per kind of loss it reported. Plain runs (no plan) write
@@ -885,7 +886,7 @@ fn suspend(
 	budget: Budget,
 ) -> Result<Suspended, FaultError> {
 	shell.control().request_suspend();
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		callouts.poll(shell, host, store);
 		match shell.step(&mut Cx { host: &mut *host, store: &mut *store }, budget) {
 			Step::SuspendReady => return Some(std::ops::ControlFlow::Continue(())),
@@ -1009,7 +1010,7 @@ mod os {
 			if unsafe { libc::sigaction(n, &raw const default, ptr::null_mut()) } != 0 {
 				return std::ops::ControlFlow::Break(Err(io::Error::last_os_error()));
 			}
-			omp_shell::sys::dispositions_changed();
+			continuum_shell::sys::dispositions_changed();
 			std::ops::ControlFlow::Continue(())
 		}) {
 			return value;
@@ -1023,11 +1024,11 @@ mod os {
 	pub fn image_fd(bytes: &[u8]) -> io::Result<i32> {
 		let pid = std::process::id();
 		let mut last = io::Error::from(io::ErrorKind::AlreadyExists);
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			IntoIterator::into_iter([std::env::temp_dir(), PathBuf::from("/tmp")]),
 			|dir| -> io::Result<std::ops::ControlFlow<_>> {
 				if let std::ops::ControlFlow::Break(Some(value)) =
-					omp_continuum::try_each(0..16u32, |n| -> io::Result<std::ops::ControlFlow<_>> {
+					continuum_kernel::try_each(0..16u32, |n| -> io::Result<std::ops::ControlFlow<_>> {
 						let path = dir.join(format!(".obash-frames-{pid}-{n}"));
 						let mut file = match fs::OpenOptions::new()
 							.read(true)
@@ -1108,7 +1109,7 @@ mod os {
 
 #[cfg(test)]
 mod tests {
-	use omp_shell::bash::{Lost, NativeRef, RunId, SigSet, Signal, Vpid};
+	use continuum_shell::bash::{Lost, NativeRef, RunId, SigSet, Signal, Vpid};
 
 	use super::{Resume, Stats, bits_of_set, parse_fault, set_of_bits};
 
@@ -1176,7 +1177,7 @@ mod tests {
 		stats.skip(&[
 			Lost::Ext { vpid: Vpid(2), pid: 10 },
 			Lost::Ext { vpid: Vpid(3), pid: 11 },
-			Lost::Fd { vpid: Vpid(2), fd: 3, kind: omp_shell::bash::FileKind::Pipe },
+			Lost::Fd { vpid: Vpid(2), fd: 3, kind: continuum_shell::bash::FileKind::Pipe },
 		]);
 		stats.skip(&[Lost::Task { vpid: Vpid(2), native: NativeRef(1) }]);
 		assert_eq!(

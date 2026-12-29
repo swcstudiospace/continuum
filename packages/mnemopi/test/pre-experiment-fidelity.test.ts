@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { BeamMemory } from "@oh-my-pi/pi-mnemopi/core/beam";
+import { BeamMemory } from "@swcstudio/continuum-mnemopi/core/beam";
 import { owned as closing } from "./helpers/Umnemopi1";
 
 it("returns the lexical match over a high-importance distraction without extraction or vectors", async () => {

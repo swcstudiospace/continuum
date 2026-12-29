@@ -1,12 +1,12 @@
 import { expect, it } from "bun:test";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
-import { cfgTuiResizeScrollback } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { InteractiveMode } from "@swcstudio/continuum-coding-agent/modes/interactive-mode";
+import { cfgTuiResizeScrollback } from "@swcstudio/continuum-coding-agent/modes/settings";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { initTheme } from "../src/ui/theme/service";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { createModeTerminal } from "./helpers/mode-terminal";
@@ -15,7 +15,7 @@ import { beginSettingsTest, restoreSettingsTestState } from "./helpers/settings-
 
 it("live resize settings take effect on the next terminal resize", async () => {
 	initTheme();
-	using dir = TempDir.createSync("omp-resize-scrollback-");
+	using dir = TempDir.createSync("continuum-resize-scrollback-");
 	const state = beginSettingsTest();
 	await Settings.init({ inMemory: true, cwd: dir.path() });
 	const auth = createInMemoryAuthStorage();

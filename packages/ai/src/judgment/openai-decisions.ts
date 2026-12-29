@@ -19,13 +19,13 @@
  * A `refusal` answer marks a question the model declined. Billing is input
  * tokens only, so cost is priced from the catalog model.
  */
-import { isRecord, prompt } from "@oh-my-pi/pi-utils";
+import { isRecord, prompt } from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
 import { embeddedImageDataUrl } from "../images/shared";
 import predicateTemplate from "./openai-decisions-predicate.md" with { type: "text" };
 import { type Answer, idMap, type Question, tokenUsage } from "./types";
 import { finiteNumber, type JudgmentWire } from "./wire";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 type DecisionQuestion =
 	| { type: "predicate"; name: string; instructions: string }

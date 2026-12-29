@@ -70,7 +70,7 @@ fn word_before(ed: &Editor, wc: &WordChars, pos: usize) -> (bool, usize) {
 /// non-word characters, then word characters).
 fn back_words(ed: &Editor, wc: &WordChars, mut x: usize, n: i64) -> usize {
 	(0..n).for_each(|_| {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if x == 0 {
 				return Some(());
 			}
@@ -81,7 +81,7 @@ fn back_words(ed: &Editor, wc: &WordChars, mut x: usize, n: i64) -> usize {
 			x = p;
 			None
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if x == 0 {
 				return Some(());
 			}
@@ -102,14 +102,14 @@ fn back_words(ed: &Editor, wc: &WordChars, mut x: usize, n: i64) -> usize {
 fn fore_words(ed: &Editor, wc: &WordChars, mut x: usize, n: i64) -> usize {
 	let ll = ed.line.len();
 	(0..n).for_each(|_| {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if x == ll || word_at(ed, wc, x) {
 				return Some(());
 			}
 			utils::incpos(ed, &mut x);
 			None
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(x != ll && word_at(ed, wc, x)) {
 				return Some(());
 			}
@@ -138,7 +138,7 @@ pub fn forward_word(ed: &mut Editor, wc: &WordChars) -> i32 {
 	}
 	let ll = ed.line.len();
 	if let std::ops::ControlFlow::Break(value) = (0..n).rev().try_for_each(|left| {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(ed.cs != ll && word_at(ed, wc, ed.cs)) {
 				return Some(());
 			}
@@ -148,7 +148,7 @@ pub fn forward_word(ed: &mut Editor, wc: &WordChars) -> i32 {
 		if ed.ls.wordflag && left == 0 {
 			return std::ops::ControlFlow::Break(0);
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ed.cs == ll || word_at(ed, wc, ed.cs) {
 				return Some(());
 			}
@@ -170,7 +170,7 @@ pub fn emacs_forward_word(ed: &mut Editor, wc: &WordChars) -> i32 {
 	}
 	let ll = ed.line.len();
 	if let std::ops::ControlFlow::Break(value) = (0..n).rev().try_for_each(|left| {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ed.cs == ll || word_at(ed, wc, ed.cs) {
 				return Some(());
 			}
@@ -180,7 +180,7 @@ pub fn emacs_forward_word(ed: &mut Editor, wc: &WordChars) -> i32 {
 		if ed.ls.wordflag && left == 0 {
 			return std::ops::ControlFlow::Break(0);
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(ed.cs != ll && word_at(ed, wc, ed.cs)) {
 				return Some(());
 			}
@@ -307,7 +307,7 @@ pub fn change_case(ed: &mut Editor, wc: &WordChars, op: CaseOp) -> i32 {
 	let ocs = ed.cs;
 	let ll = ed.line.len();
 	(0..n.unsigned_abs()).for_each(|_| {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ed.cs == ll || word_at(ed, wc, ed.cs) {
 				return Some(());
 			}
@@ -315,7 +315,7 @@ pub fn change_case(ed: &mut Editor, wc: &WordChars, op: CaseOp) -> i32 {
 			None
 		});
 		if op == CaseOp::Capitalize {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(ed.cs != ll && word_at(ed, wc, ed.cs) && !ed.line[ed.cs].is_alphabetic()) {
 					return Some(());
 				}
@@ -324,7 +324,7 @@ pub fn change_case(ed: &mut Editor, wc: &WordChars, op: CaseOp) -> i32 {
 			});
 		}
 		let mut first = true;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(ed.cs != ll && word_at(ed, wc, ed.cs)) {
 				return Some(());
 			}
@@ -358,7 +358,7 @@ pub fn transpose_words(ed: &mut Editor, wc: &WordChars) -> i32 {
 	}
 	let ll = ed.line.len();
 	let mut x = ed.cs;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(x != ll && ed.line[x] != '\n' && !word_at(ed, wc, x)) {
 			return Some(());
 		}
@@ -367,7 +367,7 @@ pub fn transpose_words(ed: &mut Editor, wc: &WordChars) -> i32 {
 	});
 	if x == ll || ed.line[x] == '\n' {
 		x = ed.cs;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if x == 0 {
 				return Some(());
 			}
@@ -392,7 +392,7 @@ pub fn transpose_words(ed: &mut Editor, wc: &WordChars) -> i32 {
 		}
 	}
 	let mut p4 = x;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(p4 != ll && word_at(ed, wc, p4)) {
 			return Some(());
 		}
@@ -400,7 +400,7 @@ pub fn transpose_words(ed: &mut Editor, wc: &WordChars) -> i32 {
 		None
 	});
 	let mut p3 = p4;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if p3 == 0 {
 			return Some(());
 		}
@@ -419,7 +419,7 @@ pub fn transpose_words(ed: &mut Editor, wc: &WordChars) -> i32 {
 	let mut pt = p3;
 	if let std::ops::ControlFlow::Break(value) = (0..n).try_for_each(|_| {
 		p2 = pt;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if p2 == 0 {
 				return Some(());
 			}
@@ -434,7 +434,7 @@ pub fn transpose_words(ed: &mut Editor, wc: &WordChars) -> i32 {
 			return std::ops::ControlFlow::Break(1);
 		}
 		p1 = p2;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if p1 == 0 {
 				return Some(());
 			}

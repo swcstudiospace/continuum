@@ -130,7 +130,7 @@ impl Layers {
 	/// Apply layers relative to an already-open handle.
 	pub(super) fn apply(mut self, spec: &[u8]) -> Result<Self, String> {
 		let mut spec = spec;
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			// Layers are separated by colons and/or whitespace; the leading colon is optional.
 			let start = spec.iter().position(|&b| b != b':' && !b.is_ascii_whitespace()).unwrap_or(spec.len());
 			let rest = &spec[start..];

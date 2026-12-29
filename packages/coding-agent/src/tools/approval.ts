@@ -6,8 +6,8 @@
  * - compare a tool capability tier against the active approval mode,
  * - format the generic approval prompt body.
  */
-import { isRecord, prompt, relativePathWithinNormalizedRoot, sanitizeText, toError } from "@oh-my-pi/pi-utils";
-import { AbortError, untilAborted } from "@oh-my-pi/pi-utils/abortable";
+import { isRecord, prompt, relativePathWithinNormalizedRoot, sanitizeText, toError } from "@swcstudio/continuum-utils";
+import { AbortError, untilAborted } from "@swcstudio/continuum-utils/abortable";
 import { replaceTabs } from "../utils/text-width";
 import { shortenPath } from "../utils/render-utils";
 import approvalFolderTemplate from "../prompts/tools/approval-folder.md" with { type: "text" };
@@ -17,7 +17,7 @@ import type {
 	ToolApprovalDecision,
 	ToolApprovalQuery,
 	ToolTier,
-} from "@oh-my-pi/pi-agent-core";
+} from "@swcstudio/continuum-agent-core";
 import * as path from "node:path";
 import type { Settings } from "../config/settings";
 import type {
@@ -48,9 +48,9 @@ import {
 	approvalTreeSearchFolderKey,
 } from "./approval-targets";
 import { expandTilde, resolveToCwd } from "./path-utils";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
-export type { ToolApproval, ToolApprovalDecision, ToolTier } from "@oh-my-pi/pi-agent-core";
+export type { ToolApproval, ToolApprovalDecision, ToolTier } from "@swcstudio/continuum-agent-core";
 
 export type ApprovalPolicy = "allow" | "deny" | "prompt";
 

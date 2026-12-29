@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEnoent } from "@oh-my-pi/pi-utils";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
+import { isEnoent } from "@swcstudio/continuum-utils";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
 import localDoc from "../prompts/internal-urls/local.md" with { type: "text" };
 import { AgentRegistry } from "../registry/agent-registry";
 import {
@@ -25,7 +25,7 @@ import type {
 } from "./types";
 import { formatByteSize } from "../utils/video";
 import { type LocalProtocolOptions, resolveLocalRoot } from "./local-root";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export * from "./local-root";
 

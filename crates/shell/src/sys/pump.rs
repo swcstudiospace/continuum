@@ -633,7 +633,7 @@ impl FeedState {
 		if self.over {
 			return;
 		}
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !self.channel.owes() || self.channel.behind() {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -728,7 +728,7 @@ impl ReadAhead for Bridge {
 		// Behind a child, the shell's turn comes with more input or its end. An
 		// object that can seek has those at hand, unless its storage hangs.
 		let start = Instant::now();
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(st.poll_recall(&self.waker).is_pending()) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}

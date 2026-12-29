@@ -1,10 +1,10 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, setSystemTime, vi } from "bun:test";
-import { AuthStorage, type FetchImpl } from "@oh-my-pi/pi-ai";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resolveConfigValue } from "@oh-my-pi/pi-coding-agent/config/resolve-config-value";
-import type { SearchParams } from "@oh-my-pi/pi-coding-agent/web/search/providers/base";
-import { ParallelProvider, searchParallel } from "@oh-my-pi/pi-coding-agent/web/search/providers/parallel";
-import { USER_AGENT } from "@oh-my-pi/pi-utils";
+import { AuthStorage, type FetchImpl } from "@swcstudio/continuum-ai";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resolveConfigValue } from "@swcstudio/continuum-coding-agent/config/resolve-config-value";
+import type { SearchParams } from "@swcstudio/continuum-coding-agent/web/search/providers/base";
+import { ParallelProvider, searchParallel } from "@swcstudio/continuum-coding-agent/web/search/providers/parallel";
+import { USER_AGENT } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 
 const anonymous = createInMemoryAuthStorage();

@@ -1,7 +1,7 @@
-/** Maps omp's per-step transcript onto one stateful agy turn. */
-import { prompt, stableStringifyJson } from "@oh-my-pi/pi-utils";
-import type { ContentBlock } from "@oh-my-pi/pi-utils/acp";
-import { matchesShakenText } from "@oh-my-pi/pi-utils/shake-text";
+/** Maps continuum's per-step transcript onto one stateful agy turn. */
+import { prompt, stableStringifyJson } from "@swcstudio/continuum-utils";
+import type { ContentBlock } from "@swcstudio/continuum-utils/acp";
+import { matchesShakenText } from "@swcstudio/continuum-utils/shake-text";
 import * as AIError from "../../error";
 import { PROVIDER_IMAGE_OMISSION_TEXT, parseProviderImageOmission } from "../../images/shared";
 import type {
@@ -29,7 +29,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 type LedgerPart = { type: "text"; text: string } | { type: "thinking" | "image" | "toolCall"; value: string };
 
@@ -50,7 +50,7 @@ export interface LedgerEntry {
 export interface Ledger {
 	entries: LedgerEntry[];
 	pendingToolCallId?: string;
-	/** Owning omp session id recorded when the ledger was written; only that session may resume in place. */
+	/** Owning continuum session id recorded when the ledger was written; only that session may resume in place. */
 	ownerSessionId?: string;
 }
 

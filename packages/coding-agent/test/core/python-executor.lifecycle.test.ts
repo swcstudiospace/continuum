@@ -6,15 +6,15 @@ import {
 	disposeKernelSessionsByOwner,
 	executePython,
 	type PythonExecutorOptions,
-} from "@oh-my-pi/pi-coding-agent/eval/py/executor";
+} from "@swcstudio/continuum-coding-agent/eval/py/executor";
 import {
 	type KernelExecuteOptions,
 	type KernelExecuteResult,
 	type KernelShutdownResult,
 	PythonKernel,
 	type PythonKernelStartOptions,
-} from "@oh-my-pi/pi-coding-agent/eval/py/kernel";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/eval/py/kernel";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const OK: KernelExecuteResult = { status: "ok", cancelled: false, timedOut: false, stdinRequested: false };
 

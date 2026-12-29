@@ -1,33 +1,36 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
 import type {
 	Extension,
 	ExtensionError,
 	ExtensionFactory,
 	TranscriptBlock,
 	TranscriptPresentation,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { generateRoomKey, importRoomKey } from "@oh-my-pi/pi-coding-agent/collab/crypto";
-import { CollabGuestLink } from "@oh-my-pi/pi-coding-agent/collab/guest";
-import { COLLAB_PROTO, type CollabFrame, formatCollabLink } from "@oh-my-pi/pi-coding-agent/collab/protocol";
-import { CollabSocket } from "@oh-my-pi/pi-coding-agent/collab/relay-client";
-import * as bashExecutor from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
-import { ExtensionRuntime, loadExtensionFromFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import { cfgExtensionTranscriptPresenters } from "@oh-my-pi/pi-coding-agent/extensibility/settings";
-import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import * as piUtils from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import { generateRoomKey, importRoomKey } from "@swcstudio/continuum-coding-agent/collab/crypto";
+import { CollabGuestLink } from "@swcstudio/continuum-coding-agent/collab/guest";
+import { COLLAB_PROTO, type CollabFrame, formatCollabLink } from "@swcstudio/continuum-coding-agent/collab/protocol";
+import { CollabSocket } from "@swcstudio/continuum-coding-agent/collab/relay-client";
+import * as bashExecutor from "@swcstudio/continuum-coding-agent/exec/bash-executor";
+import {
+	ExtensionRuntime,
+	loadExtensionFromFactory,
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import { cfgExtensionTranscriptPresenters } from "@swcstudio/continuum-coding-agent/extensibility/settings";
+import { InteractiveMode } from "@swcstudio/continuum-coding-agent/modes/interactive-mode";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { createTestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { TempDir } from "@swcstudio/continuum-utils";
+import * as piUtils from "@swcstudio/continuum-utils";
 import type { Rule } from "../src/capability/rule";
 import type { PendingTool } from "../src/modes/types";
 import { initTheme } from "../src/ui/theme/service";
@@ -340,7 +343,7 @@ describe("extension transcript presenters", () => {
 		await Promise.resolve();
 		expect(chat()).toContain("ROW-call1");
 
-		// The first presenter throws: reported once, and its block is omp's full card.
+		// The first presenter throws: reported once, and its block is continuum's full card.
 		firstThrows = true;
 		runner.getUIContext().refreshTranscript(["call1"]);
 		runner.getUIContext().refreshTranscript(["call1"]);
@@ -723,7 +726,7 @@ describe("extension transcript presenters", () => {
 		expect(chat()).toContain("OUTPUT-call1");
 	});
 
-	it("restores omp's own drawing when the presenter is disposed", async () => {
+	it("restores continuum's own drawing when the presenter is disposed", async () => {
 		// Regression guard: an unloaded or toggled-off plugin leaving its compact rows behind.
 		let dispose: (() => void) | undefined;
 		await installExtensions(pi => {
@@ -971,7 +974,7 @@ describe("extension transcript presenters", () => {
 	});
 
 	it("draws a compact `!` run's command without its control sequences", async () => {
-		// Regression guard: omp's own compact head writing a recorded command's escape sequences
+		// Regression guard: continuum's own compact head writing a recorded command's escape sequences
 		// (a terminal title, a bell) straight to the terminal.
 		await installExtensions(
 			presenter(block =>

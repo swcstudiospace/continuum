@@ -3,7 +3,7 @@
  * continuity, parallel abortable Tier 1/2 async fan-out with 16ms coalesced
  * partial updates, Intent Arbitration, and completion application.
  */
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
+import type { Effort } from "@swcstudio/continuum-catalog/effort";
 import { modelMentionToken, withMentionModifiers } from "../../session/model-mention-syntax";
 import { AUTO_THINKING } from "../../thinking/levels";
 import { subsequenceMatch } from "../tokens";
@@ -28,7 +28,7 @@ import {
 	type MentionSourceMeta,
 	type MentionSourceResult,
 } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const COALESCE_MS = 16;
 

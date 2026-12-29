@@ -166,7 +166,7 @@ fn normalize_java_diagnostic(payload: &str) -> Cow<'_, str> {
 	let mut normalized = None;
 	let mut remaining = payload;
 	let mut search = payload;
-	omp_continuum::unfold(|| match find::<Utf8>(search.as_bytes(), b".java:[") {
+	continuum_kernel::unfold(|| match find::<Utf8>(search.as_bytes(), b".java:[") {
 		Some(at) => {
 			let path = search[..at].rsplit(':').next().unwrap_or_default();
 			let coords = &search[at + ".java:[".len()..];
@@ -358,7 +358,7 @@ fn is_recognized_mvn_goal(a: &str) -> bool {
 fn jvm_positional_tokens<'a>(command: &'a str, value_flags: &[&str]) -> Vec<&'a str> {
 	let mut out = Vec::new();
 	let mut tokens = command.split_whitespace().skip(1);
-	omp_continuum::unfold(|| match tokens.next() {
+	continuum_kernel::unfold(|| match tokens.next() {
 		Some(tok) => {
 			if tok.starts_with('-') {
 				let bare = tok.trim_start_matches('-');
@@ -1309,8 +1309,8 @@ fn is_gradle_error_line(line: &str) -> bool {
 
 	const MARKERS: UnitSet = UnitSet::new(b":>Ll");
 	let mut offset = 0;
-	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::unfold(|| match MARKERS.find::<Utf8>(&bytes[offset..]).map(|at| at + offset) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
+		match MARKERS.find::<Utf8>(&bytes[offset..]).map(|at| at + offset) {
 			Some(at) => {
 				let found = match bytes[at] {
 					b':' => {
@@ -1334,7 +1334,8 @@ fn is_gradle_error_line(line: &str) -> bool {
 				None
 			},
 			_ => Some(std::ops::ControlFlow::Continue(())),
-		}) {
+		}
+	}) {
 		return value;
 	}
 	false
@@ -1581,7 +1582,7 @@ fn filter_gradle_connected(input: &str) -> String {
 /// diagnostic marker.
 fn has_lint_location(mut before: &str, with_column: bool) -> bool {
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::unfold(|| match before.split_once(':') {
+		continuum_kernel::unfold(|| match before.split_once(':') {
 			Some((path, rest)) => {
 				if !path.is_empty()
 					&& let Some(after) = take_digits(rest).and_then(|(_, rest)| rest.strip_prefix(':'))
@@ -1603,7 +1604,7 @@ fn has_lint_location(mut before: &str, with_column: bool) -> bool {
 /// Finds the rightmost marker whose first letter may be either case.
 fn before_lint_marker<'a>(mut text: &'a str, initial: u8, tail: &[u8]) -> Option<&'a str> {
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::unfold(|| match rfind::<Utf8>(text.as_bytes(), tail) {
+		continuum_kernel::unfold(|| match rfind::<Utf8>(text.as_bytes(), tail) {
 			Some(at) => {
 				if at != 0 && text.as_bytes()[at - 1].eq_ignore_ascii_case(&initial) {
 					return Some(std::ops::ControlFlow::Break(Some(&text[..at - 1])));
@@ -1672,7 +1673,7 @@ fn is_gradle_lint_summary(line: &str) -> bool {
 				let spaces = word ^ SPACES;
 				let spaces = spaces.wrapping_sub(ONES) & !spaces;
 				let mut candidates = digits & spaces & HIGH_BITS;
-				if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 					if candidates == 0 {
 						return Some(std::ops::ControlFlow::Continue(()));
 					}
@@ -1719,8 +1720,8 @@ fn is_gradle_lint_report(line: &str) -> bool {
 	const MARKERS: UnitSet = UnitSet::new(b"W/");
 	let bytes = line.as_bytes();
 	let mut offset = 0;
-	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::unfold(|| match MARKERS.find::<Utf8>(&bytes[offset..]).map(|at| at + offset) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
+		match MARKERS.find::<Utf8>(&bytes[offset..]).map(|at| at + offset) {
 			Some(at) => {
 				let rest = &bytes[at + 1..];
 				if match bytes[at] {
@@ -1740,7 +1741,8 @@ fn is_gradle_lint_report(line: &str) -> bool {
 				None
 			},
 			_ => Some(std::ops::ControlFlow::Continue(())),
-		}) {
+		}
+	}) {
 		return value;
 	}
 	false
@@ -1996,7 +1998,7 @@ fn spring_boot_keep(line: &str) -> bool {
 /// seconds`.
 fn is_spring_started(mut line: &str) -> bool {
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::unfold(|| match line.split_once('S') {
+		continuum_kernel::unfold(|| match line.split_once('S') {
 			Some((_, after)) => {
 				if let Some(rest) = after.strip_prefix("tarted") {
 					let mut rest = rest.chars();
@@ -2031,7 +2033,7 @@ fn is_spring_started(mut line: &str) -> bool {
 /// Recognizes a Maven or Gradle build status marker in Spring Boot output.
 fn is_spring_build(mut line: &str) -> bool {
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::unfold(|| match line.split_once('B') {
+		continuum_kernel::unfold(|| match line.split_once('B') {
 			Some((_, after)) => {
 				if after
 					.strip_prefix("UILD")

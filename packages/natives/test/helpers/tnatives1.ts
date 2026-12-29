@@ -1,5 +1,5 @@
 import { afterEach } from "bun:test";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 export interface SpawnTextOptions {
 	cwd?: string;
@@ -39,7 +39,7 @@ export function evalScript(script: string, options?: SpawnTextOptions): Promise<
 export function useTempDirs(): (prefix?: string) => string {
 	const dirs: TempDir[] = [];
 	afterEach(() => Promise.all(dirs.splice(0).map(dir => dir.remove())));
-	return (prefix = "pi-natives-") => {
+	return (prefix = "continuum-natives-") => {
 		const dir = TempDir.createSync(`${prefix}`);
 		dirs.push(dir);
 		return dir.path();

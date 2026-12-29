@@ -28,7 +28,7 @@ Behavior notes:
 
 - `@file` CLI arguments are rejected in RPC mode.
 - `--no-ui` (with `--mode rpc` or `--mode rpc-ui`) runs extensions headless: `ctx.hasUI` is `false`, dialogs resolve to their defaults, and extension presentation updates are dropped. With `rpc-ui`, tool UI such as `ask` remains enabled. With `rpc`, no UI requests are emitted except for a host-issued `login`. See [Extension UI Sub-Protocol](#extension-ui-sub-protocol) for the exact boundaries.
-- CLI RPC modes disable automatic session title generation (`PI_NO_TITLE=1`) to avoid an extra model call. `rpc-ui` also sets `PI_NO_PTY=1`.
+- CLI RPC modes disable automatic session title generation (`CONTINUUM_NO_TITLE=1`) to avoid an extra model call. `rpc-ui` also sets `CONTINUUM_NO_PTY=1`.
 - RPC/ACP pin neutral defaults for settings declaring the corresponding `protocolDefault`, including task isolation/execution, memory, advisor, and advisor tier settings. RPC additionally pins async-job and bash/eval auto-background defaults. Explicit project/global config, `--config`, and isolated settings remain authoritative; on-disk config changes are watched in long-lived CLI RPC processes. Todo settings are not host-defaulted.
 - The process claims stdin before extension discovery, then parses it one non-empty JSONL line at a time. Malformed JSON emits a recoverable `command: "parse"` failure and does not terminate the loop.
 - At startup it writes a `ready` frame before processing commands. The frame advertises supported protocol versions and transport limits.
@@ -75,7 +75,7 @@ After the success response, oversized stdout objects use an uninterrupted sequen
 }
 ```
 
-Clients MUST validate `chunkId`, `index`, `count`, and `byteLength`, reject interleaved or interrupted sequences, enforce the advertised reassembly limit, concatenate decoded bytes in index order, decode them as strict UTF-8, and parse the result as one JSON object. The TypeScript `RpcFrameDecoder`, exported from `@oh-my-pi/pi-coding-agent/modes/rpc/rpc-frame`, implements this validation. The bundled TypeScript and Python `RpcClient` implementations and the Rust and Go clients negotiate v2 automatically when the ready frame advertises it.
+Clients MUST validate `chunkId`, `index`, `count`, and `byteLength`, reject interleaved or interrupted sequences, enforce the advertised reassembly limit, concatenate decoded bytes in index order, decode them as strict UTF-8, and parse the result as one JSON object. The TypeScript `RpcFrameDecoder`, exported from `@swcstudio/continuum-coding-agent/modes/rpc/rpc-frame`, implements this validation. The bundled TypeScript and Python `RpcClient` implementations and the Rust and Go clients negotiate v2 automatically when the ready frame advertises it.
 
 For an oversized `agent_end` in either version, the encoder first removes the leading messages already delivered unchanged in `message_end` frames and adds `messageCount` with the original count. Hosts must retain streamed messages rather than treating `agent_end.messages` as a complete transcript.
 
@@ -1063,7 +1063,7 @@ A `compact` call refused before it starts (another compaction is running, or
 { "type": "manual_compaction_end", "aborted": false, "result": { "summary": "…", "firstKeptEntryId": "…", "tokensBefore": 48210, "details": {} } }
 { "type": "manual_compaction_end", "aborted": false, "skipped": true, "errorMessage": "Already compacted" }
 { "type": "retry_fallback_applied", "from": "anthropic/claude-sonnet-4-5:high", "to": "openai/gpt-4o-mini", "role": "default", "reason": "Request failed: overloaded_error: provider returned error 503" }
-{ "type": "ttsr_triggered", "rules": [{ "name": "no-forbidden", "path": "/repo/.omp/rules/no-forbidden.md", "content": "Never write the forbidden word." }] }
+{ "type": "ttsr_triggered", "rules": [{ "name": "no-forbidden", "path": "/repo/.continuum/rules/no-forbidden.md", "content": "Never write the forbidden word." }] }
 ```
 
 ### Cache warming events
@@ -1194,7 +1194,7 @@ When `set_subagent_subscription` is `"progress"` or `"events"`, a
 `subagent_lifecycle` frame with `status: "aborted"` follows.
 
 ```json
-{ "id": "req_1", "type": "cancel_subagent", "subagentId": "OmpWorker" }
+{ "id": "req_1", "type": "cancel_subagent", "subagentId": "ContinuumWorker" }
 { "id": "req_1", "type": "response", "command": "cancel_subagent", "success": true, "data": { "cancelled": true } }
 ```
 
@@ -1224,7 +1224,7 @@ and the parent sees only the subagent's eventual result. Isolated (worktree)
 subagents run in-process and are steered the same way.
 
 ```json
-{ "id": "req_1", "type": "steer_subagent", "subagentId": "OmpWorker", "message": "Drop the glob, keep the direct path." }
+{ "id": "req_1", "type": "steer_subagent", "subagentId": "ContinuumWorker", "message": "Drop the glob, keep the direct path." }
 { "id": "req_1", "type": "response", "command": "steer_subagent", "success": true }
 ```
 
@@ -1460,7 +1460,7 @@ Runtime note:
 
 - Automatic session title generation is disabled in RPC mode, and `setTitle` UI
   requests are also suppressed by default because most hosts do not have a
-  meaningful terminal-title surface. Set `PI_RPC_EMIT_TITLE=1` to opt back in to
+  meaningful terminal-title surface. Set `CONTINUUM_RPC_EMIT_TITLE=1` to opt back in to
   the UI event only.
 
 Example:
@@ -1921,7 +1921,7 @@ stdin:
 
 `packages/coding-agent/src/modes/rpc/wire` describes every command (parameters,
 success `data`, nullability, timeouts), every unsolicited frame, and every shared
-type as omptype schemas. `bun run gen:rpc` emits:
+type as continuum-schema schemas. `bun run gen:rpc` emits:
 
 - `rpc-wire.schema.json`: a JSON Schema 2020-12 bundle plus an `x-rpc` section:
   the command table, the stdout frame union (`serverFrame`: responses, host
@@ -1940,12 +1940,12 @@ type as omptype schemas. `bun run gen:rpc` emits:
      frame, and `x-scalar-or-array` marks an array older servers sent as a bare
      scalar.
 - `rpc-wire.generated.ts`: the wire types in TypeScript.
-- `sdk/python/omp-rpc/src/omp_rpc/_wire.py`: Python types, decoders, command methods,
-  and frame listeners for the `omp-rpc` package.
-- `sdk/rust/omp-rpc/src/wire.rs`: Rust serde types, frame decoders, and a `Command`
-  trait implemented by one params struct per command (crate `omp-rpc`).
-- `sdk/go/omp-rpc/wire.go`: Go types, frame decoders, and one `Commands` method per
-  command (module `github.com/can1357/oh-my-pi/sdk/go/omp-rpc`).
+- `sdk/python/continuum-rpc/src/continuum_rpc/_wire.py`: Python types, decoders, command methods,
+  and frame listeners for the `continuum-rpc` package.
+- `sdk/rust/continuum-rpc/src/wire.rs`: Rust serde types, frame decoders, and a `Command`
+  trait implemented by one params struct per command (crate `continuum-rpc`).
+- `sdk/go/continuum-rpc/wire.go`: Go types, frame decoders, and one `Commands` method per
+  command (module `github.com/swcstudiospace/continuum/sdk/go/continuum-rpc`).
 
 The Rust and Go packages ship hand-written process transports on top of the
 generated types: they negotiate v2 and reassemble chunks, page message history,
@@ -1975,10 +1975,10 @@ Current helper characteristics:
 
 ### Python package
 
-The bundled [`omp-rpc`](../sdk/python/omp-rpc/pyproject.toml) distribution provides the process-backed Python client. Its import package is `omp_rpc`; the package API, typed commands and events, host-tool/host-URI helpers, and orchestration examples are maintained in the [`omp-rpc` README](../sdk/python/omp-rpc/README.md).
+The bundled [`continuum-rpc`](../sdk/python/continuum-rpc/pyproject.toml) distribution provides the process-backed Python client. Its import package is `continuum_rpc`; the package API, typed commands and events, host-tool/host-URI helpers, and orchestration examples are maintained in the [`continuum-rpc` README](../sdk/python/continuum-rpc/README.md).
 
 ```python
-from omp_rpc import RpcClient
+from continuum_rpc import RpcClient
 
 with RpcClient(provider="anthropic", model="claude-sonnet-4-5") as client:
     state = client.get_state()

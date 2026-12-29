@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type AuthStorage, REMOTE_REFRESH_SENTINEL, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
+import { type AuthStorage, REMOTE_REFRESH_SENTINEL, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
 import {
 	AUTH_BROKER_CAPABILITIES_HEADER,
 	AUTH_BROKER_CAPABILITY_CODEX_METER_BLOCK_SCOPES,
@@ -11,12 +11,12 @@ import {
 	type SnapshotResponse,
 	type SnapshotStreamEvent,
 	RemoteAuthCredentialStore,
-} from "@oh-my-pi/pi-ai/auth-broker";
-import { AuthBrokerError } from "@oh-my-pi/pi-ai/error";
-import * as oauthUtils from "@oh-my-pi/pi-ai/registry/oauth";
-import { googleAiUltraUsageProvider } from "@oh-my-pi/pi-ai/usage/google-ai-ultra";
-import * as utils from "@oh-my-pi/pi-utils";
-import { logger, VERSION } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/auth-broker";
+import { AuthBrokerError } from "@swcstudio/continuum-ai/error";
+import * as oauthUtils from "@swcstudio/continuum-ai/registry/oauth";
+import { googleAiUltraUsageProvider } from "@swcstudio/continuum-ai/usage/google-ai-ultra";
+import * as utils from "@swcstudio/continuum-utils";
+import { logger, VERSION } from "@swcstudio/continuum-utils";
 import { removeWithRetries } from "../../utils/src/temp";
 import {
 	BROKER_TOKEN,
@@ -507,7 +507,7 @@ describe("auth-broker wire surface", () => {
 		fx = await startBrokerFixture({ store: new SqliteAuthCredentialStore(db), version: VERSION });
 		const warn = vi.spyOn(logger, "warn");
 		const skewWarnings = () => warn.mock.calls.filter(([, context]) => context?.brokerVersion !== undefined);
-		// The store names its own reports by install id; a fixed one keeps the test off the real `~/.omp/install-id`.
+		// The store names its own reports by install id; a fixed one keeps the test off the real `~/.continuum/install-id`.
 		const installId = "00000000-0000-4000-8000-000000000001";
 		vi.spyOn(utils, "getInstallId").mockReturnValue(installId);
 		const current = fx.client();
@@ -538,7 +538,7 @@ describe("auth-broker wire surface", () => {
 		// caller's under the gateway's own install id; only the sender's own usage
 		// may stamp the sender's version.
 		const remote = new RemoteAuthCredentialStore({ client: skewed, observedUsageFlushMs: 10 });
-		const caller = { installId, hostname: os.hostname(), app: "omp" };
+		const caller = { installId, hostname: os.hostname(), app: "continuum" };
 		// The store flushes on its own timer over real HTTP and exposes no flush
 		// promise, so wait for the broker row to reach the expected request count.
 		const row = () =>

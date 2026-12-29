@@ -1,14 +1,14 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The extension control center as a `picker` sheet: provider scopes, the
  * inventory as rows grouped by kind (a kind column once filtered or scoped
  * to a provider), the inspector as the side preview, and Toggle / Expand /
  * Close actions. The terminal draws it as a box (role look
- * `omp.extensions`); the list and the inspector also draw alone.
+ * `continuum.extensions`); the list and the inspector also draw alone.
  */
 import * as os from "node:os";
-import { computed, type JSXNode, type UiNode } from "@oh-my-pi/pi-tui";
-import type { TspPickerAction, TspPickerScope, TspSpan, TspText } from "@oh-my-pi/pi-wire";
+import { computed, type JSXNode, type UiNode } from "@swcstudio/continuum-tui";
+import type { TspPickerAction, TspPickerScope, TspSpan, TspText } from "@swcstudio/continuum-wire";
 import {
 	sanitizeDisplayField,
 	sanitizeDisplayLine,
@@ -356,7 +356,7 @@ export function inspectorPreview(
 		],
 	];
 	const out: JSXNode[] = [
-		<text key="title" text={name} role="omp.picker.title" scroll={scroll} />,
+		<text key="title" text={name} role="continuum.picker.title" scroll={scroll} />,
 		subtitle && subtitle !== name && <text key="subtitle" spans={[{ s: "muted", t: subtitle }]} />,
 		<Facts nodeKey="facts" pairs={facts} />,
 		shortText(description, "description"),
@@ -415,7 +415,7 @@ export function ExtensionDashboard(props: { readonly model: ExtensionDashboardMo
 	const view = computed(() => (rev(), model.list.rev(), model.inspector.rev(), model.list.pickerView()));
 	const root = (
 		<picker
-			term={() => ({ role: "omp.extensions", dashboard: model, rev: rev() })}
+			term={() => ({ role: "continuum.extensions", dashboard: model, rev: rev() })}
 			title="Extension Control Center"
 			icon="extension"
 			noun="extensions"
@@ -502,7 +502,7 @@ export function ExtensionDashboard(props: { readonly model: ExtensionDashboardMo
 export function ExtensionListView(props: { readonly list: ExtensionListModel }): JSXNode {
 	return (
 		<col
-			term={() => ({ role: "omp.extensions.list", list: props.list, rev: props.list.rev() })}
+			term={() => ({ role: "continuum.extensions.list", list: props.list, rev: props.list.rev() })}
 			onKey={key => {
 				props.list.key(key.id, key.text);
 				return true;
@@ -515,7 +515,11 @@ export function ExtensionListView(props: { readonly list: ExtensionListModel }):
 export function ExtensionInspectorView(props: { readonly inspector: ExtensionInspectorModel }): JSXNode {
 	return (
 		<col
-			term={() => ({ role: "omp.extensions.inspector", inspector: props.inspector, rev: props.inspector.rev() })}
+			term={() => ({
+				role: "continuum.extensions.inspector",
+				inspector: props.inspector,
+				rev: props.inspector.rev(),
+			})}
 		/>
 	);
 }

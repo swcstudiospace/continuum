@@ -1,5 +1,5 @@
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { decodeKey } from "@oh-my-pi/pi-tui/driver/input/keys";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { decodeKey } from "@swcstudio/continuum-tui/driver/input/keys";
 
 const KEY_CONTEXT = { kitty: false, backspaceIsCtrl: false };
 

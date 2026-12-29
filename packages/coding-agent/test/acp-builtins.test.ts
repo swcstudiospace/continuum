@@ -1,23 +1,27 @@
 import { beforeAll, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Tokenizer } from "@oh-my-pi/pi-agent-core";
-import type { ResetCreditTarget, UsageReport } from "@oh-my-pi/pi-ai";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { PluginManager } from "@oh-my-pi/pi-coding-agent/extensibility/plugins";
-import { MarketplaceManager } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/marketplace";
-import * as mcpConfigWriter from "@oh-my-pi/pi-coding-agent/mcp/config-writer";
-import { cfgMemoryBackend } from "@oh-my-pi/pi-coding-agent/memory-backend/settings";
-import { cfgPlanEnabled } from "@oh-my-pi/pi-coding-agent/plan-mode/settings";
-import type { AgentSession, AsyncJobSnapshotItem, SessionStats } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { cfgExtendedContext } from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { executeAcpBuiltinSlashCommand as run } from "@oh-my-pi/pi-coding-agent/slash-commands/acp-builtins";
-import type { SlashCommandRuntime } from "@oh-my-pi/pi-coding-agent/slash-commands/types";
-import * as sshConfigWriter from "@oh-my-pi/pi-coding-agent/ssh/config-writer";
-import { cfgOvnfsPath, cfgWorktreeCleanSource } from "@oh-my-pi/pi-coding-agent/task/settings";
-import { cfgBrowserEnabled, cfgBrowserHeadless } from "@oh-my-pi/pi-coding-agent/tools/browser/settings";
-import { getProjectDir, setProjectDir, TempDir } from "@oh-my-pi/pi-utils";
+import { Tokenizer } from "@swcstudio/continuum-agent-core";
+import type { ResetCreditTarget, UsageReport } from "@swcstudio/continuum-ai";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { PluginManager } from "@swcstudio/continuum-coding-agent/extensibility/plugins";
+import { MarketplaceManager } from "@swcstudio/continuum-coding-agent/extensibility/plugins/marketplace";
+import * as mcpConfigWriter from "@swcstudio/continuum-coding-agent/mcp/config-writer";
+import { cfgMemoryBackend } from "@swcstudio/continuum-coding-agent/memory-backend/settings";
+import { cfgPlanEnabled } from "@swcstudio/continuum-coding-agent/plan-mode/settings";
+import type {
+	AgentSession,
+	AsyncJobSnapshotItem,
+	SessionStats,
+} from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { cfgExtendedContext } from "@swcstudio/continuum-coding-agent/session/context-settings";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { executeAcpBuiltinSlashCommand as run } from "@swcstudio/continuum-coding-agent/slash-commands/acp-builtins";
+import type { SlashCommandRuntime } from "@swcstudio/continuum-coding-agent/slash-commands/types";
+import * as sshConfigWriter from "@swcstudio/continuum-coding-agent/ssh/config-writer";
+import { cfgOvnfsPath, cfgWorktreeCleanSource } from "@swcstudio/continuum-coding-agent/task/settings";
+import { cfgBrowserEnabled, cfgBrowserHeadless } from "@swcstudio/continuum-coding-agent/tools/browser/settings";
+import { getProjectDir, setProjectDir, TempDir } from "@swcstudio/continuum-utils";
 import { initTheme } from "../src/ui/theme/service";
 import { makeAssistantMessage } from "./session-manager/helpers";
 
@@ -629,7 +633,7 @@ describe("ACP builtin slash commands", () => {
 		it("appends the LLM request JSON path when the sidecar succeeds, and omits it when it throws", async () => {
 			const ok = createRuntime();
 			ok.session.formatSessionAsText = () => "Session content here";
-			ok.runtime.session.dumpLlmRequestToTmpDir = async () => "/tmp/omp-llm-request-test.json";
+			ok.runtime.session.dumpLlmRequestToTmpDir = async () => "/tmp/continuum-llm-request-test.json";
 			const broken = createRuntime();
 			broken.session.formatSessionAsText = () => "Session content here";
 			broken.runtime.session.dumpLlmRequestToTmpDir = async () => {
@@ -640,7 +644,7 @@ describe("ACP builtin slash commands", () => {
 			expect(await run("/dump", broken.runtime)).toEqual(CONSUMED);
 
 			expect(ok.output[0]).toContain("Session content here");
-			expect(ok.output[0]).toContain("LLM request JSON: /tmp/omp-llm-request-test.json");
+			expect(ok.output[0]).toContain("LLM request JSON: /tmp/continuum-llm-request-test.json");
 			expect(ok.output[0]).toContain("persists on disk");
 			expect(broken.output[0]).toBe("Session content here");
 		});
@@ -649,7 +653,7 @@ describe("ACP builtin slash commands", () => {
 			const { output, runtime, session } = createRuntime();
 			session.formatSessionAsText = () => "Session content here";
 			runtime.session.dumpSessionArchiveToTmpDir = async () => ({
-				path: "/tmp/omp-dump-test.zip",
+				path: "/tmp/continuum-dump-test.zip",
 				files: ["session.md", "llm-request.json", "subagents/Scout.md"],
 				subagentCount: 1,
 				subagentError: "EACCES: permission denied",
@@ -657,7 +661,7 @@ describe("ACP builtin slash commands", () => {
 
 			for (const cmd of ["/dump all", "/dump", "/dump everything"]) await run(cmd, runtime);
 
-			expect(output[0]).toContain("Session dump archive: /tmp/omp-dump-test.zip");
+			expect(output[0]).toContain("Session dump archive: /tmp/continuum-dump-test.zip");
 			expect(output[0]).toContain("  subagents/Scout.md");
 			expect(output[0]).toContain("Subagent transcripts unavailable: EACCES: permission denied");
 			expect(output[1]).toBe("Session content here");
@@ -714,7 +718,7 @@ describe("ACP builtin slash commands", () => {
 			expect(counts.config).toBe(0);
 		});
 
-		// /switch resolves like `omp bench`: fuzzy ids, @role aliases, :level suffixes.
+		// /switch resolves like `continuum bench`: fuzzy ids, @role aliases, :level suffixes.
 		it("/switch fuzzy-resolves a session-only model with the thinking suffix", async () => {
 			const { output, runtime, setModel, setModelTemporary } = withModels();
 			expect(await run("/switch opus:low", runtime)).toEqual(CONSUMED);
@@ -885,7 +889,7 @@ describe("/todo", () => {
 describe("/move", () => {
 	// The fake has no switchSession: switching to an empty target session instead of moving would throw.
 	it("relocates the current session after flushing settings, instead of switching to an empty target session", async () => {
-		using target = TempDir.createSync("omp-move-target-");
+		using target = TempDir.createSync("continuum-move-target-");
 		const targetDir = target.path();
 		const originalProjectDir = process.cwd();
 		const { output, runtime, fakeSessionManager, session } = createRuntime();
@@ -910,7 +914,7 @@ describe("/move", () => {
 	});
 
 	it("interrupts a running turn instead of refusing, and records the move for the model", async () => {
-		using target = TempDir.createSync("omp-acp-move-streaming-");
+		using target = TempDir.createSync("continuum-acp-move-streaming-");
 		const targetDir = target.path();
 		const originalProjectDir = process.cwd();
 		const { runtime, fakeSessionManager, session, output } = createRuntime();
@@ -946,7 +950,7 @@ describe("/move", () => {
 	});
 
 	it("aborts when pending settings flush fails", async () => {
-		using target = TempDir.createSync("omp-acp-move-");
+		using target = TempDir.createSync("continuum-acp-move-");
 		const { output, fakeSessionManager, runtime } = createRuntime();
 		spyOn(runtime.settings, "flush").mockRejectedValue(new Error("disk full"));
 
@@ -956,7 +960,7 @@ describe("/move", () => {
 	});
 
 	it("disposes the session when headless workspace rollback cannot recover", async () => {
-		using target = TempDir.createSync("omp-acp-move-fatal-");
+		using target = TempDir.createSync("continuum-acp-move-fatal-");
 		const originalProjectDir = getProjectDir();
 		const { output, runtime, session } = createRuntime();
 		const dispose = spyOn(session, "dispose");
@@ -976,12 +980,12 @@ describe("/wt", () => {
 	async function withRepo(
 		fn: (repo: { root: string; repoDir: string; git: (...args: string[]) => Promise<string> }) => Promise<void>,
 	) {
-		await using tmp = await TempDir.create("omp-wt-");
+		await using tmp = await TempDir.create("continuum-wt-");
 		const root = tmp.path();
 		const repoDir = path.join(root, "repo");
 		const originalProjectDir = process.cwd();
-		const originalWorktreeDir = process.env.OMP_WORKTREE_DIR;
-		process.env.OMP_WORKTREE_DIR = path.join(root, "wt");
+		const originalWorktreeDir = process.env.CONTINUUM_WORKTREE_DIR;
+		process.env.CONTINUUM_WORKTREE_DIR = path.join(root, "wt");
 		const git = async (...args: string[]) => {
 			const proc = Bun.spawn(["git", ...args], { cwd: repoDir, stdout: "pipe", stderr: "pipe" });
 			const [stdout, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
@@ -1000,8 +1004,8 @@ describe("/wt", () => {
 			await fn({ root, repoDir, git });
 		} finally {
 			setProjectDir(originalProjectDir);
-			if (originalWorktreeDir === undefined) delete process.env.OMP_WORKTREE_DIR;
-			else process.env.OMP_WORKTREE_DIR = originalWorktreeDir;
+			if (originalWorktreeDir === undefined) delete process.env.CONTINUUM_WORKTREE_DIR;
+			else process.env.CONTINUUM_WORKTREE_DIR = originalWorktreeDir;
 		}
 	}
 
@@ -1014,7 +1018,7 @@ describe("/wt", () => {
 	}
 
 	it("refuses outside a git checkout", async () => {
-		using plain = TempDir.createSync("omp-wt-plain-");
+		using plain = TempDir.createSync("continuum-wt-plain-");
 		const { output, runtime, fakeSessionManager } = wtRuntime(plain.path());
 		expect(await run("/wt feature", runtime)).toEqual(FAILED);
 		expect(output[0]).toContain("Not inside a git repository");

@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { getConfigRootDir, setAgentDir } from "@oh-my-pi/pi-utils";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { getConfigRootDir, setAgentDir } from "@swcstudio/continuum-utils";
 
 import { makeAssistantMessage } from "./helpers";
 
@@ -11,13 +11,13 @@ describe("SessionManager.continueRecent /new boundary", () => {
 	let testAgentDir: string;
 	let cwd: string;
 	let otherCwd: string;
-	const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
+	const originalAgentDir = process.env.CONTINUUM_CODING_AGENT_DIR;
 	const originalTmuxPane = process.env.TMUX_PANE;
 
 	beforeEach(() => {
 		// Deterministic, non-TTY terminal id so breadcrumb read/write is stable.
 		process.env.TMUX_PANE = "%new-boundary-test";
-		testAgentDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-new-boundary-"));
+		testAgentDir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-new-boundary-"));
 		setAgentDir(testAgentDir);
 		cwd = path.join(testAgentDir, "project");
 		otherCwd = path.join(testAgentDir, "other-project");
@@ -31,7 +31,7 @@ describe("SessionManager.continueRecent /new boundary", () => {
 		if (originalAgentDir) setAgentDir(originalAgentDir);
 		else {
 			setAgentDir(path.join(getConfigRootDir(), "agent"));
-			delete process.env.PI_CODING_AGENT_DIR;
+			delete process.env.CONTINUUM_CODING_AGENT_DIR;
 		}
 		fs.rmSync(testAgentDir, { recursive: true, force: true });
 	});

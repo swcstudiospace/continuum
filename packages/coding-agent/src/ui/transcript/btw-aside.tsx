@@ -1,20 +1,20 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Unified transcript card for side answers — both mid-turn `aside` messages (`steeringTarget: aside`, one card
  * each) and explicit `/btw` (`? …`) threads — in Tern and plain terminals alike.
  *
- * Drawn behind an accent rail (`omp.btw.aside`), turning `success` once any turn steered the main session.
+ * Drawn behind an accent rail (`continuum.btw.aside`), turning `success` once any turn steered the main session.
  * Folded: a single thin line carrying the badge (`aside` or `btw`), topic question, and any non-redundant steer
  * summary or delivery status. Expanded: head with hover tools & menu (Tern) or fold hint (terminal), multi-turn
  * thread body with images, markdown answers, steer blocks/status, and optional terminal key hints.
  *
- * Terminal look: `omp.btw.aside` (`src/ui/styles/messages/btw-aside.ts`); Tern: `btw-aside.css`.
+ * Terminal look: `continuum.btw.aside` (`src/ui/styles/messages/btw-aside.ts`); Tern: `btw-aside.css`.
  */
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { type Accessor, type JSXNode, untrack } from "@oh-my-pi/pi-tui";
-import { installNativeStylesheet } from "@oh-my-pi/pi-tui/native/stylesheets";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { TspMenuEntry, TspSpan } from "@oh-my-pi/pi-wire";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { type Accessor, type JSXNode, untrack } from "@swcstudio/continuum-tui";
+import { installNativeStylesheet } from "@swcstudio/continuum-tui/native/stylesheets";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { TspMenuEntry, TspSpan } from "@swcstudio/continuum-wire";
 import { sanitizeDisplayText } from "../../extensibility/inventory/display-text";
 import { sanitizeErrorLine } from "../../modes/view-model/chrome/error-block";
 import type { BtwInjectState } from "../../modes/view-model/overlays/btw-inject";
@@ -40,9 +40,9 @@ import { type SideFigureOptions, SideFigures } from "../overlays/panels/btw-figu
 import { BtwImages, btwQuestionText } from "../overlays/panels/btw-question";
 import { providerDisplayText } from "./provider-text";
 import css from "./btw-aside.css" with { type: "text" };
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
-installNativeStylesheet("omp-btw-aside", css);
+installNativeStylesheet("continuum-btw-aside", css);
 
 /** Where an auto-steered request stands: on its way, delivered, or not passed on. */
 export type BtwAsideDelivery = "sending" | "sent" | "failed";
@@ -114,7 +114,7 @@ export function steerSummarySpans(request: string, obfuscator?: SideAnswerSecret
 
 /** Error line shared by mid-turn asides and `/btw` notes. */
 export function SideAnswerError(props: { readonly text: string }): JSXNode {
-	return <text key="error" role="omp.btw.aside.error" wrap="word" spans={[{ s: "error", t: props.text }]} />;
+	return <text key="error" role="continuum.btw.aside.error" wrap="word" spans={[{ s: "error", t: props.text }]} />;
 }
 
 /** What renders inside {@link SideAnswerShell}: the shared head/folded line and expanded body. */
@@ -142,7 +142,7 @@ export function SideAnswerShell(props: {
 }): JSXNode {
 	return (
 		<col
-			role="omp.btw.aside"
+			role="continuum.btw.aside"
 			tone={props.tone}
 			gap={() => (props.folded() ? "none" : "sm")}
 			actions={
@@ -205,12 +205,12 @@ export function SideAnswerHead(
 	return (
 		<row
 			key="head"
-			role="omp.btw.aside.head"
+			role="continuum.btw.aside.head"
 			gap="sm"
 			align="center"
 			actions={click || menu ? { ...(click ? { click } : {}), ...(menu ? { menu, hold: menu } : {}) } : undefined}
 		>
-			<text role="omp.btw.aside.question" wrap="word" spans={labelledQuestion(props, props.question)} />
+			<text role="continuum.btw.aside.question" wrap="word" spans={labelledQuestion(props, props.question)} />
 			{props.native && (
 				<icon
 					key="chev"
@@ -221,9 +221,9 @@ export function SideAnswerHead(
 				/>
 			)}
 			{props.running && <spinner key="spinner" />}
-			{props.status && <text key="note" role="omp.btw.aside.note" shrink={0} spans={[props.status]} />}
+			{props.status && <text key="note" role="continuum.btw.aside.note" shrink={0} spans={[props.status]} />}
 			{props.native && props.tools && (
-				<row key="tools" role="omp.btw.aside.tools" align="center" gap="xs">
+				<row key="tools" role="continuum.btw.aside.tools" align="center" gap="xs">
 					{props.tools}
 				</row>
 			)}
@@ -245,16 +245,16 @@ export function SideAnswerFolded(
 	return (
 		<row
 			key="folded"
-			role="omp.btw.aside.folded"
+			role="continuum.btw.aside.folded"
 			gap="sm"
 			align="center"
 			title={props.native ? `Show this ${props.name}${foldKey && `  ${foldKey}`}` : undefined}
 			actions={{ click: props.toggle, ...(menu ? { menu, hold: menu } : {}) }}
 		>
-			<text key="question" role="omp.btw.aside.question" lines={1} truncate="end" spans={spans} />
+			<text key="question" role="continuum.btw.aside.question" lines={1} truncate="end" spans={spans} />
 			{props.native && <icon key="chev" name="chev-r" shrink={0} />}
 			{props.running && <spinner key="spinner" />}
-			{props.status && <text key="note" role="omp.btw.aside.note" shrink={0} spans={[props.status]} />}
+			{props.status && <text key="note" role="continuum.btw.aside.note" shrink={0} spans={[props.status]} />}
 			{keyHint(props, "expand")}
 		</row>
 	);
@@ -307,9 +307,9 @@ export function BtwToMain(props: {
 	const { content } = props;
 	const text = typeof content === "string" ? content : content.map(part => part.text ?? "").join("");
 	return (
-		<col role="omp.btw.aside" tone="success" gap="sm">
-			<text key="head" role="omp.btw.aside.question" spans={[{ s: "accent", t: "btw → main" }]} />
-			<md key="body" role="omp.btw.aside.answer" {...sideMarkdown(text, props.obfuscator)} />
+		<col role="continuum.btw.aside" tone="success" gap="sm">
+			<text key="head" role="continuum.btw.aside.question" spans={[{ s: "accent", t: "btw → main" }]} />
+			<md key="body" role="continuum.btw.aside.answer" {...sideMarkdown(text, props.obfuscator)} />
 		</col>
 	);
 }
@@ -397,7 +397,7 @@ function AutoSteerTurnBody(props: {
 		out.push(
 			<SideText
 				nodeKey="answer"
-				role="omp.btw.aside.answer"
+				role="continuum.btw.aside.answer"
 				text={prose}
 				growing={running && last === "prose"}
 				stream={running}
@@ -411,7 +411,7 @@ function AutoSteerTurnBody(props: {
 		out.push(
 			<text
 				key="request"
-				role="omp.btw.aside.request"
+				role="continuum.btw.aside.request"
 				wrap="word"
 				spans={[
 					{ s: "accent", t: "→ " },
@@ -431,7 +431,7 @@ function AutoSteerTurnBody(props: {
 		out.push(
 			<text
 				key="retry"
-				role="omp.btw.inject.action"
+				role="continuum.btw.inject.action"
 				title={`Retry steer${props.retryKey ? `  ${props.retryKey}` : ""}`}
 				actions={{ click: props.retryAction }}
 				spans={spans}
@@ -460,7 +460,7 @@ function AskFirstTurnBody(props: {
 	if (hasAnswer) {
 		out.push(
 			<BtwAnswerBody
-				role="omp.btw.aside.answer"
+				role="continuum.btw.aside.answer"
 				answer={turn.answer}
 				fallbackInjectText={btwQuestionText(turn)}
 				inject={props.inject}
@@ -476,7 +476,7 @@ function AskFirstTurnBody(props: {
 	if (turn.status === "error") {
 		out.push(<SideAnswerError text={turn.error ? sanitizeErrorLine(turn.error) : "Failed"} />);
 	} else if (!hasAnswer && !running) {
-		out.push(<text role="omp.btw.pending" spans={[{ s: "dim", t: "No answer text." }]} />);
+		out.push(<text role="continuum.btw.pending" spans={[{ s: "dim", t: "No answer text." }]} />);
 	}
 	return out;
 }
@@ -572,7 +572,7 @@ export function BtwCard(props: BtwCardProps): JSXNode {
 					const tool = (key: string, iconName: string, title: string) => (
 						<icon
 							key={key}
-							role="omp.btw.aside.tool"
+							role="continuum.btw.aside.tool"
 							name={iconName}
 							title={title}
 							actions={{ click: `btw-${key}` }}
@@ -624,9 +624,9 @@ export function BtwCard(props: BtwCardProps): JSXNode {
 													]
 												: [];
 										return (
-											<col key={`turn-${index}`} role="omp.btw.aside.turn" gap="sm">
+											<col key={`turn-${index}`} role="continuum.btw.aside.turn" gap="sm">
 												{index > first && (
-													<text role="omp.btw.aside.question" wrap="word" spans={questionSpans} />
+													<text role="continuum.btw.aside.question" wrap="word" spans={questionSpans} />
 												)}
 												<BtwImages images={turn.images} showImages={props.showImages} />
 												{isAutoSteer ? (
@@ -656,7 +656,7 @@ export function BtwCard(props: BtwCardProps): JSXNode {
 									active && (
 										<text
 											key="active"
-											role="omp.btw.aside.note"
+											role="continuum.btw.aside.note"
 											spans={[{ s: "dim", t: "Your next message goes to this side chat" }]}
 										/>
 									),

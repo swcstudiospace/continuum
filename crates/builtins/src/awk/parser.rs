@@ -114,7 +114,7 @@ impl<'a> Parser<'a> {
 	}
 
 	fn optional_newlines(&mut self) -> PResult<()> {
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			if !(self.tok == Tok::Newline) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -139,7 +139,7 @@ impl<'a> Parser<'a> {
 			arrays:    Vec::new(),
 		};
 		let mut needs_terminator = false;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if !(self.tok != Tok::Eof) {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
@@ -209,7 +209,7 @@ impl<'a> Parser<'a> {
 		self.expect(Tok::LBrace)?;
 		self.optional_newlines()?;
 		let mut stmts = Vec::new();
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			if !(self.tok != Tok::RBrace && self.tok != Tok::Eof) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -414,7 +414,7 @@ impl<'a> Parser<'a> {
 		{
 			return Err(self.error("expected ; or newline between statements"));
 		}
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			if !(self.matches(&[Tok::Newline, Tok::Semicolon])) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -433,7 +433,7 @@ impl<'a> Parser<'a> {
 		self.expect(Tok::LParen)?;
 		let mut params: Vec<Rc<str>> = Vec::new();
 		let mut first = true;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if !(self.tok != Tok::RParen) {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
@@ -469,7 +469,7 @@ impl<'a> Parser<'a> {
 	fn expr_list(&mut self, parse: Level<'a>) -> PResult<Vec<Expr>> {
 		let mut exprs = Vec::new();
 		let mut first = true;
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			if !(!self.matches(&[
 			Tok::Newline,
 			Tok::Semicolon,
@@ -930,7 +930,7 @@ impl<'a> Parser<'a> {
 			Func::Sprintf => {
 				self.expect(Tok::LParen)?;
 				let mut args = vec![self.expr()?];
-				omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+				continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 					if !(self.tok == Tok::Comma) {
 						return Ok(std::ops::ControlFlow::Break(()));
 					}
@@ -944,7 +944,7 @@ impl<'a> Parser<'a> {
 			Func::Strftime => {
 				self.expect(Tok::LParen)?;
 				let mut args = Vec::new();
-				omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+				continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 					if !(self.tok != Tok::RParen && args.len() < 3) {
 						return Ok(std::ops::ControlFlow::Break(()));
 					}
@@ -1025,7 +1025,7 @@ impl<'a> Parser<'a> {
 	fn user_call(&mut self, name: Rc<str>, pos: Pos) -> PResult<Expr> {
 		self.expect(Tok::LParen)?;
 		let mut args = Vec::new();
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			if !(!self.matches(&[Tok::Newline, Tok::RParen])) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}

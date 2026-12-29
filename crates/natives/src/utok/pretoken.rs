@@ -146,7 +146,7 @@ pub(crate) fn scan_loop_until<U: Unit>(
 	next: impl Fn(&[U], usize) -> usize,
 ) -> ControlFlow<()> {
 	let mut pos = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if pos >= units.len() {
 			return Some(ControlFlow::Continue(()));
 		}

@@ -1,7 +1,7 @@
 /**
  * CDP façade over `chrome.debugger`.
  *
- * Puppeteer clients (the omp browser tool: one supervisor connection plus one
+ * Puppeteer clients (the continuum browser tool: one supervisor connection plus one
  * per tab worker) connect to this bridge as if it were Chrome's browser
  * debugging endpoint. Chrome only allows a single debugger attachment per tab,
  * so the bridge owns ONE `chrome.debugger` attachment per tab (via the
@@ -21,8 +21,8 @@
  * - real child session ids (OOPIFs, workers) — created by Chrome under the
  *   shared root session and passed through verbatim
  */
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { VERSION } from "@oh-my-pi/pi-utils/dirs";
+import { isRecord } from "@swcstudio/continuum-utils";
+import { VERSION } from "@swcstudio/continuum-utils/dirs";
 import { type CollabHostSnapshot, listCollabHosts, resolveCollabHostLink } from "../../../collab/registry";
 import { BROWSER_PAGE_PROTOCOL_TIMEOUT_MS } from "../launch";
 import { redactUrlForLog } from "../../../utils/redact-url";
@@ -55,8 +55,8 @@ import {
 	EXTENSION_RELOAD_PROTOCOL_VERSION,
 	FOREIGN_FRAME_REFUSAL,
 	isHiddenFrame,
-	isOlderOmpVersion,
-	isOmpVersion,
+	isOlderContinuumVersion,
+	isContinuumVersion,
 	isTabWideSwitch,
 	MAIN_OVERLAY_APPEARANCE,
 	OVERLAY_PROTOCOL_VERSION,
@@ -72,7 +72,7 @@ import {
 	drain,
 	type Returned,
 	type Break,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Transport-agnostic websocket surface the bridge writes to. */
 export interface RelaySocket {
@@ -90,7 +90,7 @@ interface CdpCommand {
 /**
  * Per-pseudo-session Runtime domain state.
  * - `default`: never toggled Runtime — still receives the relay's legacy
- *   root-event fan-out, so omp's own patched-puppeteer client (which
+ *   root-event fan-out, so continuum's own patched-puppeteer client (which
  *   pull-acquires contexts and never sends `Runtime.enable`) keeps getting
  *   `Runtime.executionContextCreated`.
  * - `enabled`: ran `Runtime.enable`; gets the existing-context replay.
@@ -166,7 +166,7 @@ class CdpConnection {
 }
 
 /**
- * Local state a side panel's calls read: the collab registry (live omp sessions it can attach to, and their control
+ * Local state a side panel's calls read: the collab registry (live continuum sessions it can attach to, and their control
  * links), the extension install registry, and the panel's past chats. The bridge reads this machine's unless a test
  * substitutes its own.
  */
@@ -193,13 +193,13 @@ const LOCAL_PANEL_SOURCES: RelayBridgePanelSources = {
 class ExtensionReplacedError extends Error {}
 
 /**
- * Rewrites the files of the extension Chrome knows as `extensionId` to this omp's, when that is the copy this relay
- * may update; resolves whether the files on disk are now this omp's (then the bridge asks the extension to reload).
+ * Rewrites the files of the extension Chrome knows as `extensionId` to this continuum's, when that is the copy this relay
+ * may update; resolves whether the files on disk are now this continuum's (then the bridge asks the extension to reload).
  */
 export type RelayBridgeExtensionUpdater = (extensionId: string) => Promise<boolean>;
 
 /**
- * The stamp of the files in the folder Chrome loads as `extensionId`, or null when that folder is not one omp manages.
+ * The stamp of the files in the folder Chrome loads as `extensionId`, or null when that folder is not one continuum manages.
  * A connected extension running another stamp is reloaded into these files once it is idle.
  */
 export type RelayBridgeInstalledStamp = (extensionId: string) => Promise<RelayExtensionStamp | null>;
@@ -276,7 +276,7 @@ class TabState {
 	/** Whether `chrome.debugger` is currently attached to this tab. */
 	attached = false;
 	/**
-	 * Why Chrome refused omp this tab (its attach error, or the user cancelling the debugger bar); while set the
+	 * Why Chrome refused continuum this tab (its attach error, or the user cancelling the debugger bar); while set the
 	 * tab is not adoptable. Cleared on navigation; a refusal over what the page holds also when its load state
 	 * changes or a client claims the tab ({@link refusalByPage}).
 	 */
@@ -305,14 +305,14 @@ class TabState {
 	closing = false;
 	/** Tab-wide switches whose last change never reached the extension (its socket was down or the send failed). */
 	readonly unsettledSwitches = new Set<TabWideSwitch>();
-	/** True after the relay put this tab in the omp group; `ompGroupId` holds that group. */
+	/** True after the relay put this tab in the continuum group; `continuumGroupId` holds that group. */
 	grouped = false;
 	/** Group RPC in flight — suppresses duplicate requests from load-time tabUpdated bursts. */
 	grouping = false;
-	ompGroupId: number | undefined;
-	/** User pulled the tab out of the omp group — never re-group it. */
+	continuumGroupId: number | undefined;
+	/** User pulled the tab out of the continuum group — never re-group it. */
 	groupOptOut = false;
-	/** The app in front of the user when omp's input last reached this tab, and when; a window the tab opens uses it once. */
+	/** The app in front of the user when continuum's input last reached this tab, and when; a window the tab opens uses it once. */
 	frontAtInput: { app: FrontApp; at: number } | null = null;
 	/**
 	 * Real Chrome sessions (OOPIF/worker children) under this tab's attachment: the child session
@@ -408,17 +408,17 @@ const CHROME_DETACH_REPORT_MS = 1_000;
 class RpcTimeoutError extends Error {}
 /**
  * Deadline for a command whose answer waits on the page itself (a promise it settles, a navigation it commits),
- * where {@link RPC_TIMEOUT_MS} is for one Chrome answers at once. omp's own clients give up at
+ * where {@link RPC_TIMEOUT_MS} is for one Chrome answers at once. continuum's own clients give up at
  * `BROWSER_PAGE_PROTOCOL_TIMEOUT_MS`, as on a launched Chrome; the relay waits a little longer so their error, not the
  * relay's, reaches the call.
  */
 const PAGE_BOUND_RPC_TIMEOUT_MS = BROWSER_PAGE_PROTOCOL_TIMEOUT_MS + 5_000;
-/** A window a tab opens this long after omp's input reached it is still taken to be that input's doing. */
+/** A window a tab opens this long after continuum's input reached it is still taken to be that input's doing. */
 const POPUP_AFTER_INPUT_MS = 1_000;
-/** How long the user's app is held in front after omp's input opened a window; Chrome activates within milliseconds. */
+/** How long the user's app is held in front after continuum's input opened a window; Chrome activates within milliseconds. */
 const KEEP_FRONT_MS = 500;
 /**
- * omp's CDP inputs a page can open a window on, by method and event `type`: those that give the page user activation
+ * continuum's CDP inputs a page can open a window on, by method and event `type`: those that give the page user activation
  * (a button or key going down, a release, a tap). Moves, wheels, key-ups and inserted text never do, so they read no
  * front app. `true`: every event of that method.
  */
@@ -505,7 +505,7 @@ function overlayAppearanceOf(value: unknown): OverlayAppearance | undefined {
 /** How long after a tab's document response says PDF Chrome may still turn it into a download by itself. */
 const PDF_DOWNLOAD_GRACE_MS = 1_500;
 
-/** A PDF a tab's document response named, until omp saves or drops it (`#tabPdfs`). */
+/** A PDF a tab's document response named, until continuum saves or drops it (`#tabPdfs`). */
 interface TabPdf {
 	url: string;
 	shown: boolean;
@@ -568,7 +568,7 @@ async function settledWithin(promise: Promise<void>, ms: number): Promise<void> 
 	}
 }
 
-/** The app in front of the user, as `macOSFrontApp` from `@oh-my-pi/pi-natives` reads it. */
+/** The app in front of the user, as `macOSFrontApp` from `@swcstudio/continuum-natives` reads it. */
 export interface FrontApp {
 	/** Puts the app back in front each time the app that took the front takes it again within `durationMs`, until the user picks an app; resolves how many times. */
 	keepInFront(durationMs: number): Promise<number>;
@@ -591,7 +591,7 @@ export class RelayBridge {
 	#socketInstance = new Map<RelaySocket, string>();
 	/** Chrome extension id each extension socket's upgrade named in its `Origin`. */
 	#socketExtensionId = new Map<RelaySocket, string>();
-	/** Rewrites the files of the extension with this id to this omp's; resolves whether it did (see {@link RelayBridgeExtensionUpdater}). */
+	/** Rewrites the files of the extension with this id to this continuum's; resolves whether it did (see {@link RelayBridgeExtensionUpdater}). */
 	#updateExtension: RelayBridgeExtensionUpdater | null;
 	#installedStamp: RelayBridgeInstalledStamp | null;
 	/** Instances whose installed-files lookup is in flight. */
@@ -601,7 +601,7 @@ export class RelayBridge {
 	/** Instance whose hello ran last: answers browser-wide requests and owns created tabs. */
 	#lastHelloInstance: string | null = null;
 	/**
-	 * Tabs omp opened whose close failed while their browser was offline (see {@link #closeTab}), by tab key, with
+	 * Tabs continuum opened whose close failed while their browser was offline (see {@link #closeTab}), by tab key, with
 	 * the URL the tab showed: closed at that browser's next hello, unless the tab is gone or shows another page.
 	 */
 	#closeOnHello = new Map<string, string>();
@@ -614,7 +614,7 @@ export class RelayBridge {
 		}
 	>();
 	/**
-	 * Timed-out RPCs whose late success still needs undoing (a tab Chrome created after omp gave up), by
+	 * Timed-out RPCs whose late success still needs undoing (a tab Chrome created after continuum gave up), by
 	 * `instance:id`.
 	 */
 	#lateRpc = new Map<string, { onResult: (result: unknown) => void; timer: NodeJS.Timeout }>();
@@ -633,7 +633,7 @@ export class RelayBridge {
 	/** HTTP methods of root-session document requests, by request id, until their response. */
 	readonly #documentRequests = new Map<string, string>();
 	/**
-	 * The PDF each tab's document response named and omp has yet to save: whether the tab went to it (not a frame of
+	 * The PDF each tab's document response named and continuum has yet to save: whether the tab went to it (not a frame of
 	 * it), and whether Chrome's grace to download it by itself is over.
 	 */
 	readonly #tabPdfs = new Map<string, TabPdf>();
@@ -650,7 +650,7 @@ export class RelayBridge {
 	#readFrontApp: (() => FrontApp | null) | undefined;
 	/**
 	 * When the running hold on the user's app ends (`Date.now()` ms), at its deadline or once it settles, whichever is
-	 * first; 0 with none. A window opened meanwhile shares it, and omp's input reads no front app then: the browser may
+	 * first; 0 with none. A window opened meanwhile shares it, and continuum's input reads no front app then: the browser may
 	 * be in front, and a later hold would keep it there.
 	 */
 	#keepingFrontUntil = 0;
@@ -664,7 +664,7 @@ export class RelayBridge {
 			group?: { title: string; color: string } | null;
 			/** Enables extension self-update; absent, the relay never rewrites or reloads an extension. */
 			updateExtension?: RelayBridgeExtensionUpdater;
-			/** Enables reloading an extension into newer files another omp wrote to its folder (a rebuilt source checkout). */
+			/** Enables reloading an extension into newer files another continuum wrote to its folder (a rebuilt source checkout). */
 			installedStamp?: RelayBridgeInstalledStamp;
 			/** What side-panel calls read; this machine's registries when absent. */
 			panelSources?: RelayBridgePanelSources;
@@ -705,7 +705,7 @@ export class RelayBridge {
 
 	/**
 	 * The browser the caller's tabs live in: the one named by `nearTargetId` (a tab the caller drives on another
-	 * connection; omp gives every tab its own), else one holding a tab this connection drives. Offline or not.
+	 * connection; continuum gives every tab its own), else one holding a tab this connection drives. Offline or not.
 	 */
 	#affineInstance(conn: CdpConnection, nearTargetId: unknown): ExtInstance | undefined {
 		const near = typeof nearTargetId === "string" ? parseTargetId(nearTargetId) : null;
@@ -752,7 +752,7 @@ export class RelayBridge {
 		return this.#lastHello();
 	}
 
-	/** Downstream CDP clients (omp browser sessions, puppeteer) connected right now. */
+	/** Downstream CDP clients (continuum browser sessions, puppeteer) connected right now. */
 	get cdpClientCount(): number {
 		return this.#conns.size;
 	}
@@ -761,9 +761,9 @@ export class RelayBridge {
 	versionInfo(wsUrl: string): Record<string, string | number> {
 		const info = this.#lastHello()?.info;
 		let hasCompatibleExtension = false;
-		// The oldest connected extension's installing omp, so a current browser cannot hide a stale one.
+		// The oldest connected extension's installing continuum, so a current browser cannot hide a stale one.
 		// A stamp of unknown age yields to any other, so it cannot hide one either.
-		let oldestExtensionOmp: string | undefined;
+		let oldestExtensionContinuum: string | undefined;
 		each(this.#instances.values(), instance => {
 			if (!instance.socket || instance.info?.discardedTabsProtocol !== DISCARDED_TABS_PROTOCOL_VERSION) return;
 			// Its files are being rewritten; it says which version it runs once it is back.
@@ -771,11 +771,11 @@ export class RelayBridge {
 			hasCompatibleExtension = true;
 			const ompVersion = instance.info.ompVersion ?? "";
 			if (
-				oldestExtensionOmp === undefined ||
-				isOlderOmpVersion(ompVersion, oldestExtensionOmp) ||
-				(oldestExtensionOmp !== "" && !isOmpVersion(oldestExtensionOmp))
+				oldestExtensionContinuum === undefined ||
+				isOlderContinuumVersion(ompVersion, oldestExtensionContinuum) ||
+				(oldestExtensionContinuum !== "" && !isContinuumVersion(oldestExtensionContinuum))
 			) {
-				oldestExtensionOmp = ompVersion;
+				oldestExtensionContinuum = ompVersion;
 			}
 		});
 		const ua = info?.userAgent ?? "";
@@ -790,7 +790,7 @@ export class RelayBridge {
 			ompRelayDiscardedTabsProtocol: String(DISCARDED_TABS_PROTOCOL_VERSION),
 			ompExtensionDiscardedTabsProtocol: String(hasCompatibleExtension ? DISCARDED_TABS_PROTOCOL_VERSION : 0),
 			ompRelayCdpClients: this.#conns.size,
-			ompExtensionVersion: oldestExtensionOmp ?? "",
+			ompExtensionVersion: oldestExtensionContinuum ?? "",
 		};
 	}
 
@@ -851,11 +851,11 @@ export class RelayBridge {
 			tab.attached = false;
 			tab.attaching = null;
 			this.#resetRuntime(tab);
-			// The extension dissolves omp groups on disconnect (or died along
+			// The extension dissolves continuum groups on disconnect (or died along
 			// with them); grouping state is unknowable until the next hello.
 			tab.grouped = false;
 			tab.grouping = false;
-			tab.ompGroupId = undefined;
+			tab.continuumGroupId = undefined;
 			// The screencasts ended with the attachment; the overlay is mounted again at the next hello.
 			tab.overlayMounted = false;
 			tab.screencasts.clear();
@@ -1116,7 +1116,7 @@ export class RelayBridge {
 			instanceId,
 			tabs: msg.tabs.length,
 			version: msg.browserVersion,
-			omp: inst.info.ompVersion,
+			continuum: inst.info.ompVersion,
 		});
 		this.#maybeUpdateExtension(inst);
 	}
@@ -1124,14 +1124,14 @@ export class RelayBridge {
 	// ---- extension self-update ------------------------------------------------
 
 	/**
-	 * The older omp version this extension runs, when the relay may replace it: the extension reloads on request,
-	 * its script carries an omp version older than this relay's, its socket named its Chrome id, and the relay has
+	 * The older continuum version this extension runs, when the relay may replace it: the extension reloads on request,
+	 * its script carries an continuum version older than this relay's, its socket named its Chrome id, and the relay has
 	 * not already reloaded it from that version (a reload that brings the same version back must not loop).
 	 */
 	#outdatedReloadable(inst: ExtInstance): string | null {
 		const ompVersion = inst.info?.ompVersion ?? "";
 		if (inst.info?.reloadProtocol !== EXTENSION_RELOAD_PROTOCOL_VERSION || !inst.extensionId) return null;
-		if (!isOmpVersion(ompVersion) || !isOlderOmpVersion(ompVersion, VERSION)) return null;
+		if (!isContinuumVersion(ompVersion) || !isOlderContinuumVersion(ompVersion, VERSION)) return null;
 		return this.#updateTried.get(inst.instanceId)?.has(ompVersion) ? null : ompVersion;
 	}
 
@@ -1140,7 +1140,7 @@ export class RelayBridge {
 	 * socket and every debugger attachment it holds, so it waits for no CDP client to be connected (no claimed
 	 * tab, no held session) and none of the extension's tabs to be attached, attaching or detaching. It also waits
 	 * out the extension's calls in flight and the tab closes queued for its next hello: the reloaded extension
-	 * reports a new browser session, which retires the target ids they name, so a tab omp opened would stay open. And
+	 * reports a new browser session, which retires the target ids they name, so a tab continuum opened would stay open. And
 	 * it waits while the extension reports itself busy: a reload would end its panel turn or recording.
 	 */
 	#reloadBlocker(inst: ExtInstance): string | null {
@@ -1155,7 +1155,7 @@ export class RelayBridge {
 			});
 			if (walked4) return walked4.value;
 		}
-		// A call past its timeout whose late result still closes what it made (a tab created after omp gave up) counts.
+		// A call past its timeout whose late result still closes what it made (a tab created after continuum gave up) counts.
 		{
 			const walked5 = first(
 				[...this.#pendingRpc.keys(), ...this.#lateRpc.keys()],
@@ -1175,7 +1175,7 @@ export class RelayBridge {
 	}
 
 	/**
-	 * Re-run the update checks for every connected extension, e.g. after `omp browser-relay install` rewrote their
+	 * Re-run the update checks for every connected extension, e.g. after `continuum browser-relay install` rewrote their
 	 * folders: each reloads into its folder's files once idle.
 	 */
 	recheckExtensions(): void {
@@ -1185,7 +1185,7 @@ export class RelayBridge {
 	}
 
 	/**
-	 * Rewrite an outdated extension's files to this omp's and ask it to reload, when that costs nothing; otherwise
+	 * Rewrite an outdated extension's files to this continuum's and ask it to reload, when that costs nothing; otherwise
 	 * reload it into its folder when that holds another build ({@link RelayBridgeInstalledStamp}).
 	 */
 	#maybeUpdateExtension(inst: ExtInstance): void {
@@ -1234,7 +1234,7 @@ export class RelayBridge {
 
 	/**
 	 * Reload an extension whose folder holds other files than it runs, typically a source checkout's rebuild that
-	 * `omp browser-relay install` or omp's startup sync wrote at the same omp version. Never writes files itself, so
+	 * `continuum browser-relay install` or continuum's startup sync wrote at the same continuum version. Never writes files itself, so
 	 * relays from two checkouts cannot take turns rewriting a folder.
 	 */
 	#maybeReloadIntoInstalled(inst: ExtInstance): void {
@@ -1311,7 +1311,7 @@ export class RelayBridge {
 	// ---- downstream (puppeteer) lifecycle -------------------------------------
 
 	/**
-	 * Register a downstream CDP websocket; returns the connection id. `claim` is the target the connecting omp tab
+	 * Register a downstream CDP websocket; returns the connection id. `claim` is the target the connecting continuum tab
 	 * worker drives (`/cdp?claim=`), claimed before puppeteer sends anything to it.
 	 */
 	cdpConnected(socket: RelaySocket, claim?: string): number {
@@ -1355,7 +1355,7 @@ export class RelayBridge {
 		each(armedTabs, tabKey => {
 			this.#releaseAutoAttach(tabKey);
 		});
-		// Tabs this client claimed leave the omp group unless another claimant
+		// Tabs this client claimed leave the continuum group unless another claimant
 		// remains — session holders don't count: the long-lived registry
 		// connection holds sessions on every tab without driving any of them.
 		each(conn.claims, tabId => {
@@ -1643,7 +1643,7 @@ export class RelayBridge {
 			this.#reply(conn, msg, {});
 			return true;
 		}
-		// Relay-private claim the omp tab worker sends on the page it adopted. A worker of this version claims at
+		// Relay-private claim the continuum tab worker sends on the page it adopted. A worker of this version claims at
 		// connect already (`/cdp?claim=`); one of an older version, sharing this relay, claims only here. Never
 		// forwarded — real Chrome rejects the unknown method.
 		if (msg.method === "OMP.claimTarget") {
@@ -1680,7 +1680,7 @@ export class RelayBridge {
 			return true;
 		}
 		// Sent raw, Chrome activates the tab's window, which on macOS takes the front from the user's app.
-		// Selecting the tab in its window is all omp needs of it (a front tab, e.g. for a folder upload).
+		// Selecting the tab in its window is all continuum needs of it (a front tab, e.g. for a folder upload).
 		if (msg.method === "Page.bringToFront") {
 			await this.#rpc({ op: "activateTab", tabId: tab.tabId }, inst);
 			this.#reply(conn, msg, {});
@@ -1701,7 +1701,7 @@ export class RelayBridge {
 			}
 			beforeReply?.();
 			this.#reply(conn, msg, response);
-			// Chrome acknowledged the input, so the overlay may draw it; only the client driving the tab moves omp's
+			// Chrome acknowledged the input, so the overlay may draw it; only the client driving the tab moves continuum's
 			// pointer, never one that merely holds a session on it (the registry connection, another tool).
 			if (realSessionId === undefined && tab.overlayMounted && conn.claims.has(tabKey)) {
 				const input = overlayInputOf(msg.method, msg.params, conn.cursorDriver);
@@ -1768,7 +1768,7 @@ export class RelayBridge {
 	}
 
 	/**
-	 * Read the app in front of the user with `read` as omp's input reaches a tab, to put it back when that input opens a
+	 * Read the app in front of the user with `read` as continuum's input reaches a tab, to put it back when that input opens a
 	 * window and Chrome brings itself forward to show it. Only where the relay can put it back (macOS).
 	 */
 	keepFrontAppWith(read: () => FrontApp | null): void {
@@ -1776,7 +1776,7 @@ export class RelayBridge {
 	}
 
 	/**
-	 * The app in front of the user now, for omp's input to a tab. A read that throws (a stale native addon without
+	 * The app in front of the user now, for continuum's input to a tab. A read that throws (a stale native addon without
 	 * `macOSFrontApp`) turns the reads off for good, so the input itself still goes out.
 	 */
 	#readFrontAtInput(read: () => FrontApp | null): { app: FrontApp; at: number } | null {
@@ -1793,7 +1793,7 @@ export class RelayBridge {
 	}
 
 	/**
-	 * Hold the app that was in front at omp's last input to `tab`, if that input can have opened the window the tab's
+	 * Hold the app that was in front at continuum's last input to `tab`, if that input can have opened the window the tab's
 	 * page is opening: Chrome makes itself the active app to show it.
 	 */
 	#keepFrontApp(tab: TabState): void {
@@ -2087,7 +2087,7 @@ export class RelayBridge {
 					});
 				})) as { tab: TabSnapshot };
 				this.#onTabUpsert(result.tab, inst.instanceId);
-				// The client left while Chrome created the tab (omp gave up on a slow open), so nobody
+				// The client left while Chrome created the tab (continuum gave up on a slow open), so nobody
 				// can learn its id to close it later: close it now instead of leaving it in the user's browser.
 				if (this.#conns.get(conn.id) !== conn) {
 					await this.#closeTab(tabKeyOf(inst.code, result.tab.tabId), result.tab.tabId, inst);
@@ -2102,7 +2102,7 @@ export class RelayBridge {
 				if (conn.autoAttach && created && !(await this.#ensureAttached(created)) && created.refusal) {
 					const refusal = created.refusal;
 					await this.#closeTab(createdKey, created.tabId, inst).catch(() => undefined);
-					// Chrome's text for a tab the omp extension already debugs: another omp session's relay attached it
+					// Chrome's text for a tab the continuum extension already debugs: another continuum session's relay attached it
 					// first, through an extension build that predates sharing the attachment between relay links.
 					const reason = DEBUGGER_ALREADY_ATTACHED.test(refusal)
 						? `${refusal.replace(/\.+$/, "")}. The Continuum extension already debugs this tab for another Continuum session (a side panel chat or scheduled run), and the build Chrome runs predates sharing a tab between sessions. Reload the Continuum extension at chrome://extensions once those sessions are idle, or, when the user's session is not needed, open the tab in Continuum's own browser with app: "own"`
@@ -2218,7 +2218,7 @@ export class RelayBridge {
 				});
 				this.#reply(conn, msg, {});
 				return;
-			// Relay-private download commands of the omp tab worker, on the root session so they work while Chrome keeps
+			// Relay-private download commands of the continuum tab worker, on the root session so they work while Chrome keeps
 			// the tab detached (a PDF viewer): see `#armDownloads`, `#allowDownloads`.
 			case "OMP.armDownloads":
 				await this.#armDownloads(conn, msg);
@@ -2226,7 +2226,7 @@ export class RelayBridge {
 			case "OMP.allowDownloads":
 				await this.#allowDownloads(conn, msg);
 				return;
-			// Relay-private, from the omp tab worker as a run starts: how the overlay draws the input this connection
+			// Relay-private, from the continuum tab worker as a run starts: how the overlay draws the input this connection
 			// sends from now on. Set before anything yields, so input the worker sends after it is drawn that way.
 			case "OMP.setCursorAppearance": {
 				const appearance = overlayAppearanceOf(msg.params?.appearance);
@@ -2371,7 +2371,7 @@ export class RelayBridge {
 	}
 
 	/**
-	 * The extension emptied and hid other extensions' frames in a tab omp drives. They wait on the tab for a worker to
+	 * The extension emptied and hid other extensions' frames in a tab continuum drives. They wait on the tab for a worker to
 	 * take them; one driving the attached tab now is told to, and the next one takes them when it adopts the tab.
 	 */
 	#onFramesHidden(tabKey: string, frames: unknown): void {
@@ -2426,7 +2426,7 @@ export class RelayBridge {
 		// stays adoptable and is announced again at once; an attach Chrome refuses still bans it (#ensureAttached).
 		const cancelledByUser = reason === "canceled_by_user";
 		if (cancelledByUser) tab.refuse(USER_CANCEL_REFUSAL, false);
-		// A user cancel releases the tab's omp-group membership; any other detach keeps it.
+		// A user cancel releases the tab's continuum-group membership; any other detach keeps it.
 		this.#syncTabGrouping(tab);
 		// Relay-private event, ahead of the sessions' detach: a client driving the tab learns that Chrome
 		// ended the attachment, not the page, and can re-adopt it instead of waiting on a dead session. A tab
@@ -2496,9 +2496,9 @@ export class RelayBridge {
 			if (tab.url !== snap.url || (tab.refusalByPage && snap.status !== undefined && snap.status !== tab.status)) {
 				tab.refusal = undefined;
 			}
-			// The user dragging a tab out of the omp group is an opt-out; the
+			// The user dragging a tab out of the continuum group is an opt-out; the
 			// relay never fights the user over grouping.
-			if (tab.grouped && tab.ompGroupId !== undefined && snap.groupId !== tab.ompGroupId) {
+			if (tab.grouped && tab.continuumGroupId !== undefined && snap.groupId !== tab.continuumGroupId) {
 				tab.grouped = false;
 				tab.groupOptOut = true;
 			}
@@ -2588,7 +2588,7 @@ export class RelayBridge {
 
 	// ---- tab grouping -----------------------------------------------------------
 
-	/** A tab belongs in the omp group when claimed by a client, controllable, unpinned, not user-opted-out, and not already in a user group. */
+	/** A tab belongs in the continuum group when claimed by a client, controllable, unpinned, not user-opted-out, and not already in a user group. */
 	#groupWorthy(tab: TabState): boolean {
 		if (!this.#claimed(tab.tabKey) || !this.#eligible(tab) || tab.pinned || tab.groupOptOut) return false;
 		return tab.grouped || tab.groupId === -1;
@@ -2610,7 +2610,7 @@ export class RelayBridge {
 		}
 		if (tab.grouped) {
 			tab.grouped = false;
-			tab.ompGroupId = undefined;
+			tab.continuumGroupId = undefined;
 			void this.#rpc({ op: "ungroup", tabIds: [tab.tabId] }, this.#instanceFor(tab)).catch(() => {});
 		}
 	}
@@ -2618,7 +2618,7 @@ export class RelayBridge {
 	/**
 	 * Queue tabs for grouping and drain serially. Overlapping group RPCs race
 	 * the extension's non-atomic query→create→set-title sequence and mint
-	 * duplicate omp groups, so at most one group RPC is ever in flight.
+	 * duplicate continuum groups, so at most one group RPC is ever in flight.
 	 */
 	#requestGroup(tabs: TabState[]): void {
 		if (!this.#group) return;
@@ -2670,7 +2670,7 @@ export class RelayBridge {
 							const groupId = grouped[String(tab.tabId)];
 							if (typeof groupId !== "number") return;
 							tab.grouped = true;
-							tab.ompGroupId = groupId;
+							tab.continuumGroupId = groupId;
 						});
 						this.#log("grouped tabs", { instanceId, tabIds, grouped });
 					} catch (err) {
@@ -3176,7 +3176,7 @@ export class RelayBridge {
 		}
 	}
 
-	/** Whether `tabKey` is omp's: some connection drives it, or did until a moment ago (a worker swap). */
+	/** Whether `tabKey` is continuum's: some connection drives it, or did until a moment ago (a worker swap). */
 	#tabDriven(tabKey: string): boolean {
 		if (this.#tabDrivers(tabKey).length > 0) return true;
 		const letGo = this.#tabsLetGo.get(tabKey);
@@ -3184,7 +3184,7 @@ export class RelayBridge {
 	}
 
 	/**
-	 * Follow root-session document responses: a GET of a PDF the tab then shows is in Chrome's viewer, which omp
+	 * Follow root-session document responses: a GET of a PDF the tab then shows is in Chrome's viewer, which continuum
 	 * cannot drive (Chrome detaches the debugger), so Chrome downloads it for the tab with the user's session, unless
 	 * it downloaded it by itself. The viewer may commit after the grace (a loaded machine); the PDF waits for it until
 	 * the tab commits another document instead.
@@ -3345,7 +3345,7 @@ export class RelayBridge {
 			reject,
 			timer,
 		});
-		// Only in a tab omp drives may the extension empty another extension's frames to get past Chrome's refusal.
+		// Only in a tab continuum drives may the extension empty another extension's frames to get past Chrome's refusal.
 		const sent =
 			req.op === "attach" || req.op === "send"
 				? {
@@ -3364,7 +3364,7 @@ export class RelayBridge {
 	}
 
 	/**
-	 * Close a tab omp opened. The extension retries a close Chrome refuses before answering, so the caller holds
+	 * Close a tab continuum opened. The extension retries a close Chrome refuses before answering, so the caller holds
 	 * its relay lease through the retry. One whose close still fails (its browser offline, the socket dropping
 	 * mid-call, or Chrome refusing every try) is closed at that browser's next hello, unless the user closed it.
 	 */

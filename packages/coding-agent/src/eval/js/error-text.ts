@@ -1,18 +1,18 @@
 import * as path from "node:path";
 import { walkUpForPackageDir } from "../../config";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
- * The tree omp's code runs from: the `node_modules` holding an installed omp, or a source checkout's root, so
- * frames in omp's own code and in its dependencies both fall under it. Taken from this module's location, not
- * `getPackageDir()`, whose `PI_PACKAGE_DIR` override names an asset folder. Compiled binaries run from `$bunfs`.
+ * The tree continuum's code runs from: the `node_modules` holding an installed continuum, or a source checkout's root, so
+ * frames in continuum's own code and in its dependencies both fall under it. Taken from this module's location, not
+ * `getPackageDir()`, whose `CONTINUUM_PACKAGE_DIR` override names an asset folder. Compiled binaries run from `$bunfs`.
  */
-const OMP_ROOT = (() => {
+const CONTINUUM_ROOT = (() => {
 	const packageDir = walkUpForPackageDir(import.meta.dir);
 	return packageDir ? path.dirname(path.dirname(packageDir)) : undefined;
 })();
 
-/** Frame locations that are never the cell's code: engine internals, omp's preludes, a compiled omp. */
+/** Frame locations that are never the cell's code: engine internals, continuum's preludes, a compiled continuum. */
 const HOST_LOCATION = /^(?:native\b|unknown$|node:|bun:|\[eval-prelude:)|\$bunfs|~BUN/;
 const FRAME_LINE = /^\s+at (?:.*? \((.*)\)|(.*))$/;
 
@@ -23,12 +23,12 @@ export interface CellErrorSource {
 	header?: string;
 	/** The cell's working directory; frames under it include the user's project dependencies. */
 	cwd: string;
-	/** Defaults to the tree this omp runs from. */
-	ompRoot?: string;
+	/** Defaults to the tree this continuum runs from. */
+	continuumRoot?: string;
 }
 
 /**
- * The text a failed cell prints for an uncaught error: its stack without the frames from omp's own runtime,
+ * The text a failed cell prints for an uncaught error: its stack without the frames from continuum's own runtime,
  * its dependencies and engine internals, which say nothing about the cell. Message lines, the cell's frames,
  * functions the cell sent to a page or worker, and the user's own code are kept, and one line counts the hidden
  * frames; the error's own `stack` is left whole, so a cell that catches it can print them.
@@ -42,18 +42,18 @@ export function formatCellError(stack: string, source: CellErrorSource): string 
 		}
 		if (stack !== header && !stack.startsWith(`${header}\n`)) return stack;
 	}
-	const ompRoot = "ompRoot" in source ? source.ompRoot : OMP_ROOT;
-	const rootPrefix = ompRoot === undefined ? undefined : path.join(ompRoot, path.sep);
+	const continuumRoot = "continuumRoot" in source ? source.continuumRoot : CONTINUUM_ROOT;
+	const rootPrefix = continuumRoot === undefined ? undefined : path.join(continuumRoot, path.sep);
 	const cwdPrefix = path.join(source.cwd, path.sep);
-	// Only a project-local install or work inside omp's tree shares the cell's dependency ownership.
+	// Only a project-local install or work inside continuum's tree shares the cell's dependency ownership.
 	const userPrefix =
 		rootPrefix !== undefined &&
 		(cwdPrefix.startsWith(rootPrefix) || rootPrefix === path.join(source.cwd, "node_modules", path.sep))
 			? cwdPrefix
 			: undefined;
 	const packagePrefix =
-		ompRoot !== undefined && path.basename(ompRoot) === "node_modules"
-			? path.join(ompRoot, "@oh-my-pi", path.sep)
+		continuumRoot !== undefined && path.basename(continuumRoot) === "node_modules"
+			? path.join(continuumRoot, "@swcstudio", path.sep)
 			: undefined;
 	const messageEnd = header?.length ?? 0;
 	const kept: string[] = [];

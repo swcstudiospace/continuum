@@ -1,23 +1,23 @@
 /**
  * TTSR CLI command handlers.
  *
- * `omp ttsr test` — feed a snippet (inline text, `--file`, or stdin) through the
+ * `continuum ttsr test` — feed a snippet (inline text, `--file`, or stdin) through the
  * real TTSR matching pipeline (`TtsrManager.checkSnapshot` for regex conditions,
  * `checkAstSnapshot` for ast-grep conditions) and report which rules would
  * trigger. The match context (`--source`, `--tool`, `--path`) is honored so
  * glob/AST/scope-scoped rules evaluate the same way they do in a live session.
  *
- * `omp ttsr list` — show every TTSR-registered rule the current project/user
+ * `continuum ttsr list` — show every TTSR-registered rule the current project/user
  * config would load, with its conditions, scope, and source.
  *
- * `--agent <name>` on `omp ttsr test` evaluates the rule's `agents` frontmatter
- * scoping as that agent (default "main"); `omp ttsr list`/`scan` stay unfiltered.
+ * `--agent <name>` on `continuum ttsr test` evaluates the rule's `agents` frontmatter
+ * scoping as that agent (default "main"); `continuum ttsr list`/`scan` stay unfiltered.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { AstMatchStrictness, astMatch, FileType, type GlobMatch, glob } from "@oh-my-pi/pi-natives";
-import chalk from "@oh-my-pi/pi-utils/chalk";
-import { getProjectDir, pathIsWithinLexical } from "@oh-my-pi/pi-utils/dirs";
+import { AstMatchStrictness, astMatch, FileType, type GlobMatch, glob } from "@swcstudio/continuum-natives";
+import chalk from "@swcstudio/continuum-utils/chalk";
+import { getProjectDir, pathIsWithinLexical } from "@swcstudio/continuum-utils/dirs";
 import {
 	BUILTIN_DEFAULTS_PROVIDER_ID,
 	compileRuleCondition,
@@ -40,7 +40,7 @@ import { initializeWithSettings, loadCapability } from "../discovery";
 import { buildRuleFromMarkdown, createSourceMeta } from "../discovery/helpers";
 import { ensureGrammar } from "../utils/grammars";
 import type { TtsrManager } from "../export/ttsr";
-import { type Returned, each, eachAsync, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, eachAsync, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export type TtsrAction = "test" | "list" | "scan";
 
@@ -165,7 +165,7 @@ interface ScanFileCandidate {
 	size?: number;
 }
 
-/** Reports a fatal `omp ttsr` error (a JSON `error` record or yellow stderr text) and exits 1. */
+/** Reports a fatal `continuum ttsr` error (a JSON `error` record or yellow stderr text) and exits 1. */
 function exitWithTtsrError(message: string, json: boolean): never {
 	if (json) {
 		process.stdout.write(`${JSON.stringify({ error: message })}\n`);

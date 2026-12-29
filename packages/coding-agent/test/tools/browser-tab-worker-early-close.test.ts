@@ -4,17 +4,17 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { scheduler } from "node:timers/promises";
-import { loadPuppeteerInWorker } from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
-import type { WorkerInbound, WorkerInitPayload } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-protocol";
-import { WorkerCore } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-worker";
-import { consumeWorkerInbox, installWorkerInbox } from "@oh-my-pi/pi-utils/worker-host";
+import { loadPuppeteerInWorker } from "@swcstudio/continuum-coding-agent/tools/browser/launch";
+import type { WorkerInbound, WorkerInitPayload } from "@swcstudio/continuum-coding-agent/tools/browser/tab-protocol";
+import { WorkerCore } from "@swcstudio/continuum-coding-agent/tools/browser/tab-worker";
+import { consumeWorkerInbox, installWorkerInbox } from "@swcstudio/continuum-utils/worker-host";
 
 describe("browser tab worker released while it starts", () => {
 	// The CLI host buffers the parent's messages until the tab worker module binds its handler, then replays them
 	// inside `onMessage`. If a release queued there behind `init` breaks the core, the worker dies of an unhandled
 	// rejection and the supervisor waits out its close grace for a `closed` that never comes.
 	it("answers a close replayed before the constructor returns and sends nothing after it", async () => {
-		await using dir = await fs.mkdtempDisposable(path.join(os.tmpdir(), "omp-tab-early-close-"));
+		await using dir = await fs.mkdtempDisposable(path.join(os.tmpdir(), "continuum-tab-early-close-"));
 		const port = new EventEmitter();
 		const inbox = installWorkerInbox(port);
 		// The core binds this inbox through its transport; leave none pending for a later worker in this process.

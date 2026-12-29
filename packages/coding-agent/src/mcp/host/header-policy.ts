@@ -12,8 +12,16 @@
  *    configured headers are attached only when the hop targets the configured
  *    origin. Method-changing redirects of non-GET requests are refused.
  */
-import { resolveExtraCa, withExtraCaInit } from "@oh-my-pi/pi-utils";
-import { type Returned, BREAK, each, first, forInKeys, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { resolveExtraCa, withExtraCaInit } from "@swcstudio/continuum-utils";
+import {
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	iterateAsync,
+	returning,
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Header buckets for one MCP HTTP request. */
 interface MCPHeaderSources {
@@ -102,7 +110,7 @@ export interface MCPFetchInit {
  * surface. MCP calls are long-poll shaped — a server may stay silent for as
  * long as the work takes — and that timer would end such a wait even where the
  * operator disabled MCP deadlines outright (`timeout: 0`,
- * `OMP_MCP_TIMEOUT_MS=0`). Deadlines and cancellation stay with `init.signal`,
+ * `CONTINUUM_MCP_TIMEOUT_MS=0`). Deadlines and cancellation stay with `init.signal`,
  * which each upstream composes from caller cancellation and its own close.
  */
 export async function mcpFetch(

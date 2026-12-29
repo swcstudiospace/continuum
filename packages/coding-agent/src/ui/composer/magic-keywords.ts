@@ -10,7 +10,7 @@ import { MAGIC_KEYWORDS } from "../../modes/magic-keywords";
 import { cfgMagicKeyword, cfgMagicKeywordsEnabled } from "../../modes/settings";
 import { magicKeywordRanges } from "../../session/magic-keywords";
 import type { ComposerDecoration, ComposerDecorator } from "./composer";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** A keyword that glows: its trigger word and gradient. */
 export interface GlowingKeyword {

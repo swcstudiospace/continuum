@@ -10,19 +10,19 @@ import type {
 	SimpleStreamOptions,
 	Tool,
 	ToolCall,
-} from "@oh-my-pi/pi-ai";
-import * as ai from "@oh-my-pi/pi-ai";
-import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EditTool, magicEditSchema } from "@oh-my-pi/pi-coding-agent/edit";
-import { applyDescribedChange, parseMagicInput } from "@oh-my-pi/pi-coding-agent/edit/magic";
-import { applyReplace, readBufferLines } from "@oh-my-pi/pi-coding-agent/edit/magic-tools";
-import { fileViews } from "@oh-my-pi/pi-coding-agent/edit/magic-view";
-import type { ModelUsageEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+} from "@swcstudio/continuum-ai";
+import * as ai from "@swcstudio/continuum-ai";
+import type { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EditTool, magicEditSchema } from "@swcstudio/continuum-coding-agent/edit";
+import { applyDescribedChange, parseMagicInput } from "@swcstudio/continuum-coding-agent/edit/magic";
+import { applyReplace, readBufferLines } from "@swcstudio/continuum-coding-agent/edit/magic-tools";
+import { fileViews } from "@swcstudio/continuum-coding-agent/edit/magic-view";
+import type { ModelUsageEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
 import { initWorktreeFixture } from "./helpers/git-worktree";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { rejectionOf } from "./helpers/rejection";
 
@@ -105,7 +105,7 @@ afterEach(() => {
 
 /** Drive the change through the real `replace` engine against a file on disk, with scripted assistant turns. */
 async function run(turns: AssistantMessage[], content = SOURCE, change = "described change", textToolCalls = true) {
-	const tempDir = TempDir.createSync("omp-magic-edit-");
+	const tempDir = TempDir.createSync("continuum-magic-edit-");
 	tempDirs.push(tempDir);
 	const file = path.join(tempDir.path(), "sample.ts");
 	await Bun.write(file, content);
@@ -447,7 +447,7 @@ describe("parseMagicInput", () => {
 describe("edit tool in magic mode", () => {
 	/** A temp dir holding `files`, removed after the test. */
 	async function dirWith(files: Record<string, string>): Promise<string> {
-		const tempDir = TempDir.createSync("omp-magic-edit-tool-");
+		const tempDir = TempDir.createSync("continuum-magic-edit-tool-");
 		tempDirs.push(tempDir);
 		for (const name in files) await Bun.write(path.join(tempDir.path(), name), files[name]);
 		return tempDir.path();
@@ -561,7 +561,7 @@ describe("edit tool in magic mode", () => {
 	});
 
 	it("preserves checkoutNotice on perFileResults when a multi-file magic edit touches a sibling worktree", async () => {
-		using tempDir = TempDir.createSync("omp-magic-worktree-");
+		using tempDir = TempDir.createSync("continuum-magic-worktree-");
 		const { cwd, paths } = await initWorktreeFixture(tempDir, [{ name: "linked", branch: "preview" }], {
 			files: { "local.ts": "export const value = 1;\n" },
 		});

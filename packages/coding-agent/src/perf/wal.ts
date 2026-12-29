@@ -6,9 +6,9 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { FileLock } from "@oh-my-pi/pi-natives";
-import { isEnoent, isPidAlive } from "@oh-my-pi/pi-utils";
-import { type Returned, eachAsync, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { FileLock } from "@swcstudio/continuum-natives";
+import { isEnoent, isPidAlive } from "@swcstudio/continuum-utils";
+import { type Returned, eachAsync, iterateAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const WAL_SUFFIX = ".wal";
 const LOCK_SUFFIX = ".lock";

@@ -2,17 +2,17 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type AgentMessage, type AgentTool, type AgentToolContext, agentLoop } from "@oh-my-pi/pi-agent-core";
-import { type } from "@oh-my-pi/omptype";
-import type { Message, ToolCall, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { BashTool } from "@oh-my-pi/pi-coding-agent/tools/bash";
-import { approvalTargetKey } from "@oh-my-pi/pi-coding-agent/tools/approval-targets";
-import type { FileTouchingTool } from "@oh-my-pi/pi-coding-agent/tools/earlier-calls";
-import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { type AgentMessage, type AgentTool, type AgentToolContext, agentLoop } from "@swcstudio/continuum-agent-core";
+import { type } from "@swcstudio/continuum-schema";
+import type { Message, ToolCall, ToolResultMessage } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { BashTool } from "@swcstudio/continuum-coding-agent/tools/bash";
+import { approvalTargetKey } from "@swcstudio/continuum-coding-agent/tools/approval-targets";
+import type { FileTouchingTool } from "@swcstudio/continuum-coding-agent/tools/earlier-calls";
+import { WriteTool } from "@swcstudio/continuum-coding-agent/tools/write";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 
 const temporaryDirectories: string[] = [];
 

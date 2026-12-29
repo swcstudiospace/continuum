@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { EvalTool } from "@oh-my-pi/pi-coding-agent/tools/eval";
-import type { FileChange } from "@oh-my-pi/pi-coding-agent/tools/file-changes";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
+import { EvalTool } from "@swcstudio/continuum-coding-agent/tools/eval";
+import type { FileChange } from "@swcstudio/continuum-coding-agent/tools/file-changes";
+import { TempDir } from "@swcstudio/continuum-utils/temp";
 import { evalToolSandbox, PYTHON_INTEGRATION } from "../helpers/codingagen-11";
 import { commitFiles, initRepo } from "../helpers/tcodingagen38";
 
@@ -149,7 +149,7 @@ describe("eval file changes", () => {
 		const root = await fs.realpath(sandbox.dir());
 		const cwd = path.join(root, "repo");
 		const artifacts = path.join(cwd, "private-artifacts");
-		await using scratch = await TempDir.create("omp-eval-scratch-");
+		await using scratch = await TempDir.create("continuum-eval-scratch-");
 		const temporary = scratch.join("note.txt");
 		const csv = path.join(cwd, "small.csv");
 		const large = path.join(cwd, "large.csv");

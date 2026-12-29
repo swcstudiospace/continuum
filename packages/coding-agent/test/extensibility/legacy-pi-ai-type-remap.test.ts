@@ -1,25 +1,25 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
 import * as url from "node:url";
-import type { Api, AssistantMessage, Context, Model, SimpleStreamOptions } from "@oh-my-pi/pi-ai";
-import { registerCustomApi, unregisterCustomApis } from "@oh-my-pi/pi-ai/api-registry";
-import { networkFailureMessage } from "@oh-my-pi/pi-ai/error";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import type { Api, AssistantMessage, Context, Model, SimpleStreamOptions } from "@swcstudio/continuum-ai";
+import { registerCustomApi, unregisterCustomApis } from "@swcstudio/continuum-ai/api-registry";
+import { networkFailureMessage } from "@swcstudio/continuum-ai/error";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import {
 	calculateCost,
 	getBundledModel,
 	getBundledModels,
 	getBundledProviders,
 	modelsAreEqual,
-} from "@oh-my-pi/pi-catalog/models";
-import { isRetryableAssistantError } from "@oh-my-pi/pi-coding-agent/extensibility/legacy-pi-ai-shim";
-import { Type as TypeBoxShimType } from "@oh-my-pi/pi-coding-agent/extensibility/legacy-typebox";
+} from "@swcstudio/continuum-catalog/models";
+import { isRetryableAssistantError } from "@swcstudio/continuum-coding-agent/extensibility/legacy-pi-ai-shim";
+import { Type as TypeBoxShimType } from "@swcstudio/continuum-coding-agent/extensibility/legacy-typebox";
 import {
 	__resetLegacyPiResolutionCache,
 	installLegacyPiSpecifierShim,
-} from "@oh-my-pi/pi-coding-agent/extensibility/plugins/legacy-pi-compat";
-import { ptree } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/extensibility/plugins/legacy-pi-compat";
+import { ptree } from "@swcstudio/continuum-utils";
 import { assistant } from "../helpers/t-coding-agen-1";
 import { loadLegacy, src, useFixtureDirs } from "../helpers/tcodingagen27";
 
@@ -30,7 +30,7 @@ installLegacyPiSpecifierShim();
 // Unique API name: registrations are keyed by name, so the shared `mock` API would clobber other suites.
 const COMPLETE_API = "legacy-pi-ai-type-remap-complete";
 const COMPLETE_API_SOURCE_ID = "legacy-pi-ai-type-remap.test";
-const writeDir = useFixtureDirs("omp-pi-ai-type-remap-");
+const writeDir = useFixtureDirs("continuum-pi-ai-type-remap-");
 type Schema = { safeParse: (input: unknown) => { success: boolean }; toJSON?: () => { description?: string } };
 
 async function loadSource<T = Record<string, unknown>>(...lines: string[]): Promise<T> {
@@ -65,7 +65,7 @@ describe("legacy-pi @(scope)/pi-ai root `Type` remap (issue #1437)", () => {
 installLegacyPiSpecifierShim();
 const { streamSimple } = await loadLegacyPiModule(${JSON.stringify(path.join(dir, "index.ts"))});
 // Do not preload the host entry before exercising the extension's first import.
-const canonical = await import("@oh-my-pi/pi-ai/index.js");
+const canonical = await import("@swcstudio/continuum-ai/index.js");
 if (typeof streamSimple !== "function" || streamSimple !== canonical.streamSimple) {
 	throw new Error("Legacy extension did not receive the host streamSimple");
 }`,
@@ -90,8 +90,8 @@ if (typeof streamSimple !== "function" || streamSimple !== canonical.streamSimpl
 	it("redirects canonical-scope `Type` imports and leaves subpaths on the real package", async () => {
 		// `arkToWireSchema` is only exported from the subpath, proving it resolves past the shim.
 		const loaded = await loadSource(
-			'import { Type } from "@oh-my-pi/pi-ai";',
-			'import { arkToWireSchema } from "@oh-my-pi/pi-ai/utils/schema";',
+			'import { Type } from "@swcstudio/continuum-ai";',
+			'import { arkToWireSchema } from "@swcstudio/continuum-ai/utils/schema";',
 			"export const probe = Type;",
 			"export const fn = arkToWireSchema;",
 		);
@@ -131,7 +131,9 @@ if (typeof streamSimple !== "function" || streamSimple !== canonical.streamSimpl
 
 describe("legacy pi package root remaps (issue #1474)", () => {
 	it("loads @earendil-works/pi-coding-agent root imports when host package resolution is unavailable", async () => {
-		failResolve("@oh-my-pi/pi-coding-agent", from => from.endsWith(path.join("src", "extensibility", "plugins")));
+		failResolve("@swcstudio/continuum-coding-agent", from =>
+			from.endsWith(path.join("src", "extensibility", "plugins")),
+		);
 		const loaded = await loadSource(
 			'import { VERSION } from "@earendil-works/pi-coding-agent";',
 			"export const loadedVersion = VERSION;",
@@ -179,7 +181,7 @@ describe("legacy pi package root remaps (issue #1474)", () => {
 
 	it("falls back to legacy-scoped subpath peers for direct plugin imports", async () => {
 		__resetLegacyPiResolutionCache();
-		failResolve("@oh-my-pi/pi-ai/oauth");
+		failResolve("@swcstudio/continuum-ai/oauth");
 		const dir = await writeDir({
 			"node_modules/@mariozechner/pi-ai/package.json": JSON.stringify({
 				type: "module",
@@ -192,14 +194,14 @@ describe("legacy pi package root remaps (issue #1474)", () => {
 		expect(loaded.loadedMarker).toBe("legacy-oauth");
 	});
 
-	// Regression: node_modules installs keep bundled packages under `node_modules/@oh-my-pi/pi-*`,
+	// Regression: node_modules installs keep bundled packages under `node_modules/@swcstudio/continuum-*`,
 	// so the non-compiled branch must delegate to `Bun.resolveSync` with the canonical specifier.
 	it("routes @earendil-works/pi-utils through canonical Bun.resolveSync in non-compiled mode", async () => {
 		__resetLegacyPiResolutionCache();
 		const realResolveSync = Bun.resolveSync.bind(Bun);
 		let canonicalLookupSeen = false;
 		vi.spyOn(Bun, "resolveSync").mockImplementation((specifier: string, from: string) => {
-			if (specifier === "@oh-my-pi/pi-utils") canonicalLookupSeen = true;
+			if (specifier === "@swcstudio/continuum-utils") canonicalLookupSeen = true;
 			return realResolveSync(specifier, from);
 		});
 		const loaded = await loadSource(

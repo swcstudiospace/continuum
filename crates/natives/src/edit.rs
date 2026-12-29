@@ -1,4 +1,4 @@
-//! N-API surface for the Rust edit engine (`omp_edit`).
+//! N-API surface for the Rust edit engine (`continuum_edit`).
 //!
 //! # Overview
 //! One [`EditSession`] per edit tool call: the agent loop feeds raw streamed
@@ -34,13 +34,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use napi::{
-	Status,
-	bindgen_prelude::{Promise, Result},
-	threadsafe_function::{ThreadsafeFunction, UnknownReturnValue},
-};
-use napi_derive::napi;
-use omp_edit::{
+use continuum_edit::{
 	EditError, EditMode, EditResult, Location, PathPolicy, Resolved, Session, UrlAnswer,
 	diff_string::{BlockContextSource, LineDiff, generate_diff_string},
 	modes::{hashline, sloppy},
@@ -50,10 +44,16 @@ use omp_edit::{
 	stream_json::snapshot_from_text,
 	text::normalize_to_lf,
 };
-use omp_xfs::{
+use continuum_xfs::{
 	Fs,
 	walk::{self, Action, Options},
 };
+use napi::{
+	Status,
+	bindgen_prelude::{Promise, Result},
+	threadsafe_function::{ThreadsafeFunction, UnknownReturnValue},
+};
+use napi_derive::napi;
 
 use crate::memory::{self, Settled, native_work};
 
@@ -260,7 +260,7 @@ fn store_key(path: &str) -> Location {
 #[napi]
 #[derive(Default)]
 pub struct EditStore {
-	inner: omp_edit::EditStore,
+	inner: continuum_edit::EditStore,
 }
 
 #[napi]
@@ -280,7 +280,7 @@ impl EditStore {
 		seen_lines: Option<Vec<u32>>,
 	) -> String {
 		let key = store_key(&absolute_path);
-		let (_, body) = omp_edit::text::strip_bom(&text);
+		let (_, body) = continuum_edit::text::strip_bom(&text);
 		self
 			.inner
 			.record(&key, &normalize_to_lf(body), seen_lines.as_deref())
@@ -611,14 +611,17 @@ async fn recover_one(cwd: &Path, authored: &str) -> Option<Resolved> {
 /// [`recover_one`] for every path, paired with its answer.
 async fn recover_all(cwd: &Path, paths: Vec<String>) -> Vec<(String, Option<Resolved>)> {
 	let answers = Vec::with_capacity(paths.len());
-	omp_continuum::drive((paths.into_iter(), answers), move |(mut paths, mut answers)| async move {
-		let Some(authored) = paths.next() else {
-			return std::ops::ControlFlow::Break(answers);
-		};
-		let answer = recover_one(cwd, &authored).await;
-		answers.push((authored, answer));
-		std::ops::ControlFlow::Continue((paths, answers))
-	})
+	continuum_kernel::drive(
+		(paths.into_iter(), answers),
+		move |(mut paths, mut answers)| async move {
+			let Some(authored) = paths.next() else {
+				return std::ops::ControlFlow::Break(answers);
+			};
+			let answer = recover_one(cwd, &authored).await;
+			answers.push((authored, answer));
+			std::ops::ControlFlow::Continue((paths, answers))
+		},
+	)
 	.await
 }
 
@@ -634,14 +637,17 @@ async fn resolve_misses(
 	let mut misses = session.take_unresolved();
 	misses.retain(|url| resolved.insert(url.clone()));
 	let progressed = !misses.is_empty();
-	omp_continuum::drive((misses.into_iter(), session), move |(mut misses, session)| async move {
-		let Some(url) = misses.next() else {
-			return std::ops::ControlFlow::Break(());
-		};
-		let resolution = resolve_one(resolver, &url).await;
-		session.provide(url, resolution);
-		std::ops::ControlFlow::Continue((misses, session))
-	})
+	continuum_kernel::drive(
+		(misses.into_iter(), session),
+		move |(mut misses, session)| async move {
+			let Some(url) = misses.next() else {
+				return std::ops::ControlFlow::Break(());
+			};
+			let resolution = resolve_one(resolver, &url).await;
+			session.provide(url, resolution);
+			std::ops::ControlFlow::Continue((misses, session))
+		},
+	)
 	.await;
 	progressed
 }
@@ -733,7 +739,7 @@ impl EditSession {
 		let resolver = shared.resolver();
 		if let Some(resolver) = &resolver {
 			let targets = session.begin_apply_url_targets().into_iter();
-			omp_continuum::drive(
+			continuum_kernel::drive(
 				(targets, &mut session, &mut resolved),
 				move |(mut targets, session, resolved)| async move {
 					let Some(url) = targets.next() else {
@@ -755,7 +761,7 @@ impl EditSession {
 		let mut recovered = HashSet::new();
 		let outcome = {
 			let (shared, request, writer, resolver) = (&shared, &request, &writer, &resolver);
-			omp_continuum::drive(
+			continuum_kernel::drive(
 				(&mut session, &mut recovered, &mut resolved),
 				move |(session, recovered, resolved)| async move {
 					let mut missing = session.apply_recovery_misses();
@@ -844,11 +850,11 @@ impl EditSession {
 /// session closed. One callback is in flight at a time so the JS event
 /// loop's consumption rate backpressures preview work.
 async fn preview_pump(shared: Arc<Shared>, rx: flume::Receiver<()>, on_preview: PreviewCallback) {
-	omp_continuum::drive((shared, rx, on_preview), move |(shared, rx, on_preview)| async move {
+	continuum_kernel::drive((shared, rx, on_preview), move |(shared, rx, on_preview)| async move {
 		if rx.recv_async().await.is_err() {
 			return std::ops::ControlFlow::Break(());
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if rx.try_recv().is_err() {
 				return Some(());
 			}
@@ -897,7 +903,7 @@ async fn settled_preview(shared: &Arc<Shared>) -> Option<PreviewBatch> {
 	let _settled = Settled::new(());
 	let resolved = HashSet::new();
 	let recovered = HashSet::new();
-	omp_continuum::drive((resolved, recovered), move |(mut resolved, mut recovered)| async move {
+	continuum_kernel::drive((resolved, recovered), move |(mut resolved, mut recovered)| async move {
 		if shared.closed.load(Ordering::Acquire) {
 			return std::ops::ControlFlow::Break(None);
 		}
@@ -923,7 +929,7 @@ async fn settled_preview(shared: &Arc<Shared>) -> Option<PreviewBatch> {
 		}
 		let mut url_answers = Vec::with_capacity(urls.len());
 		if let Some(resolver) = &resolver {
-			url_answers = omp_continuum::drive(
+			url_answers = continuum_kernel::drive(
 				(urls.into_iter(), url_answers),
 				move |(mut urls, mut answers)| async move {
 					let Some(url) = urls.next() else {
@@ -987,7 +993,7 @@ pub struct EditInspection {
 pub fn edit_inspect(mode: String, args_json: String) -> Result<EditInspection> {
 	let mode = parse_mode(&mode)?;
 	let snapshot = snapshot_from_text(&args_json, false, true);
-	let engine = omp_edit::modes::engine_for(mode, true, 0.95, false, 0);
+	let engine = continuum_edit::modes::engine_for(mode, true, 0.95, false, 0);
 	let inspection = engine.inspect(&snapshot);
 	Ok(EditInspection {
 		paths:    inspection.paths,
@@ -1000,10 +1006,10 @@ pub fn edit_inspect(mode: String, args_json: String) -> Result<EditInspection> {
 			.file_ops
 			.into_iter()
 			.map(|op| match op {
-				omp_edit::FileOpIntent::Delete { path } => {
+				continuum_edit::FileOpIntent::Delete { path } => {
 					EditFileOpIntent { kind: "delete".into(), path, to: None }
 				},
-				omp_edit::FileOpIntent::Move { from, to } => {
+				continuum_edit::FileOpIntent::Move { from, to } => {
 					EditFileOpIntent { kind: "move".into(), path: from, to: Some(to) }
 				},
 			})
@@ -1059,13 +1065,13 @@ pub async fn edit_diff_preview(
 /// Tool description markdown for `mode`.
 #[napi]
 pub fn edit_description(mode: String) -> Result<String> {
-	Ok(omp_edit::description(parse_mode(&mode)?).to_owned())
+	Ok(continuum_edit::description(parse_mode(&mode)?).to_owned())
 }
 
 /// Lark grammar for `mode`, when it has a custom wire format.
 #[napi]
 pub fn edit_grammar(mode: String) -> Result<Option<String>> {
-	Ok(omp_edit::grammar(parse_mode(&mode)?).map(str::to_owned))
+	Ok(continuum_edit::grammar(parse_mode(&mode)?).map(str::to_owned))
 }
 
 /// Every `errorKind` a failed apply outcome can carry.
@@ -1096,7 +1102,7 @@ pub fn edit_auto_generated_message(absolute_path: String, display_path: String) 
 		.and_then(|mut file| {
 			use std::io::Read;
 			let mut total = 0;
-			omp_continuum::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<usize>> {
+			continuum_kernel::try_unfold(|| -> std::io::Result<std::ops::ControlFlow<usize>> {
 				let n = file.read(&mut head[total..])?;
 				if n == 0 {
 					return Ok(std::ops::ControlFlow::Break(total));
@@ -1136,7 +1142,7 @@ pub fn extract_inline_sloppy_regions(text: String) -> Vec<InlineSloppyRegion> {
 /// 4-hex hashline content tag for `text`.
 #[napi]
 pub fn hashline_file_hash(text: String) -> String {
-	let (_, body) = omp_edit::text::strip_bom(&text);
+	let (_, body) = continuum_edit::text::strip_bom(&text);
 	store::file_hash(&normalize_to_lf(body))
 }
 
@@ -1188,7 +1194,7 @@ pub fn hashline_count_ops(input: String) -> Vec<HashlineOpCount> {
 /// Decode notebook JSON into the editable cell-marker text.
 #[napi]
 pub fn notebook_to_editable_text(json: String, display_path: String) -> Result<String> {
-	omp_edit::notebook::notebook_to_editable_text(&json, &display_path).map_err(reason)
+	continuum_edit::notebook::notebook_to_editable_text(&json, &display_path).map_err(reason)
 }
 
 #[cfg(test)]
@@ -1200,8 +1206,8 @@ mod tests {
 
 	impl Scratch {
 		fn new(name: &str) -> Self {
-			let path =
-				std::env::temp_dir().join(format!("pi-natives-edit-{name}-{}", std::process::id()));
+			let path = std::env::temp_dir()
+				.join(format!("continuum-natives-edit-{name}-{}", std::process::id()));
 			let _ = std::fs::remove_dir_all(&path);
 			std::fs::create_dir_all(&path).unwrap();
 			Self(path)

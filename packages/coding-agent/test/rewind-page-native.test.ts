@@ -4,9 +4,9 @@
  * and a reset leaves the welcome card over the new session's first line.
  */
 import { beforeEach, describe, expect, it } from "bun:test";
-import type { AssistantMessage, ToolResultMessage, UserMessage } from "@oh-my-pi/pi-ai";
-import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
-import type { CustomMessage } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
+import type { AssistantMessage, ToolResultMessage, UserMessage } from "@swcstudio/continuum-ai";
+import { InputController } from "@swcstudio/continuum-coding-agent/modes/controllers/input-controller";
+import type { CustomMessage } from "@swcstudio/continuum-coding-agent/session/transcript/messages";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { type NativeNode, nativeShell } from "./helpers/native-shell";
 import { interactiveFixture } from "./helpers/ucodingagen25";
@@ -122,11 +122,16 @@ describe("native rewind page and session reset", () => {
 		await using ui = await rewind();
 
 		const page = ui.surface("screen");
-		expect(page?.role).toBe("omp.rewind");
-		expect(page?.main.map(sig)).toEqual(["card:omp.user", "col:omp.assistant", "card:omp.user", "col:omp.assistant"]);
+		expect(page?.role).toBe("continuum.rewind");
+		expect(page?.main.map(sig)).toEqual([
+			"card:continuum.user",
+			"col:continuum.assistant",
+			"card:continuum.user",
+			"col:continuum.assistant",
+		]);
 		// The latest reply's text is picked: its own node, not the reply's.
 		expect(parts(ui, page!.main[3]!)).toEqual(["md [pick]"]);
-		expect(page?.dock.map(sig)).toEqual(["row:omp.rewind.bar"]);
+		expect(page?.dock.map(sig)).toEqual(["row:continuum.rewind.bar"]);
 		expect(textOf(ui, page!.dock.at(-1)!)).toContain("4/4");
 		// The page is no sheet of the fixture.session.
 		expect(ui.surface("inline")?.layer).toEqual([]);
@@ -139,7 +144,7 @@ describe("native rewind page and session reset", () => {
 		fixture.mode.shell.focus(fixture.mode.composer.field);
 		ui.type(ESCAPE);
 		ui.type(ESCAPE);
-		expect(ui.surface("screen")?.role).toBe("omp.rewind");
+		expect(ui.surface("screen")?.role).toBe("continuum.rewind");
 		ui.type(ESCAPE);
 
 		const page = ui.surface("screen")!;
@@ -158,10 +163,10 @@ describe("native rewind page and session reset", () => {
 
 		const page = ui.surface("screen")!;
 		expect(page.main.map(sig)).toEqual([
-			"card:omp.user",
-			"col:omp.assistant",
-			"card:omp.user [pick]",
-			"col:omp.assistant [drop]",
+			"card:continuum.user",
+			"col:continuum.assistant",
+			"card:continuum.user [pick]",
+			"col:continuum.assistant [drop]",
 		]);
 		expect(parts(ui, page.main[3]!)).toEqual(["md"]);
 		expect(textOf(ui, page!.dock.at(-1)!)).toContain("3/4");
@@ -175,10 +180,10 @@ describe("native rewind page and session reset", () => {
 
 		const page = ui.surface("screen")!;
 		expect(page.main.map(sig)).toEqual([
-			"card:omp.user [pick]",
-			"col:omp.assistant [drop]",
-			"card:omp.user [drop]",
-			"col:omp.assistant [drop]",
+			"card:continuum.user [pick]",
+			"col:continuum.assistant [drop]",
+			"card:continuum.user [drop]",
+			"col:continuum.assistant [drop]",
 		]);
 		expect(textOf(ui, page!.dock.at(-1)!)).toContain("1/4");
 	});
@@ -191,14 +196,14 @@ describe("native rewind page and session reset", () => {
 		ui.send({ ev: "edit", sf: ui.sf, id: field.id, from: 0, to: 0, text: "second", cursor: 6, len: 0 });
 
 		let page = ui.surface("screen")!;
-		expect(page.main.map(sig)).toEqual(["card:omp.user", "col:omp.assistant"]);
+		expect(page.main.map(sig)).toEqual(["card:continuum.user", "col:continuum.assistant"]);
 		expect(parts(ui, page.main[1]!)).toEqual(["md [pick]"]);
 		expect(textOf(ui, page!.dock.at(-1)!)).toContain("2/2");
 		expect(textOf(ui, page!.dock.at(-1)!)).toContain("Show all");
 
 		ui.send({ ev: "edit", sf: ui.sf, id: field.id, from: 6, to: 6, text: " zzz", cursor: 10, len: 6 });
 		page = ui.surface("screen")!;
-		expect(page.main.map(sig)).toEqual(["text:omp.rewind.empty"]);
+		expect(page.main.map(sig)).toEqual(["text:continuum.rewind.empty"]);
 		expect(textOf(ui, page.main[0]!)).toBe('No turns match "second zzz"');
 		expect(textOf(ui, page!.dock.at(-1)!)).toContain("no matches");
 
@@ -218,18 +223,18 @@ describe("native rewind page and session reset", () => {
 		await using ui = await rewind();
 
 		let page = ui.surface("screen")!;
-		expect(sig(page.main[0]!)).toBe("row:omp.rewind.earlier");
+		expect(sig(page.main[0]!)).toBe("row:continuum.rewind.earlier");
 		expect(textOf(ui, page.main[0]!)).toBe("load earlier turns");
 		expect(textOf(ui, page!.dock.at(-1)!)).toContain("600/600");
 		expect(textOf(ui, page!.dock.at(-1)!)).toContain("earlier turns");
 
 		ui.type("a");
 		page = ui.surface("screen")!;
-		expect(sig(page.main[0]!)).toBe("card:omp.user");
+		expect(sig(page.main[0]!)).toBe("card:continuum.user");
 		expect(textOf(ui, page.main[0]!)).toContain("first prompt");
 		// The outline stays on the turn it was on.
 		expect(textOf(ui, page!.dock.at(-1)!)).toContain("644/644");
-		expect(sig(page.main.at(-1)!)).toBe("card:omp.user [pick]");
+		expect(sig(page.main.at(-1)!)).toBe("card:continuum.user [pick]");
 	});
 
 	it("shows the totals of the branch's first run, however that run started", async () => {
@@ -250,7 +255,7 @@ describe("native rewind page and session reset", () => {
 
 		const reply = ui.surface("screen")!.main.at(-1)!;
 		expect(parts(ui, reply)).toEqual(["md [pick]"]);
-		expect(hasRole(ui, reply, "omp.turn.usage")).toBe(true);
+		expect(hasRole(ui, reply, "continuum.turn.usage")).toBe(true);
 	});
 
 	it("leaves out the totals of a run the tail opens partway through, until `a` loads its start", async () => {
@@ -266,12 +271,12 @@ describe("native rewind page and session reset", () => {
 		// The tail's totals would count only its part of the run.
 		let reply = ui.surface("screen")!.main.at(-1)!;
 		expect(parts(ui, reply)).toEqual(["md [pick]"]);
-		expect(hasRole(ui, reply, "omp.turn.usage")).toBe(false);
+		expect(hasRole(ui, reply, "continuum.turn.usage")).toBe(false);
 
 		ui.type("a");
 		reply = ui.surface("screen")!.main.at(-1)!;
 		expect(parts(ui, reply)).toEqual(["md [pick]"]);
-		expect(hasRole(ui, reply, "omp.turn.usage")).toBe(true);
+		expect(hasRole(ui, reply, "continuum.turn.usage")).toBe(true);
 	});
 
 	it("shows the welcome card again, without the old lines, in a new session", async () => {
@@ -279,10 +284,10 @@ describe("native rewind page and session reset", () => {
 		fixture.useWelcomeFrame();
 		await using ui = await nativeShell(fixture.mode.shell);
 		fixture.mode.present(() => "an old line");
-		expect(ui.surface("inline")?.main.map(sig)).toEqual(["spacer", "card:omp.welcome", "spacer", "text"]);
+		expect(ui.surface("inline")?.main.map(sig)).toEqual(["spacer", "card:continuum.welcome", "spacer", "text"]);
 		await fixture.mode.handleClearCommand();
 
-		expect(ui.surface("inline")!.main.map(sig)).toEqual(["spacer", "card:omp.welcome", "spacer"]);
+		expect(ui.surface("inline")!.main.map(sig)).toEqual(["spacer", "card:continuum.welcome", "spacer"]);
 	});
 });
 
@@ -317,7 +322,7 @@ describe("native rewind page at a fork behind entries between turns", () => {
 
 	/** The strip's columns, and which one is active. */
 	function columns(ui: Ui): { heads: string[]; active: number } {
-		const strip = ui.surface("screen")!.main.find(node => node.p.role === "omp.rewind.strip")!;
+		const strip = ui.surface("screen")!.main.find(node => node.p.role === "continuum.rewind.strip")!;
 		const cols = strip.c.map(id => ui.get(id));
 		return {
 			heads: cols.map(col => textOf(ui, ui.get(col.c[0]!))),
@@ -329,11 +334,11 @@ describe("native rewind page at a fork behind entries between turns", () => {
 		await using ui = await rewind();
 		const main = ui.surface("screen")!.main;
 		expect(main.map(sig)).toEqual([
-			"card:omp.user",
-			"col:omp.assistant",
-			"text:omp.rewind.fork",
-			"card:omp.user",
-			"col:omp.assistant",
+			"card:continuum.user",
+			"col:continuum.assistant",
+			"text:continuum.rewind.fork",
+			"card:continuum.user",
+			"col:continuum.assistant",
 		]);
 		const marker = main[2]!;
 		expect(marker.p).toMatchObject({ title: "2 branches here", wrap: "none", actions: { click: "rewind-fork" } });
@@ -341,7 +346,11 @@ describe("native rewind page at a fork behind entries between turns", () => {
 
 		ui.send({ ev: "action", sf: ui.sf, id: marker.id, act: "rewind-fork" });
 		const page = ui.surface("screen")!;
-		expect(page.main.map(sig)).toEqual(["card:omp.user", "col:omp.assistant", "row:omp.rewind.strip"]);
+		expect(page.main.map(sig)).toEqual([
+			"card:continuum.user",
+			"col:continuum.assistant",
+			"row:continuum.rewind.strip",
+		]);
 		const { heads, active } = columns(ui);
 		expect(heads).toHaveLength(2);
 		expect(heads[1]).toContain("hi");
@@ -424,37 +433,37 @@ describe("native rewind page items", () => {
 		};
 		// The latest reply's text.
 		expect(step()).toEqual([
-			["card:omp.user"],
-			["col:omp.assistant", "section:omp.thinking", "md"],
-			["tool:omp.tool.bash"],
-			["col:omp.assistant", "md [pick]"],
+			["card:continuum.user"],
+			["col:continuum.assistant", "section:continuum.thinking", "md"],
+			["tool:continuum.tool.bash"],
+			["col:continuum.assistant", "md [pick]"],
 		]);
 		ui.type(UP);
 		expect(step()).toEqual([
-			["card:omp.user"],
-			["col:omp.assistant", "section:omp.thinking", "md"],
-			["tool:omp.tool.bash [pick]"],
-			["col:omp.assistant [drop]", "md"],
+			["card:continuum.user"],
+			["col:continuum.assistant", "section:continuum.thinking", "md"],
+			["tool:continuum.tool.bash [pick]"],
+			["col:continuum.assistant [drop]", "md"],
 		]);
 		ui.type(UP);
 		ui.type(UP);
 		expect(step()).toEqual([
-			["card:omp.user"],
-			["col:omp.assistant", "section:omp.thinking [pick]", "md [drop]"],
-			["tool:omp.tool.bash [drop]"],
-			["col:omp.assistant [drop]", "md"],
+			["card:continuum.user"],
+			["col:continuum.assistant", "section:continuum.thinking [pick]", "md [drop]"],
+			["tool:continuum.tool.bash [drop]"],
+			["col:continuum.assistant [drop]", "md"],
 		]);
 		ui.type(UP);
 		expect(step()).toEqual([
-			["card:omp.user [pick]"],
-			["col:omp.assistant [drop]", "section:omp.thinking", "md"],
-			["tool:omp.tool.bash [drop]"],
-			["col:omp.assistant [drop]", "md"],
+			["card:continuum.user [pick]"],
+			["col:continuum.assistant [drop]", "section:continuum.thinking", "md"],
+			["tool:continuum.tool.bash [drop]"],
+			["col:continuum.assistant [drop]", "md"],
 		]);
 		// A click on a part outlines it.
 		const thinking = ui.get(ui.surface("screen")!.main[1]!.c[0]!);
 		ui.send({ ev: "action", sf: ui.sf, id: thinking.id, act: "rewind-pick" });
-		expect(step()[1]).toEqual(["col:omp.assistant", "section:omp.thinking [pick]", "md [drop]"]);
+		expect(step()[1]).toEqual(["col:continuum.assistant", "section:continuum.thinking [pick]", "md [drop]"]);
 	});
 
 	describe("rewinding", () => {

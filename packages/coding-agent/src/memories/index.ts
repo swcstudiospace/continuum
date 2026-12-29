@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import type * as fsNode from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
 import {
 	type ApiKey,
 	type AssistantMessage,
@@ -11,8 +11,8 @@ import {
 	Effort,
 	type Model,
 	retryTransientCompletion,
-} from "@oh-my-pi/pi-ai";
-import { clampThinkingLevelForModel } from "@oh-my-pi/pi-catalog/model-thinking";
+} from "@swcstudio/continuum-ai";
+import { clampThinkingLevelForModel } from "@swcstudio/continuum-catalog/model-thinking";
 import {
 	getAgentDbPath,
 	getMemoriesDir,
@@ -21,7 +21,7 @@ import {
 	parseJsonlLenient,
 	peekFile,
 	prompt,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { ModelRegistry } from "../config/model-registry";
@@ -89,8 +89,8 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
-import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
+} from "@swcstudio/continuum-kernel/unfold";
+import { emit, end, generateAsync } from "@swcstudio/continuum-kernel/generate";
 
 interface MemoryRuntimeConfig {
 	enabled: boolean;

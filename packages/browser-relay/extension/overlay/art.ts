@@ -5,7 +5,7 @@
  */
 import type { OverlayAppearance } from "../messages";
 import art from "./cursor-art.generated.json" with { type: "json" };
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const ART = art;
 

@@ -2,10 +2,10 @@ import * as fs from "node:fs";
 import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
 
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
 
 import type { ActiveRepoContext } from "../modes/view-model/status-line/host";
-import { type Returned, eachAsync, first, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, eachAsync, first, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 function buildContext(cwd: string, repoRoot: string): ActiveRepoContext {
 	const resolvedCwd = path.resolve(cwd);

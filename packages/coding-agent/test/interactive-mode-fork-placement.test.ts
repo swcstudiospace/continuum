@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { BtwController } from "@oh-my-pi/pi-coding-agent/modes/controllers/btw-controller";
-import { CleanseCommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/cleanse-command-controller";
-import { CommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/command-controller";
-import { OmfgController } from "@oh-my-pi/pi-coding-agent/modes/controllers/omfg-controller";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { BtwController } from "@swcstudio/continuum-coding-agent/modes/controllers/btw-controller";
+import { CleanseCommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/cleanse-command-controller";
+import { CommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/command-controller";
+import { OmfgController } from "@swcstudio/continuum-coding-agent/modes/controllers/omfg-controller";
 import { useModeHarness } from "./helpers/tcodingagen19";
 
 describe("InteractiveMode fork placement bridge", () => {

@@ -1,6 +1,6 @@
 import * as http2 from "node:http2";
-import { type } from "@oh-my-pi/omptype";
-import { slugify } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import { slugify } from "@swcstudio/continuum-utils";
 import { collapseVariants, type EffortVariantFamily, reviewedVariantFamilyId } from "../compat/collapse";
 import { compareRevision, parseRevision } from "../compat/revision";
 import { resolveCatalogAxes, resolveModelPolicy } from "../compat/resolve";
@@ -35,7 +35,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_CONTEXT_WINDOW = 200_000;
 const DEFAULT_MAX_TOKENS = 64_000;
@@ -590,7 +590,7 @@ function normalizeRichCursorModels(
 	each(models, details => {
 		const baseId = details.name.trim();
 		if (!baseId || details.supportsAgent === false || details.isChatOnly === true) return;
-		// OMP always sends Cursor's zero-data-retention header. Advertising a
+		// CONTINUUM always sends Cursor's zero-data-retention header. Advertising a
 		// retention-required model would expose a route every invocation rejects.
 		if (details.requiresDataRetention === true) return;
 		// AvailableModels is not filtered by GetUsableModels, so models Cursor

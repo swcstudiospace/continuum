@@ -66,7 +66,7 @@ rm -f "$(bun pm -g bin)/continuum"
 
 然后删除克隆下来的 `continuum` 目录即可。
 
-Continuum 的状态都放在 `~/.omp`（如果设置了 `$PI_CONFIG_DIR`，就是 `$HOME/$PI_CONFIG_DIR`；如果运行过 `continuum config init-xdg`，还会用到 `$XDG_*_HOME/omp`）：会话、设置、凭据、缓存，还有 Continuum 创建的 git worktree。上述卸载步骤不会动这些状态；不再需要时请自行删除。你自己添加的 shell 补全文件和 `PATH` 条目也会原样保留。
+Continuum 的状态都放在 `~/.continuum`（如果设置了 `$CONTINUUM_CONFIG_DIR`，就是 `$HOME/$CONTINUUM_CONFIG_DIR`；如果运行过 `continuum config init-xdg`，还会用到 `$XDG_*_HOME/continuum`）：会话、设置、凭据、缓存，还有 Continuum 创建的 git worktree。上述卸载步骤不会动这些状态；不再需要时请自行删除。你自己添加的 shell 补全文件和 `PATH` 条目也会原样保留。
 
 ### Shell 补全
 
@@ -123,7 +123,7 @@ _[阅读 LSP 配置文档](docs/lsp-config.md)_
 
 C 程序段错误：智能体挂上 lldb，单步到出错的指针，读取栈帧。Go 服务卡死：挂上 dlv，逐个查看 goroutine。Python 进程卡住：debugpy、暂停、检查、求值。而大多数智能体还在到处加 print 调试。
 
-![Continuum TUI：针对 /tmp/omp-native/demo 原生二进制的实时 lldb-dap 会话。Adapter=lldb-dap，Status=stopped，Frame=xorshift32，指令指针 0x10000055C，位置 demo.c:6:10。调试作用域和变量卡片显示局部变量（x = 57351），智能体验证了计算：x 从 7 变为 57351（= 7 ^ (7<<13)）。](https://cdn.stencil.so/omp/clips/dap-poster.webp)
+![Continuum TUI：针对 /tmp/continuum-native/demo 原生二进制的实时 lldb-dap 会话。Adapter=lldb-dap，Status=stopped，Frame=xorshift32，指令指针 0x10000055C，位置 demo.c:6:10。调试作用域和变量卡片显示局部变量（x = 57351），智能体验证了计算：x 从 7 变为 57351（= 7 ^ (7<<13)）。](https://cdn.stencil.so/omp/clips/dap-poster.webp)
 
 _[观看录屏 ↗](https://cdn.stencil.so/omp/clips/dap.mp4)_
 
@@ -197,7 +197,7 @@ _[观看录屏 ↗](https://cdn.stencil.so/omp/clips/web.mp4)_
 
 ### 15 · 直接用你仓库里现成的配置
 
-你们团队已经提交到仓库里的项目文件，Continuum 都会按原本的格式直接读取——`AGENTS.md`、`CLAUDE.md`、`.claude/` 下的技能、命令和 MCP 服务器、Codex 的 `.codex/config.toml` 和技能、OpenCode 的 `opencode.json`，以及 `.agents/`。主目录仍然是你自己的：Continuum 绝不读取其他工具的 `~/` 配置；如果你以前开过这个选项，Continuum 会弹一次提示，问你要不要把这些配置复制或软链接到 `~/.omp/agent`。
+你们团队已经提交到仓库里的项目文件，Continuum 都会按原本的格式直接读取——`AGENTS.md`、`CLAUDE.md`、`.claude/` 下的技能、命令和 MCP 服务器、Codex 的 `.codex/config.toml` 和技能、OpenCode 的 `opencode.json`，以及 `.agents/`。主目录仍然是你自己的：Continuum 绝不读取其他工具的 `~/` 配置；如果你以前开过这个选项，Continuum 会弹一次提示，问你要不要把这些配置复制或软链接到 `~/.continuum/agent`。
 
 ### 16 · continuum commit：原子拆分，校验过的提交信息
 
@@ -331,7 +331,7 @@ Ollama `local` · Ollama Cloud · LM Studio `local` · llama.cpp `local` · vLLM
 
 ### 自定义 OpenAI 兼容提供商
 
-在 `~/.omp/agent/models.yml` 中定义自定义提供商：
+在 `~/.continuum/agent/models.yml` 中定义自定义提供商：
 
 ```yaml
 providers:
@@ -348,7 +348,7 @@ providers:
 
 运行 `continuum models spark` 确认能发现该提供商的模型。然后运行 `continuum setup` 并在选择默认模型的步骤中选中它，或在会话中打开 `/model` 将其分配给 `default` 角色。
 
-如果不想通过选择器，也可以直接在 `~/.omp/agent/config.yml` 中预先配置默认模型：
+如果不想通过选择器，也可以直接在 `~/.continuum/agent/config.yml` 中预先配置默认模型：
 
 ```yaml
 modelRoles:
@@ -357,7 +357,7 @@ modelRoles:
 
 ### 让路由真正好用的四个开关
 
-- **自定义提供商** — 在 `~/.omp/agent/models.yml` 中声明任何支持以下协议的服务：`openai-completions`、`openai-responses`、`openai-codex-responses`、`azure-openai-responses`、`anthropic-messages`、`bedrock-converse-stream`、`google-generative-ai`、`google-vertex`、`typesafe`、`openrouter-decisions`、`openai-decisions` 或 `workers-ai-systemone`（后几个为评判类 API）。
+- **自定义提供商** — 在 `~/.continuum/agent/models.yml` 中声明任何支持以下协议的服务：`openai-completions`、`openai-responses`、`openai-codex-responses`、`azure-openai-responses`、`anthropic-messages`、`bedrock-converse-stream`、`google-generative-ai`、`google-vertex`、`typesafe`、`openrouter-decisions`、`openai-decisions` 或 `workers-ai-systemone`（后几个为评判类 API）。
 - **回退链** — 在 `retry.fallbackChains` 下按角色或按模型配置回退链。当主模型返回 429 或触及配额上限时，链中下一项接管本轮剩余部分——冷却后自动恢复。
 - **按路径限定模型** — 给 `enabledModels` 和 `disabledProviders` 条目加上 `path:` 前缀，即可在某个仓库固定一组不同的模型，而无需改动全局配置。限定条目覆盖该路径及其下所有内容。
 - **轮换凭据** — 为每个提供商叠加多个 API 密钥，运行时会按会话亲和性轮换，并对每个凭据单独退避。适合一个密钥中午前就会把配额烧光的情况。
@@ -429,21 +429,21 @@ Exa 也可以通过 `/login exa` 存储 API 密钥；显式选择无密钥模式
 
 六个 crate，一个按平台打包的 N-API 插件。搜索、shell、AST、语法高亮、PTY、桌面控制、图像解码、BPE 计数——全部在 libuv 线程池中进程内完成。热路径上没有 fork/exec。shell 是我们自己的 bash 5.3 引擎，58 个命令行工具——coreutils、findutils、sed、jq、基于 ripgrep 的 grep、fd、diff、moreutils——被移植进 builtins crate，直接编译进 shell。
 
-- Crate：`omp-natives`、`omp-shell`、`omp-ast`、`omp-iso`、`omp-voice`、`omp-xfs`
+- Crate：`continuum-natives`、`continuum-shell`、`continuum-ast`、`continuum-iso`、`continuum-voice`、`continuum-xfs`
 - 平台：`linux-x64`、`linux-arm64`、`darwin-x64`、`darwin-arm64`、`win32-x64`、`win32-arm64`——x64 提供单个 x86-64-v2 二进制，运行时按 CPU 特性分派
 
 按 crate 统计（仅代码行）：
 
 | Crate      | 功能                                                                         | ~代码行 |
 | ---------- | ---------------------------------------------------------------------------- | ------: |
-| omp-shell   | 内嵌 bash 引擎 · 持久会话 · 进程内 coreutils 调度 · 输出精简器               |  38,000 |
-| omp-natives | N-API 接口层——下表中的所有模块                                               |  25,000 |
-| omp-xfs  | 并行遍历器 · 目录列表缓存 · glob · 为 natives 和 shell 的 rg/grep/fd 提供正则搜索 | 11,400 |
-| omp-iso     | 工作区隔离 · apfs · btrfs · zfs · reflink · overlayfs · projfs · rcopy        |   3,300 |
-| omp-ast     | tree-sitter + ast-grep 匹配、代码块解析、结构化摘要                          |   2,900 |
-| omp-voice   | 音频采集/播放 · Opus · 实时 WebRTC                                           |   1,000 |
+| continuum-shell   | 内嵌 bash 引擎 · 持久会话 · 进程内 coreutils 调度 · 输出精简器               |  38,000 |
+| continuum-natives | N-API 接口层——下表中的所有模块                                               |  25,000 |
+| continuum-xfs  | 并行遍历器 · 目录列表缓存 · glob · 为 natives 和 shell 的 rg/grep/fd 提供正则搜索 | 11,400 |
+| continuum-iso     | 工作区隔离 · apfs · btrfs · zfs · reflink · overlayfs · projfs · rcopy        |   3,300 |
+| continuum-ast     | tree-sitter + ast-grep 匹配、代码块解析、结构化摘要                          |   2,900 |
+| continuum-voice   | 音频采集/播放 · Opus · 实时 WebRTC                                           |   1,000 |
 
-`omp-natives` 内部的模块明细（省略胶水代码和测试）：
+`continuum-natives` 内部的模块明细（省略胶水代码和测试）：
 
 | 模块          | 功能                                                                  | 基于                                      | ~代码行 |
 | ------------- | --------------------------------------------------------------------- | ----------------------------------------- | ------: |
@@ -485,12 +485,12 @@ TUI 是默认界面。工具调用渲染为卡片，编辑在写入磁盘前可�
 
 ### SDK——嵌入 Node
 
-`@oh-my-pi/pi-coding-agent`
+`@swcstudio/continuum-coding-agent`
 
 Node 和 TypeScript 宿主可以直接引入引擎。该包导出 `ModelRegistry`、`SessionManager`、`createAgentSession` 和 `discoverAuthStorage`；会话会发出带类型的事件供你订阅。
 
 ```ts
-import { ModelRegistry, SessionManager, createAgentSession, discoverAuthStorage } from "@oh-my-pi/pi-coding-agent";
+import { ModelRegistry, SessionManager, createAgentSession, discoverAuthStorage } from "@swcstudio/continuum-coding-agent";
 
 const auth = await discoverAuthStorage();
 const models = new ModelRegistry(auth);
@@ -586,7 +586,7 @@ bun setup
 bun dev
 ```
 
-`bun setup` 会安装 Bun 工作区依赖并构建 `@oh-my-pi/pi-natives`。修改 Rust crate 或 `packages/natives` 后，请重新运行 `bun run build:native`。
+`bun setup` 会安装 Bun 工作区依赖并构建 `@swcstudio/continuum-natives`。修改 Rust crate 或 `packages/natives` 后，请重新运行 `bun run build:native`。
 
 Nix 用户可以获得固定版本的 Bun 和 Rust 工具链以及所有原生构建依赖：
 
@@ -596,7 +596,7 @@ bun setup
 bun dev
 ```
 
-使用 `nix build .#omp` 构建并冒烟测试可分发的 Nix 包。Wayland 屏幕录制支持默认关闭（将 libpipewire 加入插件的库搜索路径会增加约 750 MB 的运行时闭包）；可通过 `omp.override { withWaylandScreencast = true; }` 开启。发布构建使用 fat LTO 链接 `omp-natives`；`omp.override { withFatLto = false; }` 改用 thin LTO，本地重新构建会快得多。Rust 依赖和原生插件在不同的 derivation 中构建，因此修改 Rust 代码会复用已编译的依赖，修改 TypeScript 会复用已构建的插件。`nix/bun.nix` 只在 `bun.lock` 变化时生成；发布时会自动重新生成。依赖变更后，请运行：
+使用 `nix build .#continuum` 构建并冒烟测试可分发的 Nix 包。Wayland 屏幕录制支持默认关闭（将 libpipewire 加入插件的库搜索路径会增加约 750 MB 的运行时闭包）；可通过 `continuum.override { withWaylandScreencast = true; }` 开启。发布构建使用 fat LTO 链接 `continuum-natives`；`continuum.override { withFatLto = false; }` 改用 thin LTO，本地重新构建会快得多。Rust 依赖和原生插件在不同的 derivation 中构建，因此修改 Rust 代码会复用已编译的依赖，修改 TypeScript 会复用已构建的插件。`nix/bun.nix` 只在 `bun.lock` 变化时生成；发布时会自动重新生成。依赖变更后，请运行：
 
 ```sh
 bun run gen:nix
@@ -612,7 +612,7 @@ bun dev -- --version
 
 #### Apple Silicon 上的 Nix 构建
 
-在 Apple Silicon 上，`nix build .#omp` 会使用 nixpkgs 的 Swift 编译器和 `apple-sdk_27` 编译 Apple Foundation Models bridge。构建过程不会使用宿主机的 Xcode 或 Command Line Tools。如果无法编译该 bridge，构建会直接失败，而不是发布一个缺少 bridge 的版本。这两者都只是构建期依赖。要使用这些模型，仍需要 macOS 27+、受支持的设备，并开启 Apple Intelligence。如需在不包含该 bridge 的情况下构建，请使用 `omp.override { withAppleFm = false; }`。
+在 Apple Silicon 上，`nix build .#continuum` 会使用 nixpkgs 的 Swift 编译器和 `apple-sdk_27` 编译 Apple Foundation Models bridge。构建过程不会使用宿主机的 Xcode 或 Command Line Tools。如果无法编译该 bridge，构建会直接失败，而不是发布一个缺少 bridge 的版本。这两者都只是构建期依赖。要使用这些模型，仍需要 macOS 27+、受支持的设备，并开启 Apple Intelligence。如需在不包含该 bridge 的情况下构建，请使用 `continuum.override { withAppleFm = false; }`。
 
 ### 调试命令
 
@@ -626,35 +626,35 @@ bun dev -- --version
 
 | 包                                                                            | 说明                                                       |
 | ----------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| **[@oh-my-pi/collab-web](packages/collab-web)**                               | 协作实时会话的浏览器访客客户端、模拟宿主和本地中继         |
-| **[@oh-my-pi/pi-ai](packages/ai)**                                            | 支持流式输出和模型/提供商集成的多提供商 LLM 客户端         |
-| **[@oh-my-pi/pi-catalog](packages/catalog)**                                  | 模型目录：内置模型数据库、提供商描述符和模型身份识别       |
-| **[@oh-my-pi/pi-agent-core](packages/agent)**                                 | 支持工具调用和状态管理的智能体运行时                       |
-| **[@oh-my-pi/pi-coding-agent](packages/coding-agent)**                        | 交互式编程智能体 CLI 和 SDK                                |
-| **[@oh-my-pi/pi-tui](packages/tui)**                                            | 终端 UI 库：同一组件树，渲染为终端行或原生 TSP             |
-| **[@oh-my-pi/pi-natives](packages/natives)**                                  | 用于 grep、shell、图像、文本、语法高亮等功能的 N-API 绑定  |
-| **[@oh-my-pi/omp-stats](packages/stats)**                                     | AI 使用统计的本地可观测性面板                              |
-| **[@oh-my-pi/omptype](packages/omptype)**                                     | 兼容 ArkType、带惰性 JIT 编译的 schema 校验库              |
-| **[@oh-my-pi/pi-utils](packages/utils)**                                      | 共享工具库（日志、流、目录/环境/进程辅助函数）             |
-| **[@oh-my-pi/pi-wire](packages/wire)**                                        | 协作实时会话共享的协议类型和中继常量                       |
-| **[@oh-my-pi/pi-mnemopi](packages/mnemopi)**                                  | 面向 Continuum 智能体的本地 SQLite 记忆引擎                      |
-| **[@oh-my-pi/snapcompact](packages/snapcompact)**                             | 位图帧上下文压缩包及 SQuAD 评测套件                        |
-| **[@oh-my-pi/browser-relay](packages/browser-relay)**                         | 让 Eval 浏览器 API 驱动你现有标签页的 Chrome 扩展          |
-| **[@oh-my-pi/pi-metaharness](packages/metaharness)**                          | 统一的基准测试运行器、Harbor 运行存储、REST/SSE API、实时面板 |
-| **[@oh-my-pi/typescript-edit-benchmark](packages/typescript-edit-benchmark)** | 基于 TypeScript 源码变异构建的编辑基准测试套件             |
+| **[@swcstudio/continuum-collab-web](packages/collab-web)**                               | 协作实时会话的浏览器访客客户端、模拟宿主和本地中继         |
+| **[@swcstudio/continuum-ai](packages/ai)**                                            | 支持流式输出和模型/提供商集成的多提供商 LLM 客户端         |
+| **[@swcstudio/continuum-catalog](packages/catalog)**                                  | 模型目录：内置模型数据库、提供商描述符和模型身份识别       |
+| **[@swcstudio/continuum-agent-core](packages/agent)**                                 | 支持工具调用和状态管理的智能体运行时                       |
+| **[@swcstudio/continuum-coding-agent](packages/coding-agent)**                        | 交互式编程智能体 CLI 和 SDK                                |
+| **[@swcstudio/continuum-tui](packages/tui)**                                            | 终端 UI 库：同一组件树，渲染为终端行或原生 TSP             |
+| **[@swcstudio/continuum-natives](packages/natives)**                                  | 用于 grep、shell、图像、文本、语法高亮等功能的 N-API 绑定  |
+| **[@swcstudio/continuum-stats](packages/stats)**                                     | AI 使用统计的本地可观测性面板                              |
+| **[@swcstudio/continuum-schema](packages/schema)**                                     | 兼容 ArkType、带惰性 JIT 编译的 schema 校验库              |
+| **[@swcstudio/continuum-utils](packages/utils)**                                      | 共享工具库（日志、流、目录/环境/进程辅助函数）             |
+| **[@swcstudio/continuum-wire](packages/wire)**                                        | 协作实时会话共享的协议类型和中继常量                       |
+| **[@swcstudio/continuum-mnemopi](packages/mnemopi)**                                  | 面向 Continuum 智能体的本地 SQLite 记忆引擎                      |
+| **[@swcstudio/continuum-snapcompact](packages/snapcompact)**                             | 位图帧上下文压缩包及 SQuAD 评测套件                        |
+| **[@swcstudio/continuum-browser-relay](packages/browser-relay)**                         | 让 Eval 浏览器 API 驱动你现有标签页的 Chrome 扩展          |
+| **[@swcstudio/continuum-metaharness](packages/metaharness)**                          | 统一的基准测试运行器、Harbor 运行存储、REST/SSE API、实时面板 |
+| **[@swcstudio/continuum-typescript-edit-benchmark](packages/typescript-edit-benchmark)** | 基于 TypeScript 源码变异构建的编辑基准测试套件             |
 
 ### Rust Crate
 
 | Crate                                      | 说明                                                                                     |
 | ------------------------------------------ | ---------------------------------------------------------------------------------------- |
-| **[omp-natives](crates/natives)**        | `@oh-my-pi/pi-natives` 使用的核心 Rust 原生插件（N-API `cdylib`）；聚合下列各 crate      |
-| **[omp-shell](crates/shell)**            | 内嵌的 bash 5.3 引擎（解析器、虚拟机、进程创建、会话）、PTY 和进程管理                   |
-| **[omp-ast](crates/ast)**                | 基于 tree-sitter 的代码摘要器和 AST 工具（50+ 种语言语法）                               |
-| **[omp-iso](crates/iso)**                | 任务隔离后端解析器：APFS 克隆、btrfs/zfs reflink、overlayfs、projfs、rcopy               |
-| **[omp-voice](crates/voice)**            | 音频采集/播放、Opus 编解码和实时 WebRTC 流式传输基础组件                                 |
-| **[omp-xfs](crates/xfs)**          | 为 natives 和 shell 提供并行的 ignore 感知遍历器、目录列表缓存、glob 和内容搜索          |
-| **[omp-edit](crates/edit)**              | `edit` 工具背后的编辑引擎：基于行锚点的 patch/hashline 模式、流式预览、原子化应用        |
-| **[omp-builtins](crates/builtins)**      | 67 个进程内命令行工具以及进程内建命令（ps、top、pgrep、pkill 等）                        |
+| **[continuum-natives](crates/natives)**        | `@swcstudio/continuum-natives` 使用的核心 Rust 原生插件（N-API `cdylib`）；聚合下列各 crate      |
+| **[continuum-shell](crates/shell)**            | 内嵌的 bash 5.3 引擎（解析器、虚拟机、进程创建、会话）、PTY 和进程管理                   |
+| **[continuum-ast](crates/ast)**                | 基于 tree-sitter 的代码摘要器和 AST 工具（50+ 种语言语法）                               |
+| **[continuum-iso](crates/iso)**                | 任务隔离后端解析器：APFS 克隆、btrfs/zfs reflink、overlayfs、projfs、rcopy               |
+| **[continuum-voice](crates/voice)**            | 音频采集/播放、Opus 编解码和实时 WebRTC 流式传输基础组件                                 |
+| **[continuum-xfs](crates/xfs)**          | 为 natives 和 shell 提供并行的 ignore 感知遍历器、目录列表缓存、glob 和内容搜索          |
+| **[continuum-edit](crates/edit)**              | `edit` 工具背后的编辑引擎：基于行锚点的 patch/hashline 模式、流式预览、原子化应用        |
+| **[continuum-builtins](crates/builtins)**      | 67 个进程内命令行工具以及进程内建命令（ps、top、pgrep、pkill 等）                        |
 
 ## 参与贡献
 

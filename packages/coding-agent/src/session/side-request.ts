@@ -4,8 +4,12 @@
  * role). One request is tried against each usable model of the role's chain,
  * under the session's credentials, cost gate, telemetry, and offline policy.
  */
-import { type AgentTelemetryConfig, instrumentedCompleteSimple, resolveTelemetry } from "@oh-my-pi/pi-agent-core";
-import { logger } from "@oh-my-pi/pi-utils";
+import {
+	type AgentTelemetryConfig,
+	instrumentedCompleteSimple,
+	resolveTelemetry,
+} from "@swcstudio/continuum-agent-core";
+import { logger } from "@swcstudio/continuum-utils";
 import {
 	type AssistantMessage,
 	type Model,
@@ -14,8 +18,8 @@ import {
 	type Tool,
 	type ToolChoice,
 	type UserMessage,
-} from "@oh-my-pi/pi-ai";
-import { markPerCallContextMessage } from "@oh-my-pi/pi-ai/utils/block-symbols";
+} from "@swcstudio/continuum-ai";
+import { markPerCallContextMessage } from "@swcstudio/continuum-ai/utils/block-symbols";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { ModelRegistry } from "../config/model-registry";
 import { resolveRoleChain } from "../config/model-resolver";
@@ -23,7 +27,7 @@ import { providerRoleCandidatePool, roleCandidatePool } from "../config/model-ro
 import type { Settings } from "../config/settings";
 import type { CostGateApi } from "./cost-gate";
 import { cfgProvidersMaxInFlightRequests } from "./settings";
-import { type Returned, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** The session plumbing every side request runs under. */
 export interface SideRequestOptions {

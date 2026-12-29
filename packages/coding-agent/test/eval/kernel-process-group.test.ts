@@ -27,7 +27,7 @@ function processGroupExists(pid: number): boolean {
 }
 
 test("only signals a real child pid's group, never the degenerate kill(2) targets", () => {
-	// `-0` would signal omp's own process group and `-1` every process the user can reach.
+	// `-0` would signal continuum's own process group and `-1` every process the user can reach.
 	for (const pid of [0, 1, -42, undefined, Number.NaN, 12.5]) {
 		expect(isSignalableProcessGroup(pid)).toBe(false);
 		expect(killProcessGroup(pid, "SIGKILL")).toBe(false);
@@ -137,7 +137,7 @@ describe("BaseKernel shutdown", () => {
 	test.skipIf(!POSIX).each(["graceful", "timeout"] as const)(
 		"kills TERM-resistant descendants after a %s leader exit",
 		async exitMode => {
-			const pidFile = `/tmp/omp-kernel-process-group-${process.pid}-${Date.now()}`;
+			const pidFile = `/tmp/continuum-kernel-process-group-${process.pid}-${Date.now()}`;
 			const child = `sh -c 'trap "" TERM; echo ready > "$1"; exec sleep 30' sh '${pidFile}' &`;
 			const command =
 				exitMode === "graceful"

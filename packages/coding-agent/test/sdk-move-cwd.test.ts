@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { memoryBeforeCwdMove, rebindMemoryBackendForCwd } from "@oh-my-pi/pi-coding-agent/hindsight/backend";
-import type { CreateAgentSessionOptions } from "@oh-my-pi/pi-coding-agent/sdk";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { executeAcpBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/acp-builtins";
-import { getProjectAgentDir, getProjectDir, setProjectDir } from "@oh-my-pi/pi-utils";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { memoryBeforeCwdMove, rebindMemoryBackendForCwd } from "@swcstudio/continuum-coding-agent/hindsight/backend";
+import type { CreateAgentSessionOptions } from "@swcstudio/continuum-coding-agent/sdk";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { executeAcpBuiltinSlashCommand } from "@swcstudio/continuum-coding-agent/slash-commands/acp-builtins";
+import { getProjectAgentDir, getProjectDir, setProjectDir } from "@swcstudio/continuum-utils";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
 describe("createAgentSession cwd after /move", () => {

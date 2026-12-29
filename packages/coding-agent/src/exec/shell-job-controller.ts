@@ -1,5 +1,5 @@
-import type { Shell, ShellDeadline, ShellJobEvent, ShellJobExit, ShellJobInfo } from "@oh-my-pi/pi-natives";
-import { formatDuration, logger, prompt, sanitizeText, spillUrl } from "@oh-my-pi/pi-utils";
+import type { Shell, ShellDeadline, ShellJobEvent, ShellJobExit, ShellJobInfo } from "@swcstudio/continuum-natives";
+import { formatDuration, logger, prompt, sanitizeText, spillUrl } from "@swcstudio/continuum-utils";
 import {
 	AsyncJobError,
 	formatAsyncJobLabel,
@@ -25,7 +25,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export type ShellJobTimeout = { kind: "omitted" } | { kind: "finite"; deadline: ShellDeadline } | { kind: "unlimited" };
 

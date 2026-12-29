@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import type { ExtensionEvent } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import type { AgentEndEvent } from "@oh-my-pi/pi-coding-agent/extensibility/shared-events";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TodoTool } from "@oh-my-pi/pi-coding-agent/tools";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import type { ExtensionEvent } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import type { AgentEndEvent } from "@swcstudio/continuum-coding-agent/extensibility/shared-events";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TodoTool } from "@swcstudio/continuum-coding-agent/tools";
 import { assistantMessage, emitTurnEnd, useSessionHarness } from "./helpers/agent-session-8";
 
 /**

@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import * as oauthUtils from "@oh-my-pi/pi-ai/registry/oauth";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import * as oauthUtils from "@swcstudio/continuum-ai/registry/oauth";
 import { ModelRegistry } from "../../src/config/model-registry";
 import { anthropicSlowModeLanes } from "../../src/session/anthropic-slow-mode";
 import type { MainThreadLink } from "../../src/thread/protocol";
@@ -37,7 +37,7 @@ describe("auth thread service", () => {
 	let probe: AuthProbe;
 
 	beforeEach(async () => {
-		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-auth-thread-"));
+		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-auth-thread-"));
 		store = await SqliteAuthCredentialStore.open(path.join(tempDir, "agent.db"));
 		storage = new AuthStorage(store);
 		vi.spyOn(oauthUtils, "getOAuthApiKey").mockImplementation(async (provider, credentials) => {

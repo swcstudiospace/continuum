@@ -563,7 +563,7 @@ pub fn limit(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 		}
 		let mut ret = 0;
 		let mut it = args.iter();
-		if let Some(code) = omp_continuum::try_unfold(|| -> std::ops::ControlFlow<Option<_>> {
+		if let Some(code) = continuum_kernel::try_unfold(|| -> std::ops::ControlFlow<Option<_>> {
 			let Some(s) = it.next() else {
 				return std::ops::ControlFlow::Break(None);
 			};
@@ -706,7 +706,7 @@ fn ulimit_in(ctx: &mut Ctx<'_, '_>, st: &mut State, args: &[BString]) -> i32 {
 	let (mut resmask, mut hard, mut soft, mut nres, mut all, mut ret) =
 		(0u64, false, false, 0, false, 0);
 	let mut i = 0;
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		let options: Option<&[u8]> = args.get(i).map(|w| w.as_slice());
 		if options == Some(&b"-"[..]) {
 			ctx.usage("missing option letter");
@@ -717,7 +717,7 @@ fn ulimit_in(ctx: &mut Ctx<'_, '_>, st: &mut State, args: &[BString]) -> i32 {
 		if let Some(word) = options.filter(|o| o.first() == Some(&b'-')) {
 			i += 1;
 			let mut j = 1;
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 				if j >= word.len() {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}
@@ -853,7 +853,7 @@ fn ulimit_in(ctx: &mut Ctx<'_, '_>, st: &mut State, args: &[BString]) -> i32 {
 		std::ops::ControlFlow::Break(value) => return value,
 	}
 	let mut res = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if resmask == 0 {
 			return Some(());
 		}

@@ -1,22 +1,22 @@
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import * as mcpModule from "@oh-my-pi/pi-coding-agent/mcp";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
+import * as mcpModule from "@swcstudio/continuum-coding-agent/mcp";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
 import {
 	MCP_CONNECTION_STATUS_EVENT_CHANNEL,
 	type McpConnectionStatusEvent,
-} from "@oh-my-pi/pi-coding-agent/mcp/startup-events";
-import { MCPCommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/mcp-command-controller";
+} from "@swcstudio/continuum-coding-agent/mcp/startup-events";
+import { MCPCommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/mcp-command-controller";
 import {
 	type MCPAddWizardDeps,
 	MCPAddWizardModel,
 	type MCPAddWizardOAuthResult,
-} from "@oh-my-pi/pi-coding-agent/ui/overlays/panels/mcp-add-wizard-model";
-import { initTheme } from "@oh-my-pi/pi-coding-agent/ui/theme/service";
-import * as piUtils from "@oh-my-pi/pi-utils";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import { corpusEnvironment } from "@oh-my-pi/pi-tui/testing/corpus";
+} from "@swcstudio/continuum-coding-agent/ui/overlays/panels/mcp-add-wizard-model";
+import { initTheme } from "@swcstudio/continuum-coding-agent/ui/theme/service";
+import * as piUtils from "@swcstudio/continuum-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
+import { corpusEnvironment } from "@swcstudio/continuum-tui/testing/corpus";
 import { createInteractiveModeContext, renderTranscript } from "../helpers/interactive-mode-context";
 import { transcriptText } from "../helpers/mode-terminal";
 import { useModeHarness } from "../helpers/tcodingagen19";
@@ -30,7 +30,7 @@ describe("PR 5: MCP connecting banners, spinners, and wizard health checks", () 
 	const h = useModeHarness({ eventBus: true });
 
 	it("emits disconnected/failed on abort and missing/auth-failed reconnect, clearing mcp-status banner", async () => {
-		using dir = TempDir.createSync("@omp-mcp-pr5-");
+		using dir = TempDir.createSync("@continuum-mcp-pr5-");
 		const manager = new MCPManager(dir.path());
 		const events: McpConnectionStatusEvent[] = [];
 		const unsub = manager.addConnectionStatusListener(event => events.push(event));
@@ -99,7 +99,7 @@ describe("PR 5: MCP connecting banners, spinners, and wizard health checks", () 
 	});
 
 	it("settles mcpConnectingBlock with error text and stops 80ms interval when refreshMCPTools throws", async () => {
-		using dir = TempDir.createSync("@omp-mcp-cmd-");
+		using dir = TempDir.createSync("@continuum-mcp-cmd-");
 		vi.spyOn(piUtils, "getProjectDir").mockReturnValue(dir.path());
 		vi.useFakeTimers();
 		try {

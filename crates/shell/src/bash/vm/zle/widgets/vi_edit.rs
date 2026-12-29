@@ -184,7 +184,7 @@ pub fn vireplacechars(zw: &mut Zw<'_, '_>) -> WResult {
 				b = ed.line.len();
 			}
 			n = i64::try_from(b - a).unwrap_or(i64::MAX);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if a >= b {
 					return Some(());
 				}
@@ -195,7 +195,7 @@ pub fn vireplacechars(zw: &mut Zw<'_, '_>) -> WResult {
 			ed.region_active = 0;
 		} else {
 			let mut pos = ed.cs;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if n <= 0 {
 					return Some(());
 				}
@@ -270,10 +270,10 @@ pub fn vi_join(zle: &mut Zle, ed: &mut Editor) -> i32 {
 			return 1;
 		}
 	}
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		ed.cs = x + 1;
 		let pos = ed.cs;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(ed.cs != len(ed) && iblank(ed.line[ed.cs])) {
 				return Some(());
 			}
@@ -327,7 +327,7 @@ pub fn viswapcase(zw: &mut Zw<'_, '_>) -> WResult {
 	if ed.cs == eol {
 		return WResult::Done(1);
 	}
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(ed.cs < eol && n > 0) {
 			return Some(());
 		}
@@ -491,7 +491,7 @@ pub fn vi_backward_kill_word(zle: &mut Zle, ed: &mut Editor) -> i32 {
 		return 1;
 	}
 	(0..n).for_each(|_| {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if x <= lim {
 				return Some(());
 			}
@@ -507,7 +507,7 @@ pub fn vi_backward_kill_word(zle: &mut Zle, ed: &mut Editor) -> i32 {
 			let mut pos = x;
 			utils::decpos(ed, &mut pos);
 			let cc = wordclass(ed.line[pos]);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				x = pos;
 				if x <= lim {
 					return Some(());

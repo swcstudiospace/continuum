@@ -1,9 +1,9 @@
 /** Derives per-label output-schema section shapes for incremental yield assembly. */
-import { dereferenceJsonSchema } from "@oh-my-pi/pi-ai/utils/schema";
+import { dereferenceJsonSchema } from "@swcstudio/continuum-ai/utils/schema";
 import type { YieldSectionShapes } from "./yield-sections";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { buildOutputValidator } from "../tools/output-schema-validator";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** True when `value` is a JSON-schema node whose instances are arrays. */
 function isArrayTypedSchema(value: unknown): boolean {

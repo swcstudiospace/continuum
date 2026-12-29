@@ -3,23 +3,23 @@ import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { FileEntry, SessionHeader } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { closeSessionIndex } from "@oh-my-pi/pi-coding-agent/session/session-index";
-import { resolveResumableSession } from "@oh-my-pi/pi-coding-agent/session/session-listing";
-import { loadEntriesFromFile } from "@oh-my-pi/pi-coding-agent/session/session-loader";
-import { applyMoveControl } from "@oh-my-pi/pi-coding-agent/session/live-project-move";
-import { Agent, agentPauseGate } from "@oh-my-pi/pi-agent-core";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { stripOuterDoubleQuotes } from "@oh-my-pi/pi-coding-agent/tools/path-utils";
-import { getConfigRootDir, setAgentDir, spillFileName } from "@oh-my-pi/pi-utils";
+import type { FileEntry, SessionHeader } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { closeSessionIndex } from "@swcstudio/continuum-coding-agent/session/session-index";
+import { resolveResumableSession } from "@swcstudio/continuum-coding-agent/session/session-listing";
+import { loadEntriesFromFile } from "@swcstudio/continuum-coding-agent/session/session-loader";
+import { applyMoveControl } from "@swcstudio/continuum-coding-agent/session/live-project-move";
+import { Agent, agentPauseGate } from "@swcstudio/continuum-agent-core";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async/job-manager";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { stripOuterDoubleQuotes } from "@swcstudio/continuum-coding-agent/tools/path-utils";
+import { getConfigRootDir, setAgentDir, spillFileName } from "@swcstudio/continuum-utils";
 import { makeAssistantMessage } from "./helpers";
 
 async function headerOf(file: string): Promise<SessionHeader | undefined> {
@@ -84,10 +84,10 @@ describe("SessionManager.moveTo", () => {
 	let testAgentDir: string;
 	let cwdA: string;
 	let cwdB: string;
-	const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
+	const originalAgentDir = process.env.CONTINUUM_CODING_AGENT_DIR;
 
 	beforeEach(async () => {
-		testAgentDir = await fsp.mkdtemp(path.join(os.tmpdir(), "omp-move-test-"));
+		testAgentDir = await fsp.mkdtemp(path.join(os.tmpdir(), "continuum-move-test-"));
 		setAgentDir(testAgentDir);
 		cwdA = path.join(testAgentDir, "cwd-a");
 		cwdB = path.join(testAgentDir, "cwd-b");
@@ -99,7 +99,7 @@ describe("SessionManager.moveTo", () => {
 		// Title changes open history.db under testAgentDir; Windows cannot delete an open file.
 		closeSessionIndex();
 		setAgentDir(originalAgentDir || path.join(getConfigRootDir(), "agent"));
-		if (!originalAgentDir) delete process.env.PI_CODING_AGENT_DIR;
+		if (!originalAgentDir) delete process.env.CONTINUUM_CODING_AGENT_DIR;
 		await fsp.rm(testAgentDir, { recursive: true, force: true });
 	});
 

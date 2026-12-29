@@ -1,5 +1,5 @@
 /** The loudness of float PCM `samples` as their RMS, clamped to 0–1 (0 for no samples or non-finite input). */
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export function rmsLevel(samples: Float32Array): number {
 	if (samples.length === 0) return 0;

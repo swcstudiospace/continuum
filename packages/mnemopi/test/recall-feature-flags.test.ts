@@ -4,9 +4,9 @@ import {
 	enhancedRecallEnabled,
 	polyphonicRecallEnabled,
 	proactiveLinkingEnabled,
-} from "@oh-my-pi/pi-mnemopi/config";
-import { polyphonicRecallIsEnabled } from "@oh-my-pi/pi-mnemopi/core/polyphonic-recall";
-import { isEnhancedRecallEnabled, isQueryCacheEnabled } from "@oh-my-pi/pi-mnemopi/core/query-cache";
+} from "@swcstudio/continuum-mnemopi/config";
+import { polyphonicRecallIsEnabled } from "@swcstudio/continuum-mnemopi/core/polyphonic-recall";
+import { isEnhancedRecallEnabled, isQueryCacheEnabled } from "@swcstudio/continuum-mnemopi/core/query-cache";
 
 const FEATURES = [
 	["polyphonicRecall", "MNEMOPI_POLYPHONIC_RECALL", polyphonicRecallEnabled, polyphonicRecallIsEnabled],

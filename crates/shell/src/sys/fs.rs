@@ -102,7 +102,7 @@ impl Ahead {
 			if self.buf.is_empty() {
 				self.buf = vec![0; AHEAD].into_boxed_slice();
 			}
-			let n = omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			let n = continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 				match file.read(&mut self.buf) {
 					Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
 					got => return Ok(std::ops::ControlFlow::Break(got?)),
@@ -257,7 +257,7 @@ impl StdFile {
 		use crate::sys::ready;
 		let fd = self.file.as_raw_fd();
 		let mut done = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 			|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				if done >= buf.len() {
 					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -515,13 +515,13 @@ impl File for StdFile {
 /// ([`crate::bash::fs::url_root_len`]) names no host file: `NotFound`, rather
 /// than a lookup relative to the process's working directory. On Windows a
 /// POSIX alias (`/dev/null`, `/tmp`, Git's `/usr/bin`) is the file it names
-/// ([`omp_vfs::msys::native`]).
+/// ([`continuum_vfs::msys::native`]).
 pub fn host_path(p: &[u8]) -> io::Result<Cow<'_, Path>> {
 	if crate::bash::fs::url_root_len(p).is_some() {
 		return Err(io::Error::from(io::ErrorKind::NotFound));
 	}
 	#[cfg(windows)]
-	if let Some(native) = omp_vfs::msys::native(p) {
+	if let Some(native) = continuum_vfs::msys::native(p) {
 		return Ok(Cow::Owned(native));
 	}
 	p.to_path()
@@ -530,9 +530,9 @@ pub fn host_path(p: &[u8]) -> io::Result<Cow<'_, Path>> {
 }
 
 /// [`host_path`] for a lookup (stat, access, a read-only open): on Windows a
-/// missing `name` finds `name.exe` ([`omp_vfs::msys::with_exe`]).
+/// missing `name` finds `name.exe` ([`continuum_vfs::msys::with_exe`]).
 fn lookup<T>(p: &[u8], op: impl Fn(&Path) -> io::Result<T>) -> io::Result<T> {
-	omp_vfs::msys::with_exe(&host_path(p)?, op)
+	continuum_vfs::msys::with_exe(&host_path(p)?, op)
 }
 
 /// Host path → engine bytes.
@@ -976,7 +976,7 @@ fn temp(purpose: TempPurpose) -> io::Result<TempNode> {
 		return pipe::create(output, TEMP_SEQ.fetch_add(1, Ordering::Relaxed));
 	}
 	let fifo = matches!(purpose, TempPurpose::ProcSub { .. }) && cfg!(unix);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
 		let path = std::env::temp_dir().join(format!("obash-{}-{seq}", std::process::id()));
 		match create_temp_node(&path, fifo) {
@@ -1359,7 +1359,7 @@ fn lock_fd(file: OsHandle, lock: crate::bash::fs::FdLock) -> io::Result<()> {
 		FdLock::Unlock => libc::F_UNLCK,
 	}) as _;
 	lck.l_whence = libc::SEEK_SET as _;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		// SAFETY: `fcntl` on a caller-supplied descriptor with a valid
 		// `flock`; a stale descriptor fails with `EBADF`.
 		if unsafe { libc::fcntl(fd, libc::F_SETLK, &lck) } != -1 {

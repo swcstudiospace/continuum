@@ -209,7 +209,7 @@ fn is_pyright_banner_noise(line: &str) -> bool {
 fn starts_with_dotted_version(s: &str) -> bool {
 	let mut chars = s.chars().peekable();
 	let mut saw_major = false;
-	omp_continuum::unfold(|| match chars.peek() {
+	continuum_kernel::unfold(|| match chars.peek() {
 		Some(&c) => {
 			if c.is_ascii_digit() {
 				saw_major = true;
@@ -376,7 +376,7 @@ fn split_message_and_rule(body: &str) -> Option<(&str, &str)> {
 	let mut idx = bytes.len();
 	// Walk back to the last `"  "` (>=2 spaces) boundary; the tail after it is
 	// the rule-candidate, which itself contains no internal space.
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if idx < 2 {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}

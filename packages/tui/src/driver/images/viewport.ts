@@ -1,12 +1,12 @@
 /** Graphics which are not text cells need explicit clipping/damage in an alternate-screen viewport. */
-import { escapeLength } from "@oh-my-pi/pi-utils/ansi-escape";
+import { escapeLength } from "@swcstudio/continuum-utils/ansi-escape";
 import { stripEscapes } from "../../text/ansi";
 import { padTo, visibleWidth } from "../../text/width";
 import { wrapTmuxPassthrough } from "../mux/tmux";
 import { column } from "../output/ansi";
 import { kittyDeletePlacement } from "./kitty";
 import { type SixelBands, sixelBands, sliceSixel } from "./sixel-window";
-import { type Break, BREAK, each, first as firstKernel, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first as firstKernel, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const ANCHOR = /\x1b7\x1b\[(\d+)A/;
 const TMUX = "\x1bPtmux;";

@@ -47,7 +47,7 @@ pub fn charlen(s: &[u8], i: usize, mb: bool) -> usize {
 pub fn strlen_chars(s: &[u8], mb: bool) -> usize {
 	let mut n = 0;
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
@@ -156,7 +156,7 @@ impl Seps {
 	pub fn new(ifs: &[u8], mb: bool) -> Self {
 		let mut me = Self { sep: [0; 4], wsep: [0; 4], wide: Vec::new(), mb };
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= ifs.len() {
 				return Some(());
 			}
@@ -179,7 +179,7 @@ impl Seps {
 		// converts.
 		if mb {
 			let mut i = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if i >= ifs.len() {
 					return Some(());
 				}
@@ -242,7 +242,7 @@ const fn set_bit(set: &mut [u64; 4], c: u8) {
 /// (Whitespace separators are ASCII, so bytes suffice.)
 pub fn skipwsep(seps: &Seps, s: &[u8], i: &mut usize) -> usize {
 	let mut n = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(*i < s.len() && seps.wsep_at(s, *i)) {
 			return Some(());
 		}
@@ -261,7 +261,7 @@ fn findsep(seps: &Seps, s: &[u8], i: &mut usize, sep: Option<&[u8]>) -> i32 {
 		None => {
 			let start = *i;
 			let mut t = *i;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if t >= s.len() || seps.sep_at(s, t) {
 					return Some(());
 				}
@@ -281,7 +281,7 @@ fn findsep(seps: &Seps, s: &[u8], i: &mut usize, sep: Option<&[u8]>) -> i32 {
 		},
 		Some(sep) => {
 			let mut n = 0;
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 				if *i >= s.len() {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}
@@ -307,7 +307,7 @@ pub fn findword(seps: &Seps, s: &[u8], i: &mut usize, sep: Option<&[u8]>) -> Opt
 	}
 	if let Some(sep) = sep {
 		let mut r = *i;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if findsep(seps, s, i, Some(sep)) != 0 {
 				return Some(());
 			}
@@ -318,7 +318,7 @@ pub fn findword(seps: &Seps, s: &[u8], i: &mut usize, sep: Option<&[u8]>) -> Opt
 		return Some(r);
 	}
 	let mut t = *i;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(t < s.len() && seps.sep_at(s, t)) {
 			return Some(());
 		}
@@ -336,7 +336,7 @@ pub fn wordcount(seps: &Seps, s: &[u8], sep: Option<&[u8]>, mul: i32) -> usize {
 		let mut r = 1;
 		let sl = sep.len();
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let c = findsep(seps, s, &mut i, Some(sep));
 			if c < 0 {
 				return Some(());
@@ -358,7 +358,7 @@ pub fn wordcount(seps: &Seps, s: &[u8], sep: Option<&[u8]>, mul: i32) -> usize {
 	if (i < s.len() && seps.sep_at(s, i)) || (mul < 0 && t != i) {
 		r += 1;
 	}
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
@@ -397,7 +397,7 @@ pub fn spacesplit(seps: &Seps, s: &[u8], allownull: bool) -> Vec<Vec<u8>> {
 	} else if !allownull && t != i {
 		out.push(Vec::new());
 	}
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
@@ -478,7 +478,7 @@ pub fn skipparens(inpar: u8, outpar: u8, s: &[u8], i: &mut usize) -> bool {
 	}
 	let mut level = 1;
 	*i += 1;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(*i < s.len() && level > 0) {
 			return Some(());
 		}
@@ -512,7 +512,7 @@ pub fn casemodify(s: &[u8], how: CaseMod, mb: bool) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len());
 	let mut nextupper = true;
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
@@ -565,7 +565,7 @@ fn casemodify_mb(s: &[u8], how: CaseMod) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len());
 	let mut nextupper = true;
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
@@ -676,7 +676,7 @@ fn printable_at(s: &[u8], u: usize, mb: bool) -> (usize, bool) {
 #[allow(clippy::many_single_char_names, reason = "a direct port of zsh's addunprintable")]
 fn addunprintable(out: &mut Vec<u8>, s: &[u8], a: usize, b: usize) {
 	let mut u = a;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if u >= b {
 			return Some(());
 		}
@@ -743,7 +743,7 @@ pub fn quotestring_comma(s: &[u8], how: Qt, o: QuoteOpts, comma: bool) -> Vec<u8
 		if u < s.len() && is_null(s[u]) {
 			u += 1;
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if u >= s.len() {
 				return Some(());
 			}
@@ -763,7 +763,7 @@ pub fn quotestring_comma(s: &[u8], how: Qt, o: QuoteOpts, comma: bool) -> Vec<u8
 		return v;
 	}
 	if how == Qt::BackslashPattern {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if u >= s.len() {
 				return Some(());
 			}
@@ -779,7 +779,7 @@ pub fn quotestring_comma(s: &[u8], how: Qt, o: QuoteOpts, comma: bool) -> Vec<u8
 	if shownull && s.is_empty() {
 		v.extend_from_slice(b"''");
 	}
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if u >= s.len() {
 			return Some(());
 		}
@@ -788,7 +788,7 @@ pub fn quotestring_comma(s: &[u8], how: Qt, o: QuoteOpts, comma: bool) -> Vec<u8
 		if c == TICK || c == QTICK {
 			v.push(c);
 			u += 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(u < s.len() && s[u] != c) {
 					return Some(());
 				}
@@ -818,7 +818,7 @@ pub fn quotestring_comma(s: &[u8], how: Qt, o: QuoteOpts, comma: bool) -> Vec<u8
 			v.push(s[u]);
 			v.push(s[u + 1]);
 			u += 2;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(u < s.len() && (s[u] != close || level > 0)) {
 					return Some(());
 				}
@@ -895,7 +895,7 @@ pub fn quotestring_comma(s: &[u8], how: Qt, o: QuoteOpts, comma: bool) -> Vec<u8
 				let mut inmath = 1;
 				v.push(c);
 				u += 1;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if u >= s.len() {
 						return Some(());
 					}
@@ -972,7 +972,7 @@ fn nicechar(c: u8, out: &mut Vec<u8>) {
 pub fn nicedupstring(s: &[u8], mb: bool) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
@@ -1076,7 +1076,7 @@ pub fn getkeystring(s: &[u8], how: u32) -> KeyString {
 	// metafication steps.
 	let mut cur: Vec<u8> = Vec::with_capacity(8);
 	// `Some`: an escape or quote ended the string early.
-	let early = omp_continuum::unfold(|| {
+	let early = continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(None);
 		}
@@ -1183,7 +1183,7 @@ pub fn getkeystring(s: &[u8], how: u32) -> KeyString {
 						let lim = (j + 3).min(s.len());
 						let mut k = start;
 						let mut v: u32 = 0;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if k >= lim {
 								return Some(());
 							}
@@ -1264,7 +1264,7 @@ pub fn getkeystring(s: &[u8], how: u32) -> KeyString {
 /// before its first NUL character.
 fn cut_at_nul(out: &mut Vec<u8>) {
 	let mut i = 0;
-	let _ = omp_continuum::unfold(|| {
+	let _ = continuum_kernel::unfold(|| {
 		if i >= out.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}

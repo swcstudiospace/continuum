@@ -2,18 +2,18 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EditTool } from "@oh-my-pi/pi-coding-agent/edit";
-import { createTools, type ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { ReadTool, SNAPSHOT_MAX_BYTES } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { wrapToolWithMetaNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EditTool } from "@swcstudio/continuum-coding-agent/edit";
+import { createTools, type ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ReadTool, SNAPSHOT_MAX_BYTES } from "@swcstudio/continuum-coding-agent/tools/read";
+import { wrapToolWithMetaNotice } from "@swcstudio/continuum-coding-agent/tools/output-meta";
 import {
 	cfgReadDefaultLimit,
 	cfgToolsArtifactSpillThreshold,
 	cfgToolsOutputMaxColumns,
-} from "@oh-my-pi/pi-coding-agent/tools/settings";
-import { hashlineFileHash } from "@oh-my-pi/pi-natives";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/settings";
+import { hashlineFileHash } from "@swcstudio/continuum-natives";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 
 import { fileToolSession, textOutput } from "./helpers/Ucodingagen26";
 

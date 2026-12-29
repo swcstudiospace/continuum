@@ -5,9 +5,9 @@ use std::{
 	time::{SystemTime, UNIX_EPOCH},
 };
 
+use continuum_web::{Hidden, reader, remote, render};
 use napi::{JsString, bindgen_prelude::*};
 use napi_derive::napi;
-use omp_web::{Hidden, reader, remote, render};
 use parking_lot::Mutex;
 
 use crate::{js::into_string, task};
@@ -125,7 +125,7 @@ pub struct ReaderOptions {
 	/// system clock.
 	pub now_ms:           Option<f64>,
 	/// User-agent for site API requests that do not specify one; defaults to
-	/// "omp".
+	/// "continuum".
 	pub api_user_agent:   Option<String>,
 	/// Remote readers in priority order.
 	pub remote:           Option<Vec<ReaderRemoteBackend>>,

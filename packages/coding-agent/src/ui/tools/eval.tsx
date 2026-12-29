@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * `eval`: notebook cells (Python, JavaScript) run in a kernel. Each cell is
  * one run box: a caption when there are several, the source (reflowed for
@@ -10,11 +10,11 @@
  * Terminal look: `eval` (`src/ui/styles/tools/eval.ts`), fed by {@link EvalTerm}.
  */
 
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
-import { splitAroundViews } from "@oh-my-pi/pi-utils/view-split";
-import type { TspAgentProps, TspSpan } from "@oh-my-pi/pi-wire";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
+import { sanitizeText } from "@swcstudio/continuum-utils";
+import { splitAroundViews } from "@swcstudio/continuum-utils/view-split";
+import type { TspAgentProps, TspSpan } from "@swcstudio/continuum-wire";
 import { formatTaskId } from "../../task/task-details";
 import { formatChangesOmitted } from "../../tools/details/bash";
 import {
@@ -36,7 +36,7 @@ import { fileHref } from "./file-common";
 import { registerToolPresenter } from "./registry";
 import { RunBox, RunFoot, type RunFootProps, RunInput, RunOutput, type RunState } from "./run";
 import { toolCallDetail } from "./task/rows";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 interface EvalCellArg {
 	readonly language?: string;
@@ -199,33 +199,35 @@ function StatusEvent(props: {
 	const line = (
 		<row
 			key={items || preview ? "line" : props.nodeKey}
-			role={face.heading ? "omp.tool.eval.status.phase" : "omp.tool.eval.status"}
+			role={face.heading ? "continuum.tool.eval.status.phase" : "continuum.tool.eval.status"}
 			tone={face.failed ? "error" : undefined}
 			gap="sm"
 			align="center"
 		>
-			<icon key="icon" name={face.icon} role="omp.tool.eval.status.icon" />
-			<text key="verb" text={face.verb} truncate="end" role="omp.tool.eval.status.verb" />
-			{target.length > 0 && <text key="target" spans={target} truncate="end" role="omp.tool.eval.status.target" />}
+			<icon key="icon" name={face.icon} role="continuum.tool.eval.status.icon" />
+			<text key="verb" text={face.verb} truncate="end" role="continuum.tool.eval.status.verb" />
+			{target.length > 0 && (
+				<text key="target" spans={target} truncate="end" role="continuum.tool.eval.status.target" />
+			)}
 			{face.error && (
 				<text
 					key="error"
 					spans={[{ t: face.error, s: "error" }]}
 					truncate="end"
-					role="omp.tool.eval.status.error"
+					role="continuum.tool.eval.status.error"
 				/>
 			)}
 			{face.progress !== undefined && (
-				<progress key="progress" value={face.progress} role="omp.tool.eval.status.progress" />
+				<progress key="progress" value={face.progress} role="continuum.tool.eval.status.progress" />
 			)}
-			{facts.length > 0 && <text key="facts" spans={facts} role="omp.tool.eval.status.facts" />}
+			{facts.length > 0 && <text key="facts" spans={facts} role="continuum.tool.eval.status.facts" />}
 		</row>
 	);
 	if (!items && !preview) return line;
 	return (
-		<col key={props.nodeKey} role="omp.tool.eval.status.event" gap="none">
+		<col key={props.nodeKey} role="continuum.tool.eval.status.event" gap="none">
 			{line}
-			{items && <text key="items" spans={items} wrap="word" role="omp.tool.eval.status.items" />}
+			{items && <text key="items" spans={items} wrap="word" role="continuum.tool.eval.status.items" />}
 			{preview && (
 				<code
 					key="preview"
@@ -234,7 +236,7 @@ function StatusEvent(props: {
 						.map(row => plain(row.slice(row.lastIndexOf("\r") + 1)))
 						.slice(0, STATUS_PREVIEW_LINES)
 						.join("\n")}
-					role="omp.tool.eval.status.preview"
+					role="continuum.tool.eval.status.preview"
 					path={face.preview?.path}
 					wrap={false}
 					preview={{ lines: STATUS_PREVIEW_FOLDED }}
@@ -252,9 +254,9 @@ function StatusSection(props: { readonly log: StatusEventLog; readonly expanded:
 	const from = props.expanded ? 0 : Math.max(0, events.length - RUN_STATUS_TAIL);
 	const hidden = from + elided;
 	return (
-		<col key="status" role="omp.run.status" gap="none">
+		<col key="status" role="continuum.run.status" gap="none">
 			{hidden > 0 && (
-				<text key="earlier" spans={[{ t: `${hidden} earlier`, s: "muted" }]} role="omp.run.status.earlier" />
+				<text key="earlier" spans={[{ t: `${hidden} earlier`, s: "muted" }]} role="continuum.run.status.earlier" />
 			)}
 			{events.slice(from).map((event, i) => (
 				<StatusEvent event={event} expanded={props.expanded} nodeKey={`s${hidden + i}`} />
@@ -341,7 +343,7 @@ function AgentSection(props: {
 	const agents = (props.log.statusEvents ?? []).filter(event => event.op === "agent");
 	if (agents.length === 0) return undefined;
 	return (
-		<col key="agents" role="omp.tool.eval.agents" gap="none">
+		<col key="agents" role="continuum.tool.eval.agents" gap="none">
 			{agents.map(event => (
 				<EvalAgent event={event} frozen={props.frozen} cancelled={props.cancelled} />
 			))}
@@ -365,7 +367,7 @@ function TableView(props: { readonly view: Extract<EvalView, { kind: "table" }>;
 				});
 				return { id: `r${r}`, cells: record };
 			})}
-			role="omp.tool.eval.table"
+			role="continuum.tool.eval.table"
 		/>
 	);
 }
@@ -378,7 +380,7 @@ function outputNodes(output: string, views: readonly EvalViewEntry[] | undefined
 			return (
 				<RunOutput
 					output={part.text}
-					role="omp.tool.eval.output"
+					role="continuum.tool.eval.output"
 					previewLines={previewLines}
 					nodeKey={i === 0 ? "output" : `output-${i}`}
 				/>
@@ -421,7 +423,7 @@ function CellBox(props: { readonly cell: CellRun; readonly index: number; readon
 		const spans: TspSpan[] = [{ t: `${index + 1}/${total}`, s: "muted" }];
 		const title = plain(cell.title ?? "").trim();
 		if (title) spans.push({ t: ` ${title}`, s: "toolTitle" });
-		caption = <text key="caption" spans={spans} role="omp.run.caption" />;
+		caption = <text key="caption" spans={spans} role="continuum.run.caption" />;
 	}
 	return (
 		<RunBox nodeKey={`cell-${index}`} tone={cell.foot?.state === "failed" ? "error" : undefined}>
@@ -429,7 +431,7 @@ function CellBox(props: { readonly cell: CellRun; readonly index: number; readon
 			{cell.code.trim().length > 0 && (
 				<RunInput
 					source={cell.code}
-					role="omp.tool.eval.input"
+					role="continuum.tool.eval.input"
 					lang={highlightLanguage(cell.language)}
 					wrap={false}
 				/>

@@ -1,8 +1,8 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { expect, test } from "bun:test";
-import type { TspPickerProps } from "@oh-my-pi/pi-wire";
+import type { TspPickerProps } from "@swcstudio/continuum-wire";
 import { fullscreenMenuView } from "../../../../src/modes/controllers/selector-views";
-import { bubbleKey } from "@oh-my-pi/pi-tui/dispatch";
+import { bubbleKey } from "@swcstudio/continuum-tui/dispatch";
 import { withPainted } from "../../../helpers/codingagen-11";
 import { nativeShell } from "../../../helpers/native-shell";
 import { keyFromRaw } from "../harness";
@@ -93,7 +93,7 @@ test("the native transcript picker previews the selected code block and hands of
 	const secondRow = picker().items![1]!;
 	send("select", secondRow.id);
 	const preview = ui.node("section");
-	expect(preview.p.role).toBe("omp.picker.block.focused");
+	expect(preview.p.role).toBe("continuum.picker.block.focused");
 	const code = ui.children(preview).find(child => child.k === "code")!;
 	expect(code.p).toMatchObject({ text: second, lang: "py" });
 

@@ -9,7 +9,7 @@
  */
 import type { SimpleStreamOptions } from "../types";
 import { captureRequestHeaders } from "./http";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 type OptionTier = "client" | "gateway" | "server";
 

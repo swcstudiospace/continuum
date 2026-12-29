@@ -8,7 +8,7 @@ import type { SelectionMotion } from "./backend";
 import { plainTranscriptText, styleTranscriptCells, transcriptLine } from "./transcript-cells";
 import type { TranscriptDocument } from "./transcript-document";
 import { TranscriptWheel } from "./transcript-wheel";
-import { type Break, BREAK, first as firstKernel, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, first as firstKernel, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 interface PointerWindow {
 	readonly doc: TranscriptDocument;

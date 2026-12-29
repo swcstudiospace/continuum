@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Turns of a transcript selector (`/rewind`, `/copy`) drawn by the transcript's own blocks (prompt bubble, reply,
  * tool cards, read groups); only the terminal looks paint them, never the screen's native tree.
  */
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
 import {
 	type Accessor,
 	getOwner,
@@ -14,7 +14,7 @@ import {
 	signal,
 	type UiNode,
 	untrack,
-} from "@oh-my-pi/pi-tui";
+} from "@swcstudio/continuum-tui";
 import { legacyTextToRichText } from "../../../atoms";
 import { readArgsCollapseIntoGroup } from "../../../session/transcript/read-tool-group";
 import { imageContent, textContent } from "../../../session/transcript/transcript-entry";
@@ -25,7 +25,7 @@ import { ReadGroup, ReadGroupBlock } from "../../transcript/read-group";
 import { fileChangeCalls } from "../../../session/transcript/file-change-calls";
 import { jobFrameResult, type JobResultData } from "../../../session/transcript/tool-execution";
 import { fileChangeToolCall, ToolBlock, ToolCall } from "../../transcript/tool-block";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** What ^O expands. */
 interface Expandable {

@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { describe, expect, it } from "bun:test";
-import { signal } from "@oh-my-pi/pi-tui";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { renderBlock } from "@oh-my-pi/pi-tui/term/render";
-import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
+import { signal } from "@swcstudio/continuum-tui";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { renderBlock } from "@swcstudio/continuum-tui/term/render";
+import { createTestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
 import { capabilitiesFromEnv } from "../../src/driver/caps/env";
 import { plainRows } from "../../src/testing/cells";
 import { stripEscapes } from "../../src/text/ansi";

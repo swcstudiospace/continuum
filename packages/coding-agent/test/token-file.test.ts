@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { ensureTokenFile } from "@oh-my-pi/pi-coding-agent/cli/token-file";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { ensureTokenFile } from "@swcstudio/continuum-coding-agent/cli/token-file";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 describe("ensureTokenFile", () => {
 	test("concurrent first runs all return the token that ends up on disk", async () => {

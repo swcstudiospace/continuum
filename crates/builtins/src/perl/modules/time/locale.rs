@@ -7,7 +7,7 @@ use crate::perl::{
 	value::{HKey, HashEntries, PStr, Ref, Sv, Value, new_hv, new_sv},
 };
 
-const STATE: &str = "POSIX::_omp_locale";
+const STATE: &str = "POSIX::_continuum_locale";
 const ALL: i32 = libc::LC_ALL;
 const C: &[u8] = b"C";
 

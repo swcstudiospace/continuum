@@ -1,5 +1,5 @@
 import { vi } from "bun:test";
-import type { Api, FetchImpl, ModelSpec, Provider } from "@oh-my-pi/pi-catalog/types";
+import type { Api, FetchImpl, ModelSpec, Provider } from "@swcstudio/continuum-catalog/types";
 import { fixtureModel, withTempDir } from "./ucatalog1";
 
 export { withTempDir };

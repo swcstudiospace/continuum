@@ -1,39 +1,39 @@
-/** An extension's todo backend mirrors the main session's todo list: omp commits a change, then hands the backend the whole list. */
-import type { AgentToolContext, AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { createMockModel, type MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+/** An extension's todo backend mirrors the main session's todo list: continuum commits a change, then hands the backend the whole list. */
+import type { AgentToolContext, AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { createMockModel, type MockResponse } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { afterEach, beforeEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	EXTENSION_HANDLER_TIMEOUT_MS,
 	SESSION_SHUTDOWN_HANDLER_TIMEOUT_MS,
 	testSetExtensionHandlerTimeoutMs,
 	testSetSessionShutdownHandlerTimeoutMs,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
 import type {
 	ExtensionFactory,
 	ExtensionUIContext,
 	TodoBackendChange,
 	TodoBackendDefinition,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { SelectorController } from "@oh-my-pi/pi-coding-agent/modes/controllers/selector-controller";
-import { initializeExtensions } from "@oh-my-pi/pi-coding-agent/modes/runtime-init";
-import { type CreateAgentSessionOptions, createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session-events";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { cfgTodoBackend } from "@oh-my-pi/pi-coding-agent/tools/settings";
-import { TodoTool, USER_TODO_EDIT_CUSTOM_TYPE } from "@oh-my-pi/pi-coding-agent/tools/todo";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { createRoot } from "@oh-my-pi/pi-tui";
-import { jsx } from "@oh-my-pi/pi-tui/jsx-runtime";
-import * as themeLoader from "@oh-my-pi/pi-tui/theme/loader";
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { SelectorController } from "@swcstudio/continuum-coding-agent/modes/controllers/selector-controller";
+import { initializeExtensions } from "@swcstudio/continuum-coding-agent/modes/runtime-init";
+import { type CreateAgentSessionOptions, createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session-events";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { cfgTodoBackend } from "@swcstudio/continuum-coding-agent/tools/settings";
+import { TodoTool, USER_TODO_EDIT_CUSTOM_TYPE } from "@swcstudio/continuum-coding-agent/tools/todo";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { createRoot } from "@swcstudio/continuum-tui";
+import { jsx } from "@swcstudio/continuum-tui/jsx-runtime";
+import * as themeLoader from "@swcstudio/continuum-tui/theme/loader";
 import * as settingsWindowModule from "../src/ui/overlays/settings/settings";
-import type { TodoPhase, TodoToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/todo";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { TodoPhase, TodoToolDetails } from "@swcstudio/continuum-coding-agent/tools/details/todo";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createAssistantMessage, createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { createInteractiveModeContext } from "./helpers/interactive-mode-context";
 
@@ -136,7 +136,7 @@ describe("todo backend", () => {
 	let sessions: AgentSession[];
 
 	beforeEach(() => {
-		dir = TempDir.createSync("omp-todo-backend-");
+		dir = TempDir.createSync("continuum-todo-backend-");
 		sessions = [];
 	});
 
@@ -465,7 +465,7 @@ describe("todo backend", () => {
 		},
 	);
 
-	it("a backend that never answers holds dispose no longer than the session_shutdown budget, after which omp stops waiting for its call", async () => {
+	it("a backend that never answers holds dispose no longer than the session_shutdown budget, after which continuum stops waiting for its call", async () => {
 		const backend = tracker();
 		const order: string[] = [];
 		const { session } = await open(
@@ -480,7 +480,7 @@ describe("todo backend", () => {
 		session.commitTodoPhases(list("a"));
 		await inFlight;
 		await session.dispose();
-		// A call omp still raced against the handler budget would keep a host's process alive for
+		// A call continuum still raced against the handler budget would keep a host's process alive for
 		// the rest of those 30 s.
 		const left = await Promise.race([
 			session.extensionRunner?.todoBackendSettled().then(() => "no call"),
@@ -748,7 +748,7 @@ describe("todo backend", () => {
 			const answersMeanwhile = !late && scenario !== "times out";
 			if (answersMeanwhile) gate.resolve();
 			const outcome = await result.catch(() => undefined);
-			// A backend that times out never answers, so its resend goes out on exit; a late one answers after omp gave up.
+			// A backend that times out never answers, so its resend goes out on exit; a late one answers after continuum gave up.
 			if (scenario === "times out") await session.dispose();
 			if (late) {
 				// Real time on purpose: the rows share a real 200 ms handler timeout; a resend capped at it would fire
@@ -842,7 +842,7 @@ describe("todo backend", () => {
 				const result = call(session, { op: "init", items: ["a"] });
 				await asked;
 				vi.advanceTimersByTime(10_000);
-				// After a timeout omp waits a moment for the handler to finish; a late answer ends that wait
+				// After a timeout continuum waits a moment for the handler to finish; a late answer ends that wait
 				// without a timer, which fake timers would hold back.
 				gate.resolve();
 				outcome = await result;

@@ -1,13 +1,13 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Process } from "@oh-my-pi/pi-natives";
-import { isRecord, logger, WhichCachePolicy } from "@oh-my-pi/pi-utils";
+import { Process } from "@swcstudio/continuum-natives";
+import { isRecord, logger, WhichCachePolicy } from "@swcstudio/continuum-utils";
 import { hasRootMarkers, parseConfigContent, resolveCommand } from "../lsp/config";
 import { type ConfigFileAdapter, configFileSources } from "../utils/config-file-sources";
 import DEFAULTS from "./defaults.json" with { type: "json" };
 import type { DapAdapterConfig, DapResolvedAdapter } from "./types";
-import { type Returned, each, first, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const EXTENSIONLESS_DEBUGGER_ORDER: readonly string[] = ["gdb", "lldb-dap"];
 const JS_DEBUG_SERVER_ENV = "JS_DEBUG_DAP_SERVER";

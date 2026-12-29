@@ -104,7 +104,7 @@ const fn ident_once(s: &[u8], i: usize) -> usize {
 /// count.
 pub fn has_real_token(s: &[u8]) -> bool {
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(false);
 		}
@@ -128,7 +128,7 @@ const fn is_str(c: u8) -> bool {
 /// a parameter expansion, where the name starts.
 pub fn parambeg(s: &[u8], offs: i32) -> Option<usize> {
 	let mut p = usize::try_from(offs).unwrap_or(0);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if p == 0 || is_str(at(s, p)) {
 			return Some(());
 		}
@@ -136,14 +136,14 @@ pub fn parambeg(s: &[u8], offs: i32) -> Option<usize> {
 		None
 	});
 	if is_str(at(s, p)) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(p > 0 && is_str(s[p - 1])) {
 				return Some(());
 			}
 			p -= 1;
 			None
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(is_str(at(s, p + 1)) && is_str(at(s, p + 2))) {
 				return Some(());
 			}
@@ -163,7 +163,7 @@ pub fn parambeg(s: &[u8], offs: i32) -> Option<usize> {
 		} else {
 			0
 		};
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(at(s, b) != 0 && matches!(at(s, b), b'^' | HAT | b'=' | EQUALS | b'~' | TILDE)) {
 				return Some(());
 			}
@@ -174,7 +174,7 @@ pub fn parambeg(s: &[u8], offs: i32) -> Option<usize> {
 			b += 1;
 		}
 		let mut e = b;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if at(s, e) != DNULL {
 				return Some(());
 			}
@@ -187,7 +187,7 @@ pub fn parambeg(s: &[u8], offs: i32) -> Option<usize> {
 		) {
 			e += 1;
 		} else if at(s, e).is_ascii_digit() {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(at(s, e).is_ascii_digit()) {
 					return Some(());
 				}
@@ -281,7 +281,7 @@ pub fn get_comp_string_in(
 	{
 		let (mut i, mut j, mut k) = (0, 0, 0);
 		let mut u = 0usize;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if u >= line.cs {
 				return Some(());
 			}
@@ -313,7 +313,7 @@ pub fn get_comp_string_in(
 	let mut varq = false;
 	let mut tt: Option<Vec<u8>> = None;
 	let mut words: Vec<Option<Vec<u8>>> = Vec::new();
-	let (s, mut wb, mut we, mut inwhat) = omp_continuum::unfold(|| {
+	let (s, mut wb, mut we, mut inwhat) = continuum_kernel::unfold(|| {
 		let (mut wb, mut we, mut inwhat);
 		t.lincmd = 1;
 		t.linredir = 0;
@@ -339,7 +339,7 @@ pub fn get_comp_string_in(
 		t.linarr = 0;
 		let mut tt0: Option<LexTok> = None;
 
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let mut qsub: i32 = 0;
 			let mut noword = false;
 			'body: {
@@ -473,7 +473,7 @@ pub fn get_comp_string_in(
 					// Backslash-newlines the lexer removed from the word.
 					let (mut i, mut j, mut k) = (0, 0, 0);
 					let mut u = ix(i64::from(zwb));
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if (u as i64) >= i64::from(zwe) {
 							return Some(());
 						}
@@ -501,7 +501,7 @@ pub fn get_comp_string_in(
 						ttv.iter().enumerate().for_each(|(t1, &c1)| {
 							if c1 == SNULL {
 								let mut p = t1;
-								omp_continuum::unfold(|| {
+								continuum_kernel::unfold(|| {
 									if !(p < ttv.len() && (p as i64) < e) {
 										return Some(());
 									}
@@ -560,7 +560,7 @@ pub fn get_comp_string_in(
 				}
 				let mut w = ts;
 				let mut sl = w.len();
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(sl > 0
 						&& w[sl - 1] == b' '
 						&& (sl < 2 || (w[sl - 2] != BNULL && w[sl - 2] != META)))
@@ -737,7 +737,7 @@ pub fn get_comp_string_in(
 		let (mut nb, mut ne): (Option<usize>, Option<usize>) = (None, None);
 		let mut tp = 0usize;
 		if t.lincmd != 0 {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(at(&sv, tp) == INBRACK && (tp as i64) < lim) {
 					return Some(());
 				}
@@ -745,7 +745,7 @@ pub fn get_comp_string_in(
 				None
 			});
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if (tp as i64) >= lim {
 				return Some(());
 			}
@@ -786,7 +786,7 @@ pub fn get_comp_string_in(
 		if compfunc || t.insubscr == 2 {
 			let mut lev = 0;
 			wb = cs - 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if wb <= 0 {
 					return Some(());
 				}
@@ -826,7 +826,7 @@ pub fn get_comp_string_in(
 			let cspos = ix(i64::from(cs));
 			we = ident_end(&zl, cspos, false) as i32;
 			let mut wptr = 0usize;
-			wb = omp_continuum::unfold(|| {
+			wb = continuum_kernel::unfold(|| {
 				let mut cptr = ident_end(&zl, wptr, false);
 				if cptr == wptr {
 					cptr += mb_metacharlen(&zl, cptr);
@@ -844,7 +844,7 @@ pub fn get_comp_string_in(
 		if wb > 2 && at(&zl, ix(i64::from(wb) - 1)) == b'[' {
 			let sqbr = ix(i64::from(wb) - 1);
 			let mut wptr = 0usize;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				let mut cptr = ident_end(&zl, wptr, false);
 				if cptr == wptr {
 					cptr += mb_metacharlen(&zl, cptr);
@@ -889,7 +889,7 @@ pub fn get_comp_string_in(
 	} else {
 		let mut level = 0;
 		let mut p = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if p >= s.len() {
 				return Some(());
 			}
@@ -960,7 +960,7 @@ pub fn get_comp_string_in(
 		let mut we64 = i64::from(we);
 		let mut offs64 = i64::from(offs);
 		let mut zcs = line.cs as i64;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if (p as usize) >= s.len() {
 				return Some(());
 			}
@@ -969,7 +969,7 @@ pub fn get_comp_string_in(
 			let mut skipchars: i64;
 			if c0 == STRING && at(&s, pu + 1) == SNULL {
 				let mut pe = pu + 2;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(at(&s, pe) != 0 && s[pe] != SNULL && i + ((pe - pu) as i64) < zcs) {
 						return Some(());
 					}
@@ -1154,7 +1154,7 @@ fn braces(t: &mut State, word: &mut Vec<u8>, offs: &mut i32, o: &CompStrOpts) {
 			len
 		};
 
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if (p as usize) >= s.len() {
 			return Some(());
 		}
@@ -1180,7 +1180,7 @@ fn braces(t: &mut State, word: &mut Vec<u8>, offs: &mut i32, o: &CompStrOpts) {
 					p = tp as i64;
 				} else if n1 != SNULL {
 					let mut tp = pu + 1;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(matches!(
 							at(s, tp),
 							b'^' | HAT | b'=' | EQUALS | b'~' | TILDE | b'#' | POUND | b'+'
@@ -1198,7 +1198,7 @@ fn braces(t: &mut State, word: &mut Vec<u8>, offs: &mut i32, o: &CompStrOpts) {
 						i += 1;
 					} else {
 						if at(s, tp).is_ascii_digit() {
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if !(at(s, tp).is_ascii_digit()) {
 									return Some(());
 								}
@@ -1357,7 +1357,7 @@ pub fn parse_subst_string_inplace(s: &mut Vec<u8>) {
 		Ok(toks) => {
 			*s = toks;
 			let mut p = 0;
-			let _ = omp_continuum::unfold(|| {
+			let _ = continuum_kernel::unfold(|| {
 				if p >= s.len() {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}

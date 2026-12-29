@@ -12,7 +12,7 @@
  */
 import * as os from "node:os";
 import * as path from "node:path";
-import { isRecord, logger, parseFrontmatter } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, parseFrontmatter } from "@swcstudio/continuum-utils";
 import { JSONC } from "bun";
 import { registerProvider } from "../capability";
 import { readFile } from "../capability/fs";
@@ -24,7 +24,7 @@ import { settings } from "../config/settings";
 import { slashCommandFrontmatterDisplay } from "../extensibility/inventory/inspector-model";
 import { cfgCommandsEnableOpencodeProject } from "../extensibility/settings";
 import { createSourceMeta, getProjectPath, loadFilesFromDir, scanSkillsFromDir } from "./helpers";
-import { type Returned, each, eachAsync, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, eachAsync, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const PROVIDER_ID = "opencode";
 const DISPLAY_NAME = "OpenCode";
@@ -59,7 +59,7 @@ async function loadJsonConfig(configPath: string): Promise<Record<string, unknow
  * OpenCode expands `{env:VAR}` (the env value, or an empty string when unset)
  * and `{file:path}` (file contents, trimmed and JSON-escaped) at load time,
  * before the JSON is parsed — see opencode `packages/opencode/src/config/variable.ts`.
- * OMP loads the same config files, so it MUST honor the same syntax; the generic
+ * CONTINUUM loads the same config files, so it MUST honor the same syntax; the generic
  * `${VAR}` expansion used elsewhere never matches, leaving a header like
  * `Bearer {env:MCP_KEY}` to reach the MCP server verbatim and 401 (#8778).
  *

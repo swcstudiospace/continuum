@@ -2,7 +2,7 @@
  * Constants for OpenAI Codex (ChatGPT OAuth) backend
  */
 
-import { type Returned, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export const CODEX_BASE_URL = "https://chatgpt.com/backend-api";
 

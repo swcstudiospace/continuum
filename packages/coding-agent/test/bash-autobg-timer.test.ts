@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { AsyncJobManager } from "../src/async/job-manager";
 import { Settings } from "../src/config/settings";
 import { releaseShellSessions } from "../src/exec/bash-executor";
@@ -10,7 +10,7 @@ import { runBun } from "./helpers/Ucodingagen30";
 const probe = path.join(import.meta.dir, "fixtures", "bash-autobg-exit-probe.ts");
 
 it("publishes the children of a promoted command before reporting its exit", async () => {
-	const dir = TempDir.createSync("omp-timed-job-");
+	const dir = TempDir.createSync("continuum-timed-job-");
 	const manager = new AsyncJobManager({});
 	try {
 		const tool = new BashTool({

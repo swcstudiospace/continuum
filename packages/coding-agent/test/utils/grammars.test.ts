@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { WasmGrammarInfo } from "@oh-my-pi/pi-natives";
-import { installGrammar } from "@oh-my-pi/pi-coding-agent/utils/grammars";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { WasmGrammarInfo } from "@swcstudio/continuum-natives";
+import { installGrammar } from "@swcstudio/continuum-coding-agent/utils/grammars";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const RELEASE = "grammars-test";
 // The wasm magic + version header, then random bytes.
@@ -38,14 +38,14 @@ describe("wasm grammar install", () => {
 				return new Response("not found", { status: 404 });
 			},
 		});
-		previousUrl = process.env.PI_GRAMMARS_URL;
+		previousUrl = process.env.CONTINUUM_GRAMMARS_URL;
 		// `server.url` ends in `/`: the installer must trim it.
-		process.env.PI_GRAMMARS_URL = server.url.href;
+		process.env.CONTINUUM_GRAMMARS_URL = server.url.href;
 	});
 
 	afterAll(() => {
-		if (previousUrl === undefined) delete process.env.PI_GRAMMARS_URL;
-		else process.env.PI_GRAMMARS_URL = previousUrl;
+		if (previousUrl === undefined) delete process.env.CONTINUUM_GRAMMARS_URL;
+		else process.env.CONTINUUM_GRAMMARS_URL = previousUrl;
 		server.stop(true);
 	});
 
@@ -53,7 +53,7 @@ describe("wasm grammar install", () => {
 		["installs the verified grammar at <dir>/<file>", WASM_SHA256, true],
 		["rejects a digest mismatch without leaving files behind", "0".repeat(64), false],
 	])("%s", async (_name, sha256, installed) => {
-		using tempDir = TempDir.createSync("omp-grammar-install-");
+		using tempDir = TempDir.createSync("continuum-grammar-install-");
 		const info = grammarInfo("testlang.wasm", sha256);
 		const dest = path.join(tempDir.path(), info.file);
 

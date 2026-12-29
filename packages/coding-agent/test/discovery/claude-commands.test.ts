@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { type SlashCommand, slashCommandCapability } from "@oh-my-pi/pi-coding-agent/capability/slash-command";
-import { loadCapability } from "@oh-my-pi/pi-coding-agent/discovery";
+import { type SlashCommand, slashCommandCapability } from "@swcstudio/continuum-coding-agent/capability/slash-command";
+import { loadCapability } from "@swcstudio/continuum-coding-agent/discovery";
 import { useDiscoveryDirs, writeFile } from "../helpers/tcodingagen30-discovery-builtin";
 
 describe("Claude Code slash command discovery", () => {
-	const dirs = useDiscoveryDirs("omp-claude-commands-");
+	const dirs = useDiscoveryDirs("continuum-claude-commands-");
 
 	test("names subdirectory commands by namespace and basename, keeping root commands ahead of nested duplicates", async () => {
 		const commands = path.join(dirs.project, ".claude", "commands");

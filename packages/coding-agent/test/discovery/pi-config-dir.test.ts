@@ -1,12 +1,18 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getConfigDirs } from "@oh-my-pi/pi-coding-agent/config";
-import { resolveClaudePaths } from "@oh-my-pi/pi-coding-agent/config/claude-paths";
-import { __resetDirsFromEnvForTests } from "@oh-my-pi/pi-utils";
+import { getConfigDirs } from "@swcstudio/continuum-coding-agent/config";
+import { resolveClaudePaths } from "@swcstudio/continuum-coding-agent/config/claude-paths";
+import { __resetDirsFromEnvForTests } from "@swcstudio/continuum-utils";
 import { restoreEnvValue } from "../helpers/settings-test-state";
 
-const ENV_KEYS = ["PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE", "CLAUDE_CONFIG_DIR"];
+const ENV_KEYS = [
+	"CONTINUUM_CONFIG_DIR",
+	"CONTINUUM_CODING_AGENT_DIR",
+	"CONTINUUM_PROFILE",
+	"CONTINUUM_PROFILE",
+	"CLAUDE_CONFIG_DIR",
+];
 const original = new Map(ENV_KEYS.map(key => [key, process.env[key]]));
 
 afterEach(() => {
@@ -15,12 +21,16 @@ afterEach(() => {
 });
 
 describe("getConfigDirs user base", () => {
-	const agentDir = path.resolve(os.tmpdir(), "omp-custom-agent-dir");
+	const agentDir = path.resolve(os.tmpdir(), "continuum-custom-agent-dir");
 
 	test.each<[Record<string, string>, string, string]>([
-		[{ PI_CONFIG_DIR: ".config/omp" }, "commands", path.resolve(os.homedir(), ".config/omp", "agent", "commands")],
-		// #18684: `omp agents unpack` writes to $PI_CODING_AGENT_DIR/agents; discovery must read there too.
-		[{ PI_CODING_AGENT_DIR: agentDir }, "agents", path.join(agentDir, "agents")],
+		[
+			{ CONTINUUM_CONFIG_DIR: ".config/continuum" },
+			"commands",
+			path.resolve(os.homedir(), ".config/continuum", "agent", "commands"),
+		],
+		// #18684: `continuum agents unpack` writes to $CONTINUUM_CODING_AGENT_DIR/agents; discovery must read there too.
+		[{ CONTINUUM_CODING_AGENT_DIR: agentDir }, "agents", path.join(agentDir, "agents")],
 	])("env %p puts the %s user dir at %s", (env, subdir, expected) => {
 		// Apply directory env the way process startup does: set env, then rebuild the resolver.
 		for (const key of ENV_KEYS) restoreEnvValue(key, env[key]);

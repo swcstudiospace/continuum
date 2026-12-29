@@ -1,25 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as pyKernel from "@oh-my-pi/pi-coding-agent/eval/py/kernel";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as pyKernel from "@swcstudio/continuum-coding-agent/eval/py/kernel";
 import {
 	resolveFirstLaunchPythonEvalWarning,
 	resolvePythonEvalWarning,
-} from "@oh-my-pi/pi-coding-agent/eval/startup-warning";
+} from "@swcstudio/continuum-coding-agent/eval/startup-warning";
 
 const FIX_HINT = "Install Python 3.8+ or set python.interpreter, then verify with `continuum setup python --check`.";
 const CWD = "/tmp/eval-startup-warning";
 
-const savedEnv = { PI_PY: Bun.env.PI_PY, PI_JS: Bun.env.PI_JS };
+const savedEnv = { CONTINUUM_PY: Bun.env.CONTINUUM_PY, CONTINUUM_JS: Bun.env.CONTINUUM_JS };
 
 function mockProbe(reason = "Python executable not found on PATH") {
 	return vi.spyOn(pyKernel, "checkPythonKernelAvailability").mockResolvedValue({ ok: false, reason });
 }
 
 beforeEach(() => {
-	delete Bun.env.PI_PY;
-	delete Bun.env.PI_JS;
+	delete Bun.env.CONTINUUM_PY;
+	delete Bun.env.CONTINUUM_JS;
 });
 
 afterEach(() => {

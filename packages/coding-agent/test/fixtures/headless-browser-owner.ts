@@ -1,4 +1,4 @@
-import { launchHeadlessBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
+import { launchHeadlessBrowser } from "@swcstudio/continuum-coding-agent/tools/browser/launch";
 
 // Launches a process-local headless browser and reports where it listens. Once the parent writes a line to stdin it
 // ends without closing the browser: `exit` exits normally, anything else dies by SIGKILL (no cleanup hook runs).

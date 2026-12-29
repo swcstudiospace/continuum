@@ -1,11 +1,11 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
 import { pushLine } from "./gh-format";
 import type { GlToolDetails } from "./details/gitlab";
 import { ToolError } from "./tool-errors";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { gitlab } from "../utils/gitlab";
 import { normalizeBlock, normalizeOptionalString, requireNonEmpty } from "./gh-common";
 import { formatGitlabProjectArg } from "./glab-mr";
@@ -29,7 +29,7 @@ import type { GitlabInput, GlDiscussionApi, GlMrApi, GlNoteApi } from "./gl-type
 import { formatMrDiscussionsList, isDiscussionResolved, isDiscussionUnresolved } from "./gl-view";
 import type { ToolSession } from ".";
 import { ToolAbortError } from "./tool-errors";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const ALLOWED_DISCUSSION_STATES = new Set(["unresolved", "resolved", "all"]);
 const ALLOWED_NOTE_TYPES = new Set(["diff", "general", "system", "all"]);

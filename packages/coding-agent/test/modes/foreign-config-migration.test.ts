@@ -1,19 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import {
 	findInheritedConfig,
 	keepInheritedConfig,
 	pendingForeignConfigMigration,
-} from "@oh-my-pi/pi-coding-agent/modes/foreign-config-migration";
+} from "@swcstudio/continuum-coding-agent/modes/foreign-config-migration";
 
 let root: TempDir;
 let home: string;
 let agentDir: string;
 
 beforeEach(async () => {
-	root = TempDir.createSync("omp-foreign-config-");
+	root = TempDir.createSync("continuum-foreign-config-");
 	home = root.join("home");
 	agentDir = root.join("agent");
 	await fs.mkdir(agentDir, { recursive: true });
@@ -57,7 +57,7 @@ describe("findInheritedConfig", () => {
 		expect(codex.items.map(item => `${item.kind}:${item.name}`)).toEqual(["skill:lint"]);
 	});
 
-	it("lists every kept format of an opted-in tool, skips formats omp dropped, and names MCP it cannot copy", async () => {
+	it("lists every kept format of an opted-in tool, skips formats continuum dropped, and names MCP it cannot copy", async () => {
 		await put(".claude/CLAUDE.md", "be terse");
 		await put(".claude/skills/review/SKILL.md", "---\ndescription: review\n---\n");
 		await put(".claude/commands/git/commit.md", "commit");

@@ -1,9 +1,9 @@
-import type { Model } from "@oh-my-pi/pi-ai";
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
+import type { Model } from "@swcstudio/continuum-ai";
+import type { Effort } from "@swcstudio/continuum-catalog/effort";
 import { formatWireXmlTag, modelAgentRefNumber } from "../atoms/wire-reference";
 import { type ModelSpeed, parseModelSpeed } from "../config/service-tier";
 import { AUTO_THINKING, parseEffort } from "../thinking/levels";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Whitespace-delimited token; groups are leading delimiter and selector. Reset lastIndex before reuse. */
 export const MODEL_MENTION_RE = /(^|\s)\^([^\s^]+)(?=\s|$)/g;

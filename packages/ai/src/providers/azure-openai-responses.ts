@@ -1,4 +1,4 @@
-import { $env } from "@oh-my-pi/pi-utils";
+import { $env } from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
 import { getEnvApiKey } from "../env-api-key";
 import type {
@@ -45,7 +45,7 @@ import {
 	withStainlessTimeout,
 } from "./openai-shared";
 import { assertStreamSucceeded, createInitialAssistantMessage, failStream, finishStream } from "./assistant-stream";
-import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export { parseAzureDeploymentNameMap } from "./openai-shared";
 

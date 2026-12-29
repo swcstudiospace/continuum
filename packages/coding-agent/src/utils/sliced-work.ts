@@ -5,7 +5,7 @@
  */
 
 /** Yielded by work before a step known to run long: that step then starts a fresh slice. */
-import { type Break, type Returned, BREAK, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export const END_SLICE = Symbol("sliced-work.endSlice");
 

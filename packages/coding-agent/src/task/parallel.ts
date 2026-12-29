@@ -2,7 +2,7 @@
  * Parallel execution with concurrency control.
  */
 /** Result of parallel execution */
-import { type Break, BREAK, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, returning, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export interface ParallelResult<R> {
 	/** Results array - undefined entries indicate tasks that were skipped due to abort */

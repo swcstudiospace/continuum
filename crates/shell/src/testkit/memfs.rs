@@ -164,7 +164,7 @@ impl MemFs {
 	fn add_parents(&self, path: &str) {
 		let mut nodes = self.nodes.lock();
 		let mut at = 0;
-		omp_continuum::unfold(|| match path[at + 1..].find('/') {
+		continuum_kernel::unfold(|| match path[at + 1..].find('/') {
 			Some(i) => {
 				at += 1 + i;
 				nodes

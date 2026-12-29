@@ -1,22 +1,22 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { Extension } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { ExtensionRuntime } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import { cfgExtensionAssistantTextRenderers } from "@oh-my-pi/pi-coding-agent/extensibility/settings";
-import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TASK_SUBAGENT_LIFECYCLE_CHANNEL } from "@oh-my-pi/pi-coding-agent/task";
-import type { AgentProgress } from "@oh-my-pi/pi-coding-agent/task/task-details";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { jsx, type KeyEvent, signal } from "@oh-my-pi/pi-tui";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import { cfgTuiMouse } from "@oh-my-pi/pi-coding-agent/modes/settings";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { Extension } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import { ExtensionRuntime } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import { cfgExtensionAssistantTextRenderers } from "@swcstudio/continuum-coding-agent/extensibility/settings";
+import { InteractiveMode } from "@swcstudio/continuum-coding-agent/modes/interactive-mode";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TASK_SUBAGENT_LIFECYCLE_CHANNEL } from "@swcstudio/continuum-coding-agent/task";
+import type { AgentProgress } from "@swcstudio/continuum-coding-agent/task/task-details";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { jsx, type KeyEvent, signal } from "@swcstudio/continuum-tui";
+import { TempDir } from "@swcstudio/continuum-utils";
+import { cfgTuiMouse } from "@swcstudio/continuum-coding-agent/modes/settings";
 import { initTheme } from "../src/ui/theme/service";
 import { createModeTerminal, type ModeTerminal, transcriptText } from "./helpers/mode-terminal";
 
@@ -522,7 +522,7 @@ describe("inline click-to-focus geometry", () => {
 
 	it("browses to a link scrolled off the screen, picks it by tag, and redraws its reply", async () => {
 		const { activated, extension } = installDemoLinkExtension();
-		// Opening the early link expands its reply; the handler asks omp to redraw it.
+		// Opening the early link expands its reply; the handler asks continuum to redraw it.
 		let expanded = false;
 		extension.assistantTextRenderers.push(({ text, message }) =>
 			expanded && message.timestamp === 1

@@ -300,7 +300,7 @@ async function generate(tmp: string): Promise<void> {
 	await out("site/public/og-image.png", og);
 
 	const pngs: readonly (readonly [string, number])[] = [
-		...[16, 32, 48, 128].map(size => [`packages/browser-relay/extension/icons/omp-${size}.png`, size] as const),
+		...[16, 32, 48, 128].map(size => [`packages/browser-relay/extension/icons/continuum-${size}.png`, size] as const),
 		...["packages/collab-web/public", "site/public"].flatMap(dir => [
 			...[16, 32, 180, 192, 512].map(size => [`${dir}/favicon-${size}x${size}.png`, size] as const),
 			[`${dir}/favicon.png`, 256] as const,
@@ -314,7 +314,7 @@ async function generate(tmp: string): Promise<void> {
 		["packages/collab-web/public/favicon.ico", [16, 32, 48, 64]],
 		["site/public/favicon.ico", [16, 32, 48, 64]],
 		["packages/stats/src/client/favicon.ico", [16, 32, 48, 64]],
-		["packages/coding-agent/assets/omp.ico", [16, 20, 24, 32, 40, 48, 64, 256]],
+		["packages/coding-agent/assets/continuum.ico", [16, 20, 24, 32, 40, 48, 64, 256]],
 	];
 	await inSeries(icos, async ([file, sizes]) => out(file, ico(sizes, await inSeries(sizes, iconAt))));
 }

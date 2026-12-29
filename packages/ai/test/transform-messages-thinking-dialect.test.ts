@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { getDialectDefinition, renderDemotedThinking } from "@oh-my-pi/pi-ai/dialect";
-import { transformMessages } from "@oh-my-pi/pi-ai/providers/transform-messages";
-import type { Api, AssistantMessage, Model } from "@oh-my-pi/pi-ai/types";
+import { getDialectDefinition, renderDemotedThinking } from "@swcstudio/continuum-ai/dialect";
+import { transformMessages } from "@swcstudio/continuum-ai/providers/transform-messages";
+import type { Api, AssistantMessage, Model } from "@swcstudio/continuum-ai/types";
 import { assistantMessage, testModel } from "./helpers/uai2";
 
 /**

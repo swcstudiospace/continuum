@@ -3,9 +3,9 @@
  * series colors pick a hue clear of the theme's own hues (or of colors already taken), then carry the accent's
  * lightness and chroma to it.
  */
-import { hexToOklch, hueDistance, oklchCusp, oklchToHex, relativeLuminance } from "@oh-my-pi/pi-utils";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { hexToOklch, hueDistance, oklchCusp, oklchToHex, relativeLuminance } from "@swcstudio/continuum-utils";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Theme colors a derived hue must not collide with. */
 const MAJOR_COLORS = [

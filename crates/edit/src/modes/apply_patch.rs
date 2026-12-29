@@ -65,7 +65,7 @@ fn envelope_path_start(line: &str) -> Option<&str> {
 fn envelope_paths(mut input: &str) -> impl Iterator<Item = &str> {
 	let mut in_update = false;
 	std::iter::from_fn(move || {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let line = input.trim_start();
 			if line.is_empty() {
 				return Some(None);
@@ -152,7 +152,7 @@ fn parse_with_options(
 	};
 	let mut index = 1;
 	let mut output = Vec::new();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if index >= end {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -164,7 +164,7 @@ fn parse_with_options(
 		if let Some(path) = first.strip_prefix(ADD_FILE_MARKER) {
 			index += 1;
 			let mut content = String::new();
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if index >= end {
 					return Some(());
 				}
@@ -205,7 +205,7 @@ fn parse_with_options(
 				index += 1;
 			}
 			let body_start = index;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if index >= end {
 					return Some(());
 				}
@@ -455,7 +455,7 @@ fn stage_entries(
 	let engine = PatchEngine { allow_fuzzy, fuzzy_threshold: threshold, first_match: true };
 	let mut staged = Vec::with_capacity(entries.len());
 	let mut index = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, EditError> {
 			if index >= entries.len() {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -466,7 +466,7 @@ fn stage_entries(
 			// Only adjacent, non-moving sections may coalesce. A move must publish
 			// its source and destination state before any later section is read.
 			if entries[start].rename.is_none() {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(index < entries.len()
 						&& entries[index].path == *path
 						&& entries[index].rename.is_none())

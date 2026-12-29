@@ -126,7 +126,7 @@ pub(super) fn charsub(s: &[u8], mut x: usize, y: usize, multibyte: bool) -> usiz
 		return y - x;
 	}
 	let mut res = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if x >= y {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -159,7 +159,7 @@ pub(super) fn metastrlen(m: &[u8], multibyte: bool) -> usize {
 	let raw = crate::bash::syntax::zsh::tok::unmetafy(m);
 	let mut n = 0;
 	let mut x = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if x >= raw.len() {
 			return Some(());
 		}
@@ -197,7 +197,7 @@ pub(crate) fn metacharinc(pat: &[u8], pos: &mut usize, mb: bool) -> u32 {
 	let mut buf = [0u8; 4];
 	let mut len = 0;
 	let mut idx = *pos;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(at(idx) != 0 && len < buf.len()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}

@@ -2,7 +2,7 @@
  * Highlight where Stencil Spotlight's attention lands in a file or piped text.
  */
 
-import { Args, Command, Flags } from "@oh-my-pi/pi-utils/cli";
+import { Args, Command, Flags } from "@swcstudio/continuum-utils/cli";
 import { spotHelp as commandHelp } from "../cli/command-help";
 import { runSpotCommand } from "../cli/spot-cli";
 

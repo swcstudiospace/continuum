@@ -2,21 +2,21 @@ import { afterAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import type { AssistantMessage, Model } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AcpAgent } from "@oh-my-pi/pi-coding-agent/modes/acp/acp-agent";
+import { type } from "@swcstudio/continuum-schema";
+import type { AssistantMessage, Model } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AcpAgent } from "@swcstudio/continuum-coding-agent/modes/acp/acp-agent";
 import {
 	type AcpEventMapperOptions,
 	buildToolCallStartUpdate,
 	mapAgentSessionEventToAcpSessionUpdates,
 	mapToolKind,
 	normalizeReplayToolArguments,
-} from "@oh-my-pi/pi-coding-agent/modes/acp/acp-event-mapper";
-import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { AgentSideConnection, SessionNotification } from "@oh-my-pi/pi-utils/acp";
+} from "@swcstudio/continuum-coding-agent/modes/acp/acp-event-mapper";
+import type { AgentSession, AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import type { AgentSideConnection, SessionNotification } from "@swcstudio/continuum-utils/acp";
 import { expectAcpStructure } from "./helpers/acp-schema";
 
 const arkSessionNotification = type({
@@ -501,7 +501,7 @@ describe("ACP event mapper", () => {
 	});
 
 	it("replays assistant tool_use input through the ACP dispatcher without wrapping", async () => {
-		const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), "omp-acp-replay-contract-"));
+		const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), "continuum-acp-replay-contract-"));
 		const cwd = path.join(root, "cwd");
 		const updates: SessionNotification[] = [];
 		const sessions: ReplayTestSession[] = [];

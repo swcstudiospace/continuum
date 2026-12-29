@@ -7,7 +7,7 @@ import { isEexist, isEnoent } from "./fs-error";
 import * as postmortem from "./postmortem";
 import * as ptree from "./ptree";
 import { isRecord } from "./type-guards";
-import { type Returned, BREAK, first, forInKeys, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, first, forInKeys, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * On-demand runtime dependency support for native-heavy optional packages
@@ -167,8 +167,8 @@ interface ResolverRegistration {
 	stubs: Record<string, string>;
 }
 
-const REGISTRY = Symbol.for("omp.runtimeModuleResolver.registry");
-const PATCHED = Symbol.for("omp.runtimeModuleResolver.patched");
+const REGISTRY = Symbol.for("continuum.runtimeModuleResolver.registry");
+const PATCHED = Symbol.for("continuum.runtimeModuleResolver.patched");
 
 /**
  * The registration list lives on `globalThis` so a bundled copy and a

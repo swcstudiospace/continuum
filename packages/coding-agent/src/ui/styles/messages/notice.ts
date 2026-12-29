@@ -1,28 +1,28 @@
 /**
  * Terminal looks of transcript notices.
  *
- * - `row` `omp.notice.*`: a line notice is a blank row, then `Warning: …` /
+ * - `row` `continuum.notice.*`: a line notice is a blank row, then `Warning: …` /
  *   `Error: …` with the standard inset, wrapped, in the tone's color; a notice with its
  *   own terminal rows (`term.alt`) draws those.
- * - `col` `omp.status-block`: each status row's parts joined by spaces,
+ * - `col` `continuum.status-block`: each status row's parts joined by spaces,
  *   wrapped under the row's indent.
- * - `toast` / `col` `omp.toast.status`: a blank row, then the inset message (the `col` is a
+ * - `toast` / `col` `continuum.toast.status`: a blank row, then the inset message (the `col` is a
  *   status kept out of native toasts).
- * - `row` `omp.recap`: a blank row, then a dim italic `※ recap: …`.
- * - `text` `omp.tool.elided`: the dim italic note with the standard inset.
- * - `card` / `section` / `checklist` `omp.notice.*` boxed notices: a blank
+ * - `row` `continuum.recap`: a blank row, then a dim italic `※ recap: …`.
+ * - `text` `continuum.tool.elided`: the dim italic note with the standard inset.
+ * - `card` / `section` / `checklist` `continuum.notice.*` boxed notices: a blank
  *   row (unless `leadingSpace` is off), then a box one row and one cell in on
  *   every side, filled inverse in the severity color (or on a background):
  *   the glyph and header, then a blank row and the body texts.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { stack } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { padTo, replaceTabs, wrap } from "@oh-my-pi/pi-tui/text/width";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { stack } from "@swcstudio/continuum-tui/term/painters/layout";
+import { padTo, replaceTabs, wrap } from "@swcstudio/continuum-tui/text/width";
 import { terminalPaddingX } from "../terminal-padding";
 import type { NoticeBox, StatusRow } from "../../transcript/messages/notices";
 import { fillRow, paddedText, propsOf, termOf } from "./fill";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 interface StatusTerm {
 	message: string;
@@ -131,13 +131,13 @@ function paintNoticeBox(node: UiNode, cx: PaintContext): Block {
 	return { rows: noticeBoxRows(cx, termOf<BoxTerm>(node)) };
 }
 
-defineRolePainter("row", "omp.notice", paintNoticeRow, { prefix: true });
-defineRolePainter("col", "omp.status-block", paintStatusBlock);
-defineRolePainter("toast", "omp.toast.status", paintStatusToast);
+defineRolePainter("row", "continuum.notice", paintNoticeRow, { prefix: true });
+defineRolePainter("col", "continuum.status-block", paintStatusBlock);
+defineRolePainter("toast", "continuum.toast.status", paintStatusToast);
 // A status kept out of native toasts (`col`, hidden natively) draws as the toast would.
-defineRolePainter("col", "omp.toast.status", paintStatusToast);
-defineRolePainter("row", "omp.recap", paintRecap);
-defineRolePainter("text", "omp.tool.elided", paintElided);
-defineRolePainter("card", "omp.notice", paintNoticeBox, { prefix: true });
-defineRolePainter("section", "omp.notice", paintNoticeBox, { prefix: true });
-defineRolePainter("checklist", "omp.notice", paintNoticeBox, { prefix: true });
+defineRolePainter("col", "continuum.toast.status", paintStatusToast);
+defineRolePainter("row", "continuum.recap", paintRecap);
+defineRolePainter("text", "continuum.tool.elided", paintElided);
+defineRolePainter("card", "continuum.notice", paintNoticeBox, { prefix: true });
+defineRolePainter("section", "continuum.notice", paintNoticeBox, { prefix: true });
+defineRolePainter("checklist", "continuum.notice", paintNoticeBox, { prefix: true });

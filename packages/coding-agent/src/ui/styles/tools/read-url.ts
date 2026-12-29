@@ -1,8 +1,8 @@
 /** `read-url`: a pending status row, or a frame with the metadata and a content preview. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { displayLines } from "@oh-my-pi/pi-tui/text/sanitize";
-import { wrap } from "@oh-my-pi/pi-tui/text/width";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { displayLines } from "@swcstudio/continuum-tui/text/sanitize";
+import { wrap } from "@swcstudio/continuum-tui/text/width";
 import { formatFullOutputReference } from "../../../tools/output-meta-format";
 import type { ReadUrlTerm } from "../../tools/read-url";
 import { webLink } from "./file-common";

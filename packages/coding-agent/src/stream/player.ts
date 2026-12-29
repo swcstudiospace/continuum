@@ -1,5 +1,5 @@
 /**
- * Terminal playback for `.ompcast` session recordings (`omp play`).
+ * Terminal playback for `.ompcast` session recordings (`continuum play`). // rename:keep
  *
  * Plays on the normal screen, like the recorded session itself: the recorded
  * viewport occupies the bottom rows of the terminal and recorded `history`
@@ -7,11 +7,11 @@
  * stays inspectable after playback ends.
  */
 import { replaceTabs, truncateToWidth } from "../utils/text-width";
-import * as postmortem from "@oh-my-pi/pi-utils/postmortem";
-import type { StreamRow } from "@oh-my-pi/pi-wire";
+import * as postmortem from "@swcstudio/continuum-utils/postmortem";
+import type { StreamRow } from "@swcstudio/continuum-wire";
 import { applyScreenFrame, type StreamScreen, type StreamScreenFrame } from "./protocol";
 import type { Recording } from "./recording";
-import { type Break, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, returning, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const SYNC_BEGIN = "\x1b[?2026h";
 const SYNC_END = "\x1b[?2026l";

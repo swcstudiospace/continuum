@@ -1,5 +1,5 @@
 [package]
-name = "omp-edit"
+name = "continuum-edit"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,13 +11,13 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
-omp-continuum.workspace = true
+continuum-kernel.workspace = true
 async-trait.workspace = true
 parking_lot.workspace = true
-omp-ast.workspace = true
+continuum-ast.workspace = true
 stencil-diff.workspace = true
-omp-vfs.workspace = true
-omp-xfs.workspace = true
+continuum-vfs.workspace = true
+continuum-xfs.workspace = true
 # Parse notebook metadata decimals without losing precision to double rounding.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror.workspace = true

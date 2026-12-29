@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { convertOpenAICodexResponsesTools } from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
-import { convertTools } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import type { Tool } from "@oh-my-pi/pi-ai/types";
-import { adaptSchemaForStrict, sanitizeSchemaForOpenAIResponses } from "@oh-my-pi/pi-ai/utils/schema";
+import { convertOpenAICodexResponsesTools } from "@swcstudio/continuum-ai/providers/openai-codex-responses";
+import { convertTools } from "@swcstudio/continuum-ai/providers/openai-responses";
+import type { Tool } from "@swcstudio/continuum-ai/types";
+import { adaptSchemaForStrict, sanitizeSchemaForOpenAIResponses } from "@swcstudio/continuum-ai/utils/schema";
 import { createCodexModel } from "./helpers";
 import { testModel } from "./helpers/uai2";
 

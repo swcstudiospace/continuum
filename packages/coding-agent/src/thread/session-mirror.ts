@@ -21,8 +21,15 @@
  * model registry, async job manager, settings, extension-root provider), which
  * travel back to main as references to the originals.
  */
-import type { AgentMessage, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Effort, ImageContent, Model, ServiceTierByFamily, ToolResultMessage, UsageReport } from "@oh-my-pi/pi-ai";
+import type { AgentMessage, ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type {
+	Effort,
+	ImageContent,
+	Model,
+	ServiceTierByFamily,
+	ToolResultMessage,
+	UsageReport,
+} from "@swcstudio/continuum-ai";
 import type { ConfiguredThinkingLevel } from "../utils/render-utils";
 import type { IrcMessage } from "../irc/irc-types";
 import type { TodoPhase } from "../tools/details/todo";
@@ -81,7 +88,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * What main's `TokenRateMirror` of a watched session lacks after a forwarded

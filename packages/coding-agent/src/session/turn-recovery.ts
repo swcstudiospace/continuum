@@ -7,7 +7,7 @@ import {
 	isSyntheticToolResultMessage,
 	lastContextIndex,
 	type ThinkingLevel,
-} from "@oh-my-pi/pi-agent-core";
+} from "@swcstudio/continuum-agent-core";
 import type {
 	AssistantMessage,
 	AssistantRetryRecovery,
@@ -19,23 +19,23 @@ import type {
 	TextContent,
 	ToolChoice,
 	AnthropicFallbackCreditHandle,
-} from "@oh-my-pi/pi-ai";
-import { calculateRateLimitBackoffMs, isBillingCapUsageLimit, parseRateLimitReason } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { shouldDropTruncatedThinkingOnlyAssistant } from "@oh-my-pi/pi-ai/providers/transform-messages";
-import { extractProviderRetryHint } from "@oh-my-pi/pi-ai/utils/retry-after";
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import { fallbackCreditTargets } from "@oh-my-pi/pi-catalog/compat/fallback-credit";
-import { resolveModelPolicy } from "@oh-my-pi/pi-catalog/compat/resolve";
-import { canCacheTurnEndSideTurn } from "@oh-my-pi/pi-catalog/compat/side-turn-cache";
-import { isFireworksFastModelId, toFireworksBaseModelId } from "@oh-my-pi/pi-catalog/fireworks-model-id";
-import { getModelPricingStatus, routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
+} from "@swcstudio/continuum-ai";
+import { calculateRateLimitBackoffMs, isBillingCapUsageLimit, parseRateLimitReason } from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { shouldDropTruncatedThinkingOnlyAssistant } from "@swcstudio/continuum-ai/providers/transform-messages";
+import { extractProviderRetryHint } from "@swcstudio/continuum-ai/utils/retry-after";
+import { resolveCatalogPolicy } from "@swcstudio/continuum-catalog/compat/catalog-policy";
+import { fallbackCreditTargets } from "@swcstudio/continuum-catalog/compat/fallback-credit";
+import { resolveModelPolicy } from "@swcstudio/continuum-catalog/compat/resolve";
+import { canCacheTurnEndSideTurn } from "@swcstudio/continuum-catalog/compat/side-turn-cache";
+import { isFireworksFastModelId, toFireworksBaseModelId } from "@swcstudio/continuum-catalog/fireworks-model-id";
+import { getModelPricingStatus, routedModelsAreEqual } from "@swcstudio/continuum-catalog/models";
 import {
 	getSupportedEfforts,
 	mapEffortToAnthropicAdaptiveEffort,
 	minimumSupportedEffort,
-} from "@oh-my-pi/pi-catalog/model-thinking";
-import { isUnexpectedSocketCloseMessage, logger, prompt, sleepLong, sleepUntil } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/model-thinking";
+import { isUnexpectedSocketCloseMessage, logger, prompt, sleepLong, sleepUntil } from "@swcstudio/continuum-utils";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { ModelRegistry } from "../config/model-registry";
 import { formatModelStringWithRouting, resolveModelOverride } from "../config/model-resolver";
@@ -139,7 +139,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const UNEXPECTED_STOP_MAX_RETRIES = 3;
 // Gateway-routed judges can take ~12s (observed: bifrost judge YES at 12.2s
@@ -2568,7 +2568,7 @@ export class TurnRecovery {
 	 * Re-run fallback-chain validation once background discovery has settled and
 	 * reconcile `configWarnings`. Startup validation suppresses "unknown model"
 	 * warnings for selectors whose config-declared discovery provider had not yet
-	 * populated the registry (a cold cache after `omp update` bumps the discovery
+	 * populated the registry (a cold cache after `continuum update` bumps the discovery
 	 * namespace, #10048). With discovery done, drop any startup warning discovery
 	 * resolved and surface warnings for selectors that stayed unknown.
 	 *

@@ -1,6 +1,6 @@
 /**
  * Fleet fixtures for Tern's goldens: the shared scenario (a stencil session's
- * agents and jobs) driven through omp's real emitters — the tray feed and its
+ * agents and jobs) driven through continuum's real emitters — the tray feed and its
  * Tape recorder, the dock's `Tray` and `Tape` — and its native backend, into
  * a fake Tern whose received messages are written as `fleet-*.jsonl` session
  * logs (`{ t, dir, verb, body }` per line, as `crates/tern/goldens/fixtures`).
@@ -12,10 +12,10 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { createSurface, type JSXNode, jsx } from "@oh-my-pi/pi-tui";
-import { NativeBackend } from "@oh-my-pi/pi-tui/native/backend";
-import { TspConnection } from "@oh-my-pi/pi-tui/native/connection";
-import type { TspFrame, TspTapeCommand, TspTrayStatus } from "@oh-my-pi/pi-wire";
+import { createSurface, type JSXNode, jsx } from "@swcstudio/continuum-tui";
+import { NativeBackend } from "@swcstudio/continuum-tui/native/backend";
+import { TspConnection } from "@swcstudio/continuum-tui/native/connection";
+import type { TspFrame, TspTapeCommand, TspTrayStatus } from "@swcstudio/continuum-wire";
 import { FakeTern, ManualClock } from "../../tui/test/native/fake-tern";
 import type { AsyncJob } from "../src/async/job-manager";
 import { fleetMentions } from "../src/modes/fleet-threads";
@@ -41,7 +41,7 @@ import { sheetView } from "../src/ui/overlays/sheet";
 import { taskPresenter } from "../src/ui/tools/task";
 import { AsyncResult } from "../src/ui/transcript/messages/async-cards";
 import { toolNodeProps } from "../src/ui/transcript/tool-block";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The scenario's clock: minute 0, and now (minute 12). */
 const T0 = 1_790_700_000_000;
@@ -583,7 +583,7 @@ function assistant(model: TrayModel, text: string): JSXNode {
 	const shown = fleetView(model, new Set()).mentions(text);
 	return jsx("col", {
 		key: "assistant",
-		role: "omp.assistant",
+		role: "continuum.assistant",
 		children: jsx("md", shown ? { ...shown } : { text }),
 	});
 }
@@ -643,12 +643,12 @@ async function record(fixture: Fixture, steps: readonly (() => void)[] = []): Pr
 			model.tape()
 				? sheetView(
 						true,
-						{ role: "omp.overlay.tape", size: "full", modal: true },
+						{ role: "continuum.overlay.tape", size: "full", modal: true },
 						jsx(Tape, { view: model.tape, onAction: (act: string, value: string) => feed.act(act, value) }),
 					)
 				: undefined,
 	}));
-	const backend = new NativeBackend({ surface, id: "s:1", role: "omp.session", title: "omp" });
+	const backend = new NativeBackend({ surface, id: "s:1", role: "continuum.session", title: "continuum" });
 	const settle = (): void => {
 		{
 			let cursor = 0;
@@ -702,9 +702,9 @@ function focusTray(lines: readonly Line[]): Line[] {
 	];
 }
 
-/** The theme message omp's sessions open with (Tern colors the document by it), from `omp-tray.jsonl` in `dir`. */
+/** The theme message continuum's sessions open with (Tern colors the document by it), from `continuum-tray.jsonl` in `dir`. */
 function themeLine(dir: string): Line | undefined {
-	const source = path.join(dir, "omp-tray.jsonl");
+	const source = path.join(dir, "continuum-tray.jsonl");
 	if (!fs.existsSync(source)) return undefined;
 	{
 		const walked = first(
@@ -740,7 +740,7 @@ async function main(): Promise<void> {
 	written.push(
 		write(
 			dir,
-			"fleet-thread-omp",
+			"fleet-thread-continuum",
 			await record(scenario(model => taskCard(model, new Set(["UxPhone", "UxDialogs"])))),
 		),
 	);

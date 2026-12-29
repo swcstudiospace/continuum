@@ -5,13 +5,13 @@
  * resolved models, after the merge with bundled rows and `buildModel`.
  */
 import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
-import { AmbiguousOverlapError } from "@oh-my-pi/pi-catalog/compat/cascade";
-import * as resolve from "@oh-my-pi/pi-catalog/compat/resolve";
-import { AmbiguousIdentityError } from "@oh-my-pi/pi-catalog/compat/taxonomy";
-import { resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { dueEffectiveRate } from "@oh-my-pi/pi-catalog/pricing";
-import { githubCopilotModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
+import { AmbiguousOverlapError } from "@swcstudio/continuum-catalog/compat/cascade";
+import * as resolve from "@swcstudio/continuum-catalog/compat/resolve";
+import { AmbiguousIdentityError } from "@swcstudio/continuum-catalog/compat/taxonomy";
+import { resolveProviderModels } from "@swcstudio/continuum-catalog/model-manager";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { dueEffectiveRate } from "@swcstudio/continuum-catalog/pricing";
+import { githubCopilotModelManagerOptions } from "@swcstudio/continuum-catalog/provider-models/openai-compat";
 
 /** A priced chat entry: `[max_prompt_tokens, input_price, output_price, cache_price?]` per tier. */
 type Tier = [number, number, number, number?];

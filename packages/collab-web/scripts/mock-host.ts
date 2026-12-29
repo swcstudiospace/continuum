@@ -6,10 +6,10 @@
  *
  * Replays a scripted streaming turn on every guest prompt, ticks subagent
  * progress on the bus every 2s, and answers fetch-transcript with byte slices
- * of the fixture JSONL — exactly the frames a real `omp /collab` host emits.
+ * of the fixture JSONL — exactly the frames a real `continuum /collab` host emits.
  */
 
-import type { AgentSnapshot, HostFrame, SessionEntry, SessionState, WireFrame } from "@oh-my-pi/pi-wire";
+import type { AgentSnapshot, HostFrame, SessionEntry, SessionState, WireFrame } from "@swcstudio/continuum-wire";
 import { generateRoomKey, importRoomKey, open, seal } from "../src/lib/codec";
 import { COLLAB_PROTO, formatCollabLink, generateRoomId, packEnvelope, unpackEnvelope } from "../src/lib/link";
 import {
@@ -24,7 +24,7 @@ import {
 	subagentTranscriptJsonl,
 } from "./fixture";
 import { parsePortFlag, startLocalRelay } from "./local-relay";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const STEP_INTERVAL_MS = 40;
 const TICK_INTERVAL_MS = 2_000;

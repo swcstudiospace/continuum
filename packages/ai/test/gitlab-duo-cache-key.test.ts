@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { type Api, Effort, type Context, type SimpleStreamOptions } from "@oh-my-pi/pi-ai";
+import { type Api, Effort, type Context, type SimpleStreamOptions } from "@swcstudio/continuum-ai";
 import {
 	clearGitLabDuoDirectAccessCache,
 	getGitLabDuoModels,
 	streamGitLabDuo,
-} from "@oh-my-pi/pi-ai/providers/gitlab-duo";
-import * as registerBuiltins from "@oh-my-pi/pi-ai/providers/register-builtins";
-import { apiRouteFor } from "@oh-my-pi/pi-catalog/compat/behavior";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { resolveGitLabDuoModelIdentity } from "@oh-my-pi/pi-catalog/provider-models";
+} from "@swcstudio/continuum-ai/providers/gitlab-duo";
+import * as registerBuiltins from "@swcstudio/continuum-ai/providers/register-builtins";
+import { apiRouteFor } from "@swcstudio/continuum-catalog/compat/behavior";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { resolveGitLabDuoModelIdentity } from "@swcstudio/continuum-catalog/provider-models";
 
 const context: Context = {
 	systemPrompt: ["You are helpful."],

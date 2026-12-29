@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Attached and produced images as `image` nodes: the bytes go to the blob
  * registry once (the node names them by content address) and the header's
@@ -6,10 +6,10 @@
  * decodes it. The terminal backend draws images where the terminal supports
  * a graphics protocol; transcript looks fall back to a `[Image: mime]` line.
  */
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import { computed, createRoot, effect, type Reactive, read, signal } from "@oh-my-pi/pi-tui/reactive";
-import { getBlob, registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
-import type { TspImageProps } from "@oh-my-pi/pi-wire";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import { computed, createRoot, effect, type Reactive, read, signal } from "@swcstudio/continuum-tui/reactive";
+import { getBlob, registerBlob } from "@swcstudio/continuum-tui/native/blobs";
+import type { TspImageProps } from "@swcstudio/continuum-wire";
 import { type ImageHeaderDimensions, readImageHeaderDimensions } from "../../../utils/image-resize";
 
 /** An image content part (base64 bytes). */

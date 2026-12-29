@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import {
 	type Returned,
 	BREAK,
@@ -10,7 +10,7 @@ import {
 	forInKeys,
 	returning,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** One invocation of a tool command in the embedded shell. */
 export interface ToolCliRequest {

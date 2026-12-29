@@ -3,15 +3,15 @@
  *
  * Uses the Kimi Code search API to retrieve web results. This is the Kimi Code
  * membership service, distinct from the Moonshot Open Platform — it requires a
- * Kimi Code Console credential (`omp /login kimi-code-global` / `kimi-code` or
+ * Kimi Code Console credential (`continuum /login kimi-code-global` / `kimi-code` or
  * an explicit `MOONSHOT_SEARCH_API_KEY` / `KIMI_SEARCH_API_KEY`), not
  * `MOONSHOT_API_KEY`. Endpoint: POST <region base>/search, where the region
  * base is `https://api.kimi.ai/coding/v1` (global) or
  * `https://api.kimi.com/coding/v1` (mainland China).
  */
-import { type ApiKey, type AuthStorage, type FetchImpl, withAuth } from "@oh-my-pi/pi-ai";
-import { $env } from "@oh-my-pi/pi-utils";
-import { providerBaseUrl } from "@oh-my-pi/pi-catalog/compat/providers";
+import { type ApiKey, type AuthStorage, type FetchImpl, withAuth } from "@swcstudio/continuum-ai";
+import { $env } from "@swcstudio/continuum-utils";
+import { providerBaseUrl } from "@swcstudio/continuum-catalog/compat/providers";
 
 import type { SearchResponse, SearchSource } from "../types";
 import { SearchProviderError } from "../../../web/search/types";
@@ -20,7 +20,7 @@ import { clampNumResults, dateToAgeSeconds } from "../utils";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { classifyProviderHttpError, withHardTimeout } from "./utils";
-import { type Returned, each, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 type SearchParamsWithFetch = SearchParams & { fetch?: FetchImpl };
 

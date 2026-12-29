@@ -2,7 +2,7 @@
 
 use std::{collections::HashSet, io, path::{Path, PathBuf}};
 
-use omp_vfs::{DirOptions, FileId, Metadata, Permissions};
+use continuum_vfs::{DirOptions, FileId, Metadata, Permissions};
 
 use super::{cwd, one, option, os, path_value};
 use crate::perl::{
@@ -64,7 +64,7 @@ impl PathOptions {
 			interp.warn(format!("Unrecognized option(s) passed to {functions}: {}", names.join(", ")));
 		}
 		let first = |interp: &mut Interp<'_>, names: &[&[u8]]| -> PResult<Value> {
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(names), |name| -> PResult<std::ops::ControlFlow<_>> {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(names), |name| -> PResult<std::ops::ControlFlow<_>> {
 				let value = option(interp, hash, name)?;
 				if !value.is_undef() { return Ok(std::ops::ControlFlow::Break(Ok(value))); }
 				Ok(std::ops::ControlFlow::Continue(()))
@@ -232,9 +232,9 @@ fn make(interp: &mut Interp<'_>, change: &mut Change, name: &PStr, record: bool)
 	// as prefix lengths of `name` so memory stays linear, then create them outermost first.
 	let mut pending = Vec::new();
 	let mut len = name.bytes.len();
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		if interp.is_cancelled() { return Some(std::ops::ControlFlow::Break(Err(Flow::Cancelled))); }
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(len > 1 && name.bytes[len - 1] == b'/') {
 				return Some(());
 			} len -= 1;
@@ -246,7 +246,7 @@ fn make(interp: &mut Interp<'_>, change: &mut Change, name: &PStr, record: bool)
 		pending.push(len);
 		let spelling = os(current);
 		let raw = Path::new(&*spelling);
-		let parent = omp_vfs::parent_path(raw).filter(|p| !p.as_os_str().is_empty() && *p != raw)
+		let parent = continuum_vfs::parent_path(raw).filter(|p| !p.as_os_str().is_empty() && *p != raw)
 			.map(|parent| parent.as_os_str().as_encoded_bytes())
 			.filter(|parent| parent.len() < len && current.starts_with(parent))
 			.map(<[u8]>::len);
@@ -416,7 +416,7 @@ fn find(interp: &mut Interp<'_>, args: Vec<Sv>, depth: bool) -> PResult<Ret> {
 		args.iter().skip(1).try_for_each(|slot| -> PResult<()> {
 			let value = interp.read_sv(slot)?;
 			let mut name = interp.stringify(&value)?;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(name.bytes.len() > 1 && name.bytes.ends_with(b"/") && !name.bytes.ends_with(b"://")) {
 					return Some(());
 				} name.bytes.pop();
@@ -481,7 +481,7 @@ impl Find {
 		} else {
 			let end = name.bytes.len().saturating_sub(base.len());
 			standalone_dir = PStr::new(name.bytes[..end].to_vec(), name.utf8);
-			(&standalone_dir, omp_vfs::parent_path(path).unwrap_or(path), if self.no_chdir { name.clone() } else { PStr::new(base.to_vec(), name.utf8) })
+			(&standalone_dir, continuum_vfs::parent_path(path).unwrap_or(path), if self.no_chdir { name.clone() } else { PStr::new(base.to_vec(), name.utf8) })
 		};
 		let real = if parent.is_none() && !found.is_dir { None } else { real };
 		if !self.depth || !descend {
@@ -558,7 +558,7 @@ impl Find {
 
 	fn child(&mut self, interp: &mut Interp<'_>, path: &Path, name: &PStr, part: &[u8], dirs: &mut Vec<(PathBuf, PStr, Metadata)>) -> PResult<()> {
 		if matches!(part, b"." | b".." | b"") { return Ok(()); }
-		let child = omp_vfs::join_path(path, Path::new(&*os(part)));
+		let child = continuum_vfs::join_path(path, Path::new(&*os(part)));
 		let full = display_join(name, part);
 		let mut lstat = None;
 		if !self.follows() {

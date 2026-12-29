@@ -2,23 +2,23 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, test } from "bun:test";
-import { disposeAllVmContexts } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import { noFrameError } from "@oh-my-pi/pi-coding-agent/tools/browser/frames";
-import { loadPuppeteer } from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
-import { navigateMainFrame } from "@oh-my-pi/pi-coding-agent/tools/browser/navigation";
+import { disposeAllVmContexts } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import { noFrameError } from "@swcstudio/continuum-coding-agent/tools/browser/frames";
+import { loadPuppeteer } from "@swcstudio/continuum-coding-agent/tools/browser/launch";
+import { navigateMainFrame } from "@swcstudio/continuum-coding-agent/tools/browser/navigation";
 import {
 	acquireBrowser,
 	getBrowsersMapForTest,
 	releaseBrowser,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { decodePng } from "@oh-my-pi/pi-coding-agent/tools/browser/screenshot";
+} from "@swcstudio/continuum-coding-agent/tools/browser/registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { decodePng } from "@swcstudio/continuum-coding-agent/tools/browser/screenshot";
 import {
 	acquireTab,
 	releaseAllTabs,
 	releaseTab,
 	runInTab,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
+} from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
 import type { Page, WaitForOptions } from "puppeteer-core";
 import { rejectionOf } from "../helpers/rejection";
 import { chromiumHost } from "../helpers/Ucodingagen3";
@@ -183,9 +183,9 @@ test("hands any waitUntil other than load/domcontentloaded to Puppeteer unchange
 
 test("lists a file: frame by its home-relative path, unescaped", () => {
 	// A space the file URL escapes as %20, in a directory under the home directory the row shortens to ~.
-	const url = pathToFileURL(path.join(os.homedir(), ".omp frame test", "child-one.html")).href;
+	const url = pathToFileURL(path.join(os.homedir(), ".continuum frame test", "child-one.html")).href;
 	const refusal = noFrameError("child", [{ name: "", url }]).message;
-	expect(refusal).toMatch(/~[\\/]\.omp frame test[\\/]child-one\.html/);
+	expect(refusal).toMatch(/~[\\/]\.continuum frame test[\\/]child-one\.html/);
 	expect(refusal).not.toContain(os.homedir());
 });
 
@@ -234,7 +234,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("browser navigation, frames, and dialogs", 
 			await acquireTab(name, browser, { url: url("one"), timeoutMs: 20_000 });
 			const notices: string[] = [];
 			const { returnValue } = await runInTab(name, {
-				// omp waits for a frame in its isolated world; there, none ever comes.
+				// continuum waits for a frame in its isolated world; there, none ever comes.
 				code: `const poll = () => tab.screenshot({ selector: "#f", format: "png", silent: true, ifChanged: true });
 await poll();
 const realm = page.mainFrame().isolatedRealm();

@@ -8,12 +8,12 @@
  * rather than surface the stale payload as a clean success.
  */
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { type ExecutorOptions, runSubprocess } from "@oh-my-pi/pi-coding-agent/task/executor";
-import { formatTaskResultSummary } from "@oh-my-pi/pi-coding-agent/task/result-summary";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async/job-manager";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { AgentSession, AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { type ExecutorOptions, runSubprocess } from "@swcstudio/continuum-coding-agent/task/executor";
+import { formatTaskResultSummary } from "@swcstudio/continuum-coding-agent/task/result-summary";
 import {
 	assistantStop,
 	childSessionDefaults,

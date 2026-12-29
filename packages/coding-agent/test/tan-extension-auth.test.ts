@@ -5,14 +5,14 @@
  */
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ExtensionFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { type CreateAgentSessionOptions, createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { Model } from "@swcstudio/continuum-ai";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ExtensionFactory } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import { type CreateAgentSessionOptions, createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { LEAN_STARTUP } from "./helpers/sdk-lean-session";
 
@@ -78,7 +78,7 @@ describe("/tan extension auth over a shared registry", () => {
 	])(
 		"%s",
 		async (_label, withInline, childOptions) => {
-			using tempDir = TempDir.createSync("omp-tan-ext-auth-");
+			using tempDir = TempDir.createSync("continuum-tan-ext-auth-");
 			const cwd = path.resolve(tempDir.path());
 			const extPath = path.join(cwd, "provider-ext.ts");
 			await Bun.write(extPath, EXTENSION_SOURCE);

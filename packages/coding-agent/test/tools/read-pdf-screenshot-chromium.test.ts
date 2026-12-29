@@ -3,17 +3,17 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { deflateSync } from "node:zlib";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	acquireBrowser,
 	type BrowserHandle,
 	holdBrowser,
 	releaseBrowser,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
-import { readRgba } from "@oh-my-pi/pi-coding-agent/utils/image-resize";
-import { releaseAllTabs } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import { renderPdfPageInChromium } from "@oh-my-pi/pi-coding-agent/tools/read-pdf";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/browser/registry";
+import { readRgba } from "@swcstudio/continuum-coding-agent/utils/image-resize";
+import { releaseAllTabs } from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import { renderPdfPageInChromium } from "@swcstudio/continuum-coding-agent/tools/read-pdf";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 import { chromiumAvailable } from "./chromium-probe";
 import { toolSession } from "../helpers/ucodingagen7";
 

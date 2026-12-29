@@ -1,5 +1,5 @@
 /**
- * `omp render` — draw a session's entire thread through the production
+ * `continuum render` — draw a session's entire thread through the production
  * transcript pipeline, headlessly.
  *
  * Replays the session into a real `InteractiveMode` rendering on an in-memory
@@ -14,14 +14,14 @@
 import { Database } from "bun:sqlite";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { renderBlock } from "@oh-my-pi/pi-tui/term/render";
-import { memoryTerminal } from "@oh-my-pi/pi-tui/testing/memory-terminal";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { formatBytes, getProjectDir, logger, TempDir } from "@oh-my-pi/pi-utils";
-import { VERSION } from "@oh-my-pi/pi-utils/dirs";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { renderBlock } from "@swcstudio/continuum-tui/term/render";
+import { memoryTerminal } from "@swcstudio/continuum-tui/testing/memory-terminal";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { formatBytes, getProjectDir, logger, TempDir } from "@swcstudio/continuum-utils";
+import { VERSION } from "@swcstudio/continuum-utils/dirs";
 import { ModelRegistry } from "../config/model-registry";
 import { Settings } from "../config/settings";
 import { AppFrame } from "../modes/interactive/frame";
@@ -31,7 +31,7 @@ import { AuthStorage, SqliteAuthCredentialStore } from "../session/auth-storage"
 import { resolveSessionFileArg } from "./session-arg";
 import { SessionManager } from "../session/session-manager";
 import { initTheme } from "../ui/theme/service";
-import { type Break, BREAK, each, iterateAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, iterateAsync, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface RenderCommandArgs {
 	/** Session file path or id prefix; default: most recent session for cwd. */
@@ -93,8 +93,8 @@ export async function runRenderCommand(args: RenderCommandArgs): Promise<number>
 
 	// Copy before opening: SessionManager.open takes the single-writer lock and
 	// session teardown appends a session_exit entry — neither may touch a live
-	// session file the user has open in another omp.
-	const tempDir = TempDir.createSync("omp-render-");
+	// session file the user has open in another continuum.
+	const tempDir = TempDir.createSync("continuum-render-");
 	const workingCopy = path.join(tempDir.path(), path.basename(sourcePath));
 
 	const width = args.width ?? (process.stdout.isTTY ? process.stdout.columns : undefined) ?? 120;
@@ -200,7 +200,7 @@ export async function runRenderCommand(args: RenderCommandArgs): Promise<number>
 			await mode?.shell.stop();
 			await session?.dispose();
 		} catch (err) {
-			logger.debug("omp render teardown failed", { error: String(err) });
+			logger.debug("continuum render teardown failed", { error: String(err) });
 		}
 		tempDir.removeSync();
 	}

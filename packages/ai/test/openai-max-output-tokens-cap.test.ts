@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
-import { type Context, type Model, type ModelSpec, OPENAI_MAX_OUTPUT_TOKENS } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
+import { type Context, type Model, type ModelSpec, OPENAI_MAX_OUTPUT_TOKENS } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { withEnv } from "./helpers";
 import { testModel } from "./helpers/uai2";
 
@@ -54,7 +54,7 @@ async function sentCap(target: Model, maxTokens?: number): Promise<unknown> {
 			? JSON.stringify({ oauthAccessToken: "meta-account-access", apiKey: "muse-subscription-key" })
 			: "k";
 	await withEnv(
-		{ PI_OPENROUTER_RESPONSES: target.api === "openrouter" ? "1" : Bun.env.PI_OPENROUTER_RESPONSES },
+		{ CONTINUUM_OPENROUTER_RESPONSES: target.api === "openrouter" ? "1" : Bun.env.CONTINUUM_OPENROUTER_RESPONSES },
 		async () => {
 			const result = await streamSimple(target, ctx, {
 				apiKey,

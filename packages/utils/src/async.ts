@@ -1,5 +1,5 @@
 import { scheduler } from "node:timers/promises";
-import { returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Largest delay `setTimeout` (and `timers/promises` `scheduler.wait`)

@@ -4,23 +4,27 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { scheduler } from "node:timers/promises";
-import { MCPTransportError } from "@oh-my-pi/pi-coding-agent/mcp/errors";
-import { type McpRemoteSpec, mcpIdentity, mcpPublicIdentity } from "@oh-my-pi/pi-coding-agent/mcp/host/contract";
-import { encodeMcpHeaderValue, HttpUpstream } from "@oh-my-pi/pi-coding-agent/mcp/host/http-upstream";
-import { LocalMcpHost } from "@oh-my-pi/pi-coding-agent/mcp/host/local";
-import type { McpPeer } from "@oh-my-pi/pi-coding-agent/mcp/host/peer";
-import { mcpUpstreams } from "@oh-my-pi/pi-coding-agent/mcp/host/peers";
-import { McpStore } from "@oh-my-pi/pi-coding-agent/mcp/host/store";
-import { HostLink } from "@oh-my-pi/pi-coding-agent/mcp/link";
-import { analyzeAuthError } from "@oh-my-pi/pi-coding-agent/mcp/oauth-discovery";
+import { MCPTransportError } from "@swcstudio/continuum-coding-agent/mcp/errors";
+import {
+	type McpRemoteSpec,
+	mcpIdentity,
+	mcpPublicIdentity,
+} from "@swcstudio/continuum-coding-agent/mcp/host/contract";
+import { encodeMcpHeaderValue, HttpUpstream } from "@swcstudio/continuum-coding-agent/mcp/host/http-upstream";
+import { LocalMcpHost } from "@swcstudio/continuum-coding-agent/mcp/host/local";
+import type { McpPeer } from "@swcstudio/continuum-coding-agent/mcp/host/peer";
+import { mcpUpstreams } from "@swcstudio/continuum-coding-agent/mcp/host/peers";
+import { McpStore } from "@swcstudio/continuum-coding-agent/mcp/host/store";
+import { HostLink } from "@swcstudio/continuum-coding-agent/mcp/link";
+import { analyzeAuthError } from "@swcstudio/continuum-coding-agent/mcp/oauth-discovery";
 import {
 	MCP_LEGACY_PROTOCOL_VERSION,
 	MCP_PROTOCOL_VERSION,
 	MCPMeta,
 	requestMeta,
-} from "@oh-my-pi/pi-coding-agent/mcp/protocol";
-import * as piUtils from "@oh-my-pi/pi-utils";
-import { postmortem, removeWithRetries, withTimeout } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/mcp/protocol";
+import * as piUtils from "@swcstudio/continuum-utils";
+import { postmortem, removeWithRetries, withTimeout } from "@swcstudio/continuum-utils";
 import { rejectionOf, trackUnhandled } from "../helpers/rejection";
 import { httpSpec, realDeps } from "./upstream-support";
 
@@ -685,7 +689,7 @@ describe("era cache through the local HTTP host", () => {
 		const eraKey = mcpPublicIdentity(spec);
 		const resultKey = mcpIdentity(spec);
 		const result = { resultType: "complete", tools: [{ name: "cached", inputSchema: { type: "object" } }] };
-		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-mcp-era-"));
+		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-mcp-era-"));
 		const store = McpStore.open(dir);
 		const host = new LocalMcpHost({ store, upstreams: mcpUpstreams });
 		const link = hostLink(host, spec);

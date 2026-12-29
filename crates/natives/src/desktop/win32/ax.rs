@@ -154,8 +154,9 @@ impl Win32Ax {
 		mut direct: Option<HWND>,
 	) -> Option<HWND> {
 		let mut current = element.clone();
-		if let std::ops::ControlFlow::Break(value) =
-			omp_continuum::try_each(0..MAX_ANCESTORS, |depth| -> Option<std::ops::ControlFlow<_>> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
+			0..MAX_ANCESTORS,
+			|depth| -> Option<std::ops::ControlFlow<_>> {
 				if let Some(hwnd) = direct {
 					let root = window::root(hwnd);
 					// SAFETY: GetDesktopWindow has no preconditions.
@@ -168,7 +169,8 @@ impl Win32Ax {
 					direct = native_window(&current);
 				}
 				Some(std::ops::ControlFlow::Continue(()))
-			})? {
+			},
+		)? {
 			return value;
 		}
 		None
@@ -241,7 +243,7 @@ impl Win32Ax {
 		if self.host_root(&element) != Some(root) {
 			return Ok(false);
 		}
-		if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(Some(value)) = continuum_kernel::try_each(
 			0..MAX_PRESS_ANCESTORS,
 			|_| -> CoreResult<std::ops::ControlFlow<_>> {
 				let control_type = element.get_control_type().map_err(ax_error)?;
@@ -444,7 +446,7 @@ impl Win32Ax {
 				// A cold combo can return from Expand before its items enter
 				// the UIA tree. Wait only while the hosting window stays in front.
 				let items =
-					omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
+					continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
 						foreground()?;
 						let items = self
 							.selection_items(element)
@@ -602,7 +604,7 @@ impl Win32Ax {
 		}
 		let selected = selection.get_selection().map_err(ax_error)?;
 		let automation = self.automation()?;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			IntoIterator::into_iter(selected),
 			|item| -> CoreResult<std::ops::ControlFlow<_>> {
 				if let Some(target) = target
@@ -701,7 +703,7 @@ impl Win32Ax {
 		// A requested axis with no scroll container keeps an unsent scroll for
 		// the real wheel, even when the other axis is already at its end.
 		let mut unserved = false;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			IntoIterator::into_iter(axes),
 			|(across, notches, per_notch)| -> CoreResult<std::ops::ControlFlow<_>> {
 				if notches == 0 || per_notch == 0 {
@@ -722,7 +724,7 @@ impl Win32Ax {
 					return Ok(std::ops::ControlFlow::Break(Ok(false)));
 				};
 				let mut found = None;
-				let _ = omp_continuum::try_each(
+				let _ = continuum_kernel::try_each(
 					0..MAX_ANCESTORS,
 					|_| -> CoreResult<std::ops::ControlFlow<_>> {
 						if let Ok(pattern) =
@@ -788,7 +790,7 @@ impl Win32Ax {
 				eligible = true;
 				let mut anchor = None;
 				let _ =
-					omp_continuum::try_each(0..steps, |_| -> CoreResult<std::ops::ControlFlow<_>> {
+					continuum_kernel::try_each(0..steps, |_| -> CoreResult<std::ops::ControlFlow<_>> {
 						if !run.step(
 							notches > 0,
 							|run, fresh| {
@@ -1082,7 +1084,7 @@ impl<N: Fn() -> Instant> ScrollRun<N> {
 			return Err(self.failure(ErrorCode::AxUnconfirmed, "no scroll offset to read back"));
 		};
 		let until = (self.now)() + Duration::from_millis(500);
-		return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+		return continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			let after = sample(self, false)?;
 			self.check()?;
 			match after
@@ -1379,7 +1381,7 @@ impl LegacyPress {
 		};
 		let until = Instant::now()
 			+ control::time_left().map_or(LEGACY_READBACK, |left| left.min(LEGACY_READBACK));
-		return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+		return continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			if Instant::now() >= until {
 				return Ok(std::ops::ControlFlow::Break(Err(DesktopError::ax_unconfirmed(
 					"the check box's default action was sent but no change of its state was seen in \
@@ -2149,14 +2151,14 @@ public static class Fixture {
 		AutomationProperties.SetName(button, "OffSide");
 		button.Click += (sender, e) => Say("clicked");
 		var offSide = new System.Windows.Forms.Form {
-			Text = "omp test: off-side", StartPosition = System.Windows.Forms.FormStartPosition.Manual,
+			Text = "continuum test: off-side", StartPosition = System.Windows.Forms.FormStartPosition.Manual,
 			Left = 360, Top = 40, Width = 240, Height = 140
 		};
 		offSide.Controls.Add(new System.Windows.Forms.Integration.ElementHost {
 			Child = button, Dock = System.Windows.Forms.DockStyle.Fill
 		});
-		window = new Window { Title = "omp test: wpf values", Left = 40, Top = 40, Width = 300, Height = 400, Content = panel };
-		other = new Window { Title = "omp test: wpf other", ShowActivated = false, Left = 360, Top = 40, Width = 240, Height = 140 };
+		window = new Window { Title = "continuum test: wpf values", Left = 40, Top = 40, Width = 300, Height = 400, Content = panel };
+		other = new Window { Title = "continuum test: wpf other", ShowActivated = false, Left = 360, Top = 40, Width = 240, Height = 140 };
 		window.SourceInitialized += (sender, e) => HwndSource.FromHwnd(Handle(window)).AddHook(Hook);
 		window.ContentRendered += (sender, e) => {
 			offSide.Show(); other.Show(); window.Activate();
@@ -2514,7 +2516,8 @@ public static class Fixture {
 	#[test]
 	fn legacy_presses_qualify_only_a_wpf_window_without_a_chromium_child() {
 		let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
-		let (wpf, chromium) = (wide("HwndWrapper[omp-test;;legacy]"), wide("Chrome_WidgetWin_8"));
+		let (wpf, chromium) =
+			(wide("HwndWrapper[continuum-test;;legacy]"), wide("Chrome_WidgetWin_8"));
 		for class in [&wpf, &chromium] {
 			// SAFETY: the class name outlives every window created from it here.
 			let atom = unsafe {
@@ -2556,8 +2559,8 @@ public static class Fixture {
 		assert!(!legacy_window(hosting, None), "a WebView2 or CEF child");
 		assert!(!legacy_window(other, None));
 		// A click qualifies only where no window, even disabled, covers it.
-		let behind = topmost("HwndWrapper[omp-test;;legacy]", rect(450, 100, 550, 200));
-		let front = topmost("HwndWrapper[omp-test;;legacy]", rect(500, 100, 600, 200));
+		let behind = topmost("HwndWrapper[continuum-test;;legacy]", rect(450, 100, 550, 200));
+		let front = topmost("HwndWrapper[continuum-test;;legacy]", rect(500, 100, 600, 200));
 		let (shown, covered) = (POINT { x: 475, y: 150 }, POINT { x: 525, y: 150 });
 		assert!(legacy_window(behind, Some(shown)));
 		assert!(!legacy_window(behind, Some(covered)), "a covered point");
@@ -2607,7 +2610,7 @@ public static class Fixture {
 		}));
 		else if (message == 0x8008) window.Dispatcher.BeginInvoke(new Action(() => {
 			// A window without content never raises ContentRendered.
-			var dialog = new Window { Owner = window, Title = "omp test: wpf modal", Width = 200, Height = 100, Content = "modal" };
+			var dialog = new Window { Owner = window, Title = "continuum test: wpf modal", Width = 200, Height = 100, Content = "modal" };
 			dialog.ContentRendered += (sender, e) => Say("modal");
 			dialog.ShowDialog();
 		}));
@@ -2642,8 +2645,8 @@ public static class Fixture {
 		list.Items.Add(row);
 		var panel = new StackPanel();
 		foreach (UIElement child in new UIElement[] { bump, check, off, nonqualifying, sticky, list }) panel.Children.Add(child);
-		window = new Window { Title = "omp test: wpf press", Left = 40, Top = 40, Width = 300, Height = 240, Content = panel };
-		other = new Window { Title = "omp test: wpf other", Left = 500, Top = 40, Width = 240, Height = 160 };
+		window = new Window { Title = "continuum test: wpf press", Left = 40, Top = 40, Width = 300, Height = 240, Content = panel };
+		other = new Window { Title = "continuum test: wpf other", Left = 500, Top = 40, Width = 240, Height = 160 };
 		window.SourceInitialized += (sender, e) => HwndSource.FromHwnd(Handle(window)).AddHook(Hook);
 		window.ContentRendered += (sender, e) => {
 			other.Show();

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { Settings } from "../../src/config/settings";
 import {
 	disposeAllVmContexts,
@@ -56,7 +56,7 @@ function toolSession(cwd: string, tool?: AgentTool): ToolSession {
  * Returns what the run observed, in order: each output chunk, then how the run settled.
  */
 async function abortAfterUnhandledPrint(): Promise<string[]> {
-	using dir = TempDir.createSync("omp-js-cancel-output-");
+	using dir = TempDir.createSync("continuum-js-cancel-output-");
 	const go = path.join(dir.path(), "go");
 	const printed = path.join(dir.path(), "printed");
 	const sessionKey = `js-cancel-output:${crypto.randomUUID()}`;
@@ -131,7 +131,7 @@ interface StoppedRun {
  * drain the stop is waiting on.
  */
 async function runtimeDiesWithBridgeCallOutstanding(): Promise<StoppedRun> {
-	using dir = TempDir.createSync("omp-js-stop-held-result-");
+	using dir = TempDir.createSync("continuum-js-stop-held-result-");
 	const entered = Promise.withResolvers<void>();
 	const release = Promise.withResolvers<void>();
 	let aborted = false;

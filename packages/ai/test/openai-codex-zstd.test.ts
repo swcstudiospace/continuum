@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { streamOpenAICodexResponses } from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
-import { resetRequestCompressionForTesting } from "@oh-my-pi/pi-ai/utils/request-compression";
+import { streamOpenAICodexResponses } from "@swcstudio/continuum-ai/providers/openai-codex-responses";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
+import { resetRequestCompressionForTesting } from "@swcstudio/continuum-ai/utils/request-compression";
 import { withEnv } from "./helpers";
 import {
 	createCodexTestContext,
@@ -42,7 +42,7 @@ async function run(
 			? new Response(createCompletedCodexSse("Hello"), { headers: { "content-type": "text/event-stream" } })
 			: new Response("unsupported content encoding", { status, headers: { "content-type": "text/plain" } });
 	};
-	await withEnv({ PI_REQUEST_COMPRESSION: opts.compression }, async () => {
+	await withEnv({ CONTINUUM_REQUEST_COMPRESSION: opts.compression }, async () => {
 		const result = await streamOpenAICodexResponses(createSseTestModel(opts.baseUrl), createCodexTestContext(), {
 			apiKey: createCodexTestToken(),
 			fetch,
@@ -73,7 +73,7 @@ describe("codex SSE request body zstd compression", () => {
 	});
 
 	it.each<[string, () => Promise<CapturedRequest[]>]>([
-		["PI_REQUEST_COMPRESSION=0", () => run({ compression: "0" })],
+		["CONTINUUM_REQUEST_COMPRESSION=0", () => run({ compression: "0" })],
 		["a custom Codex-compatible endpoint", () => run({ baseUrl: "https://relay.example/v1" })],
 		[
 			"local compression fails",

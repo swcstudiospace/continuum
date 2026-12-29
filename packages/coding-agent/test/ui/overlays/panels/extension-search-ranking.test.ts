@@ -9,8 +9,8 @@ function ext(kind: ExtensionKind, name: string, description: string): Extension 
 		name,
 		displayName: name,
 		description,
-		path: `/proj/.omp/${kind}s/${name}`,
-		source: { provider: "native", providerName: "OMP", level: "project" },
+		path: `/proj/.continuum/${kind}s/${name}`,
+		source: { provider: "native", providerName: "CONTINUUM", level: "project" },
 		state: "active",
 		raw: undefined,
 	};

@@ -1,15 +1,15 @@
 import { Database, type SQLQueryBindings } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { getAutoresearchDbPath, getAutoresearchProjectDir, logger } from "@oh-my-pi/pi-utils";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { getAutoresearchDbPath, getAutoresearchProjectDir, logger } from "@swcstudio/continuum-utils";
 import type { ASIData, ExperimentStatus, MetricDirection, NumericMetricMap } from "./tool-details";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Encode an absolute project path into a single filesystem-safe segment.
  *
- * Used to key per-project autoresearch state under `~/.omp/autoresearch/`.
+ * Used to key per-project autoresearch state under `~/.continuum/autoresearch/`.
  * The `--…--` wrapper is historical — existing on-disk state depends on it,
  * so changing the format here would orphan every prior autoresearch DB.
  * Not collision-free for pathological inputs (`/a/b` vs `/a-b`) but matches
@@ -587,7 +587,7 @@ export async function openActiveSession(
 }
 
 async function resolveAutoresearchPaths(cwd: string): Promise<{ dbPath: string; projectDir: string }> {
-	const override = process.env.OMP_AUTORESEARCH_DB_DIR;
+	const override = process.env.CONTINUUM_AUTORESEARCH_DB_DIR;
 	const repoRoot = vcs.repo(cwd)?.root() ?? cwd;
 	const encoded = encodeProjectKey(repoRoot);
 	if (override) {

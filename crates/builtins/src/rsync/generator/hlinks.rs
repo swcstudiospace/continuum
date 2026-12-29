@@ -8,7 +8,7 @@
 
 use std::io;
 
-use omp_vfs::Metadata;
+use continuum_vfs::Metadata;
 
 use super::{Code, Gen, Loc, Sx};
 use crate::rsync::{
@@ -44,7 +44,7 @@ impl Gen<'_> {
 	/// check_prior: is the previous member still around, or only its name?
 	fn check_prior(&mut self, key: i32, gnum: i32) -> Prior {
 		let mut prev = self.hl_prev(key);
-		let usable = omp_continuum::unfold(|| {
+		let usable = continuum_kernel::unfold(|| {
 			if !(prev >= 0 && self.seg_for(prev).is_some()) {
 				return Some(None);
 			}
@@ -376,7 +376,7 @@ impl Gen<'_> {
 			return Ok(());
 		};
 
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 			if !(prev_ndx >= 0) {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}

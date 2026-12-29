@@ -2,29 +2,29 @@
  * OSC 7577 Program Resume Protocol reporting
  * (https://www.superlogical.com/rex/docs/build/program-resume).
  *
- * When the host terminal supplies `OSC7577_TOKEN`, omp captures it in memory
+ * When the host terminal supplies `OSC7577_TOKEN`, continuum captures it in memory
  * and removes it from `process.env` and the OS environment so child processes
  * (tools, subagents, shells, MCP/LSP servers) never inherit it. As the session starts, persists
- * to disk, switches, forks, or changes working directory, omp reports its
+ * to disk, switches, forks, or changes working directory, continuum reports its
  * exact `--restore` command and working directory authenticated with SHA-256.
  *
  * Per protocol:
  * - User-initiated quit (`shutdown()`) sends `clear=1` so the exited session
  *   is not brought back on the next terminal restart.
  * - `/restart` does NOT send `clear=1` and forwards the captured token only to
- *   the replacement omp process on the same PTY.
- * - A launcher that wraps omp passes `--resume-prefix '<json argv array>'`; the report then
- *   starts with those words and leaves the flag out. Only the launcher writes omp's argv, so
+ *   the replacement continuum process on the same PTY.
+ * - A launcher that wraps continuum passes `--resume-prefix '<json argv array>'`; the report then
+ *   starts with those words and leaves the flag out. Only the launcher writes continuum's argv, so
  *   no source check is needed. `/restart` keeps the flag, so the replacement reports it too.
- *   The terminal replays `<prefix…> omp --restore <file> …` without the flag, so the wrapper
- *   adds `--resume-prefix` itself each time it starts omp, the replayed start included.
+ *   The terminal replays `<prefix…> continuum --restore <file> …` without the flag, so the wrapper
+ *   adds `--resume-prefix` itself each time it starts continuum, the replayed start included.
  * - SIGHUP, SIGTERM, terminal loss, and crashes do NOT send `clear=1`.
  * - Resuming from a stop (`SIGCONT`) re-emits a fresh report with the current
  *   timestamp.
  */
 import * as path from "node:path";
-import { writeTerminalSequence } from "@oh-my-pi/pi-tui/driver/session";
-import { getActiveProfile, isTerminalHeadless, logger } from "@oh-my-pi/pi-utils";
+import { writeTerminalSequence } from "@swcstudio/continuum-tui/driver/session";
+import { getActiveProfile, isTerminalHeadless, logger } from "@swcstudio/continuum-utils";
 import { restartArgv } from "../cli/flag-tables";
 import { resolveRestartCmd } from "../subprocess/worker-client";
 
@@ -33,7 +33,7 @@ import {
 	getProgramResumeToken,
 	resetProgramResumeTokenForTests,
 } from "./program-resume-token";
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const OSC_7577 = "\x1b]7577;";
 const ST = "\x1b\\";
@@ -117,7 +117,7 @@ export function parseResumePrefix(raw: string | undefined): string[] {
 }
 
 /**
- * Build the argv to relaunch/resume omp with its current flags, active profile,
+ * Build the argv to relaunch/resume continuum with its current flags, active profile,
  * current working directory (when `--cwd` was supplied at launch), and optional
  * on-disk `sessionFile` (`--restore`). Shared by `/restart` and OSC 7577 reporting.
  * With `report`, the launcher's `--resume-prefix` words lead the command and the flag is
@@ -145,7 +145,7 @@ export function buildResumeArgv(
 	if (rawPrefix !== undefined && prefix.length === 0 && !runtime.prefixWarned) {
 		runtime.prefixWarned = true;
 		// The value is left out: it may carry the wrapper's private arguments.
-		logger.warn("Ignoring invalid --resume-prefix; the terminal will restore omp without its launcher", {
+		logger.warn("Ignoring invalid --resume-prefix; the terminal will restore continuum without its launcher", {
 			expected: "JSON array of strings starting with a command name or absolute path, without control characters",
 		});
 	}

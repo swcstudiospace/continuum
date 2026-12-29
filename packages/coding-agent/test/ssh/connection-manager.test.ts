@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
-import { buildRemoteCommand } from "@oh-my-pi/pi-coding-agent/ssh/connection-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { buildRemoteCommand } from "@swcstudio/continuum-coding-agent/ssh/connection-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const target = { name: "host", host: "192.168.3.146" };
 const command = "ls -la";
@@ -27,7 +27,7 @@ describe("buildRemoteCommand", () => {
 	});
 
 	it("enforces Unix permissions on Linux but not Windows", async () => {
-		using dir = TempDir.createSync("omp-ssh-key-");
+		using dir = TempDir.createSync("continuum-ssh-key-");
 		const keyPath = dir.join("id_ed25519");
 		await Bun.write(keyPath, "dummy-key");
 		await fs.chmod(keyPath, 0o666);
@@ -40,7 +40,7 @@ describe("buildRemoteCommand", () => {
 	});
 
 	it("still rejects missing and non-file identities on Windows", async () => {
-		using dir = TempDir.createSync("omp-ssh-key-");
+		using dir = TempDir.createSync("continuum-ssh-key-");
 		for (const [keyPath, error] of [
 			[dir.join("missing"), "SSH key not found"],
 			[dir.path(), "SSH key is not a file"],

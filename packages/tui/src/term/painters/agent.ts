@@ -4,13 +4,13 @@
  * (`3 req · 9.0s`) — with its children (the expanded content) indented under
  * it unless it is folded. A retry adds a warning row.
  */
-import type { TspAgentProps } from "@oh-my-pi/pi-wire";
+import type { TspAgentProps } from "@swcstudio/continuum-wire";
 import { truncate, wrap } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK, type PaintContext } from "../paint";
 import { formatDuration } from "./elapsed";
 import { styledText } from "./layout";
 import { spinnerFrame } from "./spinner";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const STATUS: Record<TspAgentProps["status"], { readonly symbol: string; readonly color: string }> = {
 	pending: { symbol: "status.pending", color: "muted" },

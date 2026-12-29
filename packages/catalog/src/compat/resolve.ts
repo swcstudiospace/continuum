@@ -59,7 +59,7 @@ import { endpointTypes, providerEntry } from "./providers";
 import { compareRevision, parseRevision, type Revision } from "./revision";
 import { classifyModel, stripThinkingVariantSuffix } from "./taxonomy";
 import type { ModelIdentity, ResolvedAxes, ResolveTarget } from "./types";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Result of resolving one model spec through the compat engine. */
 export interface ResolvedModelPolicy<TApi extends Api = Api> {
@@ -1609,7 +1609,7 @@ export function resolveModelPolicy(input: ModelSpec<Api>): ResolvedModelPolicy<A
  * inheriting a provider-wide default or {@link resolveThinkingPolicy} falling
  * through to the neutral wire ladder.
  *
- * Discovery uses this to tell "omp knows this model's tiers" apart from "omp
+ * Discovery uses this to tell "continuum knows this model's tiers" apart from "continuum
  * is guessing them", so catalog-published tiers can correct the guess without
  * ever overriding reviewed knowledge.
  */

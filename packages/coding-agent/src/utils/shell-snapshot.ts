@@ -8,10 +8,10 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getSafeProjectCwd, logger, postmortem } from "@oh-my-pi/pi-utils";
+import { getSafeProjectCwd, logger, postmortem } from "@swcstudio/continuum-utils";
 import { quotePosixArgument } from "./shell-quote";
 import fnEnvHelper from "./shell-snapshot-fn-env.sh" with { type: "text" };
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 interface SnapshotFailure {
 	/** rc file `mtime:size` when the attempt failed; a change re-arms creation. */
@@ -77,17 +77,17 @@ function generateSnapshotScript(shell: string, snapshotPath: string, rcFile: str
 	const printFunction = isZsh ? "typeset -f" : "declare -f";
 	const functionExtractor = `# Force autoload all functions first
 ${printFunction} > /dev/null 2>&1
-__omp_all=$(${listFunctionNames} 2>/dev/null | command sort -u)
-__omp_next=$(printf '%s\\n' "$__omp_all" | grep -vE '^(_|__)' | grep -vE '${commonFunctionRegex}')
-__omp_kept=$(mktemp)
-while [ -n "$__omp_next" ]; do
-   printf '%s\\n' "$__omp_next" >> "$__omp_kept"
-   __omp_next=$(printf '%s\\n' "$__omp_next" | while IFS= read -r __omp_f; do ${printFunction} "$__omp_f" 2>/dev/null; done \\
-      | grep -oE '[A-Za-z_][A-Za-z0-9_.-]*' | command sort -u | grep -xF -f <(printf '%s\\n' "$__omp_all") \\
-      | grep -vE '${commonFunctionRegex}' | grep -vxF -f "$__omp_kept")
+__continuum_all=$(${listFunctionNames} 2>/dev/null | command sort -u)
+__continuum_next=$(printf '%s\\n' "$__continuum_all" | grep -vE '^(_|__)' | grep -vE '${commonFunctionRegex}')
+__continuum_kept=$(mktemp)
+while [ -n "$__continuum_next" ]; do
+   printf '%s\\n' "$__continuum_next" >> "$__continuum_kept"
+   __continuum_next=$(printf '%s\\n' "$__continuum_next" | while IFS= read -r __continuum_f; do ${printFunction} "$__continuum_f" 2>/dev/null; done \\
+      | grep -oE '[A-Za-z_][A-Za-z0-9_.-]*' | command sort -u | grep -xF -f <(printf '%s\\n' "$__continuum_all") \\
+      | grep -vE '${commonFunctionRegex}' | grep -vxF -f "$__continuum_kept")
 done
-while IFS= read -r __omp_f; do ${printFunction} "$__omp_f" 2>/dev/null; done < "$__omp_kept"
-rm -f "$__omp_kept"`;
+while IFS= read -r __continuum_f; do ${printFunction} "$__continuum_f" 2>/dev/null; done < "$__continuum_kept"
+rm -f "$__continuum_kept"`;
 
 	// Shell options extraction
 	const optionsScript = isZsh
@@ -128,11 +128,11 @@ echo "unalias -a 2>/dev/null || true" >> "$SNAPSHOT_FILE"
 
 # Capture function definitions into a variable so we can both persist them
 # and scan their bodies for env-var references (issue #3470).
-__omp_funcs=$(
+__continuum_funcs=$(
 ${functionExtractor}
 )
 echo "# Functions" >> "$SNAPSHOT_FILE"
-printf '%s\\n' "$__omp_funcs" >> "$SNAPSHOT_FILE"
+printf '%s\\n' "$__continuum_funcs" >> "$SNAPSHOT_FILE"
 
 # Re-export uppercase identifiers referenced by snapshotted functions whose
 # value is set in the rc-sourced shell. Without this, activation idioms like
@@ -141,9 +141,9 @@ printf '%s\\n' "$__omp_funcs" >> "$SNAPSHOT_FILE"
 # block works for both bash and zsh.
 echo "# Captured function environment" >> "$SNAPSHOT_FILE"
 ${fnEnvHelper}
-printf '%s\\n' "$__omp_funcs" | __omp_emit_referenced_exports >> "$SNAPSHOT_FILE"
-unset -f __omp_sq_quote __omp_emit_export_for __omp_emit_referenced_exports 2>/dev/null
-unset __omp_funcs __omp_qbuf __omp_qout __omp_sq __omp_xv __omp_name 2>/dev/null
+printf '%s\\n' "$__continuum_funcs" | __continuum_emit_referenced_exports >> "$SNAPSHOT_FILE"
+unset -f __continuum_sq_quote __continuum_emit_export_for __continuum_emit_referenced_exports 2>/dev/null
+unset __continuum_funcs __continuum_qbuf __continuum_qout __continuum_sq __continuum_xv __continuum_name 2>/dev/null
 
 ${optionsScript}
 
@@ -253,7 +253,10 @@ async function createSnapshot(
 	// exclusive dir and every other account's pre-create write below fails with
 	// EACCES — which used to escape into `executeBash` and break every bash call.
 	const uid = process.getuid?.();
-	const snapshotDir = path.join(os.tmpdir(), uid === undefined ? "omp-shell-snapshots" : `omp-shell-snapshots-${uid}`);
+	const snapshotDir = path.join(
+		os.tmpdir(),
+		uid === undefined ? "continuum-shell-snapshots" : `continuum-shell-snapshots-${uid}`,
+	);
 
 	// Generate unique snapshot path
 	const shellName = shell.includes("zsh") ? "zsh" : shell.includes("bash") ? "bash" : "sh";

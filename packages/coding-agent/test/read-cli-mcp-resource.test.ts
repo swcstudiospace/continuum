@@ -2,9 +2,9 @@ import { expect, it } from "bun:test";
 import * as path from "node:path";
 import { withReadProject, writeReadMcp } from "./helpers/Ucodingagen24";
 
-it("omp read resolves native, opaque, wrapped, and skill MCP resources and reports missing resources", async () => {
+it("continuum read resolves native, opaque, wrapped, and skill MCP resources and reports missing resources", async () => {
 	await withReadProject(async ({ projectDir, read }) => {
-		const local = path.join(projectDir, ".omp", "skills", "local-skill");
+		const local = path.join(projectDir, ".continuum", "skills", "local-skill");
 		const remote = "skill://fixture/remote-skill/SKILL.md";
 		const resources = ["test://alpha", "urn:fixture:gamma", "test://beta", remote];
 		await Bun.write(path.join(local, "SKILL.md"), "---\nname: local-skill\ndescription: Local skill.\n---\n");

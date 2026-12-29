@@ -8,8 +8,8 @@ import {
 	DEFAULT_COMPACTION_METHOD_ORDER,
 	DEFAULT_IDLE_COMPACTION_METHOD_ORDER,
 } from "./compaction/registry";
-import { SHAPE_VARIANT_NAMES } from "@oh-my-pi/snapcompact";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { SHAPE_VARIANT_NAMES } from "@swcstudio/continuum-snapcompact";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const EMPTY_STRING_ARRAY: string[] = [];
 const EMPTY_MODEL_COMPACTION_THRESHOLDS: Record<string, AgentCompactionThresholdOverride> = {};

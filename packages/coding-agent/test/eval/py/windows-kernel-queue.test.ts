@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "bun:test";
 import type { Socket } from "bun";
-import { createAbortError } from "@oh-my-pi/pi-coding-agent/eval/kernel-base";
-import { executePythonWithKernel } from "@oh-my-pi/pi-coding-agent/eval/py/executor";
-import { PythonKernel } from "@oh-my-pi/pi-coding-agent/eval/py/kernel";
+import { createAbortError } from "@swcstudio/continuum-coding-agent/eval/kernel-base";
+import { executePythonWithKernel } from "@swcstudio/continuum-coding-agent/eval/py/executor";
+import { PythonKernel } from "@swcstudio/continuum-coding-agent/eval/py/kernel";
 
 function openGate() {
 	const connected = Promise.withResolvers<Socket<undefined>>();

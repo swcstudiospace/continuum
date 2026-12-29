@@ -568,7 +568,7 @@ fn open(i: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	let mut opened = i.compiling_hints().open_layers.clone().unwrap_or_default();
 	let mut std = false;
 	let mut names = names(&a);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match names.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match names.next() {
 		Some(which) => {
 		if which == ":std" { std = true; return Ok(std::ops::ControlFlow::Continue(())); }
 		let (streams, layers) = match which.as_str() {
@@ -792,7 +792,7 @@ fn utf8_valid(_: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	Ok(boolean(a.first().is_none_or(|sv| utf8_value(&sv.get()).is_none_or(|s| valid_extended_utf8(&s.bytes)))))
 }
 fn valid_extended_utf8(mut b: &[u8]) -> bool {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match b.first() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match b.first() {
 		Some(&head) => {
 		if head.is_ascii() { b = &b[1..]; return None; }
 		let (n, lead, min) = match head {

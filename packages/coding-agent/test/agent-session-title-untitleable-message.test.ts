@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import * as ai from "@oh-my-pi/pi-ai";
-import { createMockModel, type MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import * as ai from "@swcstudio/continuum-ai";
+import { createMockModel, type MockResponse } from "@swcstudio/continuum-ai/providers/mock";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { createTestSession, disposeTestSessions, onDispose } from "./helpers/t-agent-session-7";
 
@@ -10,7 +10,7 @@ afterEach(async () => {
 	await disposeTestSessions();
 });
 
-/** How the fleet launches an agent: `omp "@brief.md"`; the stripped `<file>` envelope cleans away to nothing. */
+/** How the fleet launches an agent: `continuum "@brief.md"`; the stripped `<file>` envelope cleans away to nothing. */
 const ATTACHED_BRIEF =
 	'<file name="/mnt/briefs/audit.md">\nYou are the ShellPortAudit lane. Rebase your seven PRs.\n</file>';
 const ATTACHED_FOLLOW_UP =
@@ -23,11 +23,11 @@ const titled = (title = TITLE) => createAssistantMessage(title ? `<title>${title
 
 /** Every main-model turn replies with AUDIT_REPLY once `responses` run out. */
 function createSession(settings: Record<string, unknown> = {}, responses: MockResponse[] = []) {
-	// Suite files that boot main() in ACP/RPC mode leave PI_NO_TITLE=1 behind, which gates titling off.
-	const noTitle = Bun.env.PI_NO_TITLE;
-	delete Bun.env.PI_NO_TITLE;
+	// Suite files that boot main() in ACP/RPC mode leave CONTINUUM_NO_TITLE=1 behind, which gates titling off.
+	const noTitle = Bun.env.CONTINUUM_NO_TITLE;
+	delete Bun.env.CONTINUUM_NO_TITLE;
 	onDispose(() => {
-		if (noTitle !== undefined) Bun.env.PI_NO_TITLE = noTitle;
+		if (noTitle !== undefined) Bun.env.CONTINUUM_NO_TITLE = noTitle;
 	});
 	return createTestSession({
 		mock: { responses, handler: { content: [AUDIT_REPLY] } },

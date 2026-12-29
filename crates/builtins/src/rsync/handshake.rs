@@ -491,16 +491,16 @@ fn negotiate_the_strings(
 /// (upstream `read_args` + `glob_expand`, relative to `cwd`).
 pub(crate) fn read_secluded_args(
 	r: &mut dyn Read,
-	fs: &omp_vfs::BlockingFs,
+	fs: &continuum_vfs::BlockingFs,
 	cwd: &Path,
 	max_alloc: u64,
 ) -> Result<Vec<OsString>, RsyncError> {
 	let mut argv: Vec<Vec<u8>> = Vec::new();
 	let mut total: u64 = 0;
 	let mut after_dot = false;
-	match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
+	match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 		let mut line = Vec::new();
-		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
+		match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 			let b = r.read_u8().map_err(RsyncError::from_stream)?;
 			if b == 0 {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -545,7 +545,7 @@ pub(crate) fn read_secluded_args(
 /// Upstream `glob_expand` (non-daemon): `*?[` components are matched against
 /// directory entries (dot entries `.`/`..` skipped); an argument that matches
 /// nothing is kept as given (cleaned).
-pub(crate) fn glob_expand(fs: &omp_vfs::BlockingFs, cwd: &Path, arg: &[u8]) -> Vec<Vec<u8>> {
+pub(crate) fn glob_expand(fs: &continuum_vfs::BlockingFs, cwd: &Path, arg: &[u8]) -> Vec<Vec<u8>> {
 	use crate::rsync::paths::{
 		CFN_COLLAPSE_DOT_DOT_DIRS, CFN_KEEP_DOT_DIRS, CFN_KEEP_TRAILING_SLASH, clean_fname_flags,
 	};
@@ -568,9 +568,9 @@ fn local_path(cwd: &Path, buf: &[u8]) -> PathBuf {
 	if p.is_absolute() { p.to_path_buf() } else { cwd.join(p) }
 }
 
-fn glob_match(fs: &omp_vfs::BlockingFs, cwd: &Path, arg: &[u8], mut prefix: Vec<u8>, out: &mut Vec<Vec<u8>>) {
+fn glob_match(fs: &continuum_vfs::BlockingFs, cwd: &Path, arg: &[u8], mut prefix: Vec<u8>, out: &mut Vec<Vec<u8>>) {
 	let mut arg = arg;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(arg.starts_with(b"./")) {
 			return Some(());
 		}
@@ -601,7 +601,7 @@ fn glob_match(fs: &omp_vfs::BlockingFs, cwd: &Path, arg: &[u8], mut prefix: Vec<
 }
 
 fn glob_step(
-	fs: &omp_vfs::BlockingFs,
+	fs: &continuum_vfs::BlockingFs,
 	cwd: &Path,
 	name: &[u8],
 	from_glob: bool,

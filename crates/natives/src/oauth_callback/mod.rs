@@ -99,9 +99,9 @@ const JOURNAL_ENVIRONMENT_KEYS: [&str; 3] =
 	["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CURRENT_DESKTOP"];
 
 #[cfg(target_os = "macos")]
-const HELPER_BYTES: &[u8] = include_bytes!(env!("OMP_OAUTH_DARWIN_HELPER"));
+const HELPER_BYTES: &[u8] = include_bytes!(env!("CONTINUUM_OAUTH_DARWIN_HELPER"));
 #[cfg(not(target_os = "macos"))]
-const HELPER_BYTES: &[u8] = include_bytes!(env!("OMP_OAUTH_RELAY_BINARY"));
+const HELPER_BYTES: &[u8] = include_bytes!(env!("CONTINUUM_OAUTH_RELAY_BINARY"));
 
 /// Construction options for [`NativeOAuthCallback`].
 #[napi(object)]
@@ -647,7 +647,7 @@ async fn wait_for_callback_async(
 ) -> AnyResult<String> {
 	let claim = path.with_file_name(format!("callback.claimed-{transaction}-{wait}"));
 	let claim_path = &claim;
-	omp_continuum::drive((), move |()| async move {
+	continuum_kernel::drive((), move |()| async move {
 		if let Err(error) = cancel.heartbeat() {
 			return std::ops::ControlFlow::Break(Err(anyhow!(error.to_string())));
 		}
@@ -740,7 +740,7 @@ fn environment_home(env: &BTreeMap<String, String>) -> Option<PathBuf> {
 
 fn storage_root(home: &Path, scheme: &str) -> PathBuf {
 	home
-		.join(".omp")
+		.join(crate::crash_handler::default_config_dir_name(home))
 		.join("oauth")
 		.join("native")
 		.join(platform_name())

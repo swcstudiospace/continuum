@@ -277,7 +277,7 @@ mod imp {
 				.unwrap()
 				.as_nanos();
 			let root = std::env::temp_dir()
-				.join(format!("omp-block-clone-test-{}-{nanos}", std::process::id()));
+				.join(format!("continuum-block-clone-test-{}-{nanos}", std::process::id()));
 			fs::create_dir(&root).unwrap();
 			let root = TempDir(root);
 			let src = root.0.join("src");

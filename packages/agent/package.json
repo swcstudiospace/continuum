@@ -1,6 +1,6 @@
 {
   "type": "module",
-  "name": "@oh-my-pi/pi-agent-core",
+  "name": "@swcstudio/continuum-agent-core",
   "version": "19.8.15",
   "description": "General-purpose agent with transport abstraction, state management, and attachment support",
   "homepage": "https://github.com/swcstudiospace/continuum",
@@ -35,17 +35,17 @@
     "fmt": "oxfmt --no-error-on-unmatched-pattern 'src/**/*.{ts,tsx}' '{test,bench,examples,scripts}/**/*.ts' '*.ts'"
   },
   "dependencies": {
-    "@oh-my-pi/pi-ai": "catalog:",
-    "@oh-my-pi/pi-catalog": "catalog:",
-    "@oh-my-pi/pi-continuum": "catalog:",
-    "@oh-my-pi/pi-natives": "catalog:",
-    "@oh-my-pi/pi-utils": "catalog:",
-    "@oh-my-pi/pi-wire": "catalog:",
-    "@oh-my-pi/snapcompact": "catalog:",
+    "@swcstudio/continuum-ai": "catalog:",
+    "@swcstudio/continuum-catalog": "catalog:",
+    "@swcstudio/continuum-kernel": "catalog:",
+    "@swcstudio/continuum-natives": "catalog:",
+    "@swcstudio/continuum-utils": "catalog:",
+    "@swcstudio/continuum-wire": "catalog:",
+    "@swcstudio/continuum-snapcompact": "catalog:",
     "@opentelemetry/api": "catalog:"
   },
   "devDependencies": {
-    "@oh-my-pi/omptype": "catalog:",
+    "@swcstudio/continuum-schema": "catalog:",
     "@opentelemetry/context-async-hooks": "catalog:",
     "@opentelemetry/sdk-trace": "catalog:",
     "@types/bun": "catalog:"

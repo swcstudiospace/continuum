@@ -22,7 +22,7 @@ import {
 } from "./latex/inline";
 import { type EnvNode, type MathNode, parseMathRows, type ScriptsNode } from "./latex/parse";
 import { spaces, visibleWidth } from "./width";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Rows of equal width with a baseline row other boxes align to. */
 interface Box {

@@ -1,25 +1,25 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { cfgModelRoles } from "@oh-my-pi/pi-coding-agent/config/model-settings";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as judgmentBridge from "@oh-my-pi/pi-coding-agent/eval/judgment-bridge";
-import type { ChainJudge } from "@oh-my-pi/pi-coding-agent/judgment";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/sdk";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { cfgModelRoles } from "@swcstudio/continuum-coding-agent/config/model-settings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as judgmentBridge from "@swcstudio/continuum-coding-agent/eval/judgment-bridge";
+import type { ChainJudge } from "@swcstudio/continuum-coding-agent/judgment";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/sdk";
 import {
 	type ActCandidate,
 	intentParent,
 	shortlistCandidates,
 	unresolvedLookAlikes,
-} from "@oh-my-pi/pi-coding-agent/tools/act/candidates";
+} from "@swcstudio/continuum-coding-agent/tools/act/candidates";
 import {
 	assertActEnabled,
 	isActEnabled,
 	type PickScreen,
 	pickTarget,
-} from "@oh-my-pi/pi-coding-agent/tools/act/decide";
-import { snapshotCandidates } from "@oh-my-pi/pi-coding-agent/tools/browser/act";
-import { axCandidates } from "@oh-my-pi/pi-coding-agent/tools/computer/act";
+} from "@swcstudio/continuum-coding-agent/tools/act/decide";
+import { snapshotCandidates } from "@swcstudio/continuum-coding-agent/tools/browser/act";
+import { axCandidates } from "@swcstudio/continuum-coding-agent/tools/computer/act";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 
 /** A Wolt-style "Your orders" panel: three "Order again" buttons, two of them told apart only by their card. */

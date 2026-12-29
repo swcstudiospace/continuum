@@ -1,11 +1,11 @@
 /** Compact row of a presented transcript block: a dim `•`, the summary or label, then the presenter's rows. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { truncate } from "@oh-my-pi/pi-tui/text/width";
-import type { TspSpan, TspToolProps } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import { truncate } from "@swcstudio/continuum-tui/text/width";
+import type { TspSpan, TspToolProps } from "@swcstudio/continuum-wire";
 import { PRESENTED_ROLES, type PresentedTerm } from "../../transcript/figures/presented-block";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 function isText(node: UiNode | undefined): node is UiNode<"text"> {
 	return node?.kind === "text";

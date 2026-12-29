@@ -1,4 +1,4 @@
-import { untilAborted } from "@oh-my-pi/pi-utils";
+import { untilAborted } from "@swcstudio/continuum-utils";
 import type { Page } from "puppeteer-core";
 import { type ReactPageEnvelope, requireReactHookResult } from "./devtools-hook";
 
@@ -18,8 +18,8 @@ export interface ReactSuspenseBoundary {
 
 const SUSPENSE_SOURCE_PREFIX = `(() => {
 	const hook = globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__;
-	if (!hook || !hook.__ompReact) return { missingHook: true };
-	const internals = hook.__ompReact;
+	if (!hook || !hook.__continuumReact) return { missingHook: true };
+	const internals = hook.__continuumReact;
 	const onlyDynamic = `;
 
 const SUSPENSE_SOURCE_SUFFIX = `;

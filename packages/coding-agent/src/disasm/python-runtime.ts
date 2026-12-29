@@ -7,7 +7,7 @@ import {
 	settingsPythonEnv,
 } from "../eval/py/runtime";
 import type { DisasmBackendId, DisasmUnavailableError, WorkerRuntime } from "./backend";
-import { type Returned, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const runtimes = new Map<string, Promise<WorkerRuntime>>();
 

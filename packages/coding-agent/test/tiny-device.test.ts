@@ -6,7 +6,7 @@ import {
 	tinyMlxSupported,
 	tinyModelDeviceLoadOrder,
 	tinyModelDeviceSettingToEnv,
-} from "@oh-my-pi/pi-coding-agent/tiny/device";
+} from "@swcstudio/continuum-coding-agent/tiny/device";
 
 const loadOrder = (device: string | undefined) => tinyModelDeviceLoadOrder(resolveTinyModelDevicePreference(device));
 
@@ -37,10 +37,10 @@ describe("tiny model device selection", () => {
 	});
 
 	it("rejects unknown ONNX execution providers", () => {
-		expect(() => resolveTinyModelDevicePreference("neural-magic")).toThrow("Unsupported PI_TINY_DEVICE");
+		expect(() => resolveTinyModelDevicePreference("neural-magic")).toThrow("Unsupported CONTINUUM_TINY_DEVICE");
 	});
 
-	it("maps the default setting sentinel to no PI_TINY_DEVICE so the worker keeps its CPU default", () => {
+	it("maps the default setting sentinel to no CONTINUUM_TINY_DEVICE so the worker keeps its CPU default", () => {
 		for (const setting of [TINY_MODEL_DEVICE_DEFAULT, undefined, ""])
 			expect(tinyModelDeviceSettingToEnv(setting)).toBeUndefined();
 	});

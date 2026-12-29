@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-storage";
-import { deriveClaudeDeviceId } from "@oh-my-pi/pi-ai/providers/anthropic";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
-import type { AssistantMessage, FetchImpl } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { getInstallId } from "@oh-my-pi/pi-utils";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai/auth-storage";
+import { deriveClaudeDeviceId } from "@swcstudio/continuum-ai/providers/anthropic";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
+import type { AssistantMessage, FetchImpl } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { getInstallId } from "@swcstudio/continuum-utils";
 import { anthropicChunks, captureFetch, type CapturedRequest } from "./helpers/sse-capture";
 
 const MODEL_ID = "claude-mythos-5-2";

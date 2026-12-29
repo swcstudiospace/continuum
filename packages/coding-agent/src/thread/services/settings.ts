@@ -23,7 +23,7 @@
  * the instance driving process-wide effects, and a `watch` subscription for capability provider
  * switches and the active rule snapshot.
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import {
 	installProviderSwitches,
 	onProviderSwitchesChange,
@@ -44,7 +44,7 @@ import type { ThreadId } from "../identity";
 import type { WorkerThreadLink } from "../protocol";
 import { RpcClosedError, type RpcMethod, type RpcServe } from "../rpc";
 import type { ThreadService, WorkerPeer } from "../services";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Worker-side receiver of main-instance states; returns `false` once its mirror was collected. */
 export type SettingsMirrorListener = (state: SettingsMirrorState) => boolean | Promise<boolean>;

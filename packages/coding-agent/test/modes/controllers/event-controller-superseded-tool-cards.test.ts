@@ -5,7 +5,7 @@
  * renders each logical call exactly once.
  */
 import { describe, expect, it, vi } from "bun:test";
-import type { AssistantMessage, ToolCall } from "@oh-my-pi/pi-ai";
+import type { AssistantMessage, ToolCall } from "@swcstudio/continuum-ai";
 import { renderRows, transcriptText } from "../../helpers/mode-terminal";
 import { assistantMessage, messageUpdate, toolEnd, toolStart, useInteractiveMode } from "../../helpers/tcodingagen17";
 

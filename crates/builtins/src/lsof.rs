@@ -504,7 +504,7 @@ fn parse(
 	let mut directories = Vec::new();
 	let mut file_systems = None;
 	let mut next = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, ParseError> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, ParseError> {
 		if !(next < argv.len()) {
 			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
@@ -521,7 +521,7 @@ fn parse(
 		}
 		let body = &arg[1..];
 		let mut position = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, ParseError> { match body[position..].chars().next() {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, ParseError> { match body[position..].chars().next() {
 			Some(option) => {
 			position += option.len_utf8();
 			let rest = &body[position..];
@@ -756,7 +756,7 @@ fn resolve_directory(
 	};
 	let mut ids = HashSet::from([(device_key(root_dev), root_ino)]);
 	let mut pending: Vec<PathBuf> = if metadata.is_dir() { vec![root] } else { Vec::new() };
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match pending.pop() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match pending.pop() {
 		Some(dir) => {
 		let Ok(entries) = paths.fs().read_dir(&dir) else {
 			return None;

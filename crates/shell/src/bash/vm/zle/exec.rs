@@ -323,7 +323,7 @@ pub fn resume_base(ed: &Editor, owner: usize) -> Option<usize> {
 /// Run the editor of `vp` until the task at `base` (pushed by the caller
 /// with [`push_root`]) finishes or something must be waited for.
 pub fn drive(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc, base: usize) -> Drive {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let Some(mut zle) = vp.zle.take() else {
 			return Some(Drive::Done(Got::Status(1)));
 		};
@@ -483,7 +483,7 @@ fn native_step(zw: &mut Zw<'_, '_>, mut t: NativeTask) -> Next {
 /// Run the next queued hook widget; finish when none is left.
 fn hooks_step(zw: &mut Zw<'_, '_>) -> Next {
 	let _ = zw.ed.got.take();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if zw.ed.hooks.is_empty() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -1063,7 +1063,7 @@ fn exec_after_native(zw: &mut Zw<'_, '_>, mut t: Box<ExecTask>) -> Next {
 
 /// Run the hook widgets native code queued, one by one.
 fn exec_hooks(zw: &mut Zw<'_, '_>, mut t: Box<ExecTask>) -> Next {
-	let hook = omp_continuum::unfold(|| {
+	let hook = continuum_kernel::unfold(|| {
 		if zw.ed.hooks.is_empty() {
 			return Some(None);
 		}
@@ -1366,7 +1366,7 @@ fn key_step(zw: &mut Zw<'_, '_>, mut t: KeyTask) -> Next {
 		Call(C),
 		Done(bool),
 	}
-	let exit = omp_continuum::unfold(|| {
+	let exit = continuum_kernel::unfold(|| {
 		let wait_rest = t.rest > 0;
 		let got = if let KeyMode::Byte(limit) = t.mode {
 			// The `read -t` limit stands in for `KEYTIMEOUT`.

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { signal } from "@oh-my-pi/pi-tui";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { signal } from "@swcstudio/continuum-tui";
 import {
 	BlockUnitCounter,
 	buildDisplayMessage,
@@ -10,8 +10,8 @@ import {
 	STREAMING_REVEAL_FRAME_MS,
 	StreamingRevealController,
 	visibleUnits,
-} from "@oh-my-pi/pi-coding-agent/modes/controllers/streaming-reveal";
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
+} from "@swcstudio/continuum-coding-agent/modes/controllers/streaming-reveal";
+import { segmentGraphemes } from "@swcstudio/continuum-utils/graphemes";
 
 type TextBlock = Extract<AssistantMessage["content"][number], { type: "text" }>;
 

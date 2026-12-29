@@ -1,13 +1,13 @@
 import { describe, expect, it } from "bun:test";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	cfgDisplayShimmer,
 	cfgMotionResolved,
 	cfgTuiMotion,
 	cfgTuiSpinnerInterval,
-} from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/modes/settings";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { YAML } from "bun";
 
 describe("tui.motion", () => {
@@ -40,7 +40,7 @@ describe("tui.motion", () => {
 	});
 
 	it("rejects out-of-range file settings", async () => {
-		using dir = TempDir.createSync("omp-motion-");
+		using dir = TempDir.createSync("continuum-motion-");
 		const config = dir.join("overlay.yml");
 		for (const [tui, message] of [
 			[{ spinnerInterval: 10 }, "Spinner interval"],

@@ -55,7 +55,7 @@ pub fn get_strarg(s: &[u8], i: usize, mb: bool) -> (usize, usize) {
 		_ => None,
 	};
 	if let Some(ct) = ctok {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(j < s.len() && s[j] != ct) {
 				return Some(());
 			}
@@ -71,7 +71,7 @@ pub fn get_strarg(s: &[u8], i: usize, mb: bool) -> (usize, usize) {
 		Some('<') => u32::from(b'>'),
 		_ => del,
 	};
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if j >= s.len() {
 			return Some((j, 0));
 		}
@@ -122,7 +122,7 @@ pub fn getindex(
 	// so `*` and `@` can be recognised.
 	let mut sub: Vec<u8> = Vec::with_capacity(e);
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= e {
 			return Some(());
 		}
@@ -168,7 +168,7 @@ pub fn getindex(
 				let target = usize::try_from(start - a.arg.prevlen).unwrap_or(0);
 				let mut nstart: i64 = 0;
 				let mut p = 0;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if p >= t.len() {
 						return Some(());
 					}
@@ -193,7 +193,7 @@ pub fn getindex(
 				} else {
 					let so = usize::try_from(startoff).unwrap_or(0);
 					let mut p = 0;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if p >= so {
 							return Some(());
 						}
@@ -305,7 +305,7 @@ fn getarg(
 		let mut escapes = false;
 		let mut k = s + 1;
 		let mut ok = true;
-		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
 			if k >= sub.len() || matches!(sub[k], b')' | OUTPAR) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -424,7 +424,7 @@ fn getarg(
 	let mut inpar = 0i32;
 	let mut needtok = false;
 	let mut text: Vec<u8> = Vec::with_capacity(sub.len() - s);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if t >= sub.len() {
 			return Some(());
 		}
@@ -529,7 +529,7 @@ fn getarg(
 			let mut p = 0;
 			let mut d = None;
 			let mut left = r;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if left <= 0 {
 					return Some(());
 				}
@@ -555,7 +555,7 @@ fn getarg(
 					let mut nchars = r;
 					let mut t = 0;
 					let mut lastlen = 1;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(nchars > 0 && t < st.len()) {
 							return Some(());
 						}
@@ -703,7 +703,7 @@ fn getarg(
 					beg = len - 1;
 				}
 				let mut p = beg;
-				if omp_continuum::unfold(|| {
+				if continuum_kernel::unfold(|| {
 					if p < 0 {
 						return Some(std::ops::ControlFlow::Continue(()));
 					}
@@ -725,7 +725,7 @@ fn getarg(
 				return Ok(GetArg { start: 0, arg });
 			}
 			let mut p = beg;
-			if omp_continuum::unfold(|| {
+			if continuum_kernel::unfold(|| {
 				if p >= len {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}
@@ -773,7 +773,7 @@ fn getarg(
 				}
 				r = 1 + beg;
 				let mut p = beg;
-				match omp_continuum::unfold(|| {
+				match continuum_kernel::unfold(|| {
 					if p < 0 {
 						return Some(std::ops::ControlFlow::Break(()));
 					}
@@ -795,7 +795,7 @@ fn getarg(
 				}
 			} else {
 				let mut p = beg;
-				match omp_continuum::unfold(|| {
+				match continuum_kernel::unfold(|| {
 					if p >= len {
 						return Some(std::ops::ControlFlow::Break(()));
 					}
@@ -822,7 +822,7 @@ fn getarg(
 		}
 		let mut pos = 0;
 		let mut i = 0usize;
-		let found = omp_continuum::unfold(|| {
+		let found = continuum_kernel::unfold(|| {
 			let Some(t) = text::findword(&seps, &d, &mut pos, sep) else {
 				return Some(None);
 			};
@@ -855,7 +855,7 @@ fn getarg(
 	// Byte offsets of every character boundary.
 	let mut bounds = Vec::with_capacity(slen + 1);
 	let mut p = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if p >= slen {
 			return Some(());
 		}
@@ -895,7 +895,7 @@ fn getarg(
 			} else {
 				let mut left = num;
 				let mut r = beg;
-				let found = omp_continuum::unfold(|| {
+				let found = continuum_kernel::unfold(|| {
 					let t = off(r);
 					if tries(&pprog, head(&d, t)) {
 						left -= 1;
@@ -948,7 +948,7 @@ fn getarg(
 		} else {
 			let mut left = num;
 			let mut r = beg;
-			let found = omp_continuum::unfold(|| {
+			let found = continuum_kernel::unfold(|| {
 				let t = off(r);
 				if tries(&pprog, tail(&d, t)) {
 					left -= 1;

@@ -18,7 +18,7 @@ impl MinHeap {
 	fn push(&mut self, item: QueueItem) {
 		self.items.push(item);
 		let mut index = self.items.len() - 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if index == 0 {
 				return Some(());
 			}
@@ -39,7 +39,7 @@ impl MinHeap {
 		if !self.items.is_empty() {
 			self.items[0] = last;
 			let mut index = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				let mut smallest = index;
 				let left = 2 * index + 1;
 				let right = 2 * index + 2;
@@ -172,7 +172,7 @@ pub fn get_path_avoiding<S: ::std::hash::BuildHasher, A: ::std::hash::BuildHashe
 	cells.insert(from, Cell { cost: 0, step: None, blocked: false, avoided: false });
 	let mut expansions = 0;
 
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match queue.pop() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match queue.pop() {
 		Some(item) => {
 			if expansions >= bounds.expansion_limit {
 				return Some(std::ops::ControlFlow::Break(None));
@@ -183,7 +183,7 @@ pub fn get_path_avoiding<S: ::std::hash::BuildHasher, A: ::std::hash::BuildHashe
 			if current == to {
 				let mut path = vec![current];
 				let mut cursor = current;
-				omp_continuum::unfold(|| match cells[&cursor].step {
+				continuum_kernel::unfold(|| match cells[&cursor].step {
 					Some(step) => {
 						let direction = MOVE_DIRS[usize::from(step)];
 						cursor = GridCoord::new(cursor.x - direction.x, cursor.y - direction.y);
@@ -273,7 +273,7 @@ pub fn straighten<S: ::std::hash::BuildHasher>(
 ) -> Vec<GridCoord> {
 	let mut own: HashSet<GridCoord> = path_cells(&path).collect();
 	let mut at = 0;
-	omp_continuum::unfold(|| match path[at..].first_chunk::<5>() {
+	continuum_kernel::unfold(|| match path[at..].first_chunk::<5>() {
 		Some(&points) => {
 			let [_, first, second, third, _] = points;
 			let corner = GridCoord::new(first.x + third.x - second.x, first.y + third.y - second.y);

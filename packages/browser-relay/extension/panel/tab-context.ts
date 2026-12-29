@@ -3,7 +3,7 @@
  * `<chrome-tab target="…" url="…" title="…" viewport="WxH"/>`, the user card shows a tab chip instead.
  */
 import type { PanelPastSession, Size, TabContext } from "../messages";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** The sentence after each tag; it authorizes the agent to act in a tab it would otherwise only borrow. */
 export const TAB_AUTHORIZATION = "This is my tab; navigate, click and type in it as needed.";

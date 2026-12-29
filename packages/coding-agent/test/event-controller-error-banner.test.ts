@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, setSystemTime, vi } from "bun:test";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
-import { PREVIEW_LIMITS, TRUNCATE_LENGTHS } from "@oh-my-pi/pi-coding-agent/utils/render-utils";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { EventController } from "@swcstudio/continuum-coding-agent/modes/controllers/event-controller";
+import { PREVIEW_LIMITS, TRUNCATE_LENGTHS } from "@swcstudio/continuum-coding-agent/utils/render-utils";
 import { workingLabel, workingMessage, type WorkingSpec } from "../src/ui/dock/working";
 import { createInteractiveModeContext } from "./helpers/interactive-mode-context";
 import { assistant, emit, thinkingTracker, useEventControllerEnv } from "./helpers/t-coding-agen-1";

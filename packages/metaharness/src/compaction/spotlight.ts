@@ -7,10 +7,10 @@
  * comparable only within one request, so the rebuild keeps turns by rank within its budget
  * rather than by an absolute threshold. Credential: `STENCIL_API_KEY` or the stencil.so login.
  */
-import { SpotlightClient } from "@oh-my-pi/pi-coding-agent/spotlight/client";
+import { SpotlightClient } from "@swcstudio/continuum-coding-agent/spotlight/client";
 import { BRIEF_CHARS, type KeepScorer } from "./fresh";
 import probes from "./prompts/spotlight-keep.json" with { type: "json" };
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Spotlight's per-question prompt cap is 32,768 tokens; stay well under it for the item briefs. */
 const ITEMS_CHAR_BUDGET = 80_000;

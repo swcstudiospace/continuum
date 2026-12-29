@@ -359,7 +359,7 @@ fn encode_bytes(i: &mut Interp<'_>, e: Encoding, s: &PStr, check: &Check) -> PRe
 	let mut out = Vec::with_capacity(s.bytes.len());
 	let mut idx = 0;
 	if let Kind::Unicode { units, endian: Endian::Bom, .. } = e.kind { put_word(&mut out, 0xfeff, units, Endian::Big); }
-	let _ = omp_continuum::try_each(s.chars(), |cp| -> PResult<std::ops::ControlFlow<_>> {
+	let _ = continuum_kernel::try_each(s.chars(), |cp| -> PResult<std::ops::ControlFlow<_>> {
 		let success = match e.kind {
 			Kind::Utf8(strict) if !strict || strict_cp(cp) => { put_utf8(&mut out, cp); true }
 			Kind::Unicode { units, endian, ucs2 } if strict_cp(cp) && (!ucs2 || cp <= 0xffff) => {
@@ -434,7 +434,7 @@ fn decode_bytes(i: &mut Interp<'_>, e: Encoding, bytes: &[u8], check: &Check) ->
 					_ => endian = Endian::Big,
 				}
 			}
-			omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> { match read_word(&bytes[at..], units, endian) {
+			continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> { match read_word(&bytes[at..], units, endian) {
 				Some(mut cp) => {
 				let mut used = size;
 				if units == 2 && !ucs2 && (0xd800..=0xdbff).contains(&cp) {
@@ -451,7 +451,7 @@ fn decode_bytes(i: &mut Interp<'_>, e: Encoding, bytes: &[u8], check: &Check) ->
 				_ => Ok(std::ops::ControlFlow::Break(())),
 			} })?;
 		}
-		_ => omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		_ => continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			if !(at < bytes.len()) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { OAuthRefreshReason } from "@oh-my-pi/pi-ai/auth/types";
-import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry";
+import type { OAuthRefreshReason } from "@swcstudio/continuum-ai/auth/types";
+import { getProviderDefinition } from "@swcstudio/continuum-ai/registry";
 
 const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const ACCESS = `${encode({ alg: "none" })}.${encode({

@@ -127,7 +127,7 @@ struct St {
 }
 
 impl St {
-	fn of(md: &omp_vfs::Metadata) -> Self {
+	fn of(md: &continuum_vfs::Metadata) -> Self {
 		let crtime = md
 			.created()
 			.ok()
@@ -1432,7 +1432,7 @@ impl Scanner {
 				&& self.lastpath.as_slice() == &fname[..limit])
 		} else {
 			let mut i = 0;
-			match omp_continuum::unfold(|| {
+			match continuum_kernel::unfold(|| {
 				if i == limit {
 					if matches!(self.lastpath.get(i), None | Some(&b'/')) {
 						return Some(std::ops::ControlFlow::Break(Ok(())));
@@ -1457,7 +1457,7 @@ impl Scanner {
 		if need_new_dir {
 			let prefix = fname[..limit].to_vec();
 			let mut from = start + 1;
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> { match prefix.get(from..).and_then(|rest| memchr::memchr(b'/', rest)) {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> { match prefix.get(from..).and_then(|rest| memchr::memchr(b'/', rest)) {
 				Some(off) => {
 				let slash = from + off;
 				let sub = prefix[..slash].to_vec();
@@ -1701,7 +1701,7 @@ impl Scanner {
 		let mut implied_dot_dir = 0i32;
 		let mut last_dir: Option<Option<Vec<u8>>> = None;
 		let mut argi = 0usize;
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			ctx.check_cancel()?;
 			let fbuf = if self.use_ff {
 				match self.next_files_from()? {
@@ -1873,7 +1873,7 @@ impl Scanner {
 				name_type = if fname == b"." { DOTDIR_NAME } else { SLASH_ENDING_NAME };
 			}
 			let mut i = 0;
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match memchr::memmem::find(&fname[i..], b"..") {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match memchr::memmem::find(&fname[i..], b"..") {
 				Some(off) => {
 				let p = i + off;
 				let after = fname.get(p + 2).copied();
@@ -2023,7 +2023,7 @@ impl Scanner {
 		let queued = |s: &Self| flists.file_total() as i64 - s.old_total as i64;
 		let at_least = if at_least < 0 { queued(self) + 1 } else { i64::from(at_least) };
 		let mut w: Out = out.clone();
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, RsyncError> {
 			if queued(self) >= at_least {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -2042,7 +2042,7 @@ impl Scanner {
 			self.send1extra(&mut w, first)?;
 			let mut cur = first;
 			let mut prev_flags = self.dirs[cur].flags;
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 				let sib = self.dirs[cur].next_sibling;
 				let Some(s) = usize::try_from(sib).ok().filter(|&s| s < self.dirs.len()) else {
 					return Ok(std::ops::ControlFlow::Break(()));
@@ -2089,7 +2089,7 @@ impl Scanner {
 				self.send_dir_ndx = self.dirs[dp].first_child;
 				self.send_dir_depth += 1;
 			} else {
-				match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
+				match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 					if self.dirs[dp].next_sibling >= 0 {
 						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 					}
@@ -2211,7 +2211,7 @@ impl Scanner {
 	}
 
 	/// Opens the source file for `ndx` confined to its root (secure_relative_open semantics).
-	pub(crate) fn open_file(&self, ndx: i32, flists: &Flists) -> io::Result<(omp_vfs::File, omp_vfs::Metadata)> {
+	pub(crate) fn open_file(&self, ndx: i32, flists: &Flists) -> io::Result<(continuum_vfs::File, continuum_vfs::Metadata)> {
 		let Some((base, e)) = self.entry_ctx(ndx, flists) else {
 			return Err(io::Error::from_raw_os_error(invalid_errno()));
 		};
@@ -2356,11 +2356,11 @@ fn invalid_errno() -> i32 {
 /// `eol_nulls`); with `dump_comments` (a local file) empty lines and lines starting with
 /// `#` or `;` are skipped. An empty result means the end of the list.
 fn read_line(r: &mut dyn Read, eol_nulls: bool, dump_comments: bool, ctx: &Ctx) -> Result<Vec<u8>, RsyncError> {
-	return omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+	return continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 		let mut line = Vec::new();
-		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
+		match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 			let mut b = [0u8; 1];
-			let n = match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
+			let n = match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 				match r.read(&mut b) {
 					Ok(n) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(n))),
 					Err(e) if e.kind() == io::ErrorKind::Interrupted => {

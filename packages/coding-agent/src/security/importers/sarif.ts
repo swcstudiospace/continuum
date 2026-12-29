@@ -20,7 +20,7 @@ import {
 	parseSecurityScanBundle,
 } from "../contracts";
 import { pathIsWithin } from "../preflight";
-import { type Returned, each, eachAsync, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, eachAsync, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 interface SarifRegion {
 	startLine?: number;

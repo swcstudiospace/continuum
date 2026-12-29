@@ -1,19 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as nodeFs from "node:fs";
 import * as fs from "node:fs/promises";
-import { RelayBridge, type RelaySocket } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/bridge";
+import { RelayBridge, type RelaySocket } from "@swcstudio/continuum-coding-agent/tools/browser/relay/bridge";
 import {
 	extensionIdForPath,
 	relayExtensionFiles,
 	writeRelayExtension,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/relay/extension-files";
+} from "@swcstudio/continuum-coding-agent/tools/browser/relay/extension-files";
 import type {
 	RelayExtensionStamp,
 	RelayToExtMessage,
 	TabSnapshot,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/relay/protocol";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import { VERSION } from "@oh-my-pi/pi-utils/dirs";
+} from "@swcstudio/continuum-coding-agent/tools/browser/relay/protocol";
+import { TempDir } from "@swcstudio/continuum-utils";
+import { VERSION } from "@swcstudio/continuum-utils/dirs";
 
 const OLD = "18.6.1";
 const EXTENSION_ID = "abcdefghijklmnopabcdefghijklmnop";
@@ -342,11 +342,11 @@ it("normalizes the Windows drive letter when hashing the extension id", () => {
 	expect(extensionIdForPath("c:\\Users\\me\\ext", "win32")).toBe(extensionIdForPath("C:\\Users\\me\\ext", "win32"));
 });
 
-describe("writing the omp extension", () => {
+describe("writing the continuum extension", () => {
 	let home: TempDir;
 
 	beforeEach(async () => {
-		home = await TempDir.create("omp-relay-self-update-");
+		home = await TempDir.create("continuum-relay-self-update-");
 	});
 
 	afterEach(async () => {
@@ -396,7 +396,7 @@ describe("writing the omp extension", () => {
 
 	it("repairs a corrupted nested icon even when the installed version matches", async () => {
 		const dir = home.join("extension");
-		const icon = home.join("extension/icons/omp-32.png");
+		const icon = home.join("extension/icons/continuum-32.png");
 		await writeRelayExtension(dir, VERSION);
 		const original = await Bun.file(icon).bytes();
 		await Bun.write(icon, original.with(0, 0));

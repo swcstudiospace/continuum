@@ -10,18 +10,19 @@
 import type { Stats } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getStatsDbPath, isEnoent, logger, parseJsonlLenient } from "@oh-my-pi/pi-utils";
-import { format } from "@oh-my-pi/pi-utils/dates";
+import { getStatsDbPath, isEnoent, logger, parseJsonlLenient } from "@swcstudio/continuum-utils";
+import { format } from "@swcstudio/continuum-utils/dates";
 import { getTimeRangeConfig } from "./aggregator";
 import { initDb } from "./db";
 import type { GainDashboardStats, GainSourceTotals, GainTimeSeriesPoint } from "./shared-types";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const BYTES_PER_TOKEN_ESTIMATE = 4;
 const SQLITE_VARIABLE_CHUNK_SIZE = 500;
 
 // Paths that carry no dashboard signal — temp/internal locations.
-const TEMP_PATH_RE = /(?:^|\/)(?:T|tmp|pi-bash-exec|omp-bash-exec|pi-bash-detach)(?:\/|$)|^\/var\/folders(?:\/|$)/;
+const TEMP_PATH_RE =
+	/(?:^|\/)(?:T|tmp|pi-bash-exec|continuum-bash-exec|pi-bash-detach)(?:\/|$)|^\/var\/folders(?:\/|$)/;
 
 // ---------------------------------------------------------------------------
 // Project-match helper
@@ -61,7 +62,7 @@ function matchesProject(cwd: string | undefined, project: string): boolean {
 /**
  * Collapse conventional worktree sub-paths to their logical project root.
  *
- * Rules are generic: omp internal wt paths are dropped; conventional worktree
+ * Rules are generic: continuum internal wt paths are dropped; conventional worktree
  * suffixes (`.wt/`, `-wt/`, `.worktrees/`, `-worktrees/`) are stripped. No
  * author-specific IDE or tool paths are baked in.
  *
@@ -70,7 +71,7 @@ function matchesProject(cwd: string | undefined, project: string): boolean {
 export function normalizeProjectPath(p: string): string | null {
 	const clean = canonicalProjectPath(p);
 	if (TEMP_PATH_RE.test(clean)) return null;
-	if (/\/\.omp\/wt\//u.test(clean)) return null;
+	if (/\/\.continuum\/wt\//u.test(clean)) return null;
 
 	const worktreePatterns = [
 		/^(.+)\/\.wt\/[^/]+(?:\/.*)?$/u,

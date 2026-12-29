@@ -1,13 +1,13 @@
-import type { Context, Message, Model, TextContent } from "@oh-my-pi/pi-ai";
-import { decodeDataUri } from "@oh-my-pi/pi-ai/providers/openai-data-uri";
-import { modelSupportsVideoRead } from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { getOpenAIResponsesHistoryItems } from "@oh-my-pi/pi-ai/utils";
-import { isUnresolvedBlobRef } from "@oh-my-pi/pi-ai/utils/blob-ref";
-import { resolveDecodedAudioBudget } from "@oh-my-pi/pi-catalog/compat/request-size";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import type { Context, Message, Model, TextContent } from "@swcstudio/continuum-ai";
+import { decodeDataUri } from "@swcstudio/continuum-ai/providers/openai-data-uri";
+import { modelSupportsVideoRead } from "@swcstudio/continuum-ai/providers/openai-shared";
+import { getOpenAIResponsesHistoryItems } from "@swcstudio/continuum-ai/utils";
+import { isUnresolvedBlobRef } from "@swcstudio/continuum-ai/utils/blob-ref";
+import { resolveDecodedAudioBudget } from "@swcstudio/continuum-catalog/compat/request-size";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { MAX_AUDIO_DURATION_SEC, readMp4DurationSeconds, readWavLayout } from "../utils/audio";
 import { DEFAULT_EVICTION_STEP_PERCENT, steppedExcess } from "./provider-image-budget";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Sample rate the Responses wire assumes for headerless `audio/pcm` without one (`convertResponsesInputAudio`). */
 const DEFAULT_PCM_SAMPLE_RATE = 16_000;

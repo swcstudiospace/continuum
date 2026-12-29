@@ -2,21 +2,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as bashExecutor from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
-import type { BashResult } from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { BashTool } from "@oh-my-pi/pi-coding-agent/tools/bash";
-import { getOrFetchPrDiff } from "@oh-my-pi/pi-coding-agent/tools/gh-pr-diff";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as bashExecutor from "@swcstudio/continuum-coding-agent/exec/bash-executor";
+import type { BashResult } from "@swcstudio/continuum-coding-agent/exec/bash-executor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { BashTool } from "@swcstudio/continuum-coding-agent/tools/bash";
+import { getOrFetchPrDiff } from "@swcstudio/continuum-coding-agent/tools/gh-pr-diff";
 import {
 	getCached,
 	putCached,
 	resetForTests,
 	resolveGithubCacheAuthKey,
-} from "@oh-my-pi/pi-coding-agent/tools/github-cache";
-import { github } from "@oh-my-pi/pi-coding-agent/utils/github";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
+} from "@swcstudio/continuum-coding-agent/tools/github-cache";
+import { github } from "@swcstudio/continuum-coding-agent/utils/github";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
 import { $ } from "bun";
 import { toolSession } from "../helpers/ucodingagen7";
 
@@ -73,8 +73,8 @@ beforeEach(async () => {
 	const repository = vcs.requireGit(cwd);
 	await repository.remoteAdd("origin", "git@github.com:owner/example.git");
 	await repository.remoteAdd("fork", "https://github.com/contributor/example.git");
-	originalDb = process.env.OMP_GITHUB_CACHE_DB;
-	process.env.OMP_GITHUB_CACHE_DB = path.join(cwd, "cache.db");
+	originalDb = process.env.CONTINUUM_GITHUB_CACHE_DB;
+	process.env.CONTINUUM_GITHUB_CACHE_DB = path.join(cwd, "cache.db");
 	resetForTests();
 	manager = new AsyncJobManager({});
 	seed(REPO);
@@ -85,8 +85,8 @@ afterEach(async () => {
 	await manager.dispose();
 	vi.restoreAllMocks();
 	resetForTests();
-	if (originalDb === undefined) delete process.env.OMP_GITHUB_CACHE_DB;
-	else process.env.OMP_GITHUB_CACHE_DB = originalDb;
+	if (originalDb === undefined) delete process.env.CONTINUUM_GITHUB_CACHE_DB;
+	else process.env.CONTINUUM_GITHUB_CACHE_DB = originalDb;
 	await fs.rm(cwd, { recursive: true, force: true });
 });
 

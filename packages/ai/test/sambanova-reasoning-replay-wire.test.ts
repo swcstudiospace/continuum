@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { convertMessages } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import type { AssistantMessage, Model, ThinkingContent } from "@oh-my-pi/pi-ai/types";
+import { convertMessages } from "@swcstudio/continuum-ai/providers/openai-completions";
+import type { AssistantMessage, Model, ThinkingContent } from "@swcstudio/continuum-ai/types";
 import { modelFixture } from "./helpers/uai9";
 
 interface AssistantWireMessage {

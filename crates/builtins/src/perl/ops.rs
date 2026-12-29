@@ -172,7 +172,7 @@ pub(in crate::perl) fn repeat(s: &PStr, n: i64) -> Result<PStr, String> {
 	let mut bytes = Vec::new();
 	bytes.try_reserve_exact(capacity).map_err(|_| ERROR.to_owned())?;
 	bytes.extend_from_slice(&s.bytes);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(bytes.len() < capacity) {
 			return Some(());
 		}
@@ -218,7 +218,7 @@ fn string_bitwise(a: &PStr, b: &PStr, op: BitOp) -> Result<Value, String> {
 	let mut out = PStr::new(Vec::with_capacity(len), a.utf8 || b.utf8);
 	if out.utf8 {
 		let (mut a, mut b) = (a.chars(), b.chars());
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			let (x, y) = (a.next(), b.next());
 			if x.is_none() && y.is_none() { return Some(std::ops::ControlFlow::Continue(())); }
 			let (p, q) = (x.unwrap_or(0), y.unwrap_or(0));
@@ -426,7 +426,7 @@ pub(in crate::perl) fn range(a: &Value, b: &Value) -> Result<Vec<Value>, String>
 	let limit = end.char_len();
 	let magic = is_magic_increment(&current.bytes);
 	let mut out = Vec::new();
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, String> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, String> {
 		if current.bytes.len() > limit { return Ok(std::ops::ControlFlow::Break(())); }
 		if out.len() >= MAX_LIST { return Err(RANGE_MEM_ERROR.to_owned()); }
 		out.try_reserve(1).map_err(|_| RANGE_MEM_ERROR.to_owned())?;

@@ -168,7 +168,7 @@ fn keep_line(control: &[u8], line: &[u8], list: &mut List) -> bool {
 		},
 		b"erasedups" => {
 			let mut i = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if i >= list.entries.len() {
 					return Some(());
 				}
@@ -381,7 +381,7 @@ fn write_now<'b>(ctx: &Ctx<'_, '_>, fd: i32, mut bytes: &'b [u8]) -> &'b [u8] {
 	let waker = ctx.k.waker.clone();
 	let mut tcx = std::task::Context::from_waker(&waker);
 	let handle = ctx.vp.fds.handle(fd);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if bytes.is_empty() {
 			return Some(());
 		}
@@ -407,7 +407,7 @@ pub fn fc(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let (mut listing, mut numbered, mut reverse, mut execute) = (false, true, false, false);
 	let mut editor: Option<BString> = None;
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.get(i) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match args.get(i) {
 		Some(arg) => {
 			if arg.as_slice() == b"--" {
 				i += 1;

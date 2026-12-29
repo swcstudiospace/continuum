@@ -9,7 +9,7 @@ import { actionKey } from "../../ui/keys/hints";
 import { CleansePanel, CleanseRun } from "../../ui/overlays/panels/cleanse-panel";
 import type { CleanseTargetChoice } from "../view-model/apps/cleanse-picker";
 import type { InteractiveModeContext } from "../types";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 interface ActiveCleanse {
 	panel: CleanseRun;
@@ -152,7 +152,7 @@ export class CleanseCommandController {
 	}
 }
 
-/** Parse `/cleanse` arguments; flag names mirror the `omp cleanse` CLI. */
+/** Parse `/cleanse` arguments; flag names mirror the `continuum cleanse` CLI. */
 function parseCleanseArgs(args: string): ParsedCleanseArgs {
 	const tokens = args.split(/\s+/).filter(Boolean);
 	const requestParts: string[] = [];

@@ -9,9 +9,9 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { isCompiledBinary, logger, VERSION } from "@oh-my-pi/pi-utils";
+import { isCompiledBinary, logger, VERSION } from "@swcstudio/continuum-utils";
 import { resolveCliEntryCmd } from "../subprocess/worker-client";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 let cached: string | undefined;
 
@@ -22,7 +22,7 @@ function buildFiles(): string[] {
 	const entry = resolveCliEntryCmd()[1];
 	if (entry) files.push(entry);
 	try {
-		const nativeDir = path.dirname(Bun.resolveSync("@oh-my-pi/pi-natives", import.meta.dir));
+		const nativeDir = path.dirname(Bun.resolveSync("@swcstudio/continuum-natives", import.meta.dir));
 		each(fs.readdirSync(nativeDir), name => {
 			if (name.endsWith(".node")) files.push(path.join(nativeDir, name));
 		});

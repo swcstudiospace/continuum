@@ -1,8 +1,8 @@
 /**
  * Defines lazy proxy properties on a wrapper so it forwards to the underlying tool.
  */
-import { isArkSchema } from "@oh-my-pi/pi-ai/utils/schema";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { isArkSchema } from "@swcstudio/continuum-ai/utils/schema";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export function applyToolProxy<TTool extends object>(tool: TTool, wrapper: object): void {
 	const visited = new Set<PropertyKey>();

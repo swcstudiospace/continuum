@@ -1,6 +1,6 @@
 /**
- * What keeps omp out of a relay tab Chrome detached it from: the page the tab went to (Chrome's PDF viewer, another
- * extension's page, a browser page) or another extension's frame in it. The relay holds such a tab for omp instead
+ * What keeps continuum out of a relay tab Chrome detached it from: the page the tab went to (Chrome's PDF viewer, another
+ * extension's page, a browser page) or another extension's frame in it. The relay holds such a tab for continuum instead
  * of letting go of it, and attaches to it again once the tab leaves that page.
  */
 import { redactUrlForLog } from "../../../utils/redact-url";
@@ -20,7 +20,7 @@ const PDF_PATH = /\.pdf$/i;
  */
 export type WithheldKind = "pdf" | "extension" | "browser" | "frame";
 
-/** A relay tab Chrome keeps omp out of, and the tab's URL when it did. */
+/** A relay tab Chrome keeps continuum out of, and the tab's URL when it did. */
 export interface WithheldPage {
 	kind: WithheldKind;
 	url: string;
@@ -44,7 +44,7 @@ function pageKindOf(url: string): WithheldKind | undefined {
 }
 
 /**
- * Why Chrome keeps omp out of a tab at `url` that refused omp's attach with `refusal` (the relay's report): undefined
+ * Why Chrome keeps continuum out of a tab at `url` that refused continuum's attach with `refusal` (the relay's report): undefined
  * unless what the tab shows is the cause, so the tab gets attachable again once it leaves that page.
  */
 export function withheldPage(url: string, refusal?: string): WithheldPage | undefined {
@@ -55,7 +55,7 @@ export function withheldPage(url: string, refusal?: string): WithheldPage | unde
 }
 
 /**
- * The page a tab went to when Chrome detached omp from it, judged by its URL alone; undefined for an ordinary page,
+ * The page a tab went to when Chrome detached continuum from it, judged by its URL alone; undefined for an ordinary page,
  * where another extension's frame loading is the likelier cause.
  */
 export function detachedToPage(url: string | undefined): WithheldPage | undefined {

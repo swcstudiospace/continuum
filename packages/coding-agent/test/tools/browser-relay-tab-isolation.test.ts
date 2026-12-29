@@ -2,22 +2,26 @@ import { afterAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { BrowserDownload } from "@oh-my-pi/pi-coding-agent/tools/browser/downloads";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { BrowserDownload } from "@swcstudio/continuum-coding-agent/tools/browser/downloads";
 import {
 	closeLaunchedBrowser,
 	ensureChromiumExecutable,
 	RENDERER_PRIORITY_ARGS,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
-import { type BrowserHandle, acquireBrowser, releaseBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
-import { unpackedExtensionId } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/extension-files";
-import { waitForRelayExtension } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/probe";
-import { type RelayServer, startRelayServer } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/server";
+} from "@swcstudio/continuum-coding-agent/tools/browser/launch";
+import {
+	type BrowserHandle,
+	acquireBrowser,
+	releaseBrowser,
+} from "@swcstudio/continuum-coding-agent/tools/browser/registry";
+import { unpackedExtensionId } from "@swcstudio/continuum-coding-agent/tools/browser/relay/extension-files";
+import { waitForRelayExtension } from "@swcstudio/continuum-coding-agent/tools/browser/relay/probe";
+import { type RelayServer, startRelayServer } from "@swcstudio/continuum-coding-agent/tools/browser/relay/server";
 import type {
 	WorkerInbound,
 	WorkerInitPayload,
 	WorkerOutbound,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/tab-protocol";
+} from "@swcstudio/continuum-coding-agent/tools/browser/tab-protocol";
 import {
 	type AcquireTabOptions,
 	type AcquireTabResult,
@@ -26,10 +30,10 @@ import {
 	releaseTab,
 	releaseTabsForOwner,
 	runInTab,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import { WorkerCore } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-worker";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
-import { getPuppeteerDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import { WorkerCore } from "@swcstudio/continuum-coding-agent/tools/browser/tab-worker";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
+import { getPuppeteerDir } from "@swcstudio/continuum-utils";
 import puppeteer, { type Browser, type Page, type Protocol } from "puppeteer-core";
 import { type FixtureRelayExtension, prepareRelayExtension } from "./browser-relay-fixture";
 import { chromiumAvailable } from "./chromium-probe";
@@ -145,9 +149,9 @@ async function launchRelayFixture(
 	log?: (message: string, data?: Record<string, unknown>) => void,
 	extensions: string[] = [],
 ): Promise<RelayFixture> {
-	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-relay-isolation-"));
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-relay-isolation-"));
 	const hello = Promise.withResolvers<void>();
-	const registryFile = path.join(root, "omp", "installs.json");
+	const registryFile = path.join(root, "continuum", "installs.json");
 	const server = startRelayServer({
 		port: 0,
 		group: false,
@@ -219,7 +223,7 @@ async function launchRelayFixture(
 			pipe: true,
 			userDataDir,
 			enableExtensions: true,
-			env: { ...process.env, PI_CODING_AGENT_DIR: path.join(root, "omp") },
+			env: { ...process.env, CONTINUUM_CODING_AGENT_DIR: path.join(root, "continuum") },
 			args: ["--no-first-run", "--no-default-browser-check", "--use-mock-keychain", ...RENDERER_PRIORITY_ARGS],
 		});
 		browsers.push(browser);
@@ -364,7 +368,7 @@ async function withRelay(
  * `notification.html` into the page as chrome-extension:// frames.
  */
 async function writeStandInVault(contentScript: string): Promise<{ vaultDir: string; vaultId: string }> {
-	const vaultDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-relay-vault-"));
+	const vaultDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-relay-vault-"));
 	tempDirs.push(vaultDir);
 	const files: Record<string, string> = {
 		"manifest.json": JSON.stringify({
@@ -506,7 +510,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tab ownership", () => {
 		});
 	}, 60_000);
 
-	it("opens a default tab in the browser of the tab omp used last, not the first selected one", async () => {
+	it("opens a default tab in the browser of the tab continuum used last, not the first selected one", async () => {
 		const secondHello = Promise.withResolvers<void>();
 		let hellos = 0;
 		await withRelay(
@@ -597,7 +601,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tab ownership", () => {
 		});
 	}, 60_000);
 
-	it("empties a password manager's menu only in the tab omp drives", async () => {
+	it("empties a password manager's menu only in the tab continuum drives", async () => {
 		// A stand-in password manager: a focused password field opens its inline menu, a chrome-extension:// frame in
 		// a closed shadow root, the way 1Password draws it.
 		const { vaultDir, vaultId } = await writeStandInVault(
@@ -615,19 +619,19 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tab ownership", () => {
 				const menuOpen = (page: Page) => page.frames().some(frame => frame.url().startsWith("chrome-extension://"));
 				const driven = await fixture.browser.newPage();
 				await driven.goto(`${fixture.origin}/login?who=driven`);
-				// The user's own tab has its menu open when omp connects.
+				// The user's own tab has its menu open when continuum connects.
 				const user = await fixture.browser.newPage();
 				await user.goto(`${fixture.origin}/login?who=user`);
 				await user.focus("#pw");
 				await user.waitForFrame(frame => frame.url().startsWith("chrome-extension://"));
 				const { name } = await open("vault", { target: "Login driven", timeoutMs: 20_000 });
 				const fill = "await tab.fill('#pw', 'secret'); return await tab.value('#pw');";
-				// Focusing the field opens the menu, and Chrome detaches omp from the tab during the call.
+				// Focusing the field opens the menu, and Chrome detaches continuum from the tab during the call.
 				const failed = await run(name, fill).then(shown, (error: unknown) => String(error));
 				const filled = await run(name, fill);
 				expect(filled.returnValue).toBe("secret");
-				// A call names what omp hid, once: that call, the next or a later one, as the relay reports it. Chrome can
-				// also drop omp as the menu starts loading and that load then never commit: omp hid nothing, and says nothing.
+				// A call names what continuum hid, once: that call, the next or a later one, as the relay reports it. Chrome can
+				// also drop continuum as the menu starts loading and that load then never commit: continuum hid nothing, and says nothing.
 				if ((await emptiedFrames(driven)) > 0) {
 					const told = await untilNamed(name, vaultId, failed, shown(filled));
 					expect(occurrences(told.join("\n"), vaultId)).toBe(1);
@@ -661,7 +665,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tab ownership", () => {
 			async ({ fixture, open }) => {
 				const { name } = await open("vault-submit", { url: "/login?who=submit", timeoutMs: 20_000 });
 				const page = (await fixture.browser.pages()).find(page => page.url().includes("who=submit"));
-				if (!page) throw new Error("omp's tab is gone");
+				if (!page) throw new Error("continuum's tab is gone");
 				// The page adds frames of its own as the card opens, so one sweep empties them with it: one to an extension
 				// that is not installed, one to a vault page no site may load, and one whose `src` carries page text.
 				await page.evaluate(`document.addEventListener("submit", () => {
@@ -821,7 +825,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tab ownership", () => {
 			expect(earlier.path).toBe(path.join(fixture.downloads, "held.csv"));
 			expect(await Bun.file(earlier.path).text()).toBe("a,b\n1,2\n");
 
-			// From a tab the link opened, which Chrome turns into the download and closes: no page of omp's reports it.
+			// From a tab the link opened, which Chrome turns into the download and closes: no page of continuum's reports it.
 			await run(
 				name,
 				`await tab.goto(${JSON.stringify(`${fixture.origin}/download`)}); await tab.click('#popup');`,
@@ -832,7 +836,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tab ownership", () => {
 			expect(await Bun.file(popped.path).text()).toBe("a,b\n1,2\n");
 
 			// A wait names the file Chrome saves, and moves it to the caller's folder.
-			const wanted = await fs.mkdtemp(path.join(os.tmpdir(), "omp-relay-wanted-"));
+			const wanted = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-relay-wanted-"));
 			tempDirs.push(wanted);
 			const placed = (
 				await run(
@@ -854,7 +858,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tab ownership", () => {
 		await withRelay(async ({ fixture, open }) => {
 			const { name, tab } = await open("pdf", { url: "/download" });
 			const pdfUrl = `${fixture.origin}/statement.pdf`;
-			// Chrome detaches omp as the tab opens its PDF viewer, which may fail this call.
+			// Chrome detaches continuum as the tab opens its PDF viewer, which may fail this call.
 			const clicked = await run(name, "await tab.click('#pdf');", 20_000).then(shown, (error: unknown) =>
 				String(error),
 			);
@@ -885,7 +889,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tab ownership", () => {
 	it("saves a file the page fetches with the user's session", async () => {
 		await withRelay(async ({ fixture, open }) => {
 			const { name } = await open("fetch-file", { url: "/download" });
-			const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-relay-fetch-"));
+			const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-relay-fetch-"));
 			tempDirs.push(dir);
 			const fetched = (
 				await run(name, `return await tab.fetchFile("/report.csv", { dir: ${JSON.stringify(dir)} });`, 20_000)
@@ -918,11 +922,11 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("owned tab recovery", () => {
 			mode: "attach",
 			browserWSEndpoint: launched.wsEndpoint,
 			safeDir: getPuppeteerDir(),
-			uploadDir: "/tmp/omp-uploads-test",
+			uploadDir: "/tmp/continuum-uploads-test",
 			page: { kind: "owned", targetId: target._targetId },
 			recover: true,
 		};
-		const downloadDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-recovery-download-"));
+		const downloadDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-recovery-download-"));
 		tempDirs.push(downloadDir);
 		const blockedDownloadPath = path.join(downloadDir, "not-a-directory");
 		await Bun.write(blockedDownloadPath, "existing file");

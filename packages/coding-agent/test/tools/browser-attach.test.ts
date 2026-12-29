@@ -11,9 +11,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, test, vi } from 
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import { createBrowserPrelude, resolveBrowserKind } from "@oh-my-pi/pi-coding-agent/tools/browser";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/sdk";
+import { createBrowserPrelude, resolveBrowserKind } from "@swcstudio/continuum-coding-agent/tools/browser";
 import {
 	attachPageWithTimeout,
 	buildSpawnArgs,
@@ -27,29 +27,29 @@ import {
 	waitForCdp,
 	waitForMainFrame,
 	keptProfileCacheArgs,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/attach";
+} from "@swcstudio/continuum-coding-agent/tools/browser/attach";
 import {
 	ensureChromiumExecutable,
 	loadPuppeteer,
 	privateTargetId,
 	RENDERER_PRIORITY_ARGS,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
+} from "@swcstudio/continuum-coding-agent/tools/browser/launch";
 import {
 	acquireBrowser,
 	type BrowserHandle,
 	normalizeConnectedCdpUrl,
 	type PuppeteerBrowserHandle,
 	releaseBrowser,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
+} from "@swcstudio/continuum-coding-agent/tools/browser/registry";
 import {
 	acquireTab,
 	getTab,
 	listTabs,
 	releaseTabsForOwner,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import { Process, ProcessStatus } from "@oh-my-pi/pi-natives";
-import * as piUtils from "@oh-my-pi/pi-utils";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import { Process, ProcessStatus } from "@swcstudio/continuum-natives";
+import * as piUtils from "@swcstudio/continuum-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import {
 	type Browser,
 	type ConnectionTransport,
@@ -84,7 +84,7 @@ function makeSession(): ToolSession {
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
 		settings: Settings.isolated({
-			// Managed Chromium, whether or not omp's WebKit engine is installed on this machine.
+			// Managed Chromium, whether or not continuum's WebKit engine is installed on this machine.
 			"browser.webkit": false,
 			"browser.enabled": true,
 			"browser.headless": true,
@@ -92,7 +92,7 @@ function makeSession(): ToolSession {
 	};
 }
 
-/** The browser prelude on a fresh session; disposing it closes (and kills, where omp owns it) every tab it opened. */
+/** The browser prelude on a fresh session; disposing it closes (and kills, where continuum owns it) every tab it opened. */
 function makePrelude(toolCallId: string) {
 	const session = makeSession();
 	const prelude = createBrowserPrelude(session);
@@ -242,7 +242,7 @@ async function copyBun(destination: string): Promise<string> {
 
 /** A running copy of the Bun binary, standing in for an app executable. */
 async function spawnDisposableExecutable(args: string[] = []) {
-	const dir = await TempDir.create("omp-browser-app-path-");
+	const dir = await TempDir.create("continuum-browser-app-path-");
 	const executable = await copyBun(dir.join(path.basename(process.execPath)));
 	const child = await spawnReady(executable, args);
 	return {
@@ -462,7 +462,7 @@ describe("pickElectronTarget", () => {
 		{ name: "refuses to replace a running same-executable process", args: [] },
 		{
 			name: "rejects a user-data-dir already used by the running executable",
-			args: [`--user-data-dir=${path.join(os.tmpdir(), `omp-browser-profile-${crypto.randomUUID()}`)}`],
+			args: [`--user-data-dir=${path.join(os.tmpdir(), `continuum-browser-profile-${crypto.randomUUID()}`)}`],
 		},
 	])(
 		"$name",
@@ -514,7 +514,7 @@ describe("pickElectronTarget", () => {
 
 	it.each([
 		{
-			name: "seeds omp's own profile",
+			name: "seeds continuum's own profile",
 			own: true,
 			expected: { profile: { password_manager_leak_detection: false }, printing: { enabled: false } },
 		},
@@ -522,7 +522,7 @@ describe("pickElectronTarget", () => {
 	])(
 		"$name with the dialog-suppressing preferences before it starts a Chromium from a path",
 		async ({ own, expected }) => {
-			await using dir = await TempDir.create("omp-browser-spawned-profile-");
+			await using dir = await TempDir.create("continuum-browser-spawned-profile-");
 			const profile = own ? undefined : dir.join("mine");
 			if (profile) await Bun.write(path.join(profile, "Default", "Preferences"), JSON.stringify(expected));
 			const started = Promise.withResolvers<unknown>();
@@ -582,7 +582,7 @@ describe("pickElectronTarget", () => {
 
 	test("does not reuse a live CDP endpoint belonging to a different profile", async () => {
 		using cdp = serveJson();
-		const profile = `--user-data-dir=${path.join(os.tmpdir(), `omp-cdp-profile-${crypto.randomUUID()}`)}`;
+		const profile = `--user-data-dir=${path.join(os.tmpdir(), `continuum-cdp-profile-${crypto.randomUUID()}`)}`;
 		await using existing = await spawnDisposableExecutable([profile, `--remote-debugging-port=${cdp.port}`]);
 		expect(await findReusableCdp(existing.path, { appArgs: [`${profile}-other`] })).toBeNull();
 		expect(await findReusableCdp(existing.path, { appArgs: [profile] })).toEqual({
@@ -592,7 +592,7 @@ describe("pickElectronTarget", () => {
 	});
 
 	test.skipIf(process.platform !== "linux")("reuses Chromium launched through a distro wrapper", async () => {
-		await using root = await TempDir.create("omp-browser-wrapper-");
+		await using root = await TempDir.create("continuum-browser-wrapper-");
 		using cdp = serveJson();
 		const wrapper = root.join("google-chrome");
 		const profile = `--user-data-dir=${root.join("profile")}`;
@@ -610,7 +610,7 @@ describe("pickElectronTarget", () => {
 		"reuses Chromium whose launcher execs a wrapper by absolute path",
 		async () => {
 			// /usr/bin/google-chrome-stable can be a script of its own that execs /opt/google/chrome/google-chrome.
-			await using root = await TempDir.create("omp-browser-chain-");
+			await using root = await TempDir.create("continuum-browser-chain-");
 			using cdp = serveJson();
 			const launcher = root.join("bin", "google-chrome-stable");
 			const wrapper = root.join("opt", "google-chrome");
@@ -636,7 +636,7 @@ describe("pickElectronTarget", () => {
 	test.skipIf(process.platform !== "linux")(
 		"does not follow a launcher into a program that is no browser",
 		async () => {
-			await using root = await TempDir.create("omp-browser-helper-");
+			await using root = await TempDir.create("continuum-browser-helper-");
 			using cdp = serveJson();
 			const launcher = root.join("bin", "google-chrome-stable");
 			const helper = await copyBun(root.join("opt", "launch-helper"));
@@ -652,7 +652,7 @@ describe("pickElectronTarget", () => {
 	test.skipIf(process.platform !== "linux")(
 		"keeps the launcher's browser when a later exec is a fallback",
 		async () => {
-			await using root = await TempDir.create("omp-browser-fallback-");
+			await using root = await TempDir.create("continuum-browser-fallback-");
 			using cdp = serveJson();
 			const wrapper = root.join("google-chrome");
 			const profile = `--user-data-dir=${root.join("profile")}`;
@@ -674,7 +674,7 @@ describe("pickElectronTarget", () => {
 		"reuses Chromium started by a compiled launcher through its profile lock",
 		async () => {
 			// Arch's /usr/bin/chromium is an ELF that execs /usr/lib/chromium/chromium.
-			await using root = await TempDir.create("omp-browser-launcher-");
+			await using root = await TempDir.create("continuum-browser-launcher-");
 			using cdp = serveJson();
 			const launcher = root.join("chromium");
 			const profile = root.join("profile");
@@ -707,7 +707,7 @@ describe("pickElectronTarget", () => {
 	test.skipIf(!CHROMIUM_AVAILABLE)(
 		"opens its own page on an attached Chromium that has none, and closes it with the tab",
 		async () => {
-			await using chromium = await spawnChromium("omp-attach-page-readiness-", ["--no-startup-window"]);
+			await using chromium = await spawnChromium("continuum-attach-page-readiness-", ["--no-startup-window"]);
 			await using prelude = makePrelude("attach-page-readiness");
 			const app = chromium.cdpUrl;
 			const name = uniqueName("page-readiness");
@@ -759,7 +759,7 @@ describe("pickElectronTarget", () => {
 	test.skipIf(!CHROMIUM_AVAILABLE)(
 		"keeps profile tabs isolated and never kills a borrowed Chrome on close",
 		async () => {
-			await using chromium = await spawnChromium("omp-profile-isolation-");
+			await using chromium = await spawnChromium("continuum-profile-isolation-");
 			await using prelude = makePrelude("profile-isolation");
 			const { session, invoke, run } = prelude;
 			const borrowedName = uniqueName("borrowed");
@@ -801,7 +801,7 @@ describe("pickElectronTarget", () => {
 		async () => {
 			const exe = await ensureChromiumExecutable();
 			if (!exe) throw new Error("Expected a Chromium executable");
-			await using root = await TempDir.create("omp-browser-spawned-owner-");
+			await using root = await TempDir.create("continuum-browser-spawned-owner-");
 			await using prelude = makePrelude("spawned-owner");
 			const ownerId = `owner-${crypto.randomUUID()}`;
 			prelude.session.getEvalKernelOwnerId = () => ownerId;
@@ -813,13 +813,13 @@ describe("pickElectronTarget", () => {
 				const tab = getTab(name);
 				if (tab?.backend !== "worker" || !("subprocess" in tab.browser)) throw new Error("Expected a spawned tab");
 				const { subprocess } = tab.browser;
-				if (!subprocess) throw new Error("Expected omp to own the spawned app");
+				if (!subprocess) throw new Error("Expected continuum to own the spawned app");
 				return subprocess;
 			};
 			const spawned = await openTab();
 			await prelude.invoke({ action: "close", name });
 			expect(spawned.exitCode).toBeNull();
-			// Reopening adopts the still-running app as omp's, not as a borrowed CDP endpoint.
+			// Reopening adopts the still-running app as continuum's, not as a borrowed CDP endpoint.
 			expect(await openTab()).toBe(spawned);
 			await prelude.invoke({ action: "close", name });
 			expect(spawned.exitCode).toBeNull();
@@ -836,7 +836,7 @@ describe("pickElectronTarget", () => {
 		async () => {
 			const exe = await ensureChromiumExecutable();
 			if (!exe) throw new Error("Expected a Chromium executable");
-			await using root = await TempDir.create("omp-browser-empty-profile-");
+			await using root = await TempDir.create("continuum-browser-empty-profile-");
 			await using prelude = makePrelude("empty-profile");
 			const flags = [...CHROME_FLAGS, "--no-startup-window", `--user-data-dir=${root.join("fresh")}`];
 			const name = uniqueName("empty-profile");
@@ -860,7 +860,7 @@ describe("pickElectronTarget", () => {
 		async () => {
 			// Start on about:blank so the test does not depend on the network.
 			const flags = ["--window-size=900,700", "--force-device-scale-factor=2", "about:blank"];
-			await using chromium = await spawnChromium("omp-connected-viewport-", flags);
+			await using chromium = await spawnChromium("continuum-connected-viewport-", flags);
 			await using prelude = makePrelude("connected-viewport");
 			const { invoke, run } = prelude;
 			const app = chromium.cdpUrl;
@@ -939,7 +939,7 @@ try {
 									}),
 							)
 						: undefined;
-				await using chromium = await spawnChromium("omp-connected-start-", [
+				await using chromium = await spawnChromium("continuum-connected-start-", [
 					"--window-size=900,700",
 					"--force-device-scale-factor=2",
 					"about:blank",
@@ -1020,7 +1020,7 @@ try {
 	);
 
 	test.skipIf(!CHROMIUM_AVAILABLE)(
-		"releases a connection-scoped tab whose page closed outside omp instead of re-creating it",
+		"releases a connection-scoped tab whose page closed outside continuum instead of re-creating it",
 		async () => {
 			const launched = sharedBrowser();
 			using proxy = startCdpProxy(launched.wsEndpoint, { scoped: true });
@@ -1029,7 +1029,7 @@ try {
 			const url = "data:text/html,<title>connection-scoped-closed</title>";
 			const findPage = async () => (await launched.browser.pages()).find(candidate => candidate.url() === url);
 			await prelude.invoke({ action: "open", name, url, app: proxy.url });
-			// Another client closes the page: a connection that sees every target, as omp's never does here.
+			// Another client closes the page: a connection that sees every target, as continuum's never does here.
 			await (await findPage())?.close();
 
 			expect(await rejectionOf(prelude.run(name, "return await tab.evaluate(() => 1);"))).toMatchObject({
@@ -1139,7 +1139,7 @@ describe("spawned app arguments", () => {
 		]);
 	});
 
-	test("caps the page caches of an omp-owned Chromium profile unless the caller sizes or moves them", () => {
+	test("caps the page caches of an continuum-owned Chromium profile unless the caller sizes or moves them", () => {
 		// Over a cap, Chromium on Windows drops the whole cache at the next start.
 		expect(keptProfileCacheArgs("win32")).toEqual([]);
 		const capped = (...appArgs: string[]) =>
@@ -1152,7 +1152,7 @@ describe("spawned app arguments", () => {
 		expect(capped("-disk-cache-dir=/home/me/cache")).toBe(false);
 	});
 
-	test("bypasses the OS keystore only for omp-owned Chromium profiles", () => {
+	test("bypasses the OS keystore only for continuum-owned Chromium profiles", () => {
 		const owned = buildSpawnArgs("/usr/bin/google-chrome-stable", ["--password-store=gnome"]);
 		expect(owned).toContain("--use-mock-keychain");
 		expect(owned).toContain("--password-store=gnome");
@@ -1373,12 +1373,12 @@ describe("pickElectronTarget relay path", () => {
 	});
 
 	it("waits for a just-opened tab to reach /json before failing the matcher", async () => {
-		const opened = relayTab("PAGE_NEW", "", "https://example.com/?omp-probe=new");
+		const opened = relayTab("PAGE_NEW", "", "https://example.com/?continuum-probe=new");
 		respond = n => Response.json(n === 1 ? RELAY_ENTRIES : [...RELAY_ENTRIES, opened]);
 		const tabs = fakeTabs([opened]);
 		const picked = await pickElectronTarget(makeBrowser(tabs.map(t => t.target)), {
 			relayJson,
-			matcher: "omp-probe",
+			matcher: "continuum-probe",
 		});
 		expect(picked).toBe(tabs[0]?.page);
 		expect(served).toBe(2);

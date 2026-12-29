@@ -7,9 +7,9 @@
  * marks, `█░` bars, stats joined by ` · `, `● name` grid cells (`◌` while in
  * progress) and dim text lines.
  */
-import type { TspTone } from "@oh-my-pi/pi-wire";
-import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { TspTone } from "@swcstudio/continuum-wire";
+import { truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import type {
 	JobWidgetBlock,
 	JobWidgetGridBlock,
@@ -25,7 +25,7 @@ import {
 	tileTitle,
 	toneColor,
 } from "../../../tools/jobs/widget";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Widgets stop growing here so wide terminals keep bars and labels together. */
 const MAX_WIDTH = 80;

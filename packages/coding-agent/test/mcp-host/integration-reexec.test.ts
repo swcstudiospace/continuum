@@ -7,19 +7,19 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { daemonClient, probeDaemon } from "@oh-my-pi/pi-coding-agent/daemon/client";
+import { daemonClient, probeDaemon } from "@swcstudio/continuum-coding-agent/daemon/client";
 import {
 	DAEMON_RESUME_LEASE_GRACE_ENV,
 	DAEMON_RESUME_LEASE_GRACE_MS,
 	type DaemonClient,
 	type UnitSnapshot,
-} from "@oh-my-pi/pi-coding-agent/daemon/protocol";
-import { holdSharedMcp } from "@oh-my-pi/pi-coding-agent/mcp/host/access";
-import { MCP_MODULE_KIND } from "@oh-my-pi/pi-coding-agent/mcp/host/contract";
-import { disposeLocalMcpHost } from "@oh-my-pi/pi-coding-agent/mcp/host/local";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import type { MCPTool } from "@oh-my-pi/pi-coding-agent/mcp/tool-bridge";
-import type { MCPStdioServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
+} from "@swcstudio/continuum-coding-agent/daemon/protocol";
+import { holdSharedMcp } from "@swcstudio/continuum-coding-agent/mcp/host/access";
+import { MCP_MODULE_KIND } from "@swcstudio/continuum-coding-agent/mcp/host/contract";
+import { disposeLocalMcpHost } from "@swcstudio/continuum-coding-agent/mcp/host/local";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import type { MCPTool } from "@swcstudio/continuum-coding-agent/mcp/tool-bridge";
+import type { MCPStdioServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
 import { IsolatedDaemon, isAlive, waitFor } from "../fixtures/daemon-harness";
 import { type LegacyServerState, STATE_TOOL } from "./reexec-legacy-server";
 import { forceDaemonReexec } from "./reexec-support";
@@ -66,7 +66,7 @@ describe.skipIf(process.platform === "win32")("MCP across a daemon re-exec", () 
 	});
 
 	// Past the harness's 10s lock wait: a daemon stuck mid-exec is killed before the next test swaps
-	// `OMP_DAEMON_DIR`, instead of a timed-out teardown restoring the env and removing the dir under it.
+	// `CONTINUUM_DAEMON_DIR`, instead of a timed-out teardown restoring the env and removing the dir under it.
 	afterEach(async () => {
 		if (previousGrace === undefined) delete process.env[DAEMON_RESUME_LEASE_GRACE_ENV];
 		else process.env[DAEMON_RESUME_LEASE_GRACE_ENV] = previousGrace;

@@ -1,11 +1,11 @@
 /**
- * One-time offer to keep the `~/` config omp used to inherit from other agents.
+ * One-time offer to keep the `~/` config continuum used to inherit from other agents.
  *
- * omp used to read the user-level config of Claude Code, Codex, OpenCode, Cursor, Windsurf
+ * continuum used to read the user-level config of Claude Code, Codex, OpenCode, Cursor, Windsurf
  * and Copilot once `enabledProviders` (or a legacy `skills|commands.enable*User` toggle, or
  * `CLAUDE_CONFIG_DIR`) opted in; it reads only their project-level config now. On the first
  * interactive launch after that change, a user who had opted in sees, per tool, what they
- * were inheriting and may symlink or copy it into the agent dir. A marker file in omp's state
+ * were inheriting and may symlink or copy it into the agent dir. A marker file in continuum's state
  * dir (the agent dir unless XDG relocates it) records that the offer ran; users who never
  * opted in never see it.
  *
@@ -24,7 +24,7 @@ import {
 	isEnoent,
 	isRecord,
 	sanitizeText,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { JSONC } from "bun";
 import { resolveClaudePaths } from "../config/claude-paths";
 import type { RawSettings } from "../config/settings";
@@ -33,7 +33,15 @@ import type { MCPServerConfig } from "../mcp/types";
 import { shortenPath } from "../utils/render-utils";
 import { replaceTabs } from "../utils/text-width";
 import type { InteractiveModeContext } from "./types";
-import { type Returned, each, eachAsync, first, forAwait, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Returned,
+	each,
+	eachAsync,
+	first,
+	forAwait,
+	forInKeys,
+	returning,
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Provider ids whose `~/` config `enabledProviders` opted into; `*` and `all` meant every one. */
 const FOREIGN_PROVIDERS = ["claude", "claude-plugins", "codex", "opencode", "cursor", "windsurf", "github"];
@@ -61,13 +69,13 @@ const KIND_HEADINGS: ReadonlyArray<readonly [InheritedItem["kind"], string]> = [
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-/** What an inherited file is to omp. */
+/** What an inherited file is to continuum. */
 type FileKind = "context" | "skill" | "command" | "prompt" | "rule";
 
 /** Inherited config that cannot be carried over; the offer only names it. */
 type NoteKind = "codex-mcp" | "opencode-mcp" | "claude-plugins";
 
-/** A file or directory the user inherited, and the agent-dir path omp reads its equivalent from. */
+/** A file or directory the user inherited, and the agent-dir path continuum reads its equivalent from. */
 export interface InheritedFile {
 	kind: FileKind;
 	name: string;
@@ -126,7 +134,7 @@ interface ToolLayout extends ForeignTool {
 	provider: string;
 }
 
-/** Every foreign tool's `~/` layout as omp used to read it, minus formats omp never understood. */
+/** Every foreign tool's `~/` layout as continuum used to read it, minus formats continuum never understood. */
 function toolLayouts(home: string, env: Env): ToolLayout[] {
 	const { configDir: claude, configFile: claudeJson } = resolveClaudePaths(home, env);
 	const codex = path.join(home, ".codex");
@@ -230,7 +238,7 @@ function providerIds(value: unknown): string[] {
 }
 
 /**
- * The foreign tools whose `~/` config these settings layers had omp read, limited to the
+ * The foreign tools whose `~/` config these settings layers had continuum read, limited to the
  * sources they admitted; empty once the offer ran (marker present) or when nothing was
  * opted into. Resolving the marker copies a pre-XDG agent-dir marker into XDG state, so
  * a finished review survives enabling XDG. Called at interactive startup with the raw

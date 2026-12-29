@@ -13,7 +13,7 @@
  */
 import type { ProviderInputTransformation, TokenTaskBudget } from "../types";
 import { isRecord } from "../utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 // ─── Cache control ──────────────────────────────────────────────────────────
 
@@ -83,10 +83,10 @@ export type ServerToolUseBlockParam = {
 	[key: string]: unknown;
 };
 
-/** Web-search server-tool call whose matching result is replayable by omp. */
+/** Web-search server-tool call whose matching result is replayable by continuum. */
 export type WebSearchServerToolUseBlockParam = ServerToolUseBlockParam & { name: "web_search" };
 
-/** Tool-search server-tool call whose matching result is replayable by omp. */
+/** Tool-search server-tool call whose matching result is replayable by continuum. */
 export type ToolSearchServerToolUseBlockParam = ServerToolUseBlockParam & {
 	name: "tool_search_tool_regex" | "tool_search_tool_bm25";
 };
@@ -127,14 +127,14 @@ export type ToolRemovalBlockParam = {
 	tool: ToolChangeReferenceParam;
 };
 
-/** Anthropic server-tool history variants omp can replay atomically. */
+/** Anthropic server-tool history variants continuum can replay atomically. */
 export type AnthropicServerToolHistoryBlockParam =
 	| WebSearchServerToolUseBlockParam
 	| WebSearchToolResultBlockParam
 	| ToolSearchServerToolUseBlockParam
 	| ToolSearchToolResultBlockParam;
 
-/** True when a block is complete Anthropic server-tool history omp can replay. */
+/** True when a block is complete Anthropic server-tool history continuum can replay. */
 export function isAnthropicServerToolHistoryBlock(block: {
 	type: string;
 	name?: unknown;

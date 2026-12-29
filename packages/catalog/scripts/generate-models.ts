@@ -11,10 +11,10 @@ const COPILOT_PREMIUM_MULTIPLIERS: Record<string, number> = {
 
 import * as path from "node:path";
 import { parseArgs } from "node:util";
-import { discoverAuthStorage } from "@oh-my-pi/pi-ai/auth-broker/discover";
-import { getGitLabDuoModels } from "@oh-my-pi/pi-ai/providers/gitlab-duo";
-import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry";
-import { $env } from "@oh-my-pi/pi-utils";
+import { discoverAuthStorage } from "@swcstudio/continuum-ai/auth-broker/discover";
+import { getGitLabDuoModels } from "@swcstudio/continuum-ai/providers/gitlab-duo";
+import { getProviderDefinition } from "@swcstudio/continuum-ai/registry";
+import { $env } from "@swcstudio/continuum-utils";
 import { buildModel } from "../src/build";
 import { isExcludedModel, isRetiredProvider } from "../src/compat/behavior";
 import { collapseVariants } from "../src/compat/collapse";
@@ -59,7 +59,7 @@ import {
 	hasBillableCost,
 	linkOpenAIPromotionTargets,
 } from "./generated-policies";
-import { type Returned, BREAK, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const packageRoot = path.join(import.meta.dir, "..");
 
@@ -528,7 +528,7 @@ async function fetchCodexDiscoveryModels(): Promise<ModelSpec<"openai-codex-resp
 	}
 	if (accounts.length === 0) {
 		console.log("No Codex credentials found, will use previous models.");
-		console.log("Tip: If you are logged in under a specific profile, run with OMP_PROFILE=<name>.");
+		console.log("Tip: If you are logged in under a specific profile, run with CONTINUUM_PROFILE=<name>.");
 		return [];
 	}
 	console.log(`Fetching models from Codex API for ${accounts.length} account(s)...`);

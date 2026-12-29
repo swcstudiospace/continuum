@@ -4,8 +4,8 @@
  * throughout (`primary`), or nowhere (`direct`). Not a difficulty classifier (see `auto-thinking/classifier.ts`); it
  * trusts only calibrated native probabilities, so no prompted or on-device model stands in for the native judge.
  */
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { type ChoiceAnswer, judgeQuestions } from "@oh-my-pi/pi-ai";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { type ChoiceAnswer, judgeQuestions } from "@swcstudio/continuum-ai";
 import { titleTextFromSkillPrompt } from "../session/transcript/skill-title-input";
 import { textContent } from "../session/transcript/transcript-entry";
 import { assistantText } from "../modes/view-model/overlays/copy-targets";
@@ -13,7 +13,7 @@ import { hasNativeJudge, judgeNatively, type NativeJudgmentDeps } from "../judgm
 import questionFile from "../prompts/judge/auto-prewalk.json" with { type: "json" };
 import { preprocessTinyMessage } from "../tiny/message-preproc";
 import { isLowSignalTitleInput } from "../tiny/text";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export type PrewalkRoute = "prewalk" | "primary" | "direct";
 

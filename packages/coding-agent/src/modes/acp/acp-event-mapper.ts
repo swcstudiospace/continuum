@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import { INTENT_FIELD, toolIntentLabel } from "@oh-my-pi/pi-wire";
+import { INTENT_FIELD, toolIntentLabel } from "@swcstudio/continuum-wire";
 import type {
 	ContentBlock,
 	SessionNotification,
@@ -8,8 +8,8 @@ import type {
 	ToolCallContent,
 	ToolCallLocation,
 	ToolKind,
-} from "@oh-my-pi/pi-utils/acp";
-import { formatDuration } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils/acp";
+import { formatDuration } from "@swcstudio/continuum-utils";
 import { InternalUrlRouter } from "../../internal-urls/router";
 import { extractUriScheme } from "../../internal-urls/parse";
 import type { SchemeSpec } from "../../internal-urls/types";
@@ -19,7 +19,7 @@ import type { AsyncResultDetails } from "../../ui/transcript/messages/async-card
 import { resolveToCwd, splitPathAndSelPreferringLiteralSync } from "../../tools/path-utils";
 import type { TodoStatus } from "../../tools/details/todo";
 import { canonicalizeMessage } from "../../session/transcript/thinking-display";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 interface MessageProgress {
 	textEmitted: boolean;
@@ -660,7 +660,7 @@ function isCommandToolName(toolName: string): boolean {
 	return toolName === "bash" || toolName === "shell" || toolName === "exec";
 }
 
-/** The brief intent label omp's TUI shows for a call: the harness intent, else an `i` still in the args. */
+/** The brief intent label continuum's TUI shows for a call: the harness intent, else an `i` still in the args. */
 function resolveToolIntentLabel(args: unknown, intent: string | undefined): string | undefined {
 	const trimmedIntent =
 		intent?.trim() || extractStringProperty<Record<typeof INTENT_FIELD, string>>(args, INTENT_FIELD)?.trim();

@@ -13,14 +13,14 @@
  * The SQL implementing both lives in `db.ts` (`FRUSTRATION_COUNTS_SQL`).
  *
  * Verdicts come from a single process-wide judge run over the unjudged prose,
- * using the judge the omp host registered through `startServer`. Standalone
+ * using the judge the continuum host registered through `startServer`. Standalone
  * `continuum-stats` has none and only shows the regex fallback.
  */
-import { type Judge, judgeQuestions, type Model } from "@oh-my-pi/pi-ai";
-import { compareRevision, parseRevision } from "@oh-my-pi/pi-catalog/compat/revision";
-import { classifyModel } from "@oh-my-pi/pi-catalog/compat/taxonomy";
-import { getEffectiveTokenCost } from "@oh-my-pi/pi-catalog/models";
-import { errorMessage, logger } from "@oh-my-pi/pi-utils";
+import { type Judge, judgeQuestions, type Model } from "@swcstudio/continuum-ai";
+import { compareRevision, parseRevision } from "@swcstudio/continuum-catalog/compat/revision";
+import { classifyModel } from "@swcstudio/continuum-catalog/compat/taxonomy";
+import { getEffectiveTokenCost } from "@swcstudio/continuum-catalog/models";
+import { errorMessage, logger } from "@swcstudio/continuum-utils";
 import { getTimeRangeConfig } from "./aggregator";
 import {
 	type FrustrationModelRow,
@@ -40,14 +40,14 @@ import type {
 	FrustrationJobStatus,
 	FrustrationModelStats,
 } from "./shared-types";
-import { type Break, BREAK, each, iterateAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, iterateAsync, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
-/** Judge supplied by the omp host process; `primaryModel` prices the pre-run estimate. */
+/** Judge supplied by the continuum host process; `primaryModel` prices the pre-run estimate. */
 export interface StatsJudge extends Judge {
 	primaryModel(): Model | undefined;
 }
 
-/** Lazily resolves the host judge on first estimate/run so `omp stats` startup stays fast. */
+/** Lazily resolves the host judge on first estimate/run so `continuum stats` startup stays fast. */
 export type StatsJudgeProvider = () => Promise<StatsJudge>;
 
 /**

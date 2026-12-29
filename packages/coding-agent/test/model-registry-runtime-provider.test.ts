@@ -10,17 +10,17 @@ import {
 	type FetchImpl,
 	getCustomApi,
 	type Model,
-} from "@oh-my-pi/pi-ai";
-import { getOAuthProviders, unregisterOAuthProviders } from "@oh-my-pi/pi-ai/oauth";
-import { getProviderHooks } from "@oh-my-pi/pi-ai/provider-hooks";
-import { supportsOutputTokenLimit } from "@oh-my-pi/pi-catalog/compat/output-limits";
-import { resolveSideTurnCache } from "@oh-my-pi/pi-catalog/compat/side-turn-cache";
-import { ModelRegistry, type ProviderConfigInput } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resolveCliModel } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { cfgExtendedContext } from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import { logger, removeSyncWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import { getOAuthProviders, unregisterOAuthProviders } from "@swcstudio/continuum-ai/oauth";
+import { getProviderHooks } from "@swcstudio/continuum-ai/provider-hooks";
+import { supportsOutputTokenLimit } from "@swcstudio/continuum-catalog/compat/output-limits";
+import { resolveSideTurnCache } from "@swcstudio/continuum-catalog/compat/side-turn-cache";
+import { ModelRegistry, type ProviderConfigInput } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resolveCliModel } from "@swcstudio/continuum-coding-agent/config/model-resolver";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { cfgExtendedContext } from "@swcstudio/continuum-coding-agent/session/context-settings";
+import { logger, removeSyncWithRetries, Snowflake } from "@swcstudio/continuum-utils";
 
 type ModelSpec = NonNullable<ProviderConfigInput["models"]>[number];
 type ModifyModels = NonNullable<NonNullable<ProviderConfigInput["oauth"]>["modifyModels"]>;
@@ -1026,7 +1026,7 @@ describe("ModelRegistry runtime provider registration", () => {
 		}
 	});
 
-	// `omp usage` probes credentials before discovery, so a discovery-only provider has no model to read
+	// `continuum usage` probes credentials before discovery, so a discovery-only provider has no model to read
 	// a URL from; and a provider-scoped accessor must not answer with some model's own baseUrl.
 	test.each<[string, Record<string, unknown>, string | undefined]>([
 		["before any model is discovered", {}, undefined],
@@ -1051,7 +1051,7 @@ describe("ModelRegistry runtime provider registration", () => {
 		const config = (rules: ProviderConfigInput) => runtime({ models: [spec("m")], ...rules });
 		const cacheOf = () => resolveSideTurnCache(registry.find(provider, "m")!);
 
-		register(provider, config({ optionalRules: { "from-a-newer-omp": 1, "side-turn-cache": "never" } }));
+		register(provider, config({ optionalRules: { "from-a-newer-continuum": 1, "side-turn-cache": "never" } }));
 		expect(cacheOf()).toBe("never");
 		register(
 			provider,
@@ -1059,7 +1059,9 @@ describe("ModelRegistry runtime provider registration", () => {
 		);
 		expect(cacheOf()).toBe("turn-end");
 
-		expect(() => register(provider, config({ rules: { "from-a-newer-omp": 1 } }))).toThrow("from-a-newer-omp");
+		expect(() => register(provider, config({ rules: { "from-a-newer-continuum": 1 } }))).toThrow(
+			"from-a-newer-continuum",
+		);
 		expect(() => register(provider, config({ optionalRules: { "side-turn-cache": "sometimes" } }))).toThrow(
 			"sometimes",
 		);

@@ -2,15 +2,15 @@ import { afterEach, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { Skill } from "@oh-my-pi/pi-coding-agent/extensibility/skills";
-import * as skillsModule from "@oh-my-pi/pi-coding-agent/extensibility/skills";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SKILL_PROMPT_MESSAGE_TYPE } from "@oh-my-pi/pi-coding-agent/session/messages";
-import * as discoveryModule from "@oh-my-pi/pi-coding-agent/task/discovery";
-import { runSubprocess } from "@oh-my-pi/pi-coding-agent/task/executor";
-import { runStructuredSubagent } from "@oh-my-pi/pi-coding-agent/task/structured-subagent";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { Skill } from "@swcstudio/continuum-coding-agent/extensibility/skills";
+import * as skillsModule from "@swcstudio/continuum-coding-agent/extensibility/skills";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SKILL_PROMPT_MESSAGE_TYPE } from "@swcstudio/continuum-coding-agent/session/messages";
+import * as discoveryModule from "@swcstudio/continuum-coding-agent/task/discovery";
+import { runSubprocess } from "@swcstudio/continuum-coding-agent/task/executor";
+import { runStructuredSubagent } from "@swcstudio/continuum-coding-agent/task/structured-subagent";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
 import {
 	childSessionDefaults,
 	executorOptions,
@@ -86,7 +86,7 @@ it("does not send a skill message without any autoloads", async () => {
 });
 
 it("delivers a skill added after the parent session's skill list was loaded", async () => {
-	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-late-skill-"));
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-late-skill-"));
 	try {
 		const baseDir = path.join(root, "late-skill");
 		const filePath = path.join(baseDir, "SKILL.md");

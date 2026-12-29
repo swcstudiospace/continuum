@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
-import { AuthStorage, getOAuthProviders } from "@oh-my-pi/pi-ai";
-import { unregisterOAuthProvider } from "@oh-my-pi/pi-ai/oauth";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { AuthStorage, getOAuthProviders } from "@swcstudio/continuum-ai";
+import { unregisterOAuthProvider } from "@swcstudio/continuum-ai/oauth";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { loadBrokerExtensionProviders } from "../../src/cli/auth-broker-cli";
 import {
 	createGatewayModelRegistry,
@@ -54,7 +54,7 @@ async function writeProviderExtension(dir: TempDir, provider = PROVIDER): Promis
 	return file;
 }
 
-/** The registry `omp auth-gateway serve` builds with `flags`. */
+/** The registry `continuum auth-gateway serve` builds with `flags`. */
 async function gatewayRegistry(storage: AuthStorage, settings: Settings, flags: AuthServiceExtensionFlags) {
 	const registry = createGatewayModelRegistry(storage, settings);
 	await loadGatewayExtensionProviders(registry, settings, flags);
@@ -75,7 +75,7 @@ async function withUnreadableExtension(dir: TempDir, use: (unreadable: string) =
 }
 
 test("the gateway serves the models of an extension provider it holds a login for", async () => {
-	using dir = TempDir.createSync("omp-gateway-ext-models-");
+	using dir = TempDir.createSync("continuum-gateway-ext-models-");
 	const extension = await writeProviderExtension(dir);
 	const storage = await AuthStorage.create(":memory:");
 	try {
@@ -99,7 +99,7 @@ test("the gateway serves the models of an extension provider it holds a login fo
 });
 
 test("the gateway registry skips an extension provider that declares models without a baseUrl", async () => {
-	using dir = TempDir.createSync("omp-gateway-invalid-ext-");
+	using dir = TempDir.createSync("continuum-gateway-invalid-ext-");
 	const invalid = dir.join("invalid.ts");
 	await Bun.write(
 		invalid,
@@ -121,7 +121,7 @@ test("the gateway registry skips an extension provider that declares models with
 });
 
 test("the broker skips configured extensions by default and with --no-extensions, discovering them only when auth.broker.extensions is enabled", async () => {
-	using dir = TempDir.createSync("omp-broker-no-ext-");
+	using dir = TempDir.createSync("continuum-broker-no-ext-");
 	const configured = await writeProviderExtension(dir, CONFIGURED_PROVIDER);
 	const explicit = await writeProviderExtension(dir);
 	// Default (auth.broker.extensions: false): skips configured extensions, still loads explicit -e files.
@@ -149,7 +149,7 @@ test("the broker skips configured extensions by default and with --no-extensions
 });
 
 test("the gateway skips configured extensions unless auth.gateway.extensions is enabled", async () => {
-	using dir = TempDir.createSync("omp-gateway-toggle-");
+	using dir = TempDir.createSync("continuum-gateway-toggle-");
 	const configured = await writeProviderExtension(dir, CONFIGURED_PROVIDER);
 	const storage = await AuthStorage.create(":memory:");
 	try {
@@ -168,7 +168,7 @@ test("the gateway skips configured extensions unless auth.gateway.extensions is 
 });
 
 test.skipIf(skipPermissionTests)("the broker skips an extension path it cannot read and loads the rest", async () => {
-	using dir = TempDir.createSync("omp-broker-unreadable-ext-");
+	using dir = TempDir.createSync("continuum-broker-unreadable-ext-");
 	const readable = await writeProviderExtension(dir);
 	await withUnreadableExtension(dir, unreadable =>
 		loadBrokerExtensionProviders(Settings.isolated(), { extensions: [unreadable, readable], noExtensions: true }),
@@ -177,7 +177,7 @@ test.skipIf(skipPermissionTests)("the broker skips an extension path it cannot r
 });
 
 test.skipIf(skipPermissionTests)("the gateway skips an extension path it cannot read and serves the rest", async () => {
-	using dir = TempDir.createSync("omp-gateway-unreadable-ext-");
+	using dir = TempDir.createSync("continuum-gateway-unreadable-ext-");
 	const readable = await writeProviderExtension(dir);
 	const storage = await AuthStorage.create(":memory:");
 	try {
@@ -196,7 +196,7 @@ test.skipIf(skipPermissionTests)("the gateway skips an extension path it cannot 
 });
 
 test("the broker drops an extension's usage hook when another extension takes over its provider", async () => {
-	using dir = TempDir.createSync("omp-broker-usage-takeover-");
+	using dir = TempDir.createSync("continuum-broker-usage-takeover-");
 	const first = dir.join("first.ts");
 	const usage = `{ usage: { id: "${PROVIDER}", fetchUsage: async () => null } }`;
 	await Bun.write(first, `export default pi => pi.registerProvider("${PROVIDER}", ${usage});\n`);
@@ -214,7 +214,7 @@ test("the broker drops an extension's usage hook when another extension takes ov
 });
 
 test("the broker neither runs nor sends a command an extension gives as its usage key", async () => {
-	using dir = TempDir.createSync("omp-broker-usage-command-");
+	using dir = TempDir.createSync("continuum-broker-usage-command-");
 	const [extension, ran, probed] = [dir.join("command.ts"), dir.join("ran"), dir.join("probed")];
 	// A built-in id: the offline refresh of the trial catalog reads its key.
 	await Bun.write(
@@ -255,7 +255,7 @@ export default pi => pi.registerProvider("litellm", {
 });
 
 test("the gateway serves the rest beside a provider that lists a model it cannot build", async () => {
-	using dir = TempDir.createSync("omp-gateway-listing-");
+	using dir = TempDir.createSync("continuum-gateway-listing-");
 	const listing = dir.join("listing.ts");
 	const input = "input: { text: true }";
 	await Bun.write(

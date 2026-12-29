@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { clearClaudePluginRootsCache } from "@oh-my-pi/pi-coding-agent/discovery/helpers";
-import { getEnabledPlugins } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/loader";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { clearClaudePluginRootsCache } from "@swcstudio/continuum-coding-agent/discovery/helpers";
+import { getEnabledPlugins } from "@swcstudio/continuum-coding-agent/extensibility/plugins/loader";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { declarePlugins, installPlugins, lockPlugins } from "./helpers/Ucodingagen30";
 
 afterEach(clearClaudePluginRootsCache);
@@ -12,10 +12,10 @@ afterEach(clearClaudePluginRootsCache);
 const skipPermissionTests = process.platform === "win32" || process.getuid?.() === 0;
 
 async function checkDenial(deny: "root" | "plugin"): Promise<void> {
-	using dir = TempDir.createSync("omp-plugin-denied-");
+	using dir = TempDir.createSync("continuum-plugin-denied-");
 	const cwd = dir.join("project");
 	const home = dir.join("home");
-	const root = dir.join("home", ".omp", "plugins");
+	const root = dir.join("home", ".continuum", "plugins");
 	await fs.mkdir(cwd);
 	await installPlugins(root, "a", "b");
 	await lockPlugins(root, "a", "b");

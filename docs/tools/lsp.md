@@ -397,6 +397,6 @@ Uses the same location normalization and output shape as `definition`, but sends
 - `request` with `file: "*"` is treated the same as omitted `file`: it does not build workspace-specific params.
 - `reload` does not recreate a client immediately after killing it; the next request triggers reinitialization.
 - `workspace/applyEdit` can apply edits initiated by the server outside the direct tool action result path.
-- `detectLspmux()` can be disabled with `PI_DISABLE_LSPMUX=1`; only `rust-analyzer` is in `DEFAULT_SUPPORTED_SERVERS`.
+- `detectLspmux()` can be disabled with `CONTINUUM_DISABLE_LSPMUX=1`; only `rust-analyzer` is in `DEFAULT_SUPPORTED_SERVERS`.
 - Startup LSP discovery (`discoverStartupLspServers` in `sdk.ts`) requires `enableLsp`, `lsp.enabled`, and `options.hasUI`; background warmup additionally requires `!cfgLspLazy.get(settings)`. `lsp.lazy` defaults to `true`, so discovered servers initially have status `"available"` and cold-start through `getOrCreateClient()` on first use. Calls without `hasUI` skip startup discovery/warmup. Turning `lsp.lazy` off mid-session in a UI session runs warmup once. See [SDK startup performance](../sdk.md).
 - `configCache` is per-process and is not automatically invalidated. Use workspace `reload` (omitted `file` or `file: "*"`) to re-read config, root markers, and plugin configuration; a concrete-file reload only reloads that server and keeps the cached configuration.

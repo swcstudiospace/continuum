@@ -15,8 +15,8 @@
  * agent is still streaming: a long `write` is invisible in history until it
  * finishes, so without it the estimate stalls near 0% for minutes.
  */
-import { getStreamingPartialJson } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { canCacheMidTurnSideTurn } from "@oh-my-pi/pi-catalog/compat/side-turn-cache";
+import { getStreamingPartialJson } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { canCacheMidTurnSideTurn } from "@swcstudio/continuum-catalog/compat/side-turn-cache";
 import {
 	formatDuration,
 	isInteractiveHost,
@@ -25,13 +25,13 @@ import {
 	logger,
 	prompt,
 	sanitizeText,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import type { Settings } from "../config/settings";
 import completionProbePrompt from "../prompts/system/subagent-completion-probe.md" with { type: "text" };
 import type { AgentSession } from "../session/agent-session";
 import { completionRecord } from "../session/model-usage-journal";
 import { cfgTaskCompletionProbe } from "./settings";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Wait before each successive probe: early estimates come quickly, long runs back

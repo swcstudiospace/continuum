@@ -1,4 +1,4 @@
-import { $env } from "@oh-my-pi/pi-utils";
+import { $env } from "@swcstudio/continuum-utils";
 import type {
 	Api,
 	AudioContent,
@@ -10,7 +10,7 @@ import type {
 } from "../types";
 import { isUnresolvedBlobRef } from "../utils/blob-ref";
 import { reachesBudgetedHost } from "./anthropic-state";
-import { resolveInlineMediaByteBudget } from "@oh-my-pi/pi-catalog/compat/request-size";
+import { resolveInlineMediaByteBudget } from "@swcstudio/continuum-catalog/compat/request-size";
 
 export const NON_VISION_IMAGE_PLACEHOLDER = "[image omitted: model does not support vision]";
 export const NON_AUDIO_PLACEHOLDER = "[audio omitted: model does not support audio]";
@@ -101,10 +101,10 @@ export function isOpenAICompletionsVisionSupported(model: Model<"openai-completi
  * the gateway, which resolves its own model server-side, so the Chat
  * Completions guard below never runs client-side and the declared input
  * applies. Otherwise the OpenAI Chat Completions path applies the text-only
- * guard, as does the OpenRouter chat fallback (`PI_OPENROUTER_RESPONSES=0`,
+ * guard, as does the OpenRouter chat fallback (`CONTINUUM_OPENROUTER_RESPONSES=0`,
  * which dispatches `openrouter` models through `streamOpenAICompletions`);
  * every other API ships the modalities the model declares. Callers that report
- * or gate on the wire (for example the `omp models` table) read this
+ * or gate on the wire (for example the `continuum models` table) read this
  * predicate; declared capability reads `model.input`.
  */
 export function sendsImageInputOnWire(model: Model<Api>): boolean {
@@ -116,7 +116,7 @@ export function sendsImageInputOnWire(model: Model<Api>): boolean {
 /** True for the transports that encode through the Chat Completions guard. */
 function isGuardedCompletionsTransport(model: Model<Api>): model is Model<"openai-completions" | "openrouter"> {
 	if (model.api === "openai-completions") return true;
-	return model.api === "openrouter" && $env.PI_OPENROUTER_RESPONSES === "0";
+	return model.api === "openrouter" && $env.CONTINUUM_OPENROUTER_RESPONSES === "0";
 }
 
 const INLINE_MEDIA_APIS: Partial<Record<Api, true>> = {

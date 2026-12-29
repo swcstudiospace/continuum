@@ -1,5 +1,5 @@
-import { each } from "@oh-my-pi/pi-continuum";
-import type { ToolResultMessage } from "@oh-my-pi/pi-ai";
+import { each } from "@swcstudio/continuum-kernel";
+import type { ToolResultMessage } from "@swcstudio/continuum-ai";
 import type { AgentMessage, AgentToolCallingOptions } from "./types";
 
 /**

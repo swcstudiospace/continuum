@@ -2,14 +2,14 @@
  * Commit-style lane graphs in terminal rows, shared by the pickers that draw a conversation's branches (`/resume`
  * families, `/tree` branches): a row's lanes two cells apiece, its node in its lane, rails down the lanes running on.
  */
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import {
 	type LaneWindow,
 	laneWindow,
 	type SessionFamilyShape,
 	type SessionGraphCell,
 } from "../../../modes/view-model/overlays/session-families";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Lane colors of an unfolded family's graph, cycled left to right as a git graph colors its branches. */
 const LANE_TONES = ["accent", "success", "warning"] as const;

@@ -3,7 +3,7 @@
  * terminal scope strip, and draft chips share its glyph and color.
  */
 import { MENTION_CATEGORY_ORDER, type MentionCategoryId } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** The theme glyph and color of one mention category. */
 export interface MentionCategoryStyle {

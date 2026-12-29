@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { ImageContent } from "@swcstudio/continuum-ai";
 import {
 	createRoot,
 	nativeRendering,
@@ -12,11 +12,11 @@ import {
 	type Signal,
 	signal,
 	type UiNode,
-} from "@oh-my-pi/pi-tui";
-import { TerminalImages } from "@oh-my-pi/pi-tui/driver/images/store";
-import { driverImages } from "@oh-my-pi/pi-tui/term/backend";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+} from "@swcstudio/continuum-tui";
+import { TerminalImages } from "@swcstudio/continuum-tui/driver/images/store";
+import { driverImages } from "@swcstudio/continuum-tui/term/backend";
+import { paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import type { BtwNoteHost } from "../../../../src/modes/view-model/overlays/btw-note";
 import type { BtwHistoryRecord } from "../../../../src/session/btw-history-model";
 import { patchLatestBtwTurn } from "../../../../src/session/btw-turn";
@@ -49,7 +49,7 @@ async function withPictureCard(
 ): Promise<void> {
 	const restore = nativeRendering();
 	setNativeRenderingForTest(native);
-	const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "omp-btw-figure-"));
+	const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-btw-figure-"));
 	await Bun.write(path.join(cwd, "shot.png"), encodeRawPng(new Uint8Array(12), 4, 1, 3));
 	const record = signal<BtwHistoryRecord>({
 		...NOTE_BASE,
@@ -133,7 +133,7 @@ test("Tern groups an answer's consecutive images and keeps a loaded one as the t
 		const [loaded] = images(card()).map(node => propsOf<{ blob: string }>(node).blob);
 		const tags = ["shot", "two", "three"].map(alt => `<img src="shot.png" alt="${alt}">`);
 		record.set(patchLatestBtwTurn(record(), { answer: `New first line\n\n${tags.join("\n\n")}\n\nAfter` }));
-		const group = descendants(card()).filter(node => propsOf<{ role: string }>(node).role === "omp.embeds");
+		const group = descendants(card()).filter(node => propsOf<{ role: string }>(node).role === "continuum.embeds");
 		expect(group).toHaveLength(1);
 		const props = images(group[0]!).map(node => propsOf<{ alt: string; blob: string }>(node));
 		expect(props.map(({ alt }) => alt)).toEqual(["shot", "two", "three"]);

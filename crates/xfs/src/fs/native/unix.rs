@@ -82,7 +82,7 @@ pub(super) const fn nanos(sec: i64, nsec: i64) -> i64 {
 #[allow(dead_code, reason = "Linux opens through its own O_NOATIME-aware wrapper")]
 pub(super) fn openat_plain(dir: RawFd, path: *const c_char, flags: c_int) -> io::Result<OwnedFd> {
 	use std::os::fd::FromRawFd;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		// SAFETY: `path` is a NUL-terminated string the caller keeps alive; the
 		// flags never include `O_CREAT`, so no mode argument is read.
 		let fd = unsafe { libc::openat(dir, path, flags) };
@@ -165,10 +165,10 @@ pub(crate) fn read_at(h: &Handle, buf: &mut [u8], off: u64) -> io::Result<usize>
 
 /// Identity of an open file, read from its descriptor rather than from the
 /// path it was opened by.
-pub(crate) fn handle_metadata(h: &Handle) -> io::Result<omp_vfs::Metadata> {
+pub(crate) fn handle_metadata(h: &Handle) -> io::Result<continuum_vfs::Metadata> {
 	use std::os::fd::AsFd;
 	let owned = h.as_fd().try_clone_to_owned()?;
-	omp_vfs::Metadata::from_file(&std::fs::File::from(owned))
+	continuum_vfs::Metadata::from_file(&std::fs::File::from(owned))
 }
 
 pub(crate) fn stat(s: &mut Scratch, path: &Path, follow: bool) -> io::Result<FileInfo> {

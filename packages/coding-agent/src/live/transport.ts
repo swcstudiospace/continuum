@@ -1,11 +1,11 @@
-import { type AuthStorage, type OAuthAccess, withOAuthAccess } from "@oh-my-pi/pi-ai";
-import { getProxyForUrl, wrapFetchForProxy } from "@oh-my-pi/pi-ai/utils/proxy";
-import { CODEX_BASE_URL, getCodexAccountId, OPENAI_HEADERS } from "@oh-my-pi/pi-catalog/wire/codex";
-import { getCodexClientVersion } from "@oh-my-pi/pi-catalog/wire/codex-version";
-import { STENCIL_PROVIDER, stencilCloudUrl } from "@oh-my-pi/pi-catalog/wire/stencil-cloud";
-import { LiveWebRtcPeer } from "@oh-my-pi/pi-natives";
-import { $env, CLIENT_IDENTITY, isRecord, logger, toError, USER_AGENT } from "@oh-my-pi/pi-utils";
-import { STENCIL_CLIENT_HEADER, STENCIL_SESSION_HEADER } from "@oh-my-pi/pi-wire";
+import { type AuthStorage, type OAuthAccess, withOAuthAccess } from "@swcstudio/continuum-ai";
+import { getProxyForUrl, wrapFetchForProxy } from "@swcstudio/continuum-ai/utils/proxy";
+import { CODEX_BASE_URL, getCodexAccountId, OPENAI_HEADERS } from "@swcstudio/continuum-catalog/wire/codex";
+import { getCodexClientVersion } from "@swcstudio/continuum-catalog/wire/codex-version";
+import { STENCIL_PROVIDER, stencilCloudUrl } from "@swcstudio/continuum-catalog/wire/stencil-cloud";
+import { LiveWebRtcPeer } from "@swcstudio/continuum-natives";
+import { $env, CLIENT_IDENTITY, isRecord, logger, toError, PARTNER_USER_AGENT } from "@swcstudio/continuum-utils";
+import { STENCIL_CLIENT_HEADER, STENCIL_SESSION_HEADER } from "@swcstudio/continuum-wire";
 import type { ScopeLike } from "../config/registry";
 import { resolveConfigValue } from "../config/resolve-config-value";
 import { StencilCredential } from "../stencil/credential";
@@ -31,7 +31,7 @@ import {
 } from "./public-protocol";
 import { cfgLiveApiKey, cfgLiveEndpoint, type LiveProviderChoice } from "./settings";
 import { type LiveVoice, matchLiveVoice } from "./voices";
-import { type Returned, each, first, iterateAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, iterateAsync, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const SIGNALING_URL = `${CODEX_BASE_URL}/codex/realtime/calls?intent=quicksilver&architecture=avas`;
 /** The account's live voices, as the Codex voice picker lists them. */
@@ -53,7 +53,7 @@ const STENCIL_USAGE_TIMEOUT_MS = 2_000;
 export const UPGRADE_STATUS_PATTERN = /Expected 101 status code: (\d{3})/;
 const LIVE_ORIGINATOR = "Codex Desktop";
 const LIVE_CALL_ID_PATTERN = /^rtc_[\w-]+$/;
-/** Proxy scope of a custom live endpoint: `PI_PROXY_LIVE`, else `PI_PROXY`, else the standard variables. */
+/** Proxy scope of a custom live endpoint: `CONTINUUM_PROXY_LIVE`, else `CONTINUUM_PROXY`, else the standard variables. */
 const LIVE_ENDPOINT_PROXY = "live";
 const MAX_ENDPOINT_REDIRECTS = 5;
 
@@ -115,7 +115,7 @@ export async function stencilSocketHeaders(
 	if (!token) throw new Error(`${STENCIL_LIVE_LABEL}: ${StencilCredential.missingMessage}`);
 	return {
 		Authorization: `Bearer ${token}`,
-		"User-Agent": USER_AGENT,
+		"User-Agent": PARTNER_USER_AGENT,
 		[STENCIL_CLIENT_HEADER]: CLIENT_IDENTITY,
 		[STENCIL_SESSION_HEADER]: sessionId,
 	};
@@ -484,7 +484,7 @@ export class LiveTransport implements LiveCall {
 			},
 			(error, message) => this.#reportFailure(error?.message ?? message),
 			// Diagnostic WAV dumps (decoded + rendered speaker audio, raw + processed microphone) per call.
-			{ ...this.#options.hostAudio, audioDumpDir: $env.PI_LIVE_AUDIO_DUMP || undefined },
+			{ ...this.#options.hostAudio, audioDumpDir: $env.CONTINUUM_LIVE_AUDIO_DUMP || undefined },
 		);
 	}
 
@@ -932,7 +932,7 @@ export class LiveTransport implements LiveCall {
 			if (!sideband || sideband.readyState !== WebSocket.OPEN) {
 				throw new Error(`${this.#label} ${this.#channel} is not connected`);
 			}
-			// Stencil Cloud's dialect lacks some of omp's messages: those throw, failing the send.
+			// Stencil Cloud's dialect lacks some of continuum's messages: those throw, failing the send.
 			sideband.send(JSON.stringify(this.#adapter ? toPublicLiveMessage(message) : message));
 		});
 		this.#sendTail = operation.catch(() => {});

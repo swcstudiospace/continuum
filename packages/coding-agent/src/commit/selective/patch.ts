@@ -8,7 +8,7 @@
 import { encodeGitDiffPath } from "../../utils/git-diff-paths";
 import { changedRegions } from "./attribution";
 import type { FileState } from "./draft";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Context lines around each change, as `git diff` emits by default. */
 const CONTEXT = 3;

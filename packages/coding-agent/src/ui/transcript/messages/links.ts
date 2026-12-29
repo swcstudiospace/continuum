@@ -3,8 +3,8 @@
  * Markdown source itself and would resolve `./a.ts` against its own idea of
  * the working directory.
  */
-import { isDirective, lexMarkdown, type Token } from "@oh-my-pi/pi-tui/text/markdown/lexer";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { isDirective, lexMarkdown, type Token } from "@swcstudio/continuum-tui/text/markdown/lexer";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * `text` with the destination of every inline link and link definition

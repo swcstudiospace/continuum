@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import type { Api, AuthStorage, Model } from "@oh-my-pi/pi-ai";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgRetryFallbackChains } from "@oh-my-pi/pi-coding-agent/session/settings";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { fetchReadUrl } from "@oh-my-pi/pi-coding-agent/tools/fetch";
-import { ToolAbortError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
-import { GITLAB_HOST_ENV_VARS, gitlab, resolveGitlabApiToken } from "@oh-my-pi/pi-coding-agent/utils/gitlab";
-import * as reader from "@oh-my-pi/pi-coding-agent/web/read";
-import * as scraperUtils from "@oh-my-pi/pi-coding-agent/web/scrapers/utils";
+import type { Api, AuthStorage, Model } from "@swcstudio/continuum-ai";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgRetryFallbackChains } from "@swcstudio/continuum-coding-agent/session/settings";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { fetchReadUrl } from "@swcstudio/continuum-coding-agent/tools/fetch";
+import { ToolAbortError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
+import { GITLAB_HOST_ENV_VARS, gitlab, resolveGitlabApiToken } from "@swcstudio/continuum-coding-agent/utils/gitlab";
+import * as reader from "@swcstudio/continuum-coding-agent/web/read";
+import * as scraperUtils from "@swcstudio/continuum-coding-agent/web/scrapers/utils";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { mockFetch } from "../helpers/fetch-mock";
 

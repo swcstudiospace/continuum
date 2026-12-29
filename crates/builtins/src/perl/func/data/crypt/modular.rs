@@ -105,7 +105,7 @@ fn md5_crypt(interp: &Interp<'_>, pass: &[u8], salt: &[u8]) -> PResult<Output<Md
 	h.update(salt);
 	repeat_bytes(&mut h, &b, pass.len());
 	let mut remaining = pass.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(remaining != 0) {
 			return Some(());
 		}
@@ -136,7 +136,7 @@ fn sha_crypt<D: Digest>(interp: &Interp<'_>, pass: &[u8], salt: &[u8], rounds: u
 	h.update(salt);
 	repeat_bytes(&mut h, &b, pass.len());
 	let mut remaining = pass.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(remaining != 0) {
 			return Some(());
 		}

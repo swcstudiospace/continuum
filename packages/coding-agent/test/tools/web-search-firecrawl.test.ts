@@ -1,8 +1,8 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "bun:test";
-import type { AuthStorage } from "@oh-my-pi/pi-ai";
-import { resolveFirecrawlUrl } from "@oh-my-pi/pi-coding-agent/web/firecrawl";
-import { FirecrawlProvider, searchFirecrawl } from "@oh-my-pi/pi-coding-agent/web/search/providers/firecrawl";
-import { SearchProviderError } from "@oh-my-pi/pi-coding-agent/web/search/types";
+import type { AuthStorage } from "@swcstudio/continuum-ai";
+import { resolveFirecrawlUrl } from "@swcstudio/continuum-coding-agent/web/firecrawl";
+import { FirecrawlProvider, searchFirecrawl } from "@swcstudio/continuum-coding-agent/web/search/providers/firecrawl";
+import { SearchProviderError } from "@swcstudio/continuum-coding-agent/web/search/types";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { recordingFetch, webSearchParams, withEnv } from "../helpers/Ucodingagen4";
 

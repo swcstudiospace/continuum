@@ -1,12 +1,12 @@
 import { afterEach, expect, it } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { loadMnemopiConfig } from "@oh-my-pi/pi-coding-agent/mnemopi/config";
-import { loadMnemopi, loadMnemopiCore } from "@oh-my-pi/pi-coding-agent/mnemopi/module";
-import { MnemopiSessionState, setMnemopiSessionState } from "@oh-my-pi/pi-coding-agent/mnemopi/state";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
-import { MemoryRecallTool } from "@oh-my-pi/pi-coding-agent/tools/memory-recall";
-import { MemoryRetainTool } from "@oh-my-pi/pi-coding-agent/tools/memory-retain";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { loadMnemopiConfig } from "@swcstudio/continuum-coding-agent/mnemopi/config";
+import { loadMnemopi, loadMnemopiCore } from "@swcstudio/continuum-coding-agent/mnemopi/module";
+import { MnemopiSessionState, setMnemopiSessionState } from "@swcstudio/continuum-coding-agent/mnemopi/state";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
+import { MemoryRecallTool } from "@swcstudio/continuum-coding-agent/tools/memory-recall";
+import { MemoryRetainTool } from "@swcstudio/continuum-coding-agent/tools/memory-retain";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 // Mnemopi is lazy-loaded at runtime; preload it for synchronous state construction.
 await Promise.all([loadMnemopi(), loadMnemopiCore()]);

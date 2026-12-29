@@ -2,48 +2,48 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
 import { MessageChannel, type MessagePort } from "node:worker_threads";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { InternalUrlRouter, sessionResolveContext } from "@oh-my-pi/pi-coding-agent/internal-urls";
+import type { Model } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { InternalUrlRouter, sessionResolveContext } from "@swcstudio/continuum-coding-agent/internal-urls";
 import {
 	formatCurrentBranchFullHistory,
 	HistoryProtocolHandler,
-} from "@oh-my-pi/pi-coding-agent/internal-urls/history-protocol";
+} from "@swcstudio/continuum-coding-agent/internal-urls/history-protocol";
 import {
 	hasResolvableTranscript,
 	registerArtifactsDir,
 	resetRegisteredArtifactDirsForTests,
-} from "@oh-my-pi/pi-coding-agent/internal-urls/registry-helpers";
-import { AgentRegistry, agentTranscriptStorage } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { getAgentTombstonePath } from "@oh-my-pi/pi-coding-agent/registry/agent-tombstone";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { buildSessionContext } from "@oh-my-pi/pi-coding-agent/session/session-context";
-import { type SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { MemorySessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import { installPeerBridge, PeerAgentSession } from "@oh-my-pi/pi-coding-agent/thread/peer-agent-session";
-import type { MainThreadLink, WorkerThreadLink } from "@oh-my-pi/pi-coding-agent/thread/protocol";
+} from "@swcstudio/continuum-coding-agent/internal-urls/registry-helpers";
+import { AgentRegistry, agentTranscriptStorage } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { getAgentTombstonePath } from "@swcstudio/continuum-coding-agent/registry/agent-tombstone";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { buildSessionContext } from "@swcstudio/continuum-coding-agent/session/session-context";
+import { type SessionEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { MemorySessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
+import { installPeerBridge, PeerAgentSession } from "@swcstudio/continuum-coding-agent/thread/peer-agent-session";
+import type { MainThreadLink, WorkerThreadLink } from "@swcstudio/continuum-coding-agent/thread/protocol";
 import {
 	type RpcApi,
 	type RpcEndpoint,
 	type RpcFrame,
 	RpcLink,
 	type RpcMethod,
-} from "@oh-my-pi/pi-coding-agent/thread/rpc";
-import type { WorkerPeer } from "@oh-my-pi/pi-coding-agent/thread/services";
-import { agentsThreadService } from "@oh-my-pi/pi-coding-agent/thread/services/agents";
-import { identityThreadService } from "@oh-my-pi/pi-coding-agent/thread/services/identity";
-import { findRemoteSession } from "@oh-my-pi/pi-coding-agent/thread/session-directory";
-import type { SessionBridgeClient } from "@oh-my-pi/pi-coding-agent/thread/session-mirror";
-import { SessionPublisher } from "@oh-my-pi/pi-coding-agent/thread/session-publisher";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { GrepTool } from "@oh-my-pi/pi-coding-agent/tools/grep";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/thread/rpc";
+import type { WorkerPeer } from "@swcstudio/continuum-coding-agent/thread/services";
+import { agentsThreadService } from "@swcstudio/continuum-coding-agent/thread/services/agents";
+import { identityThreadService } from "@swcstudio/continuum-coding-agent/thread/services/identity";
+import { findRemoteSession } from "@swcstudio/continuum-coding-agent/thread/session-directory";
+import type { SessionBridgeClient } from "@swcstudio/continuum-coding-agent/thread/session-mirror";
+import { SessionPublisher } from "@swcstudio/continuum-coding-agent/thread/session-publisher";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { GrepTool } from "@swcstudio/continuum-coding-agent/tools/grep";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { TempDir } from "@swcstudio/continuum-utils";
 
-import { cfgCompactionExperimentalContextManagement } from "@oh-my-pi/pi-coding-agent/session/context-settings";
+import { cfgCompactionExperimentalContextManagement } from "@swcstudio/continuum-coding-agent/session/context-settings";
 import { stubTool, useSessionHarness } from "../helpers/agent-session-9";
 import { userMessage as user } from "../helpers/agent-session-8";
 import { resourceText } from "../helpers/resource-text";

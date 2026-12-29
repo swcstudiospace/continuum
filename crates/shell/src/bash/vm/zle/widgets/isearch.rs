@@ -338,7 +338,7 @@ fn top(zw: &mut Zw<'_, '_>, mut s: Box<Isearch>) -> WResult {
 		let nodups = zw.isset(ZshOpt::Histfindnodups);
 		let flags = hist::skip_flags(zw.ed);
 		let mut he = h.index_of(s.hl);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !((!s.pattern || s.patprog.is_some()) && !s.nosearch) {
 				return Some(());
 			}
@@ -601,7 +601,7 @@ fn on_key(zw: &mut Zw<'_, '_>, mut s: Box<Isearch>, got: Got) -> WResult {
 				matches!(cmd.as_slice(), b"vi-backward-delete-char" | b"backward-delete-char");
 			let old_sbptr = s.sbuf.len();
 			if s.top_spot > 0 {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					s.top_spot -= 1;
 					zw.ed.cs = s.get_spot(s.top_spot);
 					if only_one || s.top_spot == 0 || old_sbptr != s.sbuf.len() {
@@ -801,7 +801,7 @@ fn finish_tail(zw: &mut Zw<'_, '_>, s: &Isearch) -> WResult {
 	let _ = exec::selectkeymap(&zw.zle.keymaps, zw.ed, &s.okeymap, true);
 	zw.ed.ls.isearch_active = false;
 	if let Some(n) = s.savekeys {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if zw.ed.unget.len() <= n {
 				return Some(());
 			}

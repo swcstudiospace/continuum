@@ -1,20 +1,20 @@
 import { describe, expect, it } from "bun:test";
-import { clearCustomApis } from "@oh-my-pi/pi-ai/api-registry";
-import { requestBodyText } from "@oh-my-pi/pi-ai/utils/request-body";
+import { clearCustomApis } from "@swcstudio/continuum-ai/api-registry";
+import { requestBodyText } from "@swcstudio/continuum-ai/utils/request-body";
 import {
 	type AuthGatewayBootOptions,
 	type AuthGatewayServerHandle,
 	startAuthGateway,
-} from "@oh-my-pi/pi-ai/auth-gateway";
-import { AuthStorage } from "@oh-my-pi/pi-ai/auth-storage";
+} from "@swcstudio/continuum-ai/auth-gateway";
+import { AuthStorage } from "@swcstudio/continuum-ai/auth-storage";
 import {
 	createMockModel,
 	type MockModel,
 	type MockModelOptions,
 	registerMockApi,
-} from "@oh-my-pi/pi-ai/providers/mock";
-import type { Api, AssistantMessage, AssistantMessageEvent, Model, Usage } from "@oh-my-pi/pi-ai/types";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
+} from "@swcstudio/continuum-ai/providers/mock";
+import type { Api, AssistantMessage, AssistantMessageEvent, Model, Usage } from "@swcstudio/continuum-ai/types";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
 import { AUTH_GATEWAY_E2E_URL, checkAuthGatewayE2EAvailable } from "./index";
 
 // ── Gateway harness ─────────────────────────────────────────────────────────
@@ -247,7 +247,7 @@ export async function readSse(stream: ReadableStream<Uint8Array>): Promise<SseFr
 
 const CACHE_PARAGRAPH = `
 You are a precise assistant participating in an automated end-to-end test of
-the omp auth-gateway's prompt-caching pipeline. The same prefix is reused
+the continuum auth-gateway's prompt-caching pipeline. The same prefix is reused
 across two turns, so the second request must hit the cache populated by the
 first. Always respond with extreme brevity: a single short word or phrase,
 never more than five tokens. Do not add filler, explanations, or punctuation
@@ -315,7 +315,7 @@ export async function describeCachingE2E(spec: CachingE2ECase): Promise<void> {
 									max_output_tokens: 64,
 									instructions: prefix,
 									input: messages,
-									...(spec.promptCacheKey && { prompt_cache_key: `omp-e2e-${nonce}` }),
+									...(spec.promptCacheKey && { prompt_cache_key: `continuum-e2e-${nonce}` }),
 								};
 					const res = await fetch(`${AUTH_GATEWAY_E2E_URL}/v1/${spec.wire}`, {
 						method: "POST",

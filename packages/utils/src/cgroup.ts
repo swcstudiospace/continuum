@@ -10,8 +10,8 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generate } from "@swcstudio/continuum-kernel/generate";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Limits the kernel enforces on this process's cgroup; a field is absent when unlimited or unknown. */
 export interface CgroupLimits {

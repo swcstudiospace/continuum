@@ -1,5 +1,5 @@
 import { Document, type DocumentFragment, Element, Text } from "./core";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Closing-tag patterns for raw-text elements, reused across parses (callers reset `lastIndex`). */
 const RAW_TEXT_CLOSE: Record<string, RegExp> = { script: /<\/script\s*>/gi, style: /<\/style\s*>/gi };

@@ -4,12 +4,12 @@
  * consumed handoff.
  */
 import { expect, it, vi } from "bun:test";
-import { Effort } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { runSubprocess } from "@oh-my-pi/pi-coding-agent/task/executor";
+import { Effort } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { runSubprocess } from "@swcstudio/continuum-coding-agent/task/executor";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { localSession } from "../helpers/local-session";
 import {
@@ -23,7 +23,7 @@ import {
 
 const AGENT_ID = "HandedOff";
 const MOCK_API_SOURCE = "test/parked-subagent-prewalk-revive";
-const workspace = useMockWorkspace("omp-prewalk-revive-", MOCK_API_SOURCE, { headless: true });
+const workspace = useMockWorkspace("continuum-prewalk-revive-", MOCK_API_SOURCE, { headless: true });
 
 it.each([false, true])(
 	"revives a parked subagent on its prewalk handoff target, keeping its todo list and not re-arming (route-only=%s)",

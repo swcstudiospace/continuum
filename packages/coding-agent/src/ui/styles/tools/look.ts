@@ -1,7 +1,7 @@
 /**
  * Tool looks: how the terminal backend paints one tool's `tool` node.
  *
- * The transcript's tool block (`omp.tool.*`, see `./block.ts`) handles what
+ * The transcript's tool block (`continuum.tool.*`, see `./block.ts`) handles what
  * every tool shares: transcript margins, hidden activity, compact presenter
  * lines, concise activity rows and viewport allocations. Everything inside
  * is the look's: the frame, the head, the sections, the footer. A look is
@@ -12,10 +12,10 @@
  * Looks read the node's props and its children's props directly: the body's
  * nodes carry the data, the look decides the rows.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { logger } from "@oh-my-pi/pi-utils";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import type { TspTone, TspToolProps } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { logger } from "@swcstudio/continuum-utils";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import type { TspTone, TspToolProps } from "@swcstudio/continuum-wire";
 import type { HubRecentLine } from "../pickers/agent-hub";
 
 /** Terminal-only facts on a `tool` node's `term` prop (the tool block's plus the view's). */

@@ -144,7 +144,7 @@ impl Relay {
 			} else {
 				self.raw_len
 			};
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if self.sent >= pending {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}
@@ -347,7 +347,7 @@ impl ExtProc for Relayed {
 	}
 
 	fn poll_wait(&mut self, cx: &mut Context<'_>) -> Poll<ExitStatus> {
-		omp_continuum::unfold(|| match self.poll_event(cx) {
+		continuum_kernel::unfold(|| match self.poll_event(cx) {
 			Poll::Ready(ProcEvent::Exited(status)) => Some(Poll::Ready(status)),
 			Poll::Ready(ProcEvent::Stopped(_) | ProcEvent::Continued) => None,
 			Poll::Pending => Some(Poll::Pending),

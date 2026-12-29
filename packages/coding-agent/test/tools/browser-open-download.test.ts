@@ -9,13 +9,13 @@
  */
 
 import { afterAll, afterEach, describe, expect, it, spyOn, vi } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
-import { EvalTool } from "@oh-my-pi/pi-coding-agent/tools/eval";
-import * as launch from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
-import { ToolAbortError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
-import { ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createBrowserPrelude } from "@swcstudio/continuum-coding-agent/tools/browser";
+import { EvalTool } from "@swcstudio/continuum-coding-agent/tools/eval";
+import * as launch from "@swcstudio/continuum-coding-agent/tools/browser/launch";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
+import { ToolAbortError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
+import { ToolError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
 import { chromiumAvailable } from "./chromium-probe";
 import { browserInvoker, cleanUpBrowser, managedChromiumSession, toolSession } from "../helpers/ucodingagen7";
 

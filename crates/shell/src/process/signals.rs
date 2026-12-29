@@ -49,7 +49,7 @@ mod unix {
 	#[cfg(target_os = "linux")]
 	fn ignored_from_status(mut input: impl io::BufRead) -> Option<SigSet> {
 		let mut line = Vec::new();
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 			|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				if input.read_until(b'\n', &mut line).ok()? == 0 {
 					return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -58,7 +58,7 @@ mod unix {
 					let mask = std::str::from_utf8(mask).ok()?.trim();
 					let mut bits = u64::from_str_radix(mask, 16).ok()?;
 					let mut ignored = SigSet::EMPTY;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if bits == 0 {
 							return Some(());
 						}
@@ -211,7 +211,7 @@ mod unix {
 		/// Deliver the OS signals caught since the last call to the root vproc.
 		pub fn dispatch(ctl: &ControlHandle, root: Vpid) {
 			let mut pending = PENDING.swap(0, Ordering::AcqRel);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if pending == 0 {
 					return Some(());
 				}
@@ -493,7 +493,7 @@ mod windows {
 		/// root vproc.
 		pub fn dispatch(ctl: &ControlHandle, root: Vpid) {
 			let mut pending = PENDING.swap(0, Ordering::AcqRel);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(pending != 0) {
 					return Some(());
 				}

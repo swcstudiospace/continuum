@@ -29,7 +29,7 @@ fn assignment(word: &str) -> bool {
 /// names the options whose value is the next word.
 fn operand(words: &[String], from: usize, takes_value: impl Fn(&str) -> bool) -> usize {
 	let mut i = from;
-	if omp_continuum::unfold(|| match words.get(i) {
+	if continuum_kernel::unfold(|| match words.get(i) {
 		Some(word) => {
 			if word == "--" {
 				return Some(std::ops::ControlFlow::Break(()));
@@ -147,7 +147,7 @@ struct Launch {
 
 fn launch(words: &[String]) -> Launch {
 	let mut launch = Launch { at: 0, remote: false };
-	omp_continuum::unfold(|| match launcher(&words[launch.at..]) {
+	continuum_kernel::unfold(|| match launcher(&words[launch.at..]) {
 		Some((skip, remote)) => {
 			launch.at = (launch.at + skip).min(words.len());
 			launch.remote |= remote;
@@ -218,7 +218,7 @@ pub fn argument_language(words: &[String], index: usize) -> Option<&'static str>
 		_ => "regex",
 	};
 	let mut i = 1;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= args.len() {
 			return Some(None);
 		}
@@ -429,7 +429,7 @@ pub fn highlight(
 	let mut result: Vec<Segment> = Vec::new();
 	let mut i = 0;
 	let b = text.as_bytes();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= b.len() {
 			return Some(());
 		}
@@ -442,7 +442,7 @@ pub fn highlight(
 			|| ((c_comments || language == "jsonc") && text[i..].starts_with("//"))
 			|| (language == "sql" && text[i..].starts_with("--"))
 		{
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(i < b.len() && b[i] != b'\n') {
 					return Some(());
 				}
@@ -452,7 +452,7 @@ pub fn highlight(
 			style = "comment";
 		} else if (c_comments || language == "css") && text[i..].starts_with("/*") {
 			i += 2;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if i >= b.len() || text[i..].starts_with("*/") {
 					return Some(());
 				}
@@ -470,7 +470,7 @@ pub fn highlight(
 			let q = b[i];
 			let triple = language == "py" && b.get(i + 1) == Some(&q) && b.get(i + 2) == Some(&q);
 			i += if triple { 3 } else { 1 };
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if i >= b.len() {
 					return Some(());
 				}
@@ -501,7 +501,7 @@ pub fn highlight(
 			style = "field";
 		} else if language == "regex" && b[i] == b'[' {
 			i += 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if i >= b.len() {
 					return Some(());
 				}
@@ -522,7 +522,7 @@ pub fn highlight(
 			style = "section";
 		} else if b[i].is_ascii_digit() {
 			i += 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'.' || b[i] == b'_')) {
 					return Some(());
 				}
@@ -532,7 +532,7 @@ pub fn highlight(
 			style = "num";
 		} else if b[i].is_ascii_alphabetic() || matches!(b[i], b'_' | b'$') {
 			i += 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(i < b.len() && (b[i].is_ascii_alphanumeric() || matches!(b[i], b'_' | b'$'))) {
 					return Some(());
 				}
@@ -562,7 +562,7 @@ pub fn highlight(
 				style = "op";
 			}
 			if c == '.' && matches!(language, "jq" | "gotmpl") {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_')) {
 						return Some(());
 					}

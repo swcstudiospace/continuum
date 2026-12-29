@@ -3,7 +3,7 @@
  * tells the bare-URL rule where it can match) and how it is appended ({@link TextRun}).
  */
 import type { Lexer, Token, TokenizerExtension, TokenizerStartFromFunction, Tokens } from "./core";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 // Where plain text can end: the characters that start other inline tokens, and
 // the scheme alternatives of the bare-URL rule. Global so a search can resume

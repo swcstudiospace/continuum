@@ -1,13 +1,13 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The usage row's step caption (`display.stepSummaries`): a caption that lands after the row
  * is mounted sits on its own line above the unchanged metrics, in the terminal and natively.
  */
 import { describe, expect, test } from "bun:test";
-import { createRoot, isUiNode, type JSXNode, signal, type UiNode } from "@oh-my-pi/pi-tui";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
-import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
+import { createRoot, isUiNode, type JSXNode, signal, type UiNode } from "@swcstudio/continuum-tui";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
+import { describeTree } from "@swcstudio/continuum-tui/testing/corpus";
 import { UsageRow } from "../../../../src/ui/overlays/panels/usage-row";
 import { STEP_SUMMARY_MARKER } from "../../../../src/utils/caption";
 import { USAGE_ITEMS } from "../../../../src/modes/view-model/overlays/usage-row";
@@ -65,13 +65,13 @@ describe("usage row step caption", () => {
 	test("a late caption sits on its own line above the unchanged metrics", () => {
 		const { summary, block, native } = mount();
 		const metrics = native();
-		expect(metrics.p?.role).toBe("omp.usage.turn");
+		expect(metrics.p?.role).toBe("continuum.usage.turn");
 		const ansiMetrics = nodeText(block()).split("\n");
 
 		summary.set("Fixed the add operator in calc.py");
 		const captioned = native();
 		expect(captioned.k).toBe("col");
-		expect(captioned.p?.role).toBe("omp.usage.step");
+		expect(captioned.p?.role).toBe("continuum.usage.step");
 		const [caption, row] = captioned.c ?? [];
 		expect(caption?.p?.spans).toEqual([
 			{ s: "accent", t: `${STEP_SUMMARY_MARKER} ` },
@@ -109,7 +109,7 @@ describe("usage row step caption", () => {
 
 	test("a row without a caption paints only its metrics", () => {
 		const { block, native } = mount();
-		expect(native().p?.role).toBe("omp.usage.turn");
+		expect(native().p?.role).toBe("continuum.usage.turn");
 		expect(nodeText(block()).split("\n")).toHaveLength(2);
 	});
 });

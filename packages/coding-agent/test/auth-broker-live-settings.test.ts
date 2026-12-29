@@ -1,27 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { setUnpausedProviders } from "@oh-my-pi/pi-ai/oauth";
-import * as compatAuth from "@oh-my-pi/pi-catalog/compat/auth";
-import { AuthBrokerError } from "@oh-my-pi/pi-ai/error";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { discoverAuthStorage } from "@oh-my-pi/pi-coding-agent/sdk";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import { setUnpausedProviders } from "@swcstudio/continuum-ai/oauth";
+import * as compatAuth from "@swcstudio/continuum-catalog/compat/auth";
+import { AuthBrokerError } from "@swcstudio/continuum-ai/error";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { discoverAuthStorage } from "@swcstudio/continuum-coding-agent/sdk";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
 import {
 	createAuthStorageSettingsSync,
 	describeAuthBrokerStartupError,
-} from "@oh-my-pi/pi-coding-agent/session/auth-broker-config";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import { cfgAuthBrokerUrl, cfgAuthUnpausedProviders } from "@oh-my-pi/pi-coding-agent/config/model-settings";
+} from "@swcstudio/continuum-coding-agent/session/auth-broker-config";
+import { TempDir } from "@swcstudio/continuum-utils";
+import { cfgAuthBrokerUrl, cfgAuthUnpausedProviders } from "@swcstudio/continuum-coding-agent/config/model-settings";
 import { saveEnv, type TestBroker, startTestBroker } from "./helpers/t-coding-agen-41";
 
 const PROVIDER = "live-broker-test";
 const TOKEN = "live-broker-bearer";
 const BROKER_ENV = [
-	"OMP_AUTH_BROKER_URL",
-	"OMP_AUTH_BROKER_TOKEN",
-	"OMP_AUTH_BROKER_ACCOUNT_POOL_FILE",
-	"OMP_AUTH_BROKER_SNAPSHOT_TTL_MS",
+	"CONTINUUM_AUTH_BROKER_URL",
+	"CONTINUUM_AUTH_BROKER_TOKEN",
+	"CONTINUUM_AUTH_BROKER_ACCOUNT_POOL_FILE",
+	"CONTINUUM_AUTH_BROKER_SNAPSHOT_TTL_MS",
 ] as const;
 
 describe("auth broker settings take effect live", () => {
@@ -51,7 +51,7 @@ describe("auth broker settings take effect live", () => {
 		restoreEnv = saveEnv(BROKER_ENV);
 		for (const key of BROKER_ENV) delete process.env[key];
 		// No snapshot cache: every connection must hit its broker.
-		process.env.OMP_AUTH_BROKER_SNAPSHOT_TTL_MS = "0";
+		process.env.CONTINUUM_AUTH_BROKER_SNAPSHOT_TTL_MS = "0";
 	});
 
 	afterEach(async () => {
@@ -99,7 +99,7 @@ describe("auth broker settings take effect live", () => {
 			mainConfig,
 			`"auth.broker.url": ${wrongUrl}\n"auth.broker.token": ${TOKEN}\nauth:\n  broker:\n    url: ${broker.url}\n`,
 		);
-		await Bun.write(tempDir.join(".omp", "config.yml"), `auth: { broker: { url: '${wrongUrl}' } }\n`);
+		await Bun.write(tempDir.join(".continuum", "config.yml"), `auth: { broker: { url: '${wrongUrl}' } }\n`);
 		const root = await Settings.loadReadOnly({ cwd, agentDir, overrides: { "auth.broker.url": wrongUrl } });
 		const settings = root.overlay();
 		cfgAuthBrokerUrl.set(root, wrongUrl);
@@ -180,7 +180,11 @@ describe("auth broker settings take effect live", () => {
 
 	it.each([
 		{ layer: "global config", file: ["agent", "config.yml"], expected: "stored-key" },
-		{ layer: "project config (a repository cannot unpause)", file: [".omp", "config.yml"], expected: undefined },
+		{
+			layer: "project config (a repository cannot unpause)",
+			file: [".continuum", "config.yml"],
+			expected: undefined,
+		},
 	])("discovery with $layer listing a paused provider", async ({ file, expected }) => {
 		const paused = "discovery-paused-test";
 		vi.spyOn(compatAuth, "providerDisabledReason").mockImplementation(provider =>

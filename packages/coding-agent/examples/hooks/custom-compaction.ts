@@ -10,13 +10,13 @@
  * which can be cheaper/faster than the main conversation model.
  *
  * Usage:
- *   omp --hook examples/hooks/custom-compaction.ts
+ *   continuum --hook examples/hooks/custom-compaction.ts
  */
-import { serializeConversation } from "@oh-my-pi/pi-agent-core/compaction";
-import { complete } from "@oh-my-pi/pi-ai";
-import { joinTextContent } from "@oh-my-pi/pi-ai/utils/text-content";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent";
-import type { HookAPI } from "@oh-my-pi/pi-coding-agent/extensibility/hooks";
+import { serializeConversation } from "@swcstudio/continuum-agent-core/compaction";
+import { complete } from "@swcstudio/continuum-ai";
+import { joinTextContent } from "@swcstudio/continuum-ai/utils/text-content";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent";
+import type { HookAPI } from "@swcstudio/continuum-coding-agent/extensibility/hooks";
 
 export default function (pi: HookAPI) {
 	pi.on("session_before_compact", async (event, ctx) => {

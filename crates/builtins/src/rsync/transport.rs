@@ -59,7 +59,7 @@ fn measure_socketpair() -> usize {
 	}
 	let chunk = [0u8; 1024];
 	let mut total = 0usize;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(total < 16 * 1024 * 1024) {
 			return Some(());
 		}
@@ -220,7 +220,7 @@ impl ChildGuard {
 			std::thread::Builder::new()
 				.name("rsync-child-watchdog".into())
 				.spawn(move || {
-					return omp_continuum::unfold(|| {
+					return continuum_kernel::unfold(|| {
 						match stopped.recv_timeout(Duration::from_millis(50)) {
 							Err(flume::RecvTimeoutError::Timeout) => {
 								if cancel.load(Ordering::Relaxed) {
@@ -255,7 +255,7 @@ impl ChildGuard {
 
 	/// Waits for the child, observing cancellation, then maps its status.
 	fn wait(mut self) -> Result<(), RsyncError> {
-		let status = match omp_continuum::unfold(|| {
+		let status = match continuum_kernel::unfold(|| {
 			if self.cancel.load(Ordering::Relaxed) {
 				let mut child = lock(&self.child);
 				let _ = child.kill();
@@ -296,7 +296,7 @@ impl ChildGuard {
 	fn drain_stderr(&mut self) {
 		if let Some(handle) = self.stderr.take() {
 			let until = Instant::now() + STDERR_DRAIN;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(!handle.is_finished() && Instant::now() < until) {
 					return Some(());
 				}
@@ -479,7 +479,7 @@ impl Read for SockReader {
 			return Ok(0);
 		}
 		let started = Instant::now();
-		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<usize>> {
+		continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<usize>> {
 			let wait = self.ctl.slice(&self.cancel, started, true)?;
 			if !self.sock.ready(false, wait)? {
 				return Ok(std::ops::ControlFlow::Continue(()));
@@ -515,7 +515,7 @@ impl Write for SockWriter {
 			return Ok(0);
 		}
 		let started = Instant::now();
-		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<usize>> {
+		continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<usize>> {
 			let wait = self.ctl.slice(&self.cancel, started, false)?;
 			if !self.sock.ready(true, wait)? {
 				return Ok(std::ops::ControlFlow::Continue(()));
@@ -825,7 +825,7 @@ impl PumpReader {
 		let (tx, rx) = flume::bounded::<io::Result<Vec<u8>>>(4);
 		let _ = std::thread::Builder::new().name("rsync-pipe-pump".into()).spawn(move || {
 			let mut buf = vec![0u8; 64 * 1024];
-			return omp_continuum::unfold(|| {
+			return continuum_kernel::unfold(|| {
 				match src.read(&mut buf) {
 					Ok(0) => return Some(()),
 					Ok(n) => {
@@ -854,7 +854,7 @@ impl Read for PumpReader {
 		}
 		let started = Instant::now();
 		// Breaks with whether the sender is gone before anything was pending.
-		let closed = omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<bool>> {
+		let closed = continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<bool>> {
 			if self.pos != self.pending.len() {
 				return Ok(std::ops::ControlFlow::Break(false));
 			}
@@ -920,7 +920,7 @@ pub(crate) fn split_rsh(cmd: &str) -> Result<Vec<String>, RsyncError> {
 	let bytes = cmd.as_bytes();
 	let mut words = Vec::new();
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(i < bytes.len()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -933,7 +933,7 @@ pub(crate) fn split_rsh(cmd: &str) -> Result<Vec<String>, RsyncError> {
 		}
 		let mut word = Vec::new();
 		let mut quote: Option<u8> = None;
-		omp_continuum::unfold(|| match bytes.get(i) {
+		continuum_kernel::unfold(|| match bytes.get(i) {
 			Some(&c) => {
 			if quote.is_none() && c == b' ' {
 				return Some(());

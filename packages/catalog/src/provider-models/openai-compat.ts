@@ -1,5 +1,5 @@
-import { USER_AGENT, getInstallId, untilAborted } from "@oh-my-pi/pi-utils";
-import * as logger from "@oh-my-pi/pi-utils/logger";
+import { USER_AGENT, getInstallId, untilAborted } from "@swcstudio/continuum-utils";
+import * as logger from "@swcstudio/continuum-utils/logger";
 import { toClinePassPublicModelId } from "../cline-pass-model-id";
 import {
 	apiRouteExactModelIds,
@@ -93,7 +93,7 @@ import {
 	iterateAsync,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 function isGlmReasoningIdentity(provider: string, modelId: string, floor: string): boolean {
 	const identity = classifyModel(provider, modelId, { lenient: true });
@@ -280,7 +280,7 @@ async function decodeCatalog(body: Uint8Array): Promise<unknown> {
 	return JSON.parse(new TextDecoder().decode(isZstd ? await Bun.zstdDecompress(body) : body));
 }
 
-/** The wire values (any array) that name omp effort tiers, in canonical order; `undefined` when none do. */
+/** The wire values (any array) that name continuum effort tiers, in canonical order; `undefined` when none do. */
 function knownEffortLadder(values: unknown): Effort[] | undefined {
 	if (!Array.isArray(values)) return undefined;
 	const ladder = STANDARD_EFFORTS.filter(effort => values.includes(effort));
@@ -408,7 +408,7 @@ async function applyPublishedEffortLadders<TApi extends Api>(
 	// An unreachable catalog is not a discovery failure: the guess stays.
 	const ladders = await loadPublishedEffortLadders(fetchImpl).catch(() => EMPTY_PUBLISHED_EFFORT_LADDERS);
 	if (ladders.byHost.size === 0) return models;
-	// Catalog keys this endpoint publishes under (`moonshot` → `moonshotai`), then the omp id.
+	// Catalog keys this endpoint publishes under (`moonshot` → `moonshotai`), then the continuum id.
 	const providerKeys = [
 		...new Set([
 			...(MODELS_DEV_DESCRIPTORS_BY_PROVIDER[providerId] ?? []).map(descriptor => descriptor.modelsDevKey),
@@ -1223,7 +1223,7 @@ export function novitaModelManagerOptions(config?: ProviderConfig): ModelManager
 }
 
 export const DEEPINFRA_BASE_URL = "https://api.deepinfra.com/v1/openai";
-/** `filter=with_meta` attaches per-model metadata; `sort_by=omp` asks for omp-priority order. */
+/** `filter=with_meta` attaches per-model metadata; `sort_by=omp` asks for continuum-priority order. */
 const DEEPINFRA_MODELS_QUERY = "?filter=with_meta&sort_by=omp";
 const DEEPINFRA_EFFORTS = [Effort.Low, Effort.Medium, Effort.High] as const;
 
@@ -2867,7 +2867,7 @@ export function kiloModelManagerOptions(config?: ProviderConfig): ModelManagerOp
 		skipPublishedEffortLadders: true,
 		mapModel: (entry, defaults) => {
 			const model = { ...defaults, cost: perTokenPricingCost(entry.pricing) };
-			// The list describes only models omp has no window for; bundled rows keep their request budgets.
+			// The list describes only models continuum has no window for; bundled rows keep their request budgets.
 			if (getBundledModel("kilo", defaults.id)?.contextWindow) return model;
 			return {
 				...model,
@@ -4031,7 +4031,7 @@ type LiteLLMRichEndpointModel<TApi extends Api> = {
 	effortLevels: LiteLLMEffortLevels | undefined;
 	reportedCost: Partial<ModelSpec<Api>["cost"]>;
 };
-/** A deployment's declared `model_info.reasoning_effort_levels`, split into OMP tiers and the thinking-off value. */
+/** A deployment's declared `model_info.reasoning_effort_levels`, split into CONTINUUM tiers and the thinking-off value. */
 type LiteLLMEffortLevels = {
 	efforts: readonly Effort[];
 	acceptsNone: boolean;
@@ -4169,7 +4169,7 @@ function applyLiteLLMEffortLevels<TApi extends Api>(
 		};
 		return withAdvertisedEfforts(model, advertised, isAnthropic) as ModelSpec<TApi>;
 	}
-	// No OMP tier was declared (or the group's deployments share none): keep no dial rather than regrowing
+	// No CONTINUUM tier was declared (or the group's deployments share none): keep no dial rather than regrowing
 	// one from the reference, identity, or KDL. A declaration still means the deployment takes
 	// `reasoning_effort`, so the model reasons; thinking-off needs a mode that does not clamp to a tier.
 	if (isAnthropic) return { ...model, thinking: undefined };
@@ -4802,7 +4802,7 @@ export function nanoGptModelManagerOptions(config?: ProviderConfig): ModelManage
 							defaults,
 							resolveReference(defaults.id),
 						);
-						// `vision` adds images to a model omp does not bundle; a bundled row keeps its own modalities.
+						// `vision` adds images to a model continuum does not bundle; a bundled row keeps its own modalities.
 						const addsImages =
 							isRecord(entry.capabilities) &&
 							entry.capabilities.vision === true &&

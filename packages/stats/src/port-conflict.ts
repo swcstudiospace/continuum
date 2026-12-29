@@ -1,7 +1,7 @@
 import type { Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { $which, logger } from "@oh-my-pi/pi-utils";
+import { $which, logger } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
 import {
 	type Returned,
@@ -12,7 +12,7 @@ import {
 	firstAsync,
 	iterateAsync,
 	returning,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Upper bound on the identity probe. A live dashboard ingests on its main thread
@@ -22,14 +22,14 @@ import {
 const STATS_PROBE_TIMEOUT_MS = 3_000;
 const PROCESS_EXIT_POLL_MS = 50;
 const PROCESS_EXIT_POLLS = 10;
-/** `omp` images are kept so an upstream or pre-rename dashboard is still recognized. */
+/** `omp` images are kept so an upstream or pre-rename dashboard is still recognized. */ // rename:keep
 const STATS_RUNTIME_IMAGES: Record<string, true> = {
 	bun: true,
 	node: true,
 	continuum: true,
 	"continuum-stats": true,
-	omp: true,
-	"omp-stats": true,
+	omp: true, // rename:keep
+	"omp-stats": true, // rename:keep
 };
 
 interface PortHolder {
@@ -277,7 +277,7 @@ async function terminatePortHolder(holder: PortHolder): Promise<void> {
 
 /**
  * Stop the stats dashboard answering `probe` on `port` so it can be rebound.
- * Holders that cannot be positively identified as an omp stats dashboard, or
+ * Holders that cannot be positively identified as an continuum stats dashboard, or
  * that refuse to stop, are left running and yield `"fallback"`.
  */
 async function reclaimStatsPort(port: number, probe: "replaceable" | "occupied"): Promise<StatsPortClaim> {
@@ -294,12 +294,12 @@ async function reclaimStatsPort(port: number, probe: "replaceable" | "occupied")
 	const normalizedCommand = holder.commandLine.toLowerCase().replaceAll("\\", "/");
 	const hasStatsIdentity =
 		normalizedImage === "continuum-stats" ||
-		normalizedImage === "omp-stats" ||
-		/(?:^|[/"'\s])(?:continuum|omp)-stats(?:\.exe)?(?:["'\s]|$)/.test(normalizedCommand) ||
+		normalizedImage === "omp-stats" || // rename:keep
+		/(?:^|[/"'\s])(?:continuum|omp)-stats(?:\.exe)?(?:["'\s]|$)/.test(normalizedCommand) || // rename:keep
 		/\/packages\/stats\/src\/index\.ts(?:["'\s]|$)/.test(normalizedCommand) ||
-		((normalizedImage === "continuum" || normalizedImage === "omp") &&
+		((normalizedImage === "continuum" || normalizedImage === "omp") && // rename:keep
 			/(?:^|\s)stats(?:\s|$)/.test(normalizedCommand)) ||
-		/(?:^|\/)(?:continuum|omp)(?:\.exe)?["'\s]+stats(?:["'\s]|$)/.test(normalizedCommand);
+		/(?:^|\/)(?:continuum|omp)(?:\.exe)?["'\s]+stats(?:["'\s]|$)/.test(normalizedCommand); // rename:keep
 	const hasDashboardIdentity = probe === "replaceable";
 	if (!STATS_RUNTIME_IMAGES[normalizedImage] || (!hasStatsIdentity && !hasDashboardIdentity)) {
 		logger.debug("Stats dashboard port held by an unidentified process", { port, holder });

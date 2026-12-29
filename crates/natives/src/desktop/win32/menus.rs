@@ -169,7 +169,7 @@ fn native_label(label: &str) -> (String, Option<String>) {
 		});
 	let mut title = String::with_capacity(label.len());
 	let mut chars = label.chars().peekable();
-	omp_continuum::unfold(|| match chars.next() {
+	continuum_kernel::unfold(|| match chars.next() {
 		Some(ch) => {
 			if ch != '&' || chars.peek().is_none() {
 				title.push(ch);
@@ -215,7 +215,7 @@ fn native_level(menu: HMENU, path: &[String]) -> CoreResult<NativeLevel> {
 		entries: Vec::with_capacity(count as usize),
 	};
 	let mut text = [0u16; MAX_LABEL_UNITS + 1];
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		0..count as u32,
 		|position| -> CoreResult<std::ops::ControlFlow<_>> {
 			control::check()?;
@@ -527,7 +527,7 @@ impl<'a> UiaMenus<'a> {
 		control::check()?;
 		let mut result = Vec::new();
 		let mut next = walked(self.walker.get_first_child(element))?;
-		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<()>> {
+		continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<()>> {
 			let Some(child) = next.take() else {
 				return Ok(std::ops::ControlFlow::Break(()));
 			};
@@ -551,11 +551,11 @@ impl<'a> UiaMenus<'a> {
 		self.owns(&root)?;
 		let mut pending = vec![(root, 0)];
 		let mut found = None;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 			|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				match pending.pop() {
 					Some((element, depth)) => {
-						if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+						if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 							IntoIterator::into_iter(self.children(&element)?),
 							|child| -> CoreResult<std::ops::ControlFlow<_>> {
 								match child.get_control_type().map_err(uia_error)? {
@@ -609,7 +609,7 @@ impl<'a> UiaMenus<'a> {
 			return Err(failed("UIA submenu nesting exceeds its bounded depth limit"));
 		}
 		self.owns(parent)?;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			IntoIterator::into_iter(self.children(parent)?),
 			|child| -> CoreResult<std::ops::ControlFlow<_>> {
 				match child.get_control_type().map_err(uia_error)? {
@@ -658,7 +658,7 @@ impl<'a> UiaMenus<'a> {
 		};
 		let mut has_submenu = expandable || state & STATE_HASPOPUP != 0;
 		if !has_submenu {
-			let _ = omp_continuum::try_each(
+			let _ = continuum_kernel::try_each(
 				IntoIterator::into_iter(self.children(element)?),
 				|child| -> CoreResult<std::ops::ControlFlow<_>> {
 					if matches!(
@@ -698,7 +698,7 @@ impl<'a> UiaMenus<'a> {
 
 	fn resolve(&mut self, path: &[String]) -> CoreResult<UiaNode> {
 		let mut node = UiaNode { element: self.menu_bar()?, item: None, path: Vec::new() };
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			path.iter().enumerate(),
 			|(depth, label)| -> CoreResult<std::ops::ControlFlow<_>> {
 				let mut level = self.level(&node.element, &node.path)?;

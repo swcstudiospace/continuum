@@ -1,10 +1,13 @@
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { executePythonWithKernel, type PythonExecutorOptions } from "@oh-my-pi/pi-coding-agent/eval/py/executor";
-import type { KernelExecuteOptions, KernelExecuteResult } from "@oh-my-pi/pi-coding-agent/eval/py/kernel";
-import type { EvalDisplayOutput } from "@oh-my-pi/pi-coding-agent/eval/types";
-import { DEFAULT_MAX_BYTES } from "@oh-my-pi/pi-coding-agent/tools/streaming-output";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import {
+	executePythonWithKernel,
+	type PythonExecutorOptions,
+} from "@swcstudio/continuum-coding-agent/eval/py/executor";
+import type { KernelExecuteOptions, KernelExecuteResult } from "@swcstudio/continuum-coding-agent/eval/py/kernel";
+import type { EvalDisplayOutput } from "@swcstudio/continuum-coding-agent/eval/types";
+import { DEFAULT_MAX_BYTES } from "@swcstudio/continuum-coding-agent/tools/streaming-output";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { spillTo } from "../helpers/spill";
 import { FakeKernel } from "./helpers";
 

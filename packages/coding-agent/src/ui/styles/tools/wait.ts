@@ -16,13 +16,13 @@
  * job or service `ⓘ Background job output ssh-xeon-7 (4 lines)` over its
  * latest lines (all of them expanded).
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { shimmerTiers } from "@oh-my-pi/pi-tui/term/painters/shimmer";
-import { shimmerText } from "@oh-my-pi/pi-tui/text/shimmer";
-import { replaceTabs, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { formatCount, formatDuration } from "@oh-my-pi/pi-utils";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { shimmerTiers } from "@swcstudio/continuum-tui/term/painters/shimmer";
+import { shimmerText } from "@swcstudio/continuum-tui/text/shimmer";
+import { replaceTabs, truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { formatCount, formatDuration } from "@swcstudio/continuum-utils";
 import { jobDisplayLabel } from "../../../async/job-label";
 import type { AgentActivitySnapshot, JobSnapshot } from "../../../tools/details/wait";
 import { formatArtifactErrorNotice, stripOutputNotice } from "../../../tools/output-meta-format";
@@ -41,7 +41,7 @@ import { styledModelBadge } from "./agent-common";
 import { spinnerGlyph, statusIcon, statusLine } from "./frame";
 import { jobTileRows } from "./jobs/widget";
 import { defineToolLook, toolProps } from "./look";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Items a collapsed list shows. */
 const COLLAPSED_ITEMS = 8;

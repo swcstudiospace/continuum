@@ -15,7 +15,7 @@
  */
 
 import * as path from "node:path";
-import { forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 export interface ChecksumEntry {
 	name: string;

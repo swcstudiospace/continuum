@@ -11,7 +11,7 @@ import type {
 import { Card } from "../ui";
 import { GroupLegend, MoreTools } from "./chips";
 import { CUT_GROUP, CUT_GROUPS, foldTools, formatShare, GAP_BINS, toolIcon, toolsBySaving } from "./meta";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Vertical spread of a row's marks, so overlapping intervals stay readable. */
 const MARK_OFFSET: Record<SpotlightCutGroup, number> = {

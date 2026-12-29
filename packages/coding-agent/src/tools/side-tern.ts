@@ -9,16 +9,16 @@
  * This is no precedent for matching shell text: the words parsed here are the argv spawned, and a command or
  * flag Tern adds later stays refused until it is listed.
  */
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import { $env, ptree } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import { $env, ptree } from "@swcstudio/continuum-utils";
 import { parseCommandArgs } from "../utils/command-args";
 import { approvalDirectoryKey } from "./approval-cache";
 import { approvalTargetKey } from "./approval-targets";
 import { resolveTernPane } from "./browser/tern/kind";
 import { truncateHead, truncateTail } from "./streaming-output";
 import { ToolError } from "./tool-errors";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const TERN_TIMEOUT_MS = 15_000;
 

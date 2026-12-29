@@ -1,13 +1,13 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "bun:test";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { buildSessionOptions } from "@oh-my-pi/pi-coding-agent/main";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { buildSessionOptions } from "@swcstudio/continuum-coding-agent/main";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 
-import { cfgPrewalkEnabled, cfgPrewalkInto } from "@oh-my-pi/pi-coding-agent/session/settings";
+import { cfgPrewalkEnabled, cfgPrewalkInto } from "@swcstudio/continuum-coding-agent/session/settings";
 
 describe("prewalk startup degradation (#6064)", () => {
 	const smol = "anthropic/claude-sonnet-4-5";
@@ -18,7 +18,7 @@ describe("prewalk startup degradation (#6064)", () => {
 	let registry: ModelRegistry;
 
 	beforeAll(async () => {
-		tempDir = await TempDir.create("omp-prewalk-");
+		tempDir = await TempDir.create("continuum-prewalk-");
 		auth = await AuthStorage.create(tempDir.join("auth.db"));
 		registry = new ModelRegistry(auth, tempDir.join("models.yml"));
 		auth.keys.setRuntime("anthropic", "test-key");

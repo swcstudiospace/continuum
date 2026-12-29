@@ -9,7 +9,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export function areJsonValuesEqual(left: unknown, right: unknown): boolean {
 	if (Object.is(left, right)) {

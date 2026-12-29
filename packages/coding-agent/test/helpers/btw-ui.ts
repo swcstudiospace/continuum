@@ -2,15 +2,15 @@
  * Reads and drives what the /btw controller mounts on a real {@link Shell}: the inline panel in
  * the `btw` slot, the history sheet overlay and Tern's transcript notes.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
+import type { UiNode } from "@swcstudio/continuum-tui";
 import { keyEvent } from "./input-harness";
-import type { BtwNoteAction } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/btw-note";
-import type { InteractiveModeContext, PresentOptions } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { printRows } from "@oh-my-pi/pi-coding-agent/ui/print-rows";
-import type { BtwHistoryModel } from "@oh-my-pi/pi-coding-agent/ui/overlays/panels/btw-history-panel-model";
-import type { Shell, TranscriptBlock } from "@oh-my-pi/pi-coding-agent/ui/shell/index";
-import { propsOf, termOf } from "@oh-my-pi/pi-coding-agent/ui/styles/panels/common";
-import type { TspMenuEntry } from "@oh-my-pi/pi-wire";
+import type { BtwNoteAction } from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/btw-note";
+import type { InteractiveModeContext, PresentOptions } from "@swcstudio/continuum-coding-agent/modes/types";
+import { printRows } from "@swcstudio/continuum-coding-agent/ui/print-rows";
+import type { BtwHistoryModel } from "@swcstudio/continuum-coding-agent/ui/overlays/panels/btw-history-panel-model";
+import type { Shell, TranscriptBlock } from "@swcstudio/continuum-coding-agent/ui/shell/index";
+import { propsOf, termOf } from "@swcstudio/continuum-coding-agent/ui/styles/panels/common";
+import type { TspMenuEntry } from "@swcstudio/continuum-wire";
 
 /** The fake-context members the btw controller reaches on the shell. */
 export function btwShellMembers(shell: Shell): Pick<InteractiveModeContext, "shell" | "present" | "transcriptBlocks"> {
@@ -75,7 +75,7 @@ export function historySheet(shell: Shell): HistorySheet {
 	const handle = shell.overlays.top();
 	if (!handle) throw new Error("Expected the BTW history sheet");
 	const current = () => {
-		const node = find(handle.node, candidate => roleOf(candidate) === "omp.btw.sheet");
+		const node = find(handle.node, candidate => roleOf(candidate) === "continuum.btw.sheet");
 		if (!node) throw new Error("Expected the BTW history sheet");
 		return node;
 	};
@@ -113,7 +113,7 @@ export interface NoteView {
 }
 
 function cardNode(root: UiNode): UiNode | undefined {
-	return find(root, node => roleOf(node) === "omp.btw.aside" && noteHead(node) !== undefined);
+	return find(root, node => roleOf(node) === "continuum.btw.aside" && noteHead(node) !== undefined);
 }
 
 function clickOf(node: UiNode): string | undefined {
@@ -127,8 +127,8 @@ function noteHead(note: UiNode): UiNode | undefined {
 		.find(
 			child =>
 				["btw-focus", "btw-expand"].includes(clickOf(child) ?? "") ||
-				roleOf(child) === "omp.btw.aside.head" ||
-				roleOf(child) === "omp.btw.aside.folded",
+				roleOf(child) === "continuum.btw.aside.head" ||
+				roleOf(child) === "continuum.btw.aside.folded",
 		);
 }
 
@@ -154,7 +154,7 @@ function noteView(getRoot: () => UiNode | undefined, block?: TranscriptBlock): N
 		},
 		get folded() {
 			const head = noteHead(current());
-			return head !== undefined && (clickOf(head) === "btw-expand" || roleOf(head) === "omp.btw.aside.folded");
+			return head !== undefined && (clickOf(head) === "btw-expand" || roleOf(head) === "continuum.btw.aside.folded");
 		},
 		get menu() {
 			const menu =

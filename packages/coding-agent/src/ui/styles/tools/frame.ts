@@ -1,19 +1,19 @@
 /**
- * Shared pieces of the `omp.tool.*` terminal looks: the rounded frame with a
+ * Shared pieces of the `continuum.tool.*` terminal looks: the rounded frame with a
  * head in its top edge, labelled section dividers and a footer in its bottom
  * edge; status glyphs (spinner while running); the expand hints collapsed
  * bodies end with; the bounds of JSON bodies.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import type { JsonLimits } from "@oh-my-pi/pi-tui/term/painters/json";
-import { spinnerIndex } from "@oh-my-pi/pi-tui/term/painters/spinner";
-import { padTo, replaceTabs, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import type { JsonLimits } from "@swcstudio/continuum-tui/term/painters/json";
+import { spinnerIndex } from "@swcstudio/continuum-tui/term/painters/spinner";
+import { padTo, replaceTabs, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { sanitizeText } from "@swcstudio/continuum-utils";
 import { expandKeyLabel } from "../../keys/hints";
 import { type ToolProps, toolProps } from "./look";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The run of rule glyphs before a head, a section label or a footer. */
 const LEAD = 3;

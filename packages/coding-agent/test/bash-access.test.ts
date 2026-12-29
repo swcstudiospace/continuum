@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { executeBash } from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
-import { InternalUrlFilesystem } from "@oh-my-pi/pi-coding-agent/internal-urls/url-filesystem";
-import { BashRunAccess } from "@oh-my-pi/pi-coding-agent/tools/bash-access";
-import type { EditToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/edit";
-import { FileChanges } from "@oh-my-pi/pi-coding-agent/tools/file-changes";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { executeBash } from "@swcstudio/continuum-coding-agent/exec/bash-executor";
+import { InternalUrlFilesystem } from "@swcstudio/continuum-coding-agent/internal-urls/url-filesystem";
+import { BashRunAccess } from "@swcstudio/continuum-coding-agent/tools/bash-access";
+import type { EditToolDetails } from "@swcstudio/continuum-coding-agent/tools/details/edit";
+import { FileChanges } from "@swcstudio/continuum-coding-agent/tools/file-changes";
 import { cleanupTempDirs, commitFiles, initRepo, tempDir } from "./helpers/tcodingagen38";
 import { trackedFilesPrefix } from "./helpers/tracked-files";
 
@@ -66,7 +66,7 @@ describe.skipIf(process.platform === "win32")("bash access", () => {
 	});
 
 	it("classes a run by the most consequential work it did: nothing < read < write < execute", async () => {
-		const root = await tempDir("omp-bash-access-");
+		const root = await tempDir("continuum-bash-access-");
 		await Bun.write(path.join(root, "a.txt"), "one\n");
 
 		expect(await accessOf('echo hi > /dev/null; x=1; [ -n "$x" ]', root)).toBeUndefined();
@@ -77,7 +77,7 @@ describe.skipIf(process.platform === "win32")("bash access", () => {
 	});
 
 	it("shows a changed file as an edit and a created one as a write", async () => {
-		const root = await tempDir(trackedFilesPrefix("omp-bash-access-repo-"));
+		const root = await tempDir(trackedFilesPrefix("continuum-bash-access-repo-"));
 		await initRepo(root);
 		await commitFiles(root, { "notes.md": "one\ntwo\n" });
 
@@ -136,7 +136,7 @@ describe.skipIf(process.platform === "win32")("bash access", () => {
 	});
 
 	it("shows a moved file as one move, pairing identical files by name", async () => {
-		const root = await tempDir(trackedFilesPrefix("omp-bash-access-repo-"));
+		const root = await tempDir(trackedFilesPrefix("continuum-bash-access-repo-"));
 		await initRepo(root);
 		await commitFiles(root, { "a.md": "same\n", "b.md": "same\n", "notes.md": "one\ntwo\n" });
 

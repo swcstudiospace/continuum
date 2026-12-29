@@ -55,7 +55,7 @@ pub fn logins() -> io::Result<Logins> {
 	// before the next `getutxent` call replaces it.
 	unsafe {
 		libc::setutxent();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let u = libc::getutxent();
 			if u.is_null() {
 				return Some(());

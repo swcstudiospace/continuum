@@ -1,6 +1,11 @@
-import type { AgentTool, AgentToolResult, AgentToolUpdateCallback, ToolLoadMode } from "@oh-my-pi/pi-agent-core";
-import type { Static, TSchema } from "@oh-my-pi/pi-ai";
-import { Snowflake } from "@oh-my-pi/pi-utils";
+import type {
+	AgentTool,
+	AgentToolResult,
+	AgentToolUpdateCallback,
+	ToolLoadMode,
+} from "@swcstudio/continuum-agent-core";
+import type { Static, TSchema } from "@swcstudio/continuum-ai";
+import { Snowflake } from "@swcstudio/continuum-utils";
 import { type HostRequestHandlers, registerHostRequest } from "./host-request";
 import { applyToolProxy } from "../../extensibility/tool-proxy";
 import { defaultLoadModeForToolName } from "../../tools/essential-tools";
@@ -11,8 +16,8 @@ import type {
 	RpcHostToolResult,
 	RpcHostToolUpdate,
 } from "./rpc-types";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 type RpcHostToolOutput = (frame: RpcHostToolCallRequest | RpcHostToolCancelRequest) => void;
 

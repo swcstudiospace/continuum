@@ -23,7 +23,7 @@ import {
 	unitRange,
 } from "./alphabet";
 import { StringAtom } from "./string-atom";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A zero-width assertion an automaton can check from the neighbouring code units. */
 export type AssertKind = "start" | "end" | "word" | "nonword" | "boundary";

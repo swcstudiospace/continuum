@@ -1,11 +1,11 @@
 import { expect, it } from "bun:test";
-import { createAcpClientBridge } from "@oh-my-pi/pi-coding-agent/modes/acp/acp-client-bridge";
+import { createAcpClientBridge } from "@swcstudio/continuum-coding-agent/modes/acp/acp-client-bridge";
 import {
 	RequestError,
 	type AgentSideConnection,
 	type RequestPermissionRequest,
 	type RequestPermissionResponse,
-} from "@oh-my-pi/pi-utils/acp";
+} from "@swcstudio/continuum-utils/acp";
 
 it("cancels an ACP permission request on abort and preserves the pending tool-call wire fields", async () => {
 	const requests: RequestPermissionRequest[] = [];

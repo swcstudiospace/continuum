@@ -63,7 +63,7 @@ impl Shell {
 		// Children not adopted yet (a callout's subshell) are judged once
 		// they are.
 		let mut later = Vec::new();
-		omp_continuum::unfold(|| match self.gone.pop() {
+		continuum_kernel::unfold(|| match self.gone.pop() {
 			Some(parent) => {
 				if self.k.spawned.iter().any(|p| p.parent == Some(parent)) {
 					later.push(parent);
@@ -98,7 +98,7 @@ impl Shell {
 
 	/// The orphan whose job tree `vpid` belongs to, if any.
 	fn orphan_root(&self, mut vpid: Vpid) -> Option<Vpid> {
-		omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<Vpid>> {
+		continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<Vpid>> {
 			if self.orphans.contains(&vpid) {
 				return Some(std::ops::ControlFlow::Break(vpid));
 			}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import {
 	Agent,
 	AgentBusyError,
@@ -10,9 +10,9 @@ import {
 	ThinkingLevel,
 	TOOL_RESULT_ADDITIONAL_CONTEXT,
 	type ToolResultWithAdditionalContext,
-} from "@oh-my-pi/pi-agent-core";
-import { agentLoop } from "@oh-my-pi/pi-agent-core/agent-loop";
-import type { AgentMessage, AgentState, StreamFn } from "@oh-my-pi/pi-agent-core/types";
+} from "@swcstudio/continuum-agent-core";
+import { agentLoop } from "@swcstudio/continuum-agent-core/agent-loop";
+import type { AgentMessage, AgentState, StreamFn } from "@swcstudio/continuum-agent-core/types";
 import {
 	type AssistantMessage,
 	type Context,
@@ -23,14 +23,14 @@ import {
 	streamSimple,
 	type ToolCall,
 	type ToolResultMessage,
-} from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { createMockModel, type MockHandler } from "@oh-my-pi/pi-ai/providers/mock";
-import { transformMessages } from "@oh-my-pi/pi-ai/providers/transform-messages";
-import { kCursorExecResolved } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { createMockModel, type MockHandler } from "@swcstudio/continuum-ai/providers/mock";
+import { transformMessages } from "@swcstudio/continuum-ai/providers/transform-messages";
+import { kCursorExecResolved } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { logger } from "@swcstudio/continuum-utils";
 import { createAssistantMessage, createUserMessage, earlierSettledOf, withToolCall } from "./helpers";
 
 const baseModel = createMockModel({ responses: [] }).model;

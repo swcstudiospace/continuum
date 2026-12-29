@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as url from "node:url";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { git } from "../helpers/ucodingagen14";
 
 // #1589: `git.clone({ sha })` hardcoded `--depth 1`, so a non-tip commit was missing and checkout failed.
 describe("git.clone with options.sha", () => {
-	const dir = TempDir.createSync("omp-git-clone-test-");
+	const dir = TempDir.createSync("continuum-git-clone-test-");
 	afterAll(() => dir.remove());
 	const upstream = dir.join("upstream");
 	// `file://` is required: local-path clones ignore `--depth`, which would mask the bug.

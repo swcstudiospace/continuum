@@ -5,7 +5,7 @@
 	const bind = (target, methods, scope) => {
 		Object.entries(methods).forEach(([method, tool]) => {
 			const label = `${scope}.${method}`;
-			target[method] = args => globalThis.__omp_call_tool__("__mcp__", { tool, label, args: args ?? {} });
+			target[method] = args => globalThis.__continuum_call_tool__("__mcp__", { tool, label, args: args ?? {} });
 		});
 		return target;
 	};

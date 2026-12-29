@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { wrap } from "@oh-my-pi/pi-tui/text/width";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { wrap } from "@swcstudio/continuum-tui/text/width";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { ExtensionRuntime, loadExtensionFromFactory, loadExtensions } from "../src/extensibility/extensions/loader";
 import type { ExtensionRows, ExtensionTheme } from "../src/extensibility/extensions/render-types";
 import { ExtensionRunner } from "../src/extensibility/extensions/runner";
@@ -75,7 +75,7 @@ describe("RegisteredTool provenance (upstream pi compatibility)", () => {
 const uiTheme = await getThemeByName("dark");
 if (!uiTheme) throw new Error("dark theme missing");
 
-/** omp's declared tool-call renderer contract. */
+/** continuum's declared tool-call renderer contract. */
 type RenderCall = (args: unknown, options: ToolRenderResultOptions, theme: ExtensionTheme) => ExtensionRows;
 
 function queryOf(args: unknown): string {
@@ -89,14 +89,14 @@ function textRows(text: string): ExtensionRows {
 
 /**
  * Renderer in upstream pi's `renderCall(args, theme, context)` order. Shipped
- * plugins are compiled JavaScript, so the declaration mismatch omp's type
+ * plugins are compiled JavaScript, so the declaration mismatch continuum's type
  * forbids is exactly what reaches the adapter at runtime.
  */
 const piOrderRenderer = ((args: unknown, theme: ExtensionTheme): ExtensionRows =>
 	textRows(theme.fg("toolTitle", theme.bold("aft_search ")) + queryOf(args))) as unknown as RenderCall;
 
-/** Renderer in omp's documented `renderCall(args, options, theme)` order. */
-const ompOrderRenderer: RenderCall = (args, options, theme) =>
+/** Renderer in continuum's documented `renderCall(args, options, theme)` order. */
+const continuumOrderRenderer: RenderCall = (args, options, theme) =>
 	textRows(theme.fg("toolTitle", theme.bold("aft_search ")) + queryOf(args) + (options.expanded ? " [expanded]" : ""));
 
 async function renderToolCall(
@@ -121,7 +121,7 @@ async function renderToolCall(
 	return Bun.stripANSI(rendered.render(80).join("\n"));
 }
 
-// omp invokes renderers as `renderCall(args, options, theme)` while pi-era
+// continuum invokes renderers as `renderCall(args, options, theme)` while pi-era
 // renderers are declared `renderCall(args, theme, context)`. The second slot
 // must satisfy both shapes, otherwise every pi-authored renderer throws
 // `theme.bold is not a function` and silently degrades to the plain tool label.
@@ -130,9 +130,9 @@ describe("RegisteredTool renderCall theme slot (upstream pi compat)", () => {
 		expect(await renderToolCall(piOrderRenderer, { query: "needle" })).toContain("aft_search needle");
 	});
 
-	test("an omp-order renderer still reads render options from its second argument", async () => {
+	test("an continuum-order renderer still reads render options from its second argument", async () => {
 		expect(
-			await renderToolCall(ompOrderRenderer, { query: "needle" }, { expanded: true, isPartial: false }),
+			await renderToolCall(continuumOrderRenderer, { query: "needle" }, { expanded: true, isPartial: false }),
 		).toContain("aft_search needle [expanded]");
 	});
 });

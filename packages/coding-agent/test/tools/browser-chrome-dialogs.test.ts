@@ -1,16 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import type { AxNode, DesktopRosterWindow } from "@oh-my-pi/pi-natives";
+import type { AxNode, DesktopRosterWindow } from "@swcstudio/continuum-natives";
 import {
 	answerChromeDialog,
 	type ChromeDialogSources,
 	listChromeDialogs,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/chrome-dialogs";
+} from "@swcstudio/continuum-coding-agent/tools/browser/chrome-dialogs";
 import {
 	type ChromeDialogKind,
 	classifyChromeDialog,
 	type PopupAx,
 	popupContent,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/native-windows";
+} from "@swcstudio/continuum-coding-agent/tools/browser/native-windows";
 
 const BROWSER = 501;
 
@@ -101,7 +101,7 @@ describe("chrome dialog kinds", () => {
 });
 
 describe("browser.chromeDialogs and answerChromeDialog", () => {
-	test("lists a bubble over an omp tab with its tab, kind, text and buttons", async () => {
+	test("lists a bubble over an continuum tab with its tab, kind, text and buttons", async () => {
 		expect(await listChromeDialogs(sources(DOWNLOAD_NODES, []))).toEqual([
 			{
 				id: "38",

@@ -2,7 +2,7 @@
 
 function vcsUnavailable(operation) {
 	throw new Error(
-		`VCS operation \`${operation}\` is unavailable in browser environments: @oh-my-pi/pi-natives/vcs requires the native addon.`,
+		`VCS operation \`${operation}\` is unavailable in browser environments: @swcstudio/continuum-natives/vcs requires the native addon.`,
 	);
 }
 

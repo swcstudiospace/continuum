@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { disposeLocalMcpHost } from "@oh-my-pi/pi-coding-agent/mcp/host/local";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import type { McpConnectionStatusEvent } from "@oh-my-pi/pi-coding-agent/mcp/startup-events";
-import type { MCPTool } from "@oh-my-pi/pi-coding-agent/mcp/tool-bridge";
-import type { MCPHttpServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { disposeLocalMcpHost } from "@swcstudio/continuum-coding-agent/mcp/host/local";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import type { McpConnectionStatusEvent } from "@swcstudio/continuum-coding-agent/mcp/startup-events";
+import type { MCPTool } from "@swcstudio/continuum-coding-agent/mcp/tool-bridge";
+import type { MCPHttpServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { type FlakyHttpMcpServer, startFlakyHttpMcpServer } from "./fixtures/flaky-http-mcp";
 
 const GUARD_MS = 5_000;
@@ -26,7 +26,7 @@ describe("MCP lost remote server", () => {
 	});
 
 	async function connected() {
-		dir = TempDir.createSync("omp-mcp-lost-remote-");
+		dir = TempDir.createSync("continuum-mcp-lost-remote-");
 		flaky = startFlakyHttpMcpServer();
 		manager = new MCPManager(dir.path());
 		const statuses: McpConnectionStatusEvent["type"][] = [];

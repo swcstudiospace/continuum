@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AuthStorage } from "@oh-my-pi/pi-ai/auth-storage";
+import { AuthStorage } from "@swcstudio/continuum-ai/auth-storage";
 import { removeWithRetries } from "../../utils/src/temp";
 
 const MODEL = "claude-opus-4-1";
@@ -72,7 +72,7 @@ describe("abandoned OAuth refresh", () => {
 		return storage;
 	}
 
-	/** What another omp process sharing the agent dir sees. */
+	/** What another continuum process sharing the agent dir sees. */
 	async function peerHealth(): Promise<string> {
 		const peer = await openStorage();
 		try {

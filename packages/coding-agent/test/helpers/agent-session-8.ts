@@ -1,11 +1,16 @@
 import { afterAll, afterEach, beforeAll, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Agent, type AgentMessage, type AgentOptions, type AgentState } from "@oh-my-pi/pi-agent-core";
-import * as ai from "@oh-my-pi/pi-ai";
-import type { AssistantMessage, Message, Model, ToolCall, UserMessage } from "@oh-my-pi/pi-ai";
-import { createMockModel, MockModel, type MockModelOptions, type MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Agent, type AgentMessage, type AgentOptions, type AgentState } from "@swcstudio/continuum-agent-core";
+import * as ai from "@swcstudio/continuum-ai";
+import type { AssistantMessage, Message, Model, ToolCall, UserMessage } from "@swcstudio/continuum-ai";
+import {
+	createMockModel,
+	MockModel,
+	type MockModelOptions,
+	type MockResponse,
+} from "@swcstudio/continuum-ai/providers/mock";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { ModelRegistry } from "../../src/config/model-registry";
 import { Settings } from "../../src/config/settings";
 import { resolveLocalUrlToPath } from "../../src/internal-urls";
@@ -16,7 +21,7 @@ import { SessionManager } from "../../src/session/session-manager";
 import { assistantMessage, createInMemoryAuthStorage, sonnet, stubTool } from "./agent-session-setup";
 
 export { assistantMessage, sonnet, stubTool };
-import type { CompactionPreparation, CompactionResult } from "@oh-my-pi/pi-agent-core/compaction";
+import type { CompactionPreparation, CompactionResult } from "@swcstudio/continuum-agent-core/compaction";
 import { ExtensionRuntime, loadExtensionFromFactory } from "../../src/extensibility/extensions/loader";
 import { ExtensionRunner } from "../../src/extensibility/extensions/runner";
 import type { ExtensionFactory } from "../../src/extensibility/extensions/types";
@@ -148,16 +153,16 @@ export class SessionHarness {
 	}
 }
 
-/** Clears `PI_NO_TITLE` for the suite: full-suite files that boot main() in ACP/RPC mode leave it set, gating auto-titling off. */
+/** Clears `CONTINUUM_NO_TITLE` for the suite: full-suite files that boot main() in ACP/RPC mode leave it set, gating auto-titling off. */
 export function useTitlingEnabled(): void {
 	let previous: string | undefined;
 	beforeAll(() => {
-		previous = Bun.env.PI_NO_TITLE;
-		delete Bun.env.PI_NO_TITLE;
+		previous = Bun.env.CONTINUUM_NO_TITLE;
+		delete Bun.env.CONTINUUM_NO_TITLE;
 	});
 	afterAll(() => {
-		if (previous === undefined) delete Bun.env.PI_NO_TITLE;
-		else Bun.env.PI_NO_TITLE = previous;
+		if (previous === undefined) delete Bun.env.CONTINUUM_NO_TITLE;
+		else Bun.env.CONTINUUM_NO_TITLE = previous;
 	});
 }
 

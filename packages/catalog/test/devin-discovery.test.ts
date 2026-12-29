@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, spyOn, vi } from "bun:test";
 import * as path from "node:path";
-import type { FetchImpl } from "@oh-my-pi/pi-utils";
+import type { FetchImpl } from "@swcstudio/continuum-utils";
 // Import from source, not the package specifier: the workspace `node_modules`
 // copy resolves to the primary checkout, not this worktree.
 import { buildModel } from "../src/build";
@@ -34,7 +34,7 @@ import { card, modelSpec, withTempDir } from "./helpers/tcatalog2";
 const DISPLAY_OPTION_INTERNAL_DEFAULT = 6 as DisplayOption;
 /** `DISPLAY_OPTION_NORMAL`: the visible slot used beside `UNSPECIFIED`. */
 const DISPLAY_OPTION_NORMAL = 8 as DisplayOption;
-/** Unprefixed Devin session token, as OMP's own Devin login stores it. */
+/** Unprefixed Devin session token, as CONTINUUM's own Devin login stores it. */
 const SESSION_TOKEN = "header.payload.signature";
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 

@@ -25,15 +25,15 @@ import type {
 	TspPickerProps,
 	TspSpan,
 	TspText,
-} from "@oh-my-pi/pi-wire";
-import { flattenLine } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-wire";
+import { flattenLine } from "@swcstudio/continuum-utils";
 import type { UiNode } from "../../node";
 import type { Theme } from "../../theme/contract";
 import { formatKeyCaps, keyHintPlatform, keyStyleOf } from "../../theme/keys";
 import { padTo, spaces, truncate, visibleWidth, wrap } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK, type Hit, type PaintContext, type Painter } from "../paint";
 import { stack, styledText } from "./layout";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 // ─── Term facts ─────────────────────────────────────────────────────────────
 

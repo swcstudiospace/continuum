@@ -260,7 +260,7 @@ pub fn exec(
 		vp.fds.set_command_tag(Some(tag));
 	}
 	let cmd = &unit.cmds[op.a as usize];
-	omp_continuum::unfold(|| -> Option<Flow> {
+	continuum_kernel::unfold(|| -> Option<Flow> {
 		let stage = st(vp).stage;
 		match stage {
 			Stage::Expand => {
@@ -721,7 +721,7 @@ fn write_now(k: &Kernel, vp: &Vproc, chunks: &[Chunk]) -> Result<(), (usize, usi
 		};
 		let handle = vp.fds.handle(*fd);
 		let mut off = 0;
-		if omp_continuum::unfold(|| {
+		if continuum_kernel::unfold(|| {
 			if off >= bytes.len() {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -926,7 +926,7 @@ fn expand(
 		};
 		state::push_scope(&mut k.root, cx.store, vp, scope);
 	}
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if st(vp).values.len() >= cmd.assigns.len() + st(vp).keywords.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -1483,7 +1483,7 @@ fn zsh_exec_words(argv: &[BString]) -> usize {
 		return 0;
 	};
 	i += 1;
-	if omp_continuum::unfold(|| match argv.get(i) {
+	if continuum_kernel::unfold(|| match argv.get(i) {
 		Some(w) => {
 			if w.as_slice() == b"--" {
 				return Some(std::ops::ControlFlow::Break(()));
@@ -1526,7 +1526,7 @@ fn zsh_path_dirs(k: &mut Kernel, cx: &mut Cx<'_>, vp: &Vproc, name: &[u8]) -> bo
 #[inline(never)]
 fn zsh_precommands(vp: &mut Vproc) {
 	let s = st(vp);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if s.argv.len() <= 1 {
 			return Some(());
 		}
@@ -1711,7 +1711,7 @@ fn trace_zsh(
 	}
 	// zsh `execcmd`'s precommand modifiers are not shown.
 	let mut first = 0;
-	omp_continuum::unfold(|| match argv.get(first) {
+	continuum_kernel::unfold(|| match argv.get(first) {
 		Some(w) => {
 			let next_is_option = argv.get(first + 1).is_some_and(|n| n.starts_with(b"-"));
 			match w.as_slice() {
@@ -1801,7 +1801,7 @@ fn decl_name(name: &[u8]) -> bool {
 fn parsed_source(src: &[u8]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(src.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= src.len() {
 			return Some(());
 		}
@@ -1821,7 +1821,7 @@ fn parsed_source(src: &[u8]) -> Vec<u8> {
 			},
 			b'"' => {
 				let mut j = i + 1;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(j < src.len() && src[j] != b'"') {
 						return Some(());
 					}
@@ -1834,7 +1834,7 @@ fn parsed_source(src: &[u8]) -> Vec<u8> {
 			},
 			b'$' if src.get(i + 1) == Some(&b'\'') => {
 				let mut j = i + 2;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(j < src.len() && src[j] != b'\'') {
 						return Some(());
 					}
@@ -1952,7 +1952,7 @@ fn lookup(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, typeset: bool
 			.bangs
 			.iter()
 			.any(|bang| bang.vproc == vp.vpid && bang.stage == BangStage::SimpleJob);
-		let target = match omp_continuum::unfold(|| {
+		let target = match continuum_kernel::unfold(|| {
 			// Borrowed (the resolution only reads `vp`): no copy of the
 			// name per command.
 			let name = &current_argv(vp)[0];
@@ -2026,7 +2026,7 @@ fn lookup(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, typeset: bool
 				{
 					argv.remove(0);
 					shift_arrayref(arrayref);
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(argv.len() > 1 && matches!(argv[0].as_slice(), b"-p" | b"--")) {
 							return Some(());
 						}
@@ -3200,7 +3200,7 @@ fn parse_autoload(
 	let mut first = None;
 	let mut count = 0;
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::unfold(|| match parser.next_command() {
+		continuum_kernel::unfold(|| match parser.next_command() {
 			Some(cmd) => {
 				match cmd {
 					Ok(cc) => {
@@ -3292,7 +3292,7 @@ pub fn getfpfunc<E>(
 		.collect();
 	let mut search =
 		StatSearch { paths: &paths, ends: &ends, known: hashbrown::HashMap::new(), asked: 0 };
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		dirs.iter().zip(spans),
 		|(dir, span)| -> Result<std::ops::ControlFlow<_>, E> {
 			let path = &paths[span.start];
@@ -3425,7 +3425,7 @@ pub fn load_dir<E>(
 	}
 	path.extend_from_slice(dir);
 	let mut cut = path.len();
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<BString>, E> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<BString>, E> {
 		if cut > 0
 			&& let ProbeResult::Path(Some(mut real)) =
 				ask(Probe::RealPath { path: BString::from(&path[..cut]) })?
@@ -3786,7 +3786,7 @@ fn caller_warns_nested(k: &Kernel, cx: &mut Cx<'_>, vp: &Vproc) -> Result<bool, 
 	let Some(top) = state::func_scope(&k.root, cx.store, vp)? else {
 		return Ok(false);
 	};
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		(0..=top).rev(),
 		|i| -> Result<std::ops::ControlFlow<_>, StoreError> {
 			let Some(f) = state::scope_func(cx.store, vp, i)? else {
@@ -4109,7 +4109,7 @@ fn run_builtin(
 		return exec_builtin(k, vp, cx, line);
 	}
 	let mut parts = 0;
-	omp_continuum::unfold(|| -> Option<Option<Flow>> {
+	continuum_kernel::unfold(|| -> Option<Option<Flow>> {
 		let mut sc = exec::take_scratch(vp);
 		// A substitution the builtin started is done: its output joins the
 		// builtin's replay log.
@@ -4352,7 +4352,7 @@ fn exec_builtin(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, line: u32) -> O
 	let mut how = ExecAs::default();
 	let mut i = 1;
 	let mut bad = None;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let Some(a) = argv.get(i) else {
 			return Some(());
 		};
@@ -4623,7 +4623,7 @@ fn await_(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) ->
 			let mut last = st(vp).status;
 			let mut waited = None;
 			if let std::ops::ControlFlow::Break(value) =
-				omp_continuum::unfold(|| match st(vp).wait_for.first() {
+				continuum_kernel::unfold(|| match st(vp).wait_for.first() {
 					Some(&v) => {
 						// `wait -p` names the child by the pid the user knows (its
 						// program's OS pid), read before the job is forgotten.
@@ -4658,7 +4658,7 @@ fn await_(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) ->
 		},
 		Some(Awaited::AllJobs) => {
 			if let std::ops::ControlFlow::Break(value) =
-				omp_continuum::unfold(|| match st(vp).wait_for.first() {
+				continuum_kernel::unfold(|| match st(vp).wait_for.first() {
 					Some(&v) => {
 						if k.proc_collect(cx.store, v).is_some() {
 							exec::reap_coproc(k, vp, cx, v);
@@ -4756,7 +4756,7 @@ fn await_(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) ->
 			// Stops and continues come first (job control, zsh's
 			// `WUNTRACED`): the shell's own foreground job stopping is
 			// suspended; anything else waits on.
-			let exit = match omp_continuum::unfold(|| {
+			let exit = match continuum_kernel::unfold(|| {
 				let event = match &mut scratch(vp).live {
 					Live::Ext(child) => child.poll_event(&mut tcx),
 					_ => return Some(Ok(None)),
@@ -4864,7 +4864,7 @@ fn output(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, line: u32) -> Option<
 	st(vp).writes.front()?;
 	let waker = k.waker.clone();
 	let mut tcx = Context::from_waker(&waker);
-	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 		let state = st(vp);
 		let pending = state.writes.front()?;
 		if pending.off >= pending.bytes.len() {

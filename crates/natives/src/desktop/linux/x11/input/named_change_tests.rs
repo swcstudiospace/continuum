@@ -80,7 +80,11 @@ impl Fixture {
 			.expect("display");
 		let display = format!(":{}", number.trim());
 		let user = Arc::new(x11rb::connect(Some(&display)).expect("user connection").0);
-		let conn = Arc::new(x11rb::connect(Some(&display)).expect("OMP connection").0);
+		let conn = Arc::new(
+			x11rb::connect(Some(&display))
+				.expect("CONTINUUM connection")
+				.0,
+		);
 		let root = conn.setup().roots[0].root;
 		let mut input = X11Input::new(conn, root, Some(display.clone())).expect("input");
 		let mut windows = [0; 2];

@@ -7,7 +7,7 @@
  * checkout, which the normal walk never reaches.
  */
 import * as path from "node:path";
-import { getAgentDir } from "@oh-my-pi/pi-utils";
+import { getAgentDir } from "@swcstudio/continuum-utils";
 import { boundSettings, registerProvider } from "../capability";
 import { type ContextFile, contextFileCapability } from "../capability/context-file";
 import { readFile } from "../capability/fs";
@@ -15,7 +15,7 @@ import type { LoadContext, LoadResult } from "../capability/types";
 import { cfgContextFilesExtra } from "../session/context-settings";
 import { worktreeOrigin } from "../worktree/worktrees";
 import { calculateDepth, createSourceMeta, loadStandaloneContextFiles } from "./helpers";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const PROVIDER_ID = "custom-context";
 const DISPLAY_NAME = "Custom context files";
@@ -25,7 +25,7 @@ interface ConfiguredNames {
 	/**
 	 * Whether names may be read from the user agent directory. Not when a project
 	 * config supplied the list: a repository must not pull files such as
-	 * `config.yml` from `~/.omp/agent` into the prompt.
+	 * `config.yml` from `~/.continuum/agent` into the prompt.
 	 */
 	includeAgentDir: boolean;
 }

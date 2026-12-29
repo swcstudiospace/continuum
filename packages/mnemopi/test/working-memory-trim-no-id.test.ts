@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
 
-import { initBeam } from "@oh-my-pi/pi-mnemopi/core/beam";
-import { remember } from "@oh-my-pi/pi-mnemopi/core/beam/store";
-import type { BeamMemoryState } from "@oh-my-pi/pi-mnemopi/core/beam/types";
-import { openDatabase } from "@oh-my-pi/pi-mnemopi/db";
+import { initBeam } from "@swcstudio/continuum-mnemopi/core/beam";
+import { remember } from "@swcstudio/continuum-mnemopi/core/beam/store";
+import type { BeamMemoryState } from "@swcstudio/continuum-mnemopi/core/beam/types";
+import { openDatabase } from "@swcstudio/continuum-mnemopi/db";
 import { beamState, owned as closing } from "./helpers/Umnemopi1";
 
 const SESSION = "session-a";

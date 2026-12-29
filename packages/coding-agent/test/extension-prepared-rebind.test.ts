@@ -1,17 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { bindPreparedExtensions, loadExtensions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import type { ExtensionAPI, ExtensionFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { initializeExtensions } from "@oh-my-pi/pi-coding-agent/modes/runtime-init";
-import { createWarpEventBridgeExtension } from "@oh-my-pi/pi-coding-agent/modes/warp-events";
-import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import {
+	bindPreparedExtensions,
+	loadExtensions,
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import type { ExtensionAPI, ExtensionFactory } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { initializeExtensions } from "@swcstudio/continuum-coding-agent/modes/runtime-init";
+import { createWarpEventBridgeExtension } from "@swcstudio/continuum-coding-agent/modes/warp-events";
+import { createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const authStorages: AuthStorage[] = [];
 const originalWarpProtocolVersion = process.env.WARP_CLI_AGENT_PROTOCOL_VERSION;
@@ -37,13 +40,13 @@ function warpEventSessionIds(writes: readonly unknown[][]): unknown[] {
 
 describe("prepared extension rebinding", () => {
 	it("binds a fresh session extension without evaluating the module again", async () => {
-		await using dir = await TempDir.create("omp-prepared-extension-");
+		await using dir = await TempDir.create("continuum-prepared-extension-");
 		const directory = dir.path();
 		const parentDirectory = path.join(directory, "parent");
 		const childDirectory = path.join(directory, "child");
 		await Promise.all([fs.mkdir(parentDirectory), fs.mkdir(childDirectory)]);
 		const extensionPath = path.join(directory, "counter.ts");
-		const counterKey = `__omp_prepared_extension_${crypto.randomUUID().replaceAll("-", "")}`;
+		const counterKey = `__continuum_prepared_extension_${crypto.randomUUID().replaceAll("-", "")}`;
 		const bindingsKey = `${counterKey}_bindings`;
 		await Bun.write(
 			extensionPath,
@@ -88,7 +91,7 @@ describe("prepared extension rebinding", () => {
 	});
 
 	it("rebinds SDK inline factories in in-process children but keeps the Warp bridge on the top-level session", async () => {
-		await using dir = await TempDir.create("omp-prepared-inline-");
+		await using dir = await TempDir.create("continuum-prepared-inline-");
 		const directory = dir.path();
 		const authStorage = await AuthStorage.create(":memory:");
 		authStorages.push(authStorage);

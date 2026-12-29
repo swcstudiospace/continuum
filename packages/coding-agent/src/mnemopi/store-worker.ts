@@ -2,7 +2,7 @@
  * Mnemopi store worker thread: owns the SQLite connections of every bank the
  * process opens and serves their operations (`./store-protocol`), so recall,
  * retention and consolidation never block the TUI's event loop (#22061).
- * Spawned by `./bank` through the CLI host's `__omp_worker_mnemopi_store`
+ * Spawned by `./bank` through the CLI host's `__continuum_worker_mnemopi_store`
  * selector, or loaded directly outside a CLI host.
  *
  * Host callbacks in bank options (the memory LLM, API key resolvers, failure
@@ -11,10 +11,10 @@
  * they block this thread, never main, until main answers.
  */
 import { MessagePort, parentPort } from "node:worker_threads";
-import { installGlobalProxyFetch } from "@oh-my-pi/pi-ai/utils/proxy";
-import type { Mnemopi } from "@oh-my-pi/pi-mnemopi";
-import { logger } from "@oh-my-pi/pi-utils";
-import { consumeWorkerInbox } from "@oh-my-pi/pi-utils/worker-host";
+import { installGlobalProxyFetch } from "@swcstudio/continuum-ai/utils/proxy";
+import type { Mnemopi } from "@swcstudio/continuum-mnemopi";
+import { logger } from "@swcstudio/continuum-utils";
+import { consumeWorkerInbox } from "@swcstudio/continuum-utils/worker-host";
 import { type RpcFrame, RpcLink, type RpcServe } from "../thread/rpc";
 import { loadMnemopi } from "./module";
 import {
@@ -27,7 +27,7 @@ import {
 	type MnemopiStoredMemoryRow,
 } from "./store-protocol";
 
-// Hosted embedding and LLM requests run here; this realm has its own `fetch` to route through PI_PROXY.
+// Hosted embedding and LLM requests run here; this realm has its own `fetch` to route through CONTINUUM_PROXY.
 installGlobalProxyFetch();
 
 if (!parentPort) throw new Error("mnemopi store worker: missing parentPort");

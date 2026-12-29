@@ -3,8 +3,8 @@ import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getOrCreateSnapshot } from "@oh-my-pi/pi-coding-agent/utils/shell-snapshot";
-import { procmgr } from "@oh-my-pi/pi-utils";
+import { getOrCreateSnapshot } from "@swcstudio/continuum-coding-agent/utils/shell-snapshot";
+import { procmgr } from "@swcstudio/continuum-utils";
 import fnEnvHelper from "../src/utils/shell-snapshot-fn-env.sh" with { type: "text" };
 
 // macOS ships bash at `/bin/bash`, not `/usr/bin/bash`; resolve a real bash as
@@ -19,16 +19,16 @@ const HELPER_BASH = process.platform === "win32" ? procmgr.resolveWindowsShell()
 /** Mirrors the per-uid snapshot dir name computed in `getOrCreateSnapshot`. */
 function snapshotDirIn(tmpRoot: string): string {
 	const uid = process.getuid?.();
-	return path.join(tmpRoot, uid === undefined ? "omp-shell-snapshots" : `omp-shell-snapshots-${uid}`);
+	return path.join(tmpRoot, uid === undefined ? "continuum-shell-snapshots" : `continuum-shell-snapshots-${uid}`);
 }
 
-// `__omp_emit_referenced_exports` (shell-snapshot-fn-env.sh) re-exports env vars that
+// `__continuum_emit_referenced_exports` (shell-snapshot-fn-env.sh) re-exports env vars that
 // snapshotted functions reference. mise's `mise()` function expands `$__MISE_EXE`; the
 // snapshot used to drop that var, so replay ran `command "" "$@"` (issue #3470).
 describe("shell-snapshot fn-env helper", () => {
 	/** Feed function definitions to the helper under `env` and return what it printed. */
 	async function emitExports(funcs: string[], env: Record<string, string>): Promise<string> {
-		const child = Bun.spawn([HELPER_BASH, "-c", `${fnEnvHelper}\n__omp_emit_referenced_exports`], {
+		const child = Bun.spawn([HELPER_BASH, "-c", `${fnEnvHelper}\n__continuum_emit_referenced_exports`], {
 			env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...env },
 			stdin: "pipe",
 			stdout: "pipe",
@@ -109,7 +109,7 @@ describe("getOrCreateSnapshot", () => {
 	let originalTmpDir: string | undefined;
 
 	beforeEach(async () => {
-		testRoot = await fs.mkdtemp(path.join(os.tmpdir(), "omp-snap-"));
+		testRoot = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-snap-"));
 		originalTmpDir = process.env.TMPDIR;
 		process.env.TMPDIR = testRoot;
 	});
@@ -129,7 +129,7 @@ describe("getOrCreateSnapshot", () => {
 	 */
 	async function snapshotOf(rc: string[]): Promise<string> {
 		await fs.writeFile(path.join(testRoot, ".bashrc"), `${rc.join("\n")}\n`);
-		const shellLink = path.join(testRoot, "bash-omp");
+		const shellLink = path.join(testRoot, "bash-continuum");
 		await fs.symlink(REAL_BASH, shellLink);
 		const snapshotPath = await getOrCreateSnapshot(shellLink, env());
 		if (!snapshotPath) throw new Error("Expected a snapshot");
@@ -248,7 +248,7 @@ describe("getOrCreateSnapshot", () => {
 	it.skipIf(posixBash)(
 		"shares one in-flight creation across concurrent callers (no orphaned snapshot files)",
 		async () => {
-			const shellLink = path.join(testRoot, "bash-omp-inflight");
+			const shellLink = path.join(testRoot, "bash-continuum-inflight");
 			await fs.symlink(REAL_BASH, shellLink);
 			const [first, second] = await Promise.all([
 				getOrCreateSnapshot(shellLink, env()),
@@ -277,7 +277,7 @@ describe("getOrCreateSnapshot", () => {
 		async () => {
 			// Regression: an unusable snapshot dir (in the field, owned by another account) threw EACCES
 			// out of `getOrCreateSnapshot` and killed every bash call; an unwritable parent pins the guard.
-			const shellLink = path.join(testRoot, "bash-omp-eacces");
+			const shellLink = path.join(testRoot, "bash-continuum-eacces");
 			await fs.symlink(REAL_BASH, shellLink);
 			await fs.chmod(testRoot, 0o500);
 			expect(await getOrCreateSnapshot(shellLink, env())).toBeNull();

@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
-import { disposeAllVmContexts } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import { buildAriaSnapshotScript } from "@oh-my-pi/pi-coding-agent/tools/browser";
-import { CmuxTab } from "@oh-my-pi/pi-coding-agent/tools/browser/cmux/cmux-tab";
-import { CmuxSocketClient } from "@oh-my-pi/pi-coding-agent/tools/browser/cmux/socket-client";
-import { releaseAllTabs } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
+import { disposeAllVmContexts } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import { buildAriaSnapshotScript } from "@swcstudio/continuum-coding-agent/tools/browser";
+import { CmuxTab } from "@swcstudio/continuum-coding-agent/tools/browser/cmux/cmux-tab";
+import { CmuxSocketClient } from "@swcstudio/continuum-coding-agent/tools/browser/cmux/socket-client";
+import { releaseAllTabs } from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
 import { browserHarness, browserValue, htmlUrl } from "../helpers/Ucodingagen5";
 import { chromiumAvailable } from "./chromium-probe";
 

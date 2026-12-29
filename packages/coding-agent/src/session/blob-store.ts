@@ -7,16 +7,16 @@ import {
 	BLOB_PREFIX,
 	isBlobRef,
 	parseBlobRef as parseCanonicalBlobRef,
-} from "@oh-my-pi/pi-ai/utils/blob-ref";
-import { isEexist, isEnoent, logger, Snowflake } from "@oh-my-pi/pi-utils";
-import type { BlobFiles } from "@oh-my-pi/pi-tui/native/blobs";
-import type { LazyFrameData } from "@oh-my-pi/snapcompact";
+} from "@swcstudio/continuum-ai/utils/blob-ref";
+import { isEexist, isEnoent, logger, Snowflake } from "@swcstudio/continuum-utils";
+import type { BlobFiles } from "@swcstudio/continuum-tui/native/blobs";
+import type { LazyFrameData } from "@swcstudio/continuum-snapcompact";
 
 export { BLOB_HASH_RE, isBlobRef };
 
 /**
  * A reused blob older than this gets its mtime refreshed (metadata only, never
- * its bytes) so `omp gc`'s write-grace window still covers a blob whose new
+ * its bytes) so `continuum gc`'s write-grace window still covers a blob whose new
  * reference has not reached a session file yet. Younger blobs are left alone.
  */
 const BLOB_REUSE_TOUCH_MS = 60_000;
@@ -24,7 +24,7 @@ const BLOB_REUSE_TOUCH_MS = 60_000;
 /**
  * Staging file an atomic blob or sidecar write renames into place:
  * `.<hash>[.<ext>].<snowflake>.tmp`. Only a killed or crashed writer leaves one
- * behind, so `omp gc` removes the ones older than its write grace.
+ * behind, so `continuum gc` removes the ones older than its write grace.
  */
 export const BLOB_STAGING_RE = /^\.[a-f0-9]{64}(?:\.[A-Za-z0-9][A-Za-z0-9._-]{0,31})?\.[0-9a-f]{16}\.tmp$/;
 
@@ -364,7 +364,7 @@ export function terminalBlobFiles(store: BlobStore): BlobFiles {
  * single choke point that keeps every resolution path confined to the blob dir:
  * `get`/`getSync` feed this value into `path.join(this.dir, hash)`, so an
  * unvalidated `../` suffix would otherwise escape the store and read arbitrary files.
- * The prefix and hash grammar come from `@oh-my-pi/pi-ai/utils/blob-ref`.
+ * The prefix and hash grammar come from `@swcstudio/continuum-ai/utils/blob-ref`.
  */
 export function parseBlobRef(data: string): string | null {
 	if (!isBlobRef(data)) return null;

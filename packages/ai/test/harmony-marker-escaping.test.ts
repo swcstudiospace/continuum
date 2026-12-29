@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { convertCodexResponsesMessages } from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
-import type { ResponseInput } from "@oh-my-pi/pi-ai/providers/openai-responses-wire";
-import { buildResponsesInput } from "@oh-my-pi/pi-ai/providers/openai-shared";
-import type { AssistantMessage, Message, Model, ModelSpec } from "@oh-my-pi/pi-ai/types";
-import { createOpenAIResponsesHistoryPayload } from "@oh-my-pi/pi-ai/utils";
+import { convertCodexResponsesMessages } from "@swcstudio/continuum-ai/providers/openai-codex-responses";
+import type { ResponseInput } from "@swcstudio/continuum-ai/providers/openai-responses-wire";
+import { buildResponsesInput } from "@swcstudio/continuum-ai/providers/openai-shared";
+import type { AssistantMessage, Message, Model, ModelSpec } from "@swcstudio/continuum-ai/types";
+import { createOpenAIResponsesHistoryPayload } from "@swcstudio/continuum-ai/utils";
 import { createCodexModel } from "./helpers";
 import { assistantMessage, testModel, toolResultMessage } from "./helpers/uai2";
 
@@ -32,7 +32,7 @@ function poisonedHistory(): Message[] {
 	return [
 		{ role: "user", timestamp: 0, content: `please summarize ${MARKER} marker` },
 		codexTurn([{ type: "toolCall", id: "call_1", name: "grep", arguments: { pattern: "channel" } }]),
-		toolResultMessage("call_1", `omp://toolconv/harmony.md: ${MARKER}\nmore docs`, { toolName: "grep" }),
+		toolResultMessage("call_1", `continuum://toolconv/harmony.md: ${MARKER}\nmore docs`, { toolName: "grep" }),
 	];
 }
 

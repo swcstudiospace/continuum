@@ -6,12 +6,12 @@
  * both read {@link UsageDashboardModel}.
  */
 import * as os from "node:os";
-import { resolveUsedFraction, type UsageLimit, type UsageReport } from "@oh-my-pi/pi-ai";
-import { signal, untrack } from "@oh-my-pi/pi-tui";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import { formatDuration, sanitizeText } from "@oh-my-pi/pi-utils";
+import { resolveUsedFraction, type UsageLimit, type UsageReport } from "@swcstudio/continuum-ai";
+import { signal, untrack } from "@swcstudio/continuum-tui";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
+import { formatDuration, sanitizeText } from "@swcstudio/continuum-utils";
 import type { UnavailableUsageAccount } from "../../../modes/view-model/overlays/usage-dashboard";
-import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
+import { providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
 import { formatCodexUsageReportLabel } from "../../../slash-commands/helpers/active-oauth-account";
 import { formatRemainingOnlyTotal, isUsedOnlyAbsoluteAmount } from "../../../slash-commands/helpers/usage-amounts";
 import {
@@ -25,7 +25,7 @@ import {
 } from "../../../session/usage-display";
 import type { AiuTotals } from "../../../session/aiu-billing";
 import { listKeyId } from "../../../config/keybindings/matchers";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export type { UnavailableUsageAccount };
 

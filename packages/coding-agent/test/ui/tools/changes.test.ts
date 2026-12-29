@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
 import { fileChangeCalls } from "../../../src/session/transcript/file-change-calls";
 import "../../../src/ui/styles/tools/index";
 import "../../../src/ui/tools/index";

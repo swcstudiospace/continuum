@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { checkPythonSetup } from "../src/cli/setup-cli";
 import { Settings } from "../src/config/settings";
 import { restoreEnvValue } from "./helpers/settings-test-state";
@@ -18,7 +18,7 @@ async function runSetup(cwd: string, setupArgs: string[], overrides?: NodeJS.Pro
 		...process.env,
 		...overrides,
 		NO_COLOR: "1",
-		PI_CODING_AGENT_DIR: path.join(cwd, "agent"),
+		CONTINUUM_CODING_AGENT_DIR: path.join(cwd, "agent"),
 	};
 	for (const name of ACTIVE_PYTHON_ENV_VARS) delete env[name];
 	const proc = Bun.spawn([process.execPath, cliEntry, "setup", ...setupArgs], {
@@ -62,12 +62,12 @@ function hideActivePythonEnv(): () => void {
 
 const posixIt = it.skipIf(process.platform === "win32");
 
-describe("omp setup", () => {
+describe("continuum setup", () => {
 	let projectDir: TempDir;
 	let cwd: string;
 
 	beforeEach(() => {
-		projectDir = TempDir.createSync("omp-setup-python-");
+		projectDir = TempDir.createSync("continuum-setup-python-");
 		cwd = projectDir.path();
 	});
 
@@ -78,7 +78,7 @@ describe("omp setup", () => {
 
 	posixIt("python probes the project-configured interpreter instead of the PATH interpreter", async () => {
 		const interpreter = await stubPython(path.join(cwd, "configured-python"), 0);
-		await Bun.write(path.join(cwd, ".omp", "config.yml"), `python:\n  interpreter: ${interpreter}\n`);
+		await Bun.write(path.join(cwd, ".continuum", "config.yml"), `python:\n  interpreter: ${interpreter}\n`);
 		const result = await runSetup(cwd, ["python", "--json"]);
 		expect(result.error).toBe("");
 		expect(result.exitCode).toBe(0);
@@ -125,8 +125,8 @@ describe("omp setup", () => {
 
 	posixIt("python does not let the global probe bypass skip setup validation", async () => {
 		const interpreter = await stubPython(path.join(cwd, "configured-python"), 23);
-		const previousSkipCheck = process.env.PI_PYTHON_SKIP_CHECK;
-		process.env.PI_PYTHON_SKIP_CHECK = "1";
+		const previousSkipCheck = process.env.CONTINUUM_PYTHON_SKIP_CHECK;
+		process.env.CONTINUUM_PYTHON_SKIP_CHECK = "1";
 		try {
 			expect(await checkPythonSetup(cwd, interpreter)).toMatchObject({
 				available: false,
@@ -134,7 +134,7 @@ describe("omp setup", () => {
 				usingManagedEnv: false,
 			});
 		} finally {
-			restoreEnvValue("PI_PYTHON_SKIP_CHECK", previousSkipCheck);
+			restoreEnvValue("CONTINUUM_PYTHON_SKIP_CHECK", previousSkipCheck);
 		}
 	});
 

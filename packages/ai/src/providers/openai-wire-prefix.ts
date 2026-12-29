@@ -3,7 +3,7 @@
  * Responses and Codex transports.
  */
 
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export type OpenAIWireApi = "openai-responses" | "azure-openai-responses" | "openai-codex-responses";
 

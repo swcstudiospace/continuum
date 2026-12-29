@@ -5,16 +5,16 @@
  * reprogrammed; `ctx` / `session` overrides merge over the defaults.
  */
 import { vi } from "bun:test";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import { legacyTextToRichText } from "@oh-my-pi/pi-coding-agent/atoms";
-import type { KeybindingsConfig } from "@oh-my-pi/pi-coding-agent/config/keybindings/config-file";
-import { KeybindingsManager } from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { RequestMonitor } from "@oh-my-pi/pi-coding-agent/session/request-trace";
-import type { KeyEvent, UiNode } from "@oh-my-pi/pi-tui";
-import type { InputEvent } from "@oh-my-pi/pi-tui/driver/index";
-import type { RichTextPart } from "@oh-my-pi/pi-wire";
+import type { ImageContent } from "@swcstudio/continuum-ai";
+import { legacyTextToRichText } from "@swcstudio/continuum-coding-agent/atoms";
+import type { KeybindingsConfig } from "@swcstudio/continuum-coding-agent/config/keybindings/config-file";
+import { KeybindingsManager } from "@swcstudio/continuum-coding-agent/config/keybindings/keybindings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { RequestMonitor } from "@swcstudio/continuum-coding-agent/session/request-trace";
+import type { KeyEvent, UiNode } from "@swcstudio/continuum-tui";
+import type { InputEvent } from "@swcstudio/continuum-tui/driver/index";
+import type { RichTextPart } from "@swcstudio/continuum-wire";
 import { Composer } from "../../src/ui/composer/composer";
 import { createInputHarness } from "./input-harness";
 

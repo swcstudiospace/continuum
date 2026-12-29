@@ -3,20 +3,20 @@ import { heapStats } from "bun:jsc";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import {
 	type CommitOutcome,
 	type CommitRequest,
 	commitSelection,
-} from "@oh-my-pi/pi-coding-agent/commit/selective/apply";
-import { createDraft, type Draft, type DraftSource } from "@oh-my-pi/pi-coding-agent/commit/selective/draft";
-import { ChangeJournal } from "@oh-my-pi/pi-coding-agent/commit/selective/journal";
-import { createCommitPrelude } from "@oh-my-pi/pi-coding-agent/commit/selective/prelude-definition";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import type { VcsGitRepo } from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { $which } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/commit/selective/apply";
+import { createDraft, type Draft, type DraftSource } from "@swcstudio/continuum-coding-agent/commit/selective/draft";
+import { ChangeJournal } from "@swcstudio/continuum-coding-agent/commit/selective/journal";
+import { createCommitPrelude } from "@swcstudio/continuum-coding-agent/commit/selective/prelude-definition";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/sdk";
+import type { VcsGitRepo } from "@swcstudio/continuum-natives";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { $which } from "@swcstudio/continuum-utils";
 import { cleanupTempDirs, commitFiles, git, initRepo, tempDir, trackTempPath } from "./helpers/tcodingagen38";
 
 afterEach(async () => {
@@ -63,8 +63,8 @@ async function jj(cwd: string, args: readonly string[]): Promise<void> {
 
 /** Repository without commits, with helpers that edit files the way agent edit tools do: journaled. */
 async function emptyRepo() {
-	const root = await tempDir("omp-selective-");
-	const artifacts = await tempDir("omp-selective-artifacts-");
+	const root = await tempDir("continuum-selective-");
+	const artifacts = await tempDir("continuum-selective-artifacts-");
 	// Drafts convert content in-process, reading the developer's global config, where `core.autocrlf` may be set.
 	await initRepo(root);
 	const journal = ChangeJournal.at(artifacts);
@@ -281,8 +281,8 @@ describe("selective commit flow", () => {
 		const head = await repo.head();
 		await installHook(repo.root, "pre-commit", [
 			// oxlint-disable-next-line no-template-curly-in-string -- shell parameter expansion, not a JS template
-			'printf \'%s|%s|%s\\n\' "$PI_SESSION_ID" "${PI_SESSION_FILE-<unset>}" "$PI_TOOL_CALL_ID" > "$GIT_DIR/hook-session"',
-			'[ "$PI_SESSION_ID" = "session-active" ] || { echo "wrong session: $PI_SESSION_ID" >&2; exit 37; }',
+			'printf \'%s|%s|%s\\n\' "$CONTINUUM_SESSION_ID" "${CONTINUUM_SESSION_FILE-<unset>}" "$CONTINUUM_TOOL_CALL_ID" > "$GIT_DIR/hook-session"',
+			'[ "$CONTINUUM_SESSION_ID" = "session-active" ] || { echo "wrong session: $CONTINUUM_SESSION_ID" >&2; exit 37; }',
 		]);
 		await repo.edit({ "sample.txt": "after\n" });
 
@@ -314,7 +314,7 @@ describe("selective commit flow", () => {
 		const names = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"];
 		for (const name of names) {
 			await installHook(repo.root, name, [
-				`printf '%s|%s|%s|%s|%s\\n' "$0" "$GIT_EDITOR" "$OMPCODE" "$CLAUDECODE" "$PI_SESSION_ID" >> "$GIT_DIR/hook-log"`,
+				`printf '%s|%s|%s|%s|%s\\n' "$0" "$GIT_EDITOR" "$CONTINUUMCODE" "$CLAUDECODE" "$CONTINUUM_SESSION_ID" >> "$GIT_DIR/hook-log"`,
 			]);
 		}
 		await repo.edit({ "sample.txt": "after\n" });
@@ -568,7 +568,7 @@ describe("selective commit flow", () => {
 				'[ -z "$(git diff --name-only)" ]',
 				"git add kept/inside",
 				"git sparse-checkout reapply --sparse-index",
-				'git ls-files --sparse > "$GIT_DIR/omp-hook-sparse.txt"',
+				'git ls-files --sparse > "$GIT_DIR/continuum-hook-sparse.txt"',
 			].join("\n") + "\n",
 		);
 		await fs.chmod(hook, 0o755);
@@ -577,7 +577,10 @@ describe("selective commit flow", () => {
 		await repo.commit(await repo.draft(), "fix: sparse commit");
 
 		// The hook really did hand write_index_tree a collapsed `away/` directory entry.
-		expect((await repo.read(".git/omp-hook-sparse.txt")).trim().split("\n").sort()).toEqual(["away/", "kept/inside"]);
+		expect((await repo.read(".git/continuum-hook-sparse.txt")).trim().split("\n").sort()).toEqual([
+			"away/",
+			"kept/inside",
+		]);
 		expect(await repo.git("show", "HEAD:kept/inside")).toBe("after\n");
 		expect(await sorted("ls-tree", "-r", "--name-only", "HEAD")).toEqual([
 			"away/deep/outside",
@@ -1187,7 +1190,7 @@ describe("selective commit flow", () => {
 
 		it("commits clean-filtered whole files from the bytes captured at draft time", async () => {
 			const repo = await emptyRepo();
-			const script = path.join(await tempDir("omp-clean-filter-"), "clean.sh");
+			const script = path.join(await tempDir("continuum-clean-filter-"), "clean.sh");
 			// logo.bin stands in for a Git LFS file; wide.dat is not valid UTF-8 and its attribute turns CRLF into LF.
 			await Bun.write(script, "#!/bin/sh\nprintf 'pointer:'\ncat\n");
 			// Git runs the filter through `sh -c`, which would eat a Windows path's backslashes unquoted.

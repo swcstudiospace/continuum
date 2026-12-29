@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { parseArgs, validateGoalLaunch, validateGoalStartup } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { CliUsageError } from "@oh-my-pi/pi-coding-agent/cli/usage-error";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { clearOmpExtensionCliRoots } from "@oh-my-pi/pi-coding-agent/discovery/omp-extension-roots";
-import { createSessionManager, runRootCommand } from "@oh-my-pi/pi-coding-agent/main";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { setInteractiveHost, TempDir } from "@oh-my-pi/pi-utils";
+import { parseArgs, validateGoalLaunch, validateGoalStartup } from "@swcstudio/continuum-coding-agent/cli/args";
+import { CliUsageError } from "@swcstudio/continuum-coding-agent/cli/usage-error";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { clearContinuumExtensionCliRoots } from "@swcstudio/continuum-coding-agent/discovery/continuum-extension-roots";
+import { createSessionManager, runRootCommand } from "@swcstudio/continuum-coding-agent/main";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { setInteractiveHost, TempDir } from "@swcstudio/continuum-utils";
 
 const cliEntry = path.resolve(import.meta.dir, "../src/cli.ts");
 
@@ -33,7 +33,7 @@ function writeSourceSession(dir: string): string {
 
 /** Run the root command as an interactive launch, recording which session-resolution side channels it touched. */
 async function launchInteractive(rawArgs: string[]): Promise<{ thrown: unknown; touched: string[] }> {
-	using authDir = TempDir.createSync("omp-goal-auth-");
+	using authDir = TempDir.createSync("continuum-goal-auth-");
 	const authStorage = await AuthStorage.create(path.join(authDir.path(), "auth.db"));
 	const touched: string[] = [];
 	const parsed = { ...parseArgs(rawArgs), noExtensions: true, noSkills: true, noRules: true, noLsp: true };
@@ -74,7 +74,7 @@ async function launchInteractive(rawArgs: string[]): Promise<{ thrown: unknown; 
 }
 
 // `runRootCommand` registers the CLI's extension roots (`--no-extensions` → explicit-only) process-wide.
-afterEach(() => clearOmpExtensionCliRoots());
+afterEach(() => clearContinuumExtensionCliRoots());
 
 describe("--goal launch option", () => {
 	it.each([
@@ -92,7 +92,7 @@ describe("--goal launch option", () => {
 	});
 
 	it("rejects a non-interactive fork before writing the forked session", async () => {
-		using dir = TempDir.createSync("omp-goal-fork-print-");
+		using dir = TempDir.createSync("continuum-goal-fork-print-");
 		const source = writeSourceSession(dir.path());
 		const result = await launch(
 			["--no-extensions", "--session-dir", dir.path(), "--fork", source, "-p", "--goal", "do thing"],
@@ -104,7 +104,7 @@ describe("--goal launch option", () => {
 	}, 30_000);
 
 	it("rejects resume, fork, and import shapes before session resolution acts on them", async () => {
-		using dir = TempDir.createSync("omp-goal-fork-tty-");
+		using dir = TempDir.createSync("continuum-goal-fork-tty-");
 		const source = writeSourceSession(dir.path());
 		for (const shape of [
 			["--fork", source],
@@ -139,7 +139,7 @@ describe("--goal launch option", () => {
 	});
 
 	it("starts a fresh goal instead of implicitly resuming a previous transcript", async () => {
-		using dir = TempDir.createSync("omp-goal-resume-");
+		using dir = TempDir.createSync("continuum-goal-resume-");
 		const previous = SessionManager.inMemory();
 		previous.appendMessage({ role: "user", content: "Earlier conversation", timestamp: Date.now() });
 		const resume = vi.spyOn(SessionManager, "continueRecent").mockResolvedValue(previous);

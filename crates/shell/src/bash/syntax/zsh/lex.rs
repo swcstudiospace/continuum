@@ -272,7 +272,7 @@ pub fn ident_end(s: &[u8], from: usize, wide: bool) -> usize {
 		return from + tail(s, from).iter().take_while(|&&c| iident(c)).count();
 	}
 	let mut i = from;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
@@ -312,7 +312,7 @@ pub fn mb_metacharlenconv(s: &[u8], i: usize) -> (usize, Option<u32>) {
 	}
 	let mut decoder = Utf8Decoder::new();
 	let mut pos = i;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if pos >= s.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -350,7 +350,7 @@ pub fn skipparens(inpar: u8, outpar: u8, s: &[u8], at: &mut usize) -> i32 {
 		return -1;
 	}
 	let mut level = 1;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		*at += 1;
 		let Some(&c) = s.get(*at) else {
 			return Some(());
@@ -408,7 +408,7 @@ pub(super) fn plain(s: &[u8]) -> Vec<u8> {
 pub(super) fn munge_terminator(s: &[u8]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
@@ -436,7 +436,7 @@ pub(super) fn munge_terminator(s: &[u8]) -> Vec<u8> {
 /// `GETKEYS_DOLLARS_QUOTE` that a terminator can use; returns the index
 /// after the closing `Snull`.
 fn dollar_quote(text: &[u8], mut pos: usize, out: &mut Vec<u8>) -> usize {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(pos < text.len() && text[pos] != SNULL) {
 			return Some(());
 		}
@@ -473,7 +473,7 @@ fn dollar_quote(text: &[u8], mut pos: usize, out: &mut Vec<u8>) -> usize {
 		} else if esc == b'x' {
 			let mut val = 0u8;
 			let mut count = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(count < 2 && pos < text.len() && text[pos].is_ascii_hexdigit()) {
 					return Some(());
 				}
@@ -486,7 +486,7 @@ fn dollar_quote(text: &[u8], mut pos: usize, out: &mut Vec<u8>) -> usize {
 		} else if (b'0'..=b'7').contains(&esc) {
 			let mut val = u32::from(esc - b'0');
 			let mut count = 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(count < 3 && pos < text.len() && (b'0'..=b'7').contains(&text[pos])) {
 					return Some(());
 				}
@@ -1159,7 +1159,7 @@ impl<'s> Ctx<'s> {
 		if self.lexstop {
 			return b' ';
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let top = self.top;
 			let src0 = self.src_off();
 			let Some(f) = self.frames.get_mut(top) else {
@@ -1265,23 +1265,25 @@ impl<'s> Ctx<'s> {
 	/// an alias expansion was pushed, the popped alias frames above become
 	/// current again (marking their aliases in use).
 	fn restore_aliases(&mut self) {
-		omp_continuum::unfold(|| match (self.frames.get(self.top), self.frames.get(self.top + 1)) {
-			(Some(cur), Some(next)) => {
-				let below = if cur.restored {
-					(cur.buf.len(), false)
-				} else {
-					(cur.pos, cur.half)
-				};
-				if !next.alcont || next.below != below {
-					return Some(());
-				}
-				self.top += 1;
-				if let Some(f) = self.frames.get_mut(self.top) {
-					f.restored = true;
-				}
-				None
-			},
-			_ => Some(()),
+		continuum_kernel::unfold(|| {
+			match (self.frames.get(self.top), self.frames.get(self.top + 1)) {
+				(Some(cur), Some(next)) => {
+					let below = if cur.restored {
+						(cur.buf.len(), false)
+					} else {
+						(cur.pos, cur.half)
+					};
+					if !next.alcont || next.below != below {
+						return Some(());
+					}
+					self.top += 1;
+					if let Some(f) = self.frames.get_mut(self.top) {
+						f.restored = true;
+					}
+					None
+				},
+				_ => Some(()),
+			}
 		});
 	}
 
@@ -1433,7 +1435,7 @@ impl<'s> Ctx<'s> {
 			return;
 		}
 		self.lx.last_hi = self.lx.hi;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.ps.inrepeat > 0 {
 				self.ps.inrepeat += 1;
 			}
@@ -1474,7 +1476,7 @@ impl<'s> Ctx<'s> {
 		let mut ec = b'-';
 		let mut read = Vec::new();
 		let mut ret = false;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let c = self.hgetc();
 			if self.lexstop {
 				self.lexstop = false;
@@ -1493,7 +1495,7 @@ impl<'s> Ctx<'s> {
 			}
 			None
 		});
-		omp_continuum::unfold(|| match read.pop() {
+		continuum_kernel::unfold(|| match read.pop() {
 			Some(c) => {
 				self.hungetc(c);
 				None
@@ -1507,10 +1509,10 @@ impl<'s> Ctx<'s> {
 	#[allow(clippy::cognitive_complexity, reason = "a direct port of zsh's gettok")]
 	fn gettok(&mut self) -> T {
 		let mut peekfd: i32 = -1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			self.lx.has_str = false;
 			let mut c = self.hgetc();
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !iblank(c) || self.lexstop {
 					return Some(());
 				}
@@ -1586,7 +1588,7 @@ impl<'s> Ctx<'s> {
 					self.lx.has_str = true;
 					self.add(c);
 				}
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					c = self.hgetc();
 					if c == b'\n' || self.lexstop {
 						return Some(());
@@ -1841,7 +1843,7 @@ impl<'s> Ctx<'s> {
 		}
 		self.hungetc(c);
 		self.lexstop = false;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.lx.buf.len() <= oldlen || self.errflag {
 				return Some(());
 			}
@@ -1915,7 +1917,7 @@ impl<'s> Ctx<'s> {
 		}
 		// One byte of the word per step: `Some(None)` ends the word,
 		// `Some(Some(t))` is the token to return at once.
-		let early = omp_continuum::unfold(|| -> Option<Option<T>> {
+		let early = continuum_kernel::unfold(|| -> Option<Option<T>> {
 			let inbl = inblank(c);
 			if fdpar && !inbl && c != b')' {
 				fdpar = false;
@@ -2144,7 +2146,7 @@ impl<'s> Ctx<'s> {
 						self.hungetc(e);
 						if self.isnumglob() {
 							self.add(INANG);
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								c = self.hgetc();
 								if c == b'>' || self.lexstop {
 									return Some(());
@@ -2188,7 +2190,7 @@ impl<'s> Ctx<'s> {
 							let mut t;
 							if buf.first().is_some_and(u8::is_ascii_digit) {
 								t = 1;
-								omp_continuum::unfold(|| {
+								continuum_kernel::unfold(|| {
 									if !(t < buf.len() && buf[t].is_ascii_digit()) {
 										return Some(());
 									}
@@ -2242,8 +2244,8 @@ impl<'s> Ctx<'s> {
 						let strquote = self.lx.buf.last() == Some(&STRING);
 						self.add(SNULL);
 						self.cmdpush(CS_QUOTE);
-						let Some(e) = omp_continuum::unfold(|| {
-							omp_continuum::unfold(|| {
+						let Some(e) = continuum_kernel::unfold(|| {
+							continuum_kernel::unfold(|| {
 								c = self.hgetc();
 								if c == b'\'' || self.lexstop {
 									return Some(());
@@ -2309,7 +2311,7 @@ impl<'s> Ctx<'s> {
 						self.add(TICK);
 						self.cmdpush(CS_BQUOTE);
 						self.setparbegin();
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							c = self.hgetc();
 							if c == b'`' || self.lexstop {
 								return Some(());
@@ -2404,7 +2406,7 @@ impl<'s> Ctx<'s> {
 			&& self
 				.zle
 				.is_some_and(|z| z.zlemetacs > z.zlemetall + z.addedx - self.inbufct());
-		let c = omp_continuum::unfold(|| {
+		let c = continuum_kernel::unfold(|| {
 			let mut c = self.hgetc();
 			let more = (c != endchar || bct > 0 || (math && (pct > 0 || brct > 0)) || intick > 0)
 				&& !self.lexstop;
@@ -2414,7 +2416,7 @@ impl<'s> Ctx<'s> {
 			// `continue` of zsh's loop: the byte is dropped.
 			let mut skip = false;
 			// `goto cont` re-dispatches the byte after a backslash.
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				match c {
 					b'\\' => {
 						c = self.hgetc();
@@ -2588,7 +2590,7 @@ impl<'s> Ctx<'s> {
 		let ok = self.parse_event_nested(T::Outpar) && self.lx.tok == T::Outpar;
 		if !ok {
 			// zsh reads the rest of a string input raw.
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if self.lexstop {
 					return Some(());
 				}
@@ -2746,17 +2748,17 @@ impl<'s> Ctx<'s> {
 	fn gethere(&mut self, h: &PendingDoc) -> Vec<u8> {
 		let term = metafy(&h.delim);
 		let mut buf: Vec<u8> = Vec::new();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let t = buf.len();
 			let mut c = self.hgetc();
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(c == b'\t' && h.strip) {
 					return Some(());
 				}
 				c = self.hgetc();
 				None
 			});
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if self.lexstop || c == b'\n' {
 					return Some(());
 				}
@@ -2980,7 +2982,7 @@ pub fn ctxtlex_ends(text: &[u8], interactive_comments: bool) -> Vec<usize> {
 	let mut ctxt = CtxtLex::default();
 	let mut ends = Vec::new();
 	{
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			cx.ctxtlex(&mut ctxt);
 			if matches!(cx.lx.tok, T::Endinput | T::Lexerr) {
 				return Some(());
@@ -3022,7 +3024,7 @@ pub fn zle_curcmd(text: &[u8], cs: usize, interactive_comments: bool) -> Option<
 	cx.noaliases = true;
 	let mut ctxt = CtxtLex::default();
 	let mut s = None;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let curlincmd = cx.ps.incmdpos;
 		cx.ctxtlex(&mut ctxt);
 		if matches!(cx.lx.tok, T::Endinput | T::Lexerr) {
@@ -3078,7 +3080,7 @@ fn bufferwords_in(
 			p.pop();
 		}
 	};
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if cx.ps.incond > 0 {
 			cx.ps.incond = 1
 				+ i32::from(!matches!(

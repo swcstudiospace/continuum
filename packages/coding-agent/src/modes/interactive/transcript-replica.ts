@@ -9,8 +9,8 @@
  * request's usage row, which the replay flushes when the next entry starts,
  * stays with the turn it measures. Entries that draw nothing have no turn.
  */
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { type Signal, signal } from "@oh-my-pi/pi-tui";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { type Signal, signal } from "@swcstudio/continuum-tui";
 import { getAssistantMessageLinkTargets } from "../../session/transcript/link-targets";
 import { ServedModelTracker } from "../../session/transcript/served-model-marker";
 import {
@@ -22,7 +22,7 @@ import { type Shell, showsAnything, Transcript, type TranscriptBlock, ViewList }
 import type { ReplayContext, ReplayTarget } from "../utils/ui-helpers";
 import type { MessageFaceEnv } from "./messages";
 import { type DisplayFlags, TranscriptPresenter } from "./transcript";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** One selectable item of a replica: an entry and the blocks that draw it. */
 export interface ReplicaTurn {

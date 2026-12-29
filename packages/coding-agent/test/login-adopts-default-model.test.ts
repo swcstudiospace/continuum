@@ -1,12 +1,12 @@
 import { afterEach, expect, test, vi } from "bun:test";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import type { Model } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { restoreEnvValue } from "./helpers/settings-test-state";
 
@@ -19,7 +19,7 @@ async function loginWith(provider: string, initial?: Model, refreshed: string[] 
 	const saved = aws.map(key => process.env[key]);
 	restoreEnvValue("AWS_ACCESS_KEY_ID", "test-ambient-access");
 	restoreEnvValue("AWS_SECRET_ACCESS_KEY", "test-ambient-secret");
-	using dir = TempDir.createSync("omp-login-adopt-");
+	using dir = TempDir.createSync("continuum-login-adopt-");
 	const auth = createInMemoryAuthStorage();
 	const registry = new ModelRegistry(auth, dir.join("models.yml"));
 	// Discovery is network-bound; the bundled catalog already lists the provider's models.

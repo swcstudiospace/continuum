@@ -2,12 +2,12 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { listSessions } from "@oh-my-pi/pi-coding-agent/session/session-listing";
-import { loadEntriesFromFile } from "@oh-my-pi/pi-coding-agent/session/session-loader";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { MemorySessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { listSessions } from "@swcstudio/continuum-coding-agent/session/session-listing";
+import { loadEntriesFromFile } from "@swcstudio/continuum-coding-agent/session/session-loader";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { MemorySessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 
 class CountingMemorySessionStorage extends MemorySessionStorage {
 	writeTextSyncCalls = 0;
@@ -131,7 +131,7 @@ describe("large session memory guards", () => {
 	});
 
 	it("streams large session files without discarding historical or sibling-branch compactions", async () => {
-		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-large-session-"));
+		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-large-session-"));
 		const file = path.join(tempDir, "large.jsonl");
 		const summaries = {
 			ca: "branch-a",

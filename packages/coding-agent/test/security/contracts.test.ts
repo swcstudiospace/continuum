@@ -38,7 +38,7 @@ function fixtureFinding(): SecurityFinding {
 		validation: { status: "unvalidated", evidenceIds: [] },
 		disposition: { status: "open" },
 		provenance: {
-			producer: { kind: "omp-native", name: "omp-security", version: "test" },
+			producer: { kind: "omp-native", name: "continuum-security", version: "test" },
 			createdAt: "2026-07-29T00:00:00.000Z",
 		},
 	};
@@ -70,7 +70,7 @@ describe("security contracts", () => {
 		}
 	});
 
-	test("scan IDs remain OMP-owned", () => {
+	test("scan IDs remain CONTINUUM-owned", () => {
 		expect(createSecurityScanId(() => "018f0000-0000-7000-8000-000000000001")).toBe(
 			"secscan_018f0000000070008000000000000001",
 		);

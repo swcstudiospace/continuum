@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import * as AIError from "@oh-my-pi/pi-ai/error";
+import * as AIError from "@swcstudio/continuum-ai/error";
 import {
 	type AnthropicClientOptions,
 	AnthropicMessagesClient,
 	type AnthropicRequestOptions,
-} from "@oh-my-pi/pi-ai/providers/anthropic-client";
-import type { MessageCreateParamsStreaming } from "@oh-my-pi/pi-ai/providers/anthropic-wire";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
+} from "@swcstudio/continuum-ai/providers/anthropic-client";
+import type { MessageCreateParamsStreaming } from "@swcstudio/continuum-ai/providers/anthropic-wire";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
 
 const params: MessageCreateParamsStreaming = {
 	model: "claude-sonnet-4-5",

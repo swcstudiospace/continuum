@@ -1,6 +1,6 @@
 /**
- * The composer in the terminal (`col` nodes with role `omp.editor` and
- * `omp.editor.<state>`): its text field inside the chrome of the composer's
+ * The composer in the terminal (`col` nodes with role `continuum.editor` and
+ * `continuum.editor.<state>`): its text field inside the chrome of the composer's
  * shape, the completion popup under it.
  *
  * The field (`line` row → `editor`) is painted at the wrap width the shape
@@ -10,13 +10,19 @@
  * terminal shows them in the status line. `term.faint` dims every cell (the
  * keys are away at an ask above).
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, type Cell, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { sgrPair } from "@oh-my-pi/pi-tui/text/ansi";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { fgSgr } from "@oh-my-pi/pi-tui/theme/color";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import {
+	type Block,
+	type Cell,
+	defineRolePainter,
+	EMPTY_BLOCK,
+	type PaintContext,
+} from "@swcstudio/continuum-tui/term/paint";
+import { sgrPair } from "@swcstudio/continuum-tui/text/ansi";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { fgSgr } from "@swcstudio/continuum-tui/theme/color";
 import { type ComposerChromeContext, type ComposerStatus, caretOverflow, composerShape } from "./shapes";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Terminal-only facts of the composer node (its `term` prop). */
 export type ComposerTerm = {
@@ -149,5 +155,5 @@ function paintComposer(node: UiNode, cx: PaintContext): Block {
 	};
 }
 
-defineRolePainter("col", "omp.editor", paintComposer);
-defineRolePainter("col", "omp.editor", paintComposer, { prefix: true });
+defineRolePainter("col", "continuum.editor", paintComposer);
+defineRolePainter("col", "continuum.editor", paintComposer, { prefix: true });

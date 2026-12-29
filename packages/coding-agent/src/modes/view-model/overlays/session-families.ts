@@ -1,7 +1,7 @@
 import type { ConversationLeaf, ConversationNode, ConversationSplit } from "../../../session/conversation-tree";
 import { isAutomaticForkTrigger } from "../../../session/session-entries";
 import type { SessionSelectorEntry } from "./session-selector";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * One lane of an unfolded family's commit-style graph on a row: the row's `node`, a `rail` running past it,

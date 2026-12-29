@@ -31,7 +31,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 type Multiplexer = TerminalCapabilities["multiplexer"];
 
@@ -431,10 +431,10 @@ function flag(value: string | undefined): boolean | undefined {
  * terminal (`kitty`, `ghostty`, `wezterm`, …, or `base` when unknown) and
  * the process environment.
  *
- * `PI_NO_KITTY_PLACEHOLDERS` turns them off; `PI_KITTY_PLACEHOLDERS` forces
+ * `CONTINUUM_NO_KITTY_PLACEHOLDERS` turns them off; `CONTINUUM_KITTY_PLACEHOLDERS` forces
  * them on or off. Inside Herdr panes the leaked identity of the outer
  * terminal is not trusted. Kitty graphics forced through a multiplexer
- * (`PI_FORCE_IMAGE_PROTOCOL=kitty`) use placeholders, since direct
+ * (`CONTINUUM_FORCE_IMAGE_PROTOCOL=kitty`) use placeholders, since direct
  * placements cannot follow pane reflow; otherwise the terminal must be one
  * known to render them (others draw the placeholder as a literal glyph).
  */
@@ -442,11 +442,11 @@ export function kittyPlaceholdersSupported(
 	terminal: string,
 	env: Readonly<Record<string, string | undefined>>,
 ): boolean {
-	if (flag(env.PI_NO_KITTY_PLACEHOLDERS) === true) return false;
-	const forced = flag(env.PI_KITTY_PLACEHOLDERS);
+	if (flag(env.CONTINUUM_NO_KITTY_PLACEHOLDERS) === true) return false;
+	const forced = flag(env.CONTINUUM_KITTY_PLACEHOLDERS);
 	if (forced !== undefined) return forced;
 	const herdr = Boolean(env.HERDR_ENV || env.HERDR_PANE_ID || env.HERDR_TAB_ID || env.HERDR_WORKSPACE_ID);
-	const forcedKitty = env.PI_FORCE_IMAGE_PROTOCOL?.trim().toLowerCase() === "kitty";
+	const forcedKitty = env.CONTINUUM_FORCE_IMAGE_PROTOCOL?.trim().toLowerCase() === "kitty";
 	if (forcedKitty && (herdr || Boolean(env.TMUX))) return true;
 	if (herdr) return false;
 	return PLACEHOLDER_TERMINALS[terminal.toLowerCase()] === true;
@@ -455,14 +455,14 @@ export function kittyPlaceholdersSupported(
 /**
  * Whether to ask a terminal if it reads kitty images from our files (`t=f`): kitty graphics,
  * reached directly on this machine. Over SSH our files are elsewhere, and a multiplexer does not
- * route the answer back. `PI_NO_KITTY_FILES` turns file transfer off.
+ * route the answer back. `CONTINUUM_NO_KITTY_FILES` turns file transfer off.
  */
 export function kittyFilesProbeable(
 	env: Readonly<Record<string, string | undefined>>,
 	terminal: { readonly images: TerminalCapabilities["images"]; readonly ssh: boolean },
 ): boolean {
 	if (terminal.images !== "kitty" || terminal.ssh || insideMultiplexer(env)) return false;
-	return flag(env.PI_NO_KITTY_FILES) !== true;
+	return flag(env.CONTINUUM_NO_KITTY_FILES) !== true;
 }
 
 /** Free every image and placement the terminal holds (virtual placements excepted). */

@@ -5,7 +5,7 @@
  */
 
 /** The remote file changed between the edit's fetch and its write; nothing was written. */
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export class RemoteEditConflictError extends Error {
 	constructor(readonly url: string) {

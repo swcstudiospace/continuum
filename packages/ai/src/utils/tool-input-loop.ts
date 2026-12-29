@@ -15,7 +15,7 @@
  */
 
 /** Longest repeating block, in lines, worth looking for. */
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_PERIOD = 8;
 /** Fewest back-to-back copies of the block before a run counts as a loop. */

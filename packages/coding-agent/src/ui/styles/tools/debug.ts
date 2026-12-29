@@ -1,7 +1,7 @@
 /** The `debug` look: a pending one-liner, or a card with the session snapshot and the capped output. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { replaceTabs, wrap } from "@oh-my-pi/pi-tui/text/width";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { replaceTabs, wrap } from "@swcstudio/continuum-tui/text/width";
 import type { DebugTerm } from "../../tools/debug";
 import { expandHint, type FrameSection, frameRows, spinnerGlyph } from "./frame";
 import { defineToolLook, toolProps } from "./look";

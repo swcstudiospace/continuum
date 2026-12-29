@@ -1,33 +1,36 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { Type } from "@oh-my-pi/omptype/typebox";
-import { Agent, type AgentMessage, type AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { Context, ImageContent } from "@oh-my-pi/pi-ai";
-import { createMockModel, type MockResponseSource } from "@oh-my-pi/pi-ai/providers/mock";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { ExtensionRuntime } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import type { BeforeAgentStartEvent, Extension } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { HindsightApi } from "@oh-my-pi/pi-coding-agent/hindsight/client";
-import { loadHindsightConfig } from "@oh-my-pi/pi-coding-agent/hindsight/config";
-import { HindsightSessionState } from "@oh-my-pi/pi-coding-agent/hindsight/state";
-import * as memoryBackend from "@oh-my-pi/pi-coding-agent/memory-backend";
-import type { MemoryBackend } from "@oh-my-pi/pi-coding-agent/memory-backend/types";
-import { loadMnemopiConfig } from "@oh-my-pi/pi-coding-agent/mnemopi/config";
-import { cfgMnemopiInjectionTokenLimit } from "@oh-my-pi/pi-coding-agent/mnemopi/settings";
-import { loadMnemopi, loadMnemopiCore } from "@oh-my-pi/pi-coding-agent/mnemopi/module";
+import { Type } from "@swcstudio/continuum-schema/typebox";
+import { Agent, type AgentMessage, type AgentTool } from "@swcstudio/continuum-agent-core";
+import type { Context, ImageContent } from "@swcstudio/continuum-ai";
+import { createMockModel, type MockResponseSource } from "@swcstudio/continuum-ai/providers/mock";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import type { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { ExtensionRuntime } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import type {
+	BeforeAgentStartEvent,
+	Extension,
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { HindsightApi } from "@swcstudio/continuum-coding-agent/hindsight/client";
+import { loadHindsightConfig } from "@swcstudio/continuum-coding-agent/hindsight/config";
+import { HindsightSessionState } from "@swcstudio/continuum-coding-agent/hindsight/state";
+import * as memoryBackend from "@swcstudio/continuum-coding-agent/memory-backend";
+import type { MemoryBackend } from "@swcstudio/continuum-coding-agent/memory-backend/types";
+import { loadMnemopiConfig } from "@swcstudio/continuum-coding-agent/mnemopi/config";
+import { cfgMnemopiInjectionTokenLimit } from "@swcstudio/continuum-coding-agent/mnemopi/settings";
+import { loadMnemopi, loadMnemopiCore } from "@swcstudio/continuum-coding-agent/mnemopi/module";
 import {
 	getMnemopiSessionState,
 	MnemopiSessionState,
 	setMnemopiSessionState,
-} from "@oh-my-pi/pi-coding-agent/mnemopi/state";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AgentSessionConfig } from "@oh-my-pi/pi-coding-agent/session/agent-session-types";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { SessionProviderBoundary } from "@oh-my-pi/pi-coding-agent/session/session-provider-boundary";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/mnemopi/state";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AgentSessionConfig } from "@swcstudio/continuum-coding-agent/session/agent-session-types";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { SessionProviderBoundary } from "@swcstudio/continuum-coding-agent/session/session-provider-boundary";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 
 const BASE = ["base identity", "base tools"];

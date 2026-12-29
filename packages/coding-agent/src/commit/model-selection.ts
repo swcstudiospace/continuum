@@ -1,6 +1,6 @@
-import type { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Api, ApiKey, Model } from "@oh-my-pi/pi-ai";
-import { roleDefaultModels } from "@oh-my-pi/pi-catalog/compat/behavior";
+import type { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { Api, ApiKey, Model } from "@swcstudio/continuum-ai";
+import { roleDefaultModels } from "@swcstudio/continuum-catalog/compat/behavior";
 import type { ApiKeyResolverRegistry } from "../config/api-key-resolver";
 import {
 	getModelMatchPreferences,
@@ -12,7 +12,7 @@ import {
 import { CHAT_MODEL_ROLE_IDS } from "../config/model-roles";
 import type { Settings } from "../config/settings";
 import { concreteThinkingLevel } from "../thinking/levels";
-import { type Returned, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export interface ResolvedCommitModel {
 	model: Model<Api>;

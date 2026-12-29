@@ -15,21 +15,21 @@
  *   with `{ summary, shortSummary? }`.
  */
 
-import { unfold } from "@oh-my-pi/pi-continuum";
-import { attach, create, Flag, ProviderHttpError } from "@oh-my-pi/pi-ai/error";
-import { isUnresolvedBlobRef, UNRESOLVED_BLOB_IMAGE_PLACEHOLDER } from "@oh-my-pi/pi-ai/utils/blob-ref";
-import { getCodexAttestationHeader } from "@oh-my-pi/pi-ai/providers/openai-codex-attestation";
-import { createOpenAICodexCompactionRequestContext } from "@oh-my-pi/pi-ai/providers/openai-codex-compaction";
+import { unfold } from "@swcstudio/continuum-kernel";
+import { attach, create, Flag, ProviderHttpError } from "@swcstudio/continuum-ai/error";
+import { isUnresolvedBlobRef, UNRESOLVED_BLOB_IMAGE_PLACEHOLDER } from "@swcstudio/continuum-ai/utils/blob-ref";
+import { getCodexAttestationHeader } from "@swcstudio/continuum-ai/providers/openai-codex-attestation";
+import { createOpenAICodexCompactionRequestContext } from "@swcstudio/continuum-ai/providers/openai-codex-compaction";
 import {
 	applyCodexResponsesLiteShape,
 	moveCodexInstructionsToInput,
 	withCodexRoutingFieldsFirst,
-} from "@oh-my-pi/pi-ai/providers/openai-codex/request-transformer";
+} from "@swcstudio/continuum-ai/providers/openai-codex/request-transformer";
 import {
 	applyInferenceHeaders,
 	applySessionHeader,
 	resolveOpenCodeGoCacheAffinity,
-} from "@oh-my-pi/pi-ai/providers/inference-headers";
+} from "@swcstudio/continuum-ai/providers/inference-headers";
 import {
 	convertResponsesInputAudio,
 	convertResponsesInputVideoReference,
@@ -39,8 +39,8 @@ import {
 	modelSupportsVideoRead,
 	parseAzureDeploymentNameMap,
 	parseTextSignature,
-} from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { transformMessages } from "@oh-my-pi/pi-ai/providers/transform-messages";
+} from "@swcstudio/continuum-ai/providers/openai-shared";
+import { transformMessages } from "@swcstudio/continuum-ai/providers/transform-messages";
 import type {
 	AssistantMessage,
 	CodexCompactionContext,
@@ -49,7 +49,7 @@ import type {
 	Model,
 	ProviderSessionState,
 	SimpleStreamOptions,
-} from "@oh-my-pi/pi-ai/types";
+} from "@swcstudio/continuum-ai/types";
 import {
 	dropMalformedOpenAIResponsesToolCalls,
 	getOpenAIResponsesHistoryItems,
@@ -58,12 +58,12 @@ import {
 	stripOpenAIResponsesInternalMetadataForReplay,
 	stripOpenAIResponsesOutputOnlyStatusesForReplay,
 	truncateResponseItemId,
-} from "@oh-my-pi/pi-ai/utils";
-import { captureOpenAIHttpError } from "@oh-my-pi/pi-ai/utils/openai-http";
-import { withResolvedHeaders } from "@oh-my-pi/pi-ai/utils/model-headers";
-import { isBedrockOpenAIUrl } from "@oh-my-pi/pi-catalog/hosts";
-import { applyCodexRequestHeaders, CODEX_BASE_URL, getCodexAccountId } from "@oh-my-pi/pi-catalog/wire/codex";
-import { $env, isRecord, logger, prompt, ptree, stringifyJson, structuredCloneJSON } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/utils";
+import { captureOpenAIHttpError } from "@swcstudio/continuum-ai/utils/openai-http";
+import { withResolvedHeaders } from "@swcstudio/continuum-ai/utils/model-headers";
+import { isBedrockOpenAIUrl } from "@swcstudio/continuum-catalog/hosts";
+import { applyCodexRequestHeaders, CODEX_BASE_URL, getCodexAccountId } from "@swcstudio/continuum-catalog/wire/codex";
+import { $env, isRecord, logger, prompt, ptree, stringifyJson, structuredCloneJSON } from "@swcstudio/continuum-utils";
 import { dataUrlImageSize } from "../image-tokens";
 import { Tokenizer } from "../tokenizer";
 import { appendAzureApiVersion, resolveAzureOpenAiBaseUrl } from "./azure-openai-endpoint";
@@ -1145,7 +1145,7 @@ export async function requestOpenAiRemoteCompaction(
 	assertRemoteCompactionInputFits(trimmed, model);
 	// Same cache identity as the V2 request: the resolved id prefers the
 	// explicit prompt-cache key and falls back to the session id, all
-	// retention-gated by getOpenAIPromptCacheKey (PI_CACHE_RETENTION=none
+	// retention-gated by getOpenAIPromptCacheKey (CONTINUUM_CACHE_RETENTION=none
 	// resolves to nothing here, which then also drops the affinity below).
 	const cacheOptions = { sessionId: opts?.sessionId, promptCacheKey: opts?.promptCacheKey };
 	const promptCacheSessionId = getOpenAIPromptCacheKey(cacheOptions);
@@ -1195,7 +1195,7 @@ export async function requestOpenAiRemoteCompaction(
 	if (isCodexResponses) {
 		// Keep transport loading on the actual Codex request path, not compaction policy inspection.
 		const { createOpenAICodexCompatibilityMetadata } =
-			await import("@oh-my-pi/pi-ai/providers/openai-codex-responses");
+			await import("@swcstudio/continuum-ai/providers/openai-codex-responses");
 		const responsesLite = compactionUsesResponsesLite(model);
 		const attestation = await getCodexAttestationHeader(getCodexAccountId(apiKey));
 		applyCodexRequestHeaders(headers, {
@@ -1289,10 +1289,10 @@ export async function requestOpenAiRemoteCompaction(
 /**
  * Generic remote-compaction POST. Two wire shapes are auto-selected by
  * endpoint suffix so a single `compaction.remoteEndpoint` setting can point at
- * either a purpose-built omp summarizer (`{systemPrompt, prompt}` → `{summary}`)
+ * either a purpose-built continuum summarizer (`{systemPrompt, prompt}` → `{summary}`)
  * or any OpenAI-compatible chat-completions server (`/chat/completions`,
  * `/v1/chat/completions`, …) as reported for llama.cpp / vLLM / etc. in
- * issue #4630: without this, the omp payload was rejected with
+ * issue #4630: without this, the continuum payload was rejected with
  * HTTP 400 `"'messages' is required"`, compaction silently fell back to
  * local summarization, and context grew unbounded.
  *

@@ -1,5 +1,5 @@
 import * as crypto from "node:crypto";
-import { Effort, type StandardEffort } from "@oh-my-pi/pi-catalog/effort";
+import { Effort, type StandardEffort } from "@swcstudio/continuum-catalog/effort";
 import {
 	hasVertexUrlTemplate,
 	isVertexAnthropicRawPredictUrl,
@@ -7,7 +7,7 @@ import {
 	isVertexRawPredictUrl,
 	resolveVertexEndpointHost,
 	vertexUrlTemplateValues,
-} from "@oh-my-pi/pi-catalog/hosts";
+} from "@swcstudio/continuum-catalog/hosts";
 import {
 	defaultSupportedEffort,
 	GOOGLE_THINKING_BUDGETS,
@@ -17,11 +17,11 @@ import {
 	requireSupportedEffort,
 	resolveWireModelId,
 	withoutUnverifiedThinking,
-} from "@oh-my-pi/pi-catalog/model-thinking";
-import { authPolicyFor } from "@oh-my-pi/pi-catalog/compat/auth";
-import { isKimiCodeEndpoint } from "@oh-my-pi/pi-catalog/compat/kimi-code";
-import { resolveSamplingParameters } from "@oh-my-pi/pi-catalog/compat/resolve";
-import { $env, logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/model-thinking";
+import { authPolicyFor } from "@swcstudio/continuum-catalog/compat/auth";
+import { isKimiCodeEndpoint } from "@swcstudio/continuum-catalog/compat/kimi-code";
+import { resolveSamplingParameters } from "@swcstudio/continuum-catalog/compat/resolve";
+import { $env, logger } from "@swcstudio/continuum-utils";
 import { getCustomApi } from "./api-registry";
 import {
 	type ApiKey,
@@ -102,7 +102,15 @@ import { withResponseCredential } from "./utils/provider-response";
 import { withThinkingLoopGuard } from "./utils/thinking-loop";
 import { withDefusedToolMarkup } from "./utils/tool-markup-defuse";
 import { withTransportFetch } from "./utils/transport-fetch";
-import { type Returned, BREAK, each, first, forAwait, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forAwait,
+	returning,
+	unfoldAsync,
+} from "@swcstudio/continuum-kernel/unfold";
 
 function isGoogleVertexAuthenticatedModel(model: Model<Api>): boolean {
 	return (
@@ -675,7 +683,7 @@ function streamDispatch<TApi extends Api>(
 		: { ...preparedOptions, apiKey };
 
 	const api: Api = providerModel.api;
-	if (api === "openrouter" && $env.PI_OPENROUTER_RESPONSES !== "0") {
+	if (api === "openrouter" && $env.CONTINUUM_OPENROUTER_RESPONSES !== "0") {
 		return streamOpenAIResponses(
 			providerModel as Model<"openai-responses">,
 			context,
@@ -940,7 +948,7 @@ function streamSimpleAttempt<TApi extends Api>(
  * Forward a model-configured `User-Agent` override across the pi-native wire.
  * The model itself never crosses the wire — the client sends only `modelId`
  * and the gateway resolves its own model — so without this the gateway's
- * resolved Bedrock model always sends the default `omp/<version>` UA even
+ * resolved Bedrock model always sends the default `continuum/<version>` UA even
  * when the client's local model config set an override. Only the single
  * header is forwarded, not the rest of `model.headers` (which may carry
  * unrelated local config), and only when the caller hasn't already set their
@@ -1335,7 +1343,7 @@ function maxTokensWithThinkingBudget(
 	return Math.min(uncappedMaxTokens, modelMaxTokens ?? Number.POSITIVE_INFINITY);
 }
 export const OUTPUT_FALLBACK_BUFFER = 4000;
-const ANTHROPIC_USE_INTERLEAVED_THINKING = Bun.env.PI_NO_INTERLEAVED_THINKING !== "1";
+const ANTHROPIC_USE_INTERLEAVED_THINKING = Bun.env.CONTINUUM_NO_INTERLEAVED_THINKING !== "1";
 
 export const ANTHROPIC_THINKING: Record<StandardEffort, number> = {
 	minimal: 1024,
@@ -1562,7 +1570,7 @@ function isOpenAIResponsesPromptCacheSurface<TApi extends Api>(model: Model<TApi
 	return (
 		model.api === "openai-responses" ||
 		model.api === "azure-openai-responses" ||
-		(model.api === "openrouter" && $env.PI_OPENROUTER_RESPONSES !== "0")
+		(model.api === "openrouter" && $env.CONTINUUM_OPENROUTER_RESPONSES !== "0")
 	);
 }
 
@@ -1921,7 +1929,7 @@ function mapOptionsForApi<TApi extends Api>(
 		}
 
 		case "openrouter": {
-			const useResponses = $env.PI_OPENROUTER_RESPONSES !== "0";
+			const useResponses = $env.CONTINUUM_OPENROUTER_RESPONSES !== "0";
 			if (useResponses) {
 				return castApi<"openai-responses">({
 					...base,

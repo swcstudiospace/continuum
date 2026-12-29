@@ -3,13 +3,13 @@
  * of the composite in `sources/git.ts`; the GitHub half is `sources/forge.ts`.
  *
  * Uses a stale-while-revalidate per-repo snapshot backed strictly by
- * `@oh-my-pi/pi-natives/vcs` and {@link listGitTags} (no shell spawning).
+ * `@swcstudio/continuum-natives/vcs` and {@link listGitTags} (no shell spawning).
  * `headSync()` checks for HEAD movement in <0.1ms on every keystroke; stale
  * snapshots refresh in the background without blocking frame 0.
  */
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import type { VcsGitRepo } from "@oh-my-pi/pi-natives";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import type { VcsGitRepo } from "@swcstudio/continuum-natives";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { listGitTags } from "../../../internal-urls/git-protocol";
 import { FuzzyQuery, FuzzyText } from "../../../utils/fuzzy";
 import {
@@ -22,7 +22,7 @@ import {
 	type MentionSubKind,
 	rankedSourceResult,
 } from "../types";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_VCS_ITEMS = 25;
 const COMMIT_LOG_COUNT = 80;

@@ -1,8 +1,8 @@
 import type { BodyInit } from "bun";
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { FetchImpl } from "@oh-my-pi/pi-ai";
-import { fetchExaTools } from "@oh-my-pi/pi-coding-agent/exa/mcp-client";
-import { callMCP } from "@oh-my-pi/pi-coding-agent/mcp/json-rpc";
+import type { FetchImpl } from "@swcstudio/continuum-ai";
+import { fetchExaTools } from "@swcstudio/continuum-coding-agent/exa/mcp-client";
+import { callMCP } from "@swcstudio/continuum-coding-agent/mcp/json-rpc";
 import { asGlobalFetch } from "./helpers/fetch-mock";
 
 interface PostedJsonRpcRequest {
@@ -111,14 +111,14 @@ describe("callMCP", () => {
 			"http://127.0.0.1:1/mcp",
 			"tools/call",
 			{ name: "web_search" },
-			{ fetch: fetchMock, headers: { "User-Agent": "omp/test" }, signal },
+			{ fetch: fetchMock, headers: { "User-Agent": "continuum/test" }, signal },
 		);
 
 		expect(capturedUrl).toBe("http://127.0.0.1:1/mcp");
 		expect(capturedRequest?.headers).toEqual({
 			"Content-Type": "application/json",
 			Accept: "application/json, text/event-stream",
-			"User-Agent": "omp/test",
+			"User-Agent": "continuum/test",
 		});
 		expect(capturedRequest?.signal).toBe(signal);
 		expect(response.result).toEqual({ ok: true });

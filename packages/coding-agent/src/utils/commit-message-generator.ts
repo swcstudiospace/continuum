@@ -2,11 +2,11 @@
  * Generate commit messages from diffs using a smol, fast model.
  * Follows the same pattern as title-generator.ts.
  */
-import type { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Api, Model } from "@oh-my-pi/pi-ai";
-import { completeSimple, retryTransientCompletion } from "@oh-my-pi/pi-ai";
-import { roleDefaultModels } from "@oh-my-pi/pi-catalog/compat/behavior";
-import { logger, prompt } from "@oh-my-pi/pi-utils";
+import type { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { Api, Model } from "@swcstudio/continuum-ai";
+import { completeSimple, retryTransientCompletion } from "@swcstudio/continuum-ai";
+import { roleDefaultModels } from "@swcstudio/continuum-catalog/compat/behavior";
+import { logger, prompt } from "@swcstudio/continuum-utils";
 
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { ModelRegistry } from "../config/model-registry";
@@ -15,7 +15,7 @@ import type { Settings } from "../config/settings";
 import commitSystemPrompt from "../prompts/system/commit-message-system.md" with { type: "text" };
 import { journalCompletion, type ModelUsageLedger } from "../session/model-usage-journal";
 import { concreteThinkingLevel, toReasoningEffort } from "../thinking/levels";
-import { type Returned, each, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const COMMIT_SYSTEM_PROMPT = prompt.render(commitSystemPrompt);
 const MAX_DIFF_CHARS = 4000;

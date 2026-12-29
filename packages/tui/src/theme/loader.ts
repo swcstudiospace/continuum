@@ -4,14 +4,14 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getCustomThemesDir } from "@oh-my-pi/pi-utils/dirs";
-import { isEnoent } from "@oh-my-pi/pi-utils/fs-error";
+import { getCustomThemesDir } from "@swcstudio/continuum-utils/dirs";
+import { isEnoent } from "@swcstudio/continuum-utils/fs-error";
 import DARK from "./data/dark.json" with { type: "json" };
 import DEFAULTS from "./data/defaults.json" with { type: "json" };
 import LIGHT from "./data/light.json" with { type: "json" };
 import { type ThemeJson, validateThemeJson } from "./schema";
 import { createTheme, type ResolvedTheme, type ThemeOptions } from "./theme";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const BUILTIN_THEMES: Readonly<Record<string, ThemeJson>> = {
 	dark: DARK as ThemeJson,

@@ -1,13 +1,13 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /** The /marketplace Plugins picker takes typed characters into its search and filters the list (issue #21395). */
 import { afterEach, describe, expect, test } from "bun:test";
-import { createRoot, type UiNode } from "@oh-my-pi/pi-tui";
-import { bubbleKey, pathTo } from "@oh-my-pi/pi-tui/dispatch";
-import { decodeKey } from "@oh-my-pi/pi-tui/driver/input/keys";
-import { paintNode } from "@oh-my-pi/pi-tui/term/paint";
-import { widgetContext, widgetFor } from "@oh-my-pi/pi-tui/term/widgets";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { corpusEnvironment } from "@oh-my-pi/pi-tui/testing/corpus";
+import { createRoot, type UiNode } from "@swcstudio/continuum-tui";
+import { bubbleKey, pathTo } from "@swcstudio/continuum-tui/dispatch";
+import { decodeKey } from "@swcstudio/continuum-tui/driver/input/keys";
+import { paintNode } from "@swcstudio/continuum-tui/term/paint";
+import { widgetContext, widgetFor } from "@swcstudio/continuum-tui/term/widgets";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { corpusEnvironment } from "@swcstudio/continuum-tui/testing/corpus";
 import { KeybindingsManager, setKeybindings } from "../../../src/config/keybindings/keybindings";
 import { type PluginItem, type PluginSelectorCallbacks, PluginSelector } from "../../../src/ui/overlays/plugins/selector";
 
@@ -16,7 +16,7 @@ const KEY_CONTEXT = { kitty: false, backspaceIsCtrl: false };
 /** Thirty plugins: the last ones sit below the first painted page. */
 const plugins: PluginItem[] = Array.from({ length: 30 }, (_, i) => ({
 	plugin: { name: `plugin-${String(i).padStart(2, "0")}`, version: "1.0.0" },
-	marketplace: "omp",
+	marketplace: "continuum",
 }));
 
 function findKind(node: UiNode, kind: string): UiNode | undefined {
@@ -81,7 +81,7 @@ describe("/marketplace plugin picker search", () => {
 		});
 		typeText("plugin-27");
 		press("\r");
-		expect(picked).toEqual([["plugin-27", "omp", undefined]]);
+		expect(picked).toEqual([["plugin-27", "continuum", undefined]]);
 	});
 
 	test("a query that matches nothing paints the no-match copy in place of the generic empty copy", () => {
@@ -122,7 +122,7 @@ describe("/marketplace plugin picker search", () => {
 		});
 		typeText("plugin-27");
 		press("q");
-		expect(picked).toEqual([["plugin-27", "omp", undefined]]);
+		expect(picked).toEqual([["plugin-27", "continuum", undefined]]);
 		expect(paint()).not.toContain("plugin-27q");
 	});
 

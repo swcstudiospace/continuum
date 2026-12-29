@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
+import { type } from "@swcstudio/continuum-schema";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
 
 import type { ToolDefinition } from "../../extensibility/extensions";
 
@@ -13,7 +13,7 @@ import { buildExperimentState, computeConfidence, findBestKeptMetric } from "../
 import { NO_ACTIVE_SESSION_ERROR, openActiveSession, type SessionRow } from "../storage";
 import type { ASIData, ExperimentResult, ExperimentState, LogDetails, NumericMetricMap } from "../tool-details";
 import type { AutoresearchToolFactoryOptions } from "../types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const EXPERIMENT_TOOL_NAMES = ["init_experiment", "run_experiment", "log_experiment", "update_notes"];
 

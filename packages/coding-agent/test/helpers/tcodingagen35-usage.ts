@@ -1,9 +1,14 @@
 import { Database } from "bun:sqlite";
 import { vi } from "bun:test";
-import { AuthStorage, type AuthStorageOptions, type OAuthCredential, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { runUsageCommand, type UsageCommandArgs } from "@oh-my-pi/pi-coding-agent/cli/usage-cli";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as sdkModule from "@oh-my-pi/pi-coding-agent/sdk";
+import {
+	AuthStorage,
+	type AuthStorageOptions,
+	type OAuthCredential,
+	SqliteAuthCredentialStore,
+} from "@swcstudio/continuum-ai";
+import { runUsageCommand, type UsageCommandArgs } from "@swcstudio/continuum-coding-agent/cli/usage-cli";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as sdkModule from "@swcstudio/continuum-coding-agent/sdk";
 
 /** Captured process output; fields grow as the spied streams are written. */
 export interface CapturedOutput {
@@ -25,13 +30,13 @@ export function captureOutput(): CapturedOutput {
 	return out;
 }
 
-/** Routes `omp usage` to the given auth storage and settings instead of the user's. */
+/** Routes `continuum usage` to the given auth storage and settings instead of the user's. */
 export function useUsageEnv(authStorage: AuthStorage, settings: Settings = Settings.isolated()): void {
 	vi.spyOn(Settings, "loadReadOnly").mockResolvedValue(settings);
 	vi.spyOn(sdkModule, "discoverAuthStorage").mockResolvedValue(authStorage);
 }
 
-/** Runs `omp usage` with `json: true` and parses its stdout. */
+/** Runs `continuum usage` with `json: true` and parses its stdout. */
 export async function runUsageJson<T>(options: UsageCommandArgs): Promise<T> {
 	const out = captureOutput();
 	await runUsageCommand({ ...options, json: true });

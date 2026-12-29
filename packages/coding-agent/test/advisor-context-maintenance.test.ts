@@ -1,26 +1,26 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
-import { Agent, type AgentMessage, type CompactionSummaryMessage } from "@oh-my-pi/pi-agent-core";
-import * as compactionModule from "@oh-my-pi/pi-agent-core/compaction";
-import { calculateContextTokens, resolveThresholdTokens } from "@oh-my-pi/pi-agent-core/compaction";
-import { buildOpenAiNativeHistory } from "@oh-my-pi/pi-agent-core/compaction/openai";
-import type { AssistantMessage, Context, Model, OpenAIResponsesHistoryPayload } from "@oh-my-pi/pi-ai";
-import { convertAnthropicMessages } from "@oh-my-pi/pi-ai/providers/anthropic";
-import { createMockModel, type MockModel, registerMockApi } from "@oh-my-pi/pi-ai/providers/mock";
-import { buildParams } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
+import { Agent, type AgentMessage, type CompactionSummaryMessage } from "@swcstudio/continuum-agent-core";
+import * as compactionModule from "@swcstudio/continuum-agent-core/compaction";
+import { calculateContextTokens, resolveThresholdTokens } from "@swcstudio/continuum-agent-core/compaction";
+import { buildOpenAiNativeHistory } from "@swcstudio/continuum-agent-core/compaction/openai";
+import type { AssistantMessage, Context, Model, OpenAIResponsesHistoryPayload } from "@swcstudio/continuum-ai";
+import { convertAnthropicMessages } from "@swcstudio/continuum-ai/providers/anthropic";
+import { createMockModel, type MockModel, registerMockApi } from "@swcstudio/continuum-ai/providers/mock";
+import { buildParams } from "@swcstudio/continuum-ai/providers/openai-responses";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
 import {
 	cfgCompaction,
 	cfgCompactionEnabled,
 	cfgCompactionKeepRecentTokens,
 	cfgCompactionThresholdTokens,
-} from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import { estimateToolSchemaTokens } from "@oh-my-pi/pi-coding-agent/session/context-usage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/context-settings";
+import { estimateToolSchemaTokens } from "@swcstudio/continuum-coding-agent/session/context-usage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { asGlobalFetch } from "./helpers/fetch-mock";
 

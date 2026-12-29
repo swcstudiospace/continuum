@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
 
-import { QueryCache } from "@oh-my-pi/pi-mnemopi/core/query-cache";
-import { getSynonyms } from "@oh-my-pi/pi-mnemopi/core/synonyms";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { QueryCache } from "@swcstudio/continuum-mnemopi/core/query-cache";
+import { getSynonyms } from "@swcstudio/continuum-mnemopi/core/synonyms";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { owned as closing } from "./helpers/Umnemopi1";
 
 function cache(options: ConstructorParameters<typeof QueryCache>[0] = {}) {

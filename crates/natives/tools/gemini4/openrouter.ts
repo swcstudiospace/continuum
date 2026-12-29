@@ -1,8 +1,8 @@
 // `compare` runs offline. `measure FILE [argon|hydrogen]` sends one paid request.
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { countTokens, Encoding } from "@oh-my-pi/pi-natives";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { countTokens, Encoding } from "@swcstudio/continuum-natives";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { each, eachAsync } from "../../../../packages/continuum/src/unfold";
 
 const fixtures = path.resolve(import.meta.dir, "../../fixtures");

@@ -1,8 +1,8 @@
 import { afterEach, expect, it } from "bun:test";
-import type { Rule } from "@oh-my-pi/pi-coding-agent/capability/rule";
-import { resetActiveRulesForTests, setActiveRules } from "@oh-my-pi/pi-coding-agent/capability/rule";
-import { parseInternalUrl } from "@oh-my-pi/pi-coding-agent/internal-urls/parse";
-import { RuleProtocolHandler } from "@oh-my-pi/pi-coding-agent/internal-urls/rule-protocol";
+import type { Rule } from "@swcstudio/continuum-coding-agent/capability/rule";
+import { resetActiveRulesForTests, setActiveRules } from "@swcstudio/continuum-coding-agent/capability/rule";
+import { parseInternalUrl } from "@swcstudio/continuum-coding-agent/internal-urls/parse";
+import { RuleProtocolHandler } from "@swcstudio/continuum-coding-agent/internal-urls/rule-protocol";
 
 function makeRule(name: string, content: string): Rule {
 	return {

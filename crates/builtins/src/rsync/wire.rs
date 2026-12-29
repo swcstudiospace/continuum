@@ -110,7 +110,7 @@ pub(crate) fn fill<R: Read + ?Sized>(r: &mut R, buf: &mut [u8]) -> io::Result<()
 
 /// Writes all of `buf`.
 pub(crate) fn put<W: Write + ?Sized>(w: &mut W, mut buf: &[u8]) -> io::Result<()> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(!buf.is_empty()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -141,7 +141,7 @@ fn lead_mask(extra: usize) -> u8 {
 /// of payload (lead byte included); returns the encoded length in `out`.
 fn encode_var(le: &[u8], min_bytes: usize, out: &mut [u8; 9]) -> usize {
 	let mut cnt = le.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(cnt > min_bytes && le[cnt - 1] == 0) {
 			return Some(());
 		}
@@ -285,7 +285,7 @@ pub(crate) trait ReadExt: Read {
 		// large allocation before the stream ends.
 		const STEP: usize = 64 * 1024;
 		let mut out = Vec::with_capacity(len.min(STEP));
-		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			if !(out.len() < len) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}

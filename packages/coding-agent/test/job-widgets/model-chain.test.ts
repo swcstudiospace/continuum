@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import * as ai from "@oh-my-pi/pi-ai";
-import type { Api, AssistantMessage, Model, ModelSpec } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { cfgOffline } from "@oh-my-pi/pi-coding-agent/config/auxiliary-model-policy";
-import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createModelJobWidgetAuthor } from "@oh-my-pi/pi-coding-agent/job-widgets/author";
-import { createModelJobCaptionWriter } from "@oh-my-pi/pi-coding-agent/job-widgets/caption";
-import { CostGate } from "@oh-my-pi/pi-coding-agent/session/cost-gate";
+import * as ai from "@swcstudio/continuum-ai";
+import type { Api, AssistantMessage, Model, ModelSpec } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { cfgOffline } from "@swcstudio/continuum-coding-agent/config/auxiliary-model-policy";
+import type { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createModelJobWidgetAuthor } from "@swcstudio/continuum-coding-agent/job-widgets/author";
+import { createModelJobCaptionWriter } from "@swcstudio/continuum-coding-agent/job-widgets/caption";
+import { CostGate } from "@swcstudio/continuum-coding-agent/session/cost-gate";
 import { createAssistantMessage } from "../helpers/agent-session-setup";
 import { rejectionOf } from "../helpers/rejection";
 

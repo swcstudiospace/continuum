@@ -1,17 +1,17 @@
 // Re-registering an essential built-in without `loadMode` must not demote it to `discoverable`: with
 // `tools.commands` on that unmounts it from the top-level schema and breaks the `bash` command transport.
 import { expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { CustomToolAdapter } from "@oh-my-pi/pi-coding-agent/extensibility/custom-tools/wrapper";
-import { extensionToolSourceInfo } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import type { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import { RegisteredToolAdapter } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/wrapper";
-import { BUILTIN_TOOLS } from "@oh-my-pi/pi-coding-agent/tools";
+import { type } from "@swcstudio/continuum-schema";
+import { CustomToolAdapter } from "@swcstudio/continuum-coding-agent/extensibility/custom-tools/wrapper";
+import { extensionToolSourceInfo } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import type { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import { RegisteredToolAdapter } from "@swcstudio/continuum-coding-agent/extensibility/extensions/wrapper";
+import { BUILTIN_TOOLS } from "@swcstudio/continuum-coding-agent/tools";
 import {
 	defaultLoadModeForToolName,
 	ESSENTIAL_BUILTIN_TOOL_NAMES,
-} from "@oh-my-pi/pi-coding-agent/tools/essential-tools";
-import { isMountableAsToolCommand } from "@oh-my-pi/pi-coding-agent/tools/tool-commands";
+} from "@swcstudio/continuum-coding-agent/tools/essential-tools";
+import { isMountableAsToolCommand } from "@swcstudio/continuum-coding-agent/tools/tool-commands";
 import { headlessToolSession as toolSession } from "../helpers/ucodingagen7";
 
 function definition(name: string) {

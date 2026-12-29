@@ -1,19 +1,19 @@
 import { describe, expect, it } from "bun:test";
 import * as vm from "node:vm";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import { type DownloadActivity, onDownloadActivity } from "@oh-my-pi/pi-coding-agent/downloads/activity";
-import { SkillDescriptionStore } from "@oh-my-pi/pi-coding-agent/extensibility/skill-descriptions";
-import { resolveLocalUrlToPath } from "@oh-my-pi/pi-coding-agent/internal-urls/local-protocol";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import { type DownloadActivity, onDownloadActivity } from "@swcstudio/continuum-coding-agent/downloads/activity";
+import { SkillDescriptionStore } from "@swcstudio/continuum-coding-agent/extensibility/skill-descriptions";
+import { resolveLocalUrlToPath } from "@swcstudio/continuum-coding-agent/internal-urls/local-protocol";
 import {
 	EVAL_MCP_BRIDGE_NAME,
 	groupMCPNamespaces,
 	MCPEvalNamespaceCatalog,
 	mcpNamespaceValue,
-} from "@oh-my-pi/pi-coding-agent/mcp/eval-namespaces";
-import { getEvalDocTopics } from "@oh-my-pi/pi-coding-agent/tools/eval-doc-topics";
-import { createMCPToolName } from "@oh-my-pi/pi-coding-agent/mcp/tool-bridge";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/mcp/eval-namespaces";
+import { getEvalDocTopics } from "@swcstudio/continuum-coding-agent/tools/eval-doc-topics";
+import { createMCPToolName } from "@swcstudio/continuum-coding-agent/mcp/tool-bridge";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 function mcpTool(server: string, tool: string, description = `${tool} on ${server}`): AgentTool {
 	// A registry entry carries its MCP route beside the AgentTool fields.
@@ -130,7 +130,7 @@ describe("MCPEvalNamespaceCatalog", () => {
 		});
 		const calls: Array<[string, unknown]> = [];
 		const context = vm.createContext({
-			__omp_call_tool__: async (name: string, args: unknown) => {
+			__continuum_call_tool__: async (name: string, args: unknown) => {
 				calls.push([name, args]);
 				return "ok";
 			},
@@ -171,7 +171,7 @@ describe("grouped MCP namespaces", () => {
 		const [prelude] = new MCPEvalNamespaceCatalog().preludes(grouped, { taken: new Set(), groupAbove: 3 });
 		const calls: Array<[string, unknown]> = [];
 		const context = vm.createContext({
-			__omp_call_tool__: async (name: string, args: unknown) => {
+			__continuum_call_tool__: async (name: string, args: unknown) => {
 				calls.push([name, args]);
 				return "ok";
 			},

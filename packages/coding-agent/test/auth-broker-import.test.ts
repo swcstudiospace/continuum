@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { runAuthBrokerCommand } from "@oh-my-pi/pi-coding-agent/cli/auth-broker-cli";
-import { getAgentDbPath, removeWithRetries, setAgentDir } from "@oh-my-pi/pi-utils";
+import { SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import { runAuthBrokerCommand } from "@swcstudio/continuum-coding-agent/cli/auth-broker-cli";
+import { getAgentDbPath, removeWithRetries, setAgentDir } from "@swcstudio/continuum-utils";
 import { captureStdout, saveEnv, startTestBroker } from "./helpers/t-coding-agen-41";
 
 let agentDir = "";
@@ -12,11 +12,11 @@ let cliproxyDir = "";
 let restoreEnv: () => void;
 
 beforeEach(async () => {
-	restoreEnv = saveEnv(["OMP_AGENT_DIR", "OMP_AUTH_BROKER_URL", "OMP_AUTH_BROKER_TOKEN"]);
-	delete process.env.OMP_AUTH_BROKER_URL;
-	delete process.env.OMP_AUTH_BROKER_TOKEN;
-	agentDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-import-agent-"));
-	cliproxyDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-import-cliproxy-"));
+	restoreEnv = saveEnv(["CONTINUUM_AGENT_DIR", "CONTINUUM_AUTH_BROKER_URL", "CONTINUUM_AUTH_BROKER_TOKEN"]);
+	delete process.env.CONTINUUM_AUTH_BROKER_URL;
+	delete process.env.CONTINUUM_AUTH_BROKER_TOKEN;
+	agentDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-import-agent-"));
+	cliproxyDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-import-cliproxy-"));
 	setAgentDir(agentDir);
 });
 
@@ -54,7 +54,7 @@ async function localCredentials(provider?: string) {
 }
 
 describe("auth-broker import (CLIProxyAPI)", () => {
-	test("imports a directory of CLIProxyAPI JSONs, maps types to omp providers, and skips disabled rows", async () => {
+	test("imports a directory of CLIProxyAPI JSONs, maps types to continuum providers, and skips disabled rows", async () => {
 		await writeCliProxyJson("claude-sample.json", {
 			access_token: "claude-access-1",
 			refresh_token: "claude-refresh-1",
@@ -112,8 +112,8 @@ describe("auth-broker import (CLIProxyAPI)", () => {
 describe("auth-broker import (broker-routed)", () => {
 	const routed = async () => {
 		const broker = await startTestBroker(path.join(agentDir, "broker.db"), "broker-import-bearer");
-		process.env.OMP_AUTH_BROKER_URL = broker.url;
-		process.env.OMP_AUTH_BROKER_TOKEN = "broker-import-bearer";
+		process.env.CONTINUUM_AUTH_BROKER_URL = broker.url;
+		process.env.CONTINUUM_AUTH_BROKER_TOKEN = "broker-import-bearer";
 		return broker;
 	};
 

@@ -44,7 +44,7 @@ import { ProviderHttpError } from "./classes";
 import { attach, create, Flag } from "./flags";
 import { isOpaqueStatusBody } from "./rate-limit";
 import { ProviderResponseError } from "./provider";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Cap on synthesized message length, mirroring the transport-level `MAX_DETAIL_CHARS`. */
 const MAX_IN_BAND_DETAIL_CHARS = 4096;

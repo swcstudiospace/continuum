@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { getGroundedSearchProvider } from "@oh-my-pi/pi-coding-agent/web/search/provider";
-import type { SearchParams } from "@oh-my-pi/pi-coding-agent/web/search/providers/base";
-import { searchOpenAIResponses } from "@oh-my-pi/pi-coding-agent/web/search/providers/openai";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { getGroundedSearchProvider } from "@swcstudio/continuum-coding-agent/web/search/provider";
+import type { SearchParams } from "@swcstudio/continuum-coding-agent/web/search/providers/base";
+import { searchOpenAIResponses } from "@swcstudio/continuum-coding-agent/web/search/providers/openai";
 import { createInMemoryAuthStorage } from "../../helpers/agent-session-setup";
 
 const API_KEY = "selected-openai-api-key";

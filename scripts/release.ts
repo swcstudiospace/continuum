@@ -19,40 +19,9 @@
 import { parseArgs } from "node:util";
 import { $, Glob } from "bun";
 import { compareVersions } from "../packages/utils/src/version.ts";
-import { STENCIL_RELEASE_KEYS, verifyBuildManifest } from "../packages/coding-agent/src/cli/build-manifest.ts";
 import { runChangelogFixer } from "./fix-changelogs";
 import { generateNixBunDeps, resolveNixBunDepsGenerator } from "./gen-nix-bun";
-import {
-	type Returned,
-	BREAK,
-	each,
-	eachAsync,
-	firstAsync,
-	forAwait,
-	returning,
-	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
-
-/**
- * Whether build.stencil.so serves omp `version`'s manifest with a signature that verifies
- * under a pinned release key and names that stable version: what the install scripts
- * require before they accept a release, so only such a release may become their floor.
- */
-async function servesSignedManifest(version: string): Promise<boolean> {
-	const base = `https://build.stencil.so/web/omp/${version}/omp-build-manifest.txt`;
-	const [manifest, signature] = await Promise.all([fetch(base), fetch(`${base}.sig`)]);
-	if (!manifest.ok || !signature.ok) return false;
-	try {
-		const verified = verifyBuildManifest(
-			new Uint8Array(await manifest.arrayBuffer()),
-			new Uint8Array(await signature.arrayBuffer()),
-			STENCIL_RELEASE_KEYS,
-		);
-		return verified.product === "omp" && verified.version === version && verified.channel === "stable";
-	} catch {
-		return false;
-	}
-}
+import { type Returned, each, eachAsync, forAwait, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const changelogGlob = new Glob("packages/*/CHANGELOG.md");
 const packageJsonGlob = new Glob("packages/*/package.json");
@@ -62,7 +31,7 @@ const cargoTomlGlob = new Glob("crates/*/Cargo.toml");
  * leading `v` and NO prerelease suffix. Prereleases are rejected because the
  * downstream publish (`scripts/ci-release-publish.ts`) runs `npm publish` with
  * no `--tag`, which would promote a prerelease to the npm `latest` dist-tag —
- * hitting every unqualified install and the `/latest` endpoint `omp update`
+ * hitting every unqualified install and the `/latest` endpoint `continuum update`
  * reads. Bump keywords (major/minor/patch) are handled separately and must not
  * be routed through this check.
  *
@@ -397,12 +366,12 @@ async function cmdRelease(versionOrBump: string, signing: SigningMode | undefine
 	});
 	console.log();
 
-	// Update @oh-my-pi/* catalog entries in root package.json
+	// Update @swcstudio/continuum-* catalog entries in root package.json
 	console.log("Updating root catalog versions...");
 	let rootPkgRaw = await Bun.file("package.json").text();
-	rootPkgRaw = rootPkgRaw.replace(/("@oh-my-pi\/[^"]+":\s*)"[^"]+"/g, `$1"${version}"`);
+	rootPkgRaw = rootPkgRaw.replace(/("@swcstudio\/[^"]+":\s*)"[^"]+"/g, `$1"${version}"`);
 	await Bun.write("package.json", rootPkgRaw);
-	console.log("  Updated root catalog @oh-my-pi/* entries");
+	console.log("  Updated root catalog @swcstudio/continuum-* entries");
 
 	// 3. Update Rust workspace version
 	console.log(`Updating Rust workspace version to ${version}…`);
@@ -427,7 +396,7 @@ async function cmdRelease(versionOrBump: string, signing: SigningMode | undefine
 	});
 	console.log();
 
-	// omp-natives addons carry no per-release Rust edit: every install stamps
+	// continuum-natives addons carry no per-release Rust edit: every install stamps
 	// `packages/natives/package.json#version` into the addon post-link
 	// (scripts/stamp-native-version.ts via scripts/bazel-natives.ts), so the
 	// version bump above is the only native-facing change.
@@ -468,33 +437,6 @@ async function cmdRelease(versionOrBump: string, signing: SigningMode | undefine
 		});
 		await updateChangelogsForRelease(version);
 		console.log();
-
-		// The install scripts refuse a latest install older than their floor: the newest
-		// stable release of an earlier minor line. Trailing a whole minor keeps installs
-		// working while this release publishes and after pulling a bad patch release.
-		// Never lowered: the floor starts at the first release with a signed manifest.
-		// Only a release whose signed manifest is actually served counts: a tag whose
-		// publish failed would refuse every install of what the service still answers.
-		const current = /^OMP_VERSION_FLOOR="([^"]+)"$/m.exec(await Bun.file("scripts/install.sh").text())?.[1];
-		if (!current) throw new Error("scripts/install.sh has no OMP_VERSION_FLOOR");
-		const [major, minor] = version.split(".").map(Number) as [number, number];
-		let floor: string | undefined;
-		await firstAsync((await git(["tag", "--list", "v*", "--sort=-v:refname"]).text()).split("\n"), async tag => {
-			const match = /^v(\d+)\.(\d+)\.(\d+)$/.exec(tag.trim());
-			if (!match || Number(match[1]) > major || (Number(match[1]) === major && Number(match[2]) >= minor)) return;
-			const candidate = match[0].slice(1);
-			if (compareVersions(candidate, current) <= 0) return BREAK;
-			if (await servesSignedManifest(candidate)) {
-				floor = candidate;
-				return BREAK;
-			}
-			console.log(`  ${candidate} has no published signed manifest; not a floor`);
-		});
-		if (floor) {
-			console.log(`Raising the install scripts' version floor from ${current} to ${floor}\n`);
-			await $`sd '^OMP_VERSION_FLOOR="[^"]+"' ${`OMP_VERSION_FLOOR="${floor}"`} scripts/install.sh`;
-			await $`sd '^\$OmpVersionFloor = "[^"]+"' ${`$$OmpVersionFloor = "${floor}"`} scripts/install.ps1`;
-		}
 	}
 
 	// 6. Run checks

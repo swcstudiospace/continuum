@@ -1,4 +1,4 @@
-import type { AssistantMessage, Context, Message, Tool } from "@oh-my-pi/pi-ai";
+import type { AssistantMessage, Context, Message, Tool } from "@swcstudio/continuum-ai";
 
 /**
  * Last wire definition this Agent sent for each tool name, so a provider that keeps

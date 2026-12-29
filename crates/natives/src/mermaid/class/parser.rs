@@ -170,7 +170,7 @@ fn parse_inline_annotation(line: &str) -> Option<(&str, &str)> {
 		return None;
 	}
 	let id_start = cursor.pos();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match cursor.peek() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match cursor.peek() {
 		Some(ch) => {
 			if ch == '{' || ch.is_whitespace() {
 				let id_end = cursor.pos();
@@ -224,7 +224,7 @@ fn parse_annotation(line: &str) -> Option<&str> {
 fn parse_inline_member(line: &str) -> Option<(&str, &str)> {
 	let mut cursor = Cursor::new(line);
 	let id_start = cursor.pos();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match cursor.peek() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match cursor.peek() {
 		Some(ch) => {
 			if ch == ':' {
 				let id_end = cursor.pos();
@@ -311,7 +311,7 @@ fn parse_optional_cardinality<'a>(cursor: &mut Cursor<'a>) -> Option<&'a str> {
 
 fn parse_relationship_target<'a>(cursor: &mut Cursor<'a>) -> Option<(&'a str, Option<&'a str>)> {
 	let target_start = cursor.pos();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let Some(ch) = cursor.peek() else {
 			return Some((cursor.pos() > target_start).then(|| (cursor.since(target_start), None)));
 		};

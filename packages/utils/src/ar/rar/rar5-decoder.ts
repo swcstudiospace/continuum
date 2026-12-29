@@ -5,7 +5,7 @@
 import { readInt32LE, writeUInt32LE } from "../bytes";
 import { ArchiveError } from "../error";
 import { RarBits } from "./bit-reader";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const MAIN_SIZE = 306;
 const DIST_SIZE = 80;

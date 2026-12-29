@@ -1,12 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, ToolCall, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
-import { cfgTerminalShowImages, type ToolActivityMode } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
-import { isSettled } from "@oh-my-pi/pi-tui";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, ToolCall, ToolResultMessage } from "@swcstudio/continuum-ai";
+import { EventController } from "@swcstudio/continuum-coding-agent/modes/controllers/event-controller";
+import { cfgTerminalShowImages, type ToolActivityMode } from "@swcstudio/continuum-coding-agent/modes/settings";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { UiHelpers } from "@swcstudio/continuum-coding-agent/modes/utils/ui-helpers";
+import { isSettled } from "@swcstudio/continuum-tui";
 import { createInteractiveModeContext } from "./helpers/interactive-mode-context";
 import { assistant, emit, thinkingTracker, useEventControllerEnv } from "./helpers/t-coding-agen-1";
 import { blockText, transcriptText } from "./helpers/transcript-text";
@@ -140,9 +140,9 @@ describe("EventController mixed assistant text/tool rendering", () => {
 			execute: async () => ({ content: [] }),
 		};
 		const toolByName = (name: string) => (name === "github" ? githubTool : undefined);
-		const call = toolCall("toolu_mounted_github", "github", { op: "repo_view", repo: "can1357/oh-my-pi" });
+		const call = toolCall("toolu_mounted_github", "github", { op: "repo_view", repo: "swcstudiospace/continuum" });
 		const streaming = assistant([call]);
-		const label = "GitHub Repo can1357/oh-my-pi";
+		const label = "GitHub Repo swcstudiospace/continuum";
 
 		const live = createFixture("detailed", toolByName);
 		await live.start();

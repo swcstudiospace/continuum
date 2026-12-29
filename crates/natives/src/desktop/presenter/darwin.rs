@@ -9,7 +9,7 @@ use std::{
 use super::{Anchor, CoreResult, DesktopError, Exclusion, Frame, Rect};
 use crate::desktop::native_helper::HelperDirectory;
 
-const HELPER: &[u8] = include_bytes!(env!("OMP_PRESENTER_DARWIN_HELPER"));
+const HELPER: &[u8] = include_bytes!(env!("CONTINUUM_PRESENTER_DARWIN_HELPER"));
 pub(super) const fn available(_: Option<&str>) -> bool {
 	!HELPER.is_empty()
 }
@@ -112,8 +112,8 @@ impl Native {
 		_: Option<&str>,
 		lease: &std::fs::File,
 	) -> CoreResult<Self> {
-		let directory = HelperDirectory::create("omp-presenter")?;
-		let path = directory.write("omp-presenter-helper", HELPER, 0o700)?;
+		let directory = HelperDirectory::create("continuum-presenter")?;
+		let path = directory.write("continuum-presenter-helper", HELPER, 0o700)?;
 		let mut cmd = Command::new(path);
 		inherit(&mut cmd, lease);
 		let (window, pid, full) = a.window.unwrap_or((0, 0, a.bounds));

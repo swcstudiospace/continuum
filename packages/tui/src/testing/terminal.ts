@@ -13,7 +13,7 @@
  * term.dispose();
  * ```
  */
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
+import { segmentGraphemes } from "@swcstudio/continuum-utils/graphemes";
 import type { FramePlan, InputEvent, MouseEvent, TerminalCapabilities, TerminalDriver } from "../driver/contract";
 import type { KeyEvent } from "../events";
 import type { UiNode } from "../node";
@@ -23,7 +23,7 @@ import { TermBackend, type TermBackendOptions } from "../term/backend";
 import { stripEscapes } from "../text/ansi";
 import { CONSERVATIVE_EMOJI, type Theme } from "../theme/contract";
 import { PLAIN_THEME } from "../theme/plain";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Configuration of {@link createTestTerminal}. */
 export interface TestTerminalOptions {

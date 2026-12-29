@@ -12,7 +12,7 @@ import {
 	publication,
 	requireCredential,
 } from "./uploader-runtime";
-import { BREAK, each, forInKeys, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, forInKeys, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const DROPBOX_CONTENT_API = "https://content.dropboxapi.com/2";
 const DROPBOX_API = "https://api.dropboxapi.com/2";
@@ -302,7 +302,7 @@ function createGoogleDriveUploader(config: DestinationRuntimeConfig): BlobUpload
 	return {
 		destination: "google-drive",
 		async upload(request) {
-			const boundary = `omp-${crypto.randomUUID()}`;
+			const boundary = `continuum-${crypto.randomUUID()}`;
 			const metadata: { name: string; parents?: string[] } = { name: fileNameFor(request) };
 			if (folderId) metadata.parents = [folderId];
 			const body = new Blob([

@@ -2,11 +2,11 @@ import * as fsSync from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 import * as tty from "node:tty";
-import type { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
-import type { AudioContent, ImageContent, Model } from "@oh-my-pi/pi-ai";
-import { getModelPricingStatus, modelsAreEqual, routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
-import type { ModelKind } from "@oh-my-pi/pi-catalog/types";
-import { ensureSqliteLockShim, errorMessage, hasFsCode, isEnoent, isEnotdir } from "@oh-my-pi/pi-utils";
+import type { ThinkingLevel } from "@swcstudio/continuum-agent-core/thinking";
+import type { AudioContent, ImageContent, Model } from "@swcstudio/continuum-ai";
+import { getModelPricingStatus, modelsAreEqual, routedModelsAreEqual } from "@swcstudio/continuum-catalog/models";
+import type { ModelKind } from "@swcstudio/continuum-catalog/types";
+import { ensureSqliteLockShim, errorMessage, hasFsCode, isEnoent, isEnotdir } from "@swcstudio/continuum-utils";
 import { bindAgentMesh } from "./irc/mesh";
 import {
 	CLI_NAME,
@@ -17,12 +17,12 @@ import {
 	normalizePathForComparison,
 	setProjectDir,
 	VERSION,
-} from "@oh-my-pi/pi-utils/dirs";
-import { $env, isBunTestRuntime, isCompiledBinary, setInteractiveHost } from "@oh-my-pi/pi-utils/env";
-import * as logger from "@oh-my-pi/pi-utils/logger";
-import * as postmortem from "@oh-my-pi/pi-utils/postmortem";
+} from "@swcstudio/continuum-utils/dirs";
+import { $env, isBunTestRuntime, isCompiledBinary, setInteractiveHost } from "@swcstudio/continuum-utils/env";
+import * as logger from "@swcstudio/continuum-utils/logger";
+import * as postmortem from "@swcstudio/continuum-utils/postmortem";
 import { fuzzyFilter } from "./utils/fuzzy";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import { reset as resetCapabilities } from "./capability";
 import {
 	type Args,
@@ -83,7 +83,7 @@ import {
 	preloadPluginRoots,
 	resolveActiveProjectRegistryPath,
 } from "./discovery/helpers";
-import { injectOmpExtensionCliRoots } from "./discovery/omp-extension-roots";
+import { injectContinuumExtensionCliRoots } from "./discovery/continuum-extension-roots";
 import { aggregateExtensionFlags } from "./extensibility/extensions/flags";
 import { formatExtensionLoadNotifications } from "./extensibility/extensions/load-errors";
 import {
@@ -217,7 +217,7 @@ import { canSpawnAtDepth } from "./task/types";
 import { cfgSkillsIncludeSkills } from "./extensibility/settings";
 import { cfgWorkspaceAdditionalDirectories } from "./session/context-settings";
 import { ensureTheme, getTerminalAppearance, initTheme, stopThemeWatcher } from "./ui/theme/service";
-import { each, eachAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 type RunAcpMode = (createSession: AcpSessionFactory) => Promise<never>;
 
@@ -281,7 +281,7 @@ async function writeRpcModelRestoreNotice(message: string): Promise<void> {
 	await promise;
 }
 
-/** Print a non-fatal startup warning to stderr, for launches (and `omp render-system`) without a UI to show it in. */
+/** Print a non-fatal startup warning to stderr, for launches (and `continuum render-system`) without a UI to show it in. */
 export function writeStartupWarning(warning: string): void {
 	process.stderr.write(`${chalk.yellow(`Warning: ${warning}`)}\n`);
 }
@@ -321,10 +321,10 @@ async function checkForNewVersion(currentVersion: string): Promise<string | unde
 		return;
 	}
 	try {
-		// Checkouts update through git and a manager (Tern) updates its own omp.
+		// Checkouts update through git and a manager (Tern) updates its own continuum.
 		if (!RELEASES_PUBLISHED || isSourceCheckout() || (await managedInstallName(process.execPath))) return;
 		const channel = cfgUpdateChannel.get(settings);
-		// Naming the running version lets the build service prepare the patch `omp update` will use.
+		// Naming the running version lets the build service prepare the patch `continuum update` will use.
 		let version: string;
 		if (isCompiledBinary()) {
 			const { fetchBuild } = require("./cli/build-service") as typeof BuildService;
@@ -341,7 +341,7 @@ async function checkForNewVersion(currentVersion: string): Promise<string | unde
 	}
 }
 
-// Protocol hosts pin OMP's neutral `protocolDefault`s instead of the user's interactive preferences,
+// Protocol hosts pin CONTINUUM's neutral `protocolDefault`s instead of the user's interactive preferences,
 // only while nothing configures the setting (#2598, #3207).
 function applyProtocolDefaults(host: ProtocolHost, targetSettings: Settings): void {
 	each(all(), setting => {
@@ -406,7 +406,7 @@ function resumeStartupWatchdog(): void {
 		const phase = logger.openSpanPath().join(" > ") || "module load / pre-phase work";
 		process.stderr.write(
 			`${chalk.yellow(`Still starting after ${elapsed}s`)}${chalk.dim(` — phase: ${phase}`)}\n` +
-				`${chalk.dim(`  logs: ${getLogPath()} · re-run with PI_DEBUG_STARTUP=1 for streaming phase markers`)}\n`,
+				`${chalk.dim(`  logs: ${getLogPath()} · re-run with CONTINUUM_DEBUG_STARTUP=1 for streaming phase markers`)}\n`,
 		);
 	}, STARTUP_WATCHDOG_INTERVAL_MS);
 	startupWatchdogTimer.unref?.();
@@ -806,7 +806,7 @@ async function runInteractiveMode(
 		// polls on its own thread, so a blocked main thread, or an exit held by a
 		// wedged native task, cannot leave an orphan that keeps running. It is
 		// armed here, once per process: `init` runs again after `stop`, and the
-		// modes that `omp render` and tests build are not the terminal's process.
+		// modes that `continuum render` and tests build are not the terminal's process.
 		const terminalFds = [0, 1, 2].filter(fd => tty.isatty(fd));
 		if (process.platform !== "win32" && process.ppid > 1 && terminalFds.length > 0) {
 			startParentWatchdog(process.ppid, {
@@ -892,7 +892,7 @@ async function runInteractiveMode(
 			}
 		}
 
-		// `omp join <link>` dispatches like a typed `/join`, keeping collab guards and errors in one place.
+		// `continuum join <link>` dispatches like a typed `/join`, keeping collab guards and errors in one place.
 		if (joinLink !== undefined) {
 			const { executeBuiltinSlashCommand } = await import("./slash-commands/builtin-registry");
 			await executeBuiltinSlashCommand(`/join ${joinLink}`, { ctx: mode });
@@ -1854,7 +1854,7 @@ export async function runRootCommand(
 		if (parsedArgs.invalidFlagValues.length === 0) rejectNoUiWithoutRpc(parsedArgs);
 		if (!parsedArgs.help && !isBunTestRuntime()) {
 			syncRelayInstallsOnStartup();
-			// Sessions answer `omp debug <action> <pid>`; one-shot subcommands never advertise it.
+			// Sessions answer `continuum debug <action> <pid>`; one-shot subcommands never advertise it.
 			registerDebugSignal();
 		}
 		const mode = parsedArgs.mode || "text";
@@ -1871,7 +1871,7 @@ export async function runRootCommand(
 		if (!parsedArgs.trustedExtensions?.length) {
 			// CLI extension packages expose their sub-trees to discovery; explicit roots stay
 			// authorized under `--no-extensions`.
-			injectOmpExtensionCliRoots(
+			injectContinuumExtensionCliRoots(
 				[...(parsedArgs.extensions ?? []), ...(parsedArgs.hooks ?? [])],
 				home,
 				getProjectDir(),
@@ -1893,7 +1893,7 @@ export async function runRootCommand(
 			!parsedArgs.print &&
 			parsedArgs.mode === undefined;
 		const isInteractive = !parsedArgs.print && !autoPrint && parsedArgs.mode === undefined;
-		// The TUI owns its Tern pane or cmux workspace; omp processes it starts keep their browser tabs out.
+		// The TUI owns its Tern pane or cmux workspace; continuum processes it starts keep their browser tabs out.
 		if (isInteractive) claimTerminal();
 		// Before session resolution, so a usage error leaves no forked/imported transcript behind.
 		validateGoalLaunch(parsedArgs, isInteractive);
@@ -1951,8 +1951,9 @@ export async function runRootCommand(
 		);
 		createAuthStorageSettingsSync(settingsInstance, authStorage, modelRegistry);
 		// The tool UIs of rpc-ui and ACP cannot show the PTY overlay: their `custom()` resolves to undefined.
-		if (parsedArgs.noPty || parsedArgs.mode === "rpc-ui" || parsedArgs.mode === "acp") Bun.env.PI_NO_PTY = "1";
-		if (parsedArgs.noTitle || isRpcMode(parsedArgs.mode) || parsedArgs.mode === "acp") Bun.env.PI_NO_TITLE = "1";
+		if (parsedArgs.noPty || parsedArgs.mode === "rpc-ui" || parsedArgs.mode === "acp") Bun.env.CONTINUUM_NO_PTY = "1";
+		if (parsedArgs.noTitle || isRpcMode(parsedArgs.mode) || parsedArgs.mode === "acp")
+			Bun.env.CONTINUUM_NO_TITLE = "1";
 
 		logger.time("initializeWithSettings", initializeWithSettings, settingsInstance);
 
@@ -1971,9 +1972,9 @@ export async function runRootCommand(
 		// its preset first. A resumed session's own preset replaces this once its file is known.
 		settingsInstance.setSessionModelPreset(startupSessionModelPreset(settingsInstance, undefined, parsedArgs.preset));
 
-		const smolModel = parsedArgs.smol ?? $env.PI_SMOL_MODEL;
-		const slowModel = parsedArgs.slow ?? $env.PI_SLOW_MODEL;
-		const planModel = parsedArgs.plan ?? $env.PI_PLAN_MODEL;
+		const smolModel = parsedArgs.smol ?? $env.CONTINUUM_SMOL_MODEL;
+		const slowModel = parsedArgs.slow ?? $env.CONTINUUM_SLOW_MODEL;
+		const planModel = parsedArgs.plan ?? $env.CONTINUUM_PLAN_MODEL;
 		if (smolModel || slowModel || planModel) {
 			settingsInstance.overrideModelRoles({ smol: smolModel, slow: slowModel, plan: planModel });
 		}
@@ -2217,7 +2218,7 @@ export async function runRootCommand(
 		// SQLite runs on OFD locks; without them reading a live store in-process can corrupt it (#15586).
 		if (process.platform === "linux" && !ensureSqliteLockShim()) {
 			startupWarning(
-				"SQLite lock protection is unavailable with this Bun build: reading Continuum's own databases from inside Continuum (e.g. `grep -r ~/.omp`, `cp ~/.omp/agent/agent.db`) can corrupt them. Avoid it, and report this with your Bun version (#15586).",
+				"SQLite lock protection is unavailable with this Bun build: reading Continuum's own databases from inside Continuum (e.g. `grep -r ~/.continuum`, `cp ~/.continuum/agent/agent.db`) can corrupt them. Avoid it, and report this with your Bun version (#15586).",
 			);
 		}
 		const buildStartupSessionOptions = async (manager: SessionManager | undefined) => {
@@ -2441,7 +2442,7 @@ export async function runRootCommand(
 			isInteractive,
 			resuming,
 			quiet: cfgStartupQuiet.get(settingsInstance),
-			timing: Boolean($env.PI_TIMING),
+			timing: Boolean($env.CONTINUUM_TIMING),
 			stdinIsTTY: process.stdin.isTTY,
 			stdoutIsTTY: process.stdout.isTTY,
 		});
@@ -2724,7 +2725,7 @@ export async function runRootCommand(
 			const pythonEvalWarning = await pythonEvalWarningPromise;
 			if (pythonEvalWarning) notifs.push({ kind: "warn", message: pythonEvalWarning });
 
-			if ($env.PI_TIMING) {
+			if ($env.CONTINUUM_TIMING) {
 				logger.printTimings("interactive handoff, before TUI");
 				if (logger.shouldExitAfterTimings()) process.exit(0);
 			}
@@ -2768,8 +2769,8 @@ export async function runRootCommand(
 			}
 		} else {
 			stopStartupWatchdog();
-			// PI_TIMING prints the tree after the run; otherwise stop recording so subagents do not grow it.
-			if (!$env.PI_TIMING) logger.endTiming();
+			// CONTINUUM_TIMING prints the tree after the run; otherwise stop recording so subagents do not grow it.
+			if (!$env.CONTINUUM_TIMING) logger.endTiming();
 			const { runPrintMode } = await import("./modes/print-mode");
 			const exitCode = await runPrintMode(session, {
 				mode,
@@ -2785,7 +2786,7 @@ export async function runRootCommand(
 				outputSchema: sessionOptions.outputSchema,
 				outputSchemaMode: sessionOptions.outputSchemaMode,
 			});
-			if ($env.PI_TIMING) logger.printTimings("print batch complete, including prompts");
+			if ($env.CONTINUUM_TIMING) logger.printTimings("print batch complete, including prompts");
 			await disposeSessionQuietly(session);
 			stopThemeWatcher();
 			await postmortem.quit(exitCode);

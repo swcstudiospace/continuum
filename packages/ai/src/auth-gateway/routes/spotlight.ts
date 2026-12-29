@@ -1,5 +1,5 @@
 /**
- * `GET` and `POST /v1/spotlight`: Stencil Cloud access checks and ranking. omp can set `spotlight.url` here
+ * `GET` and `POST /v1/spotlight`: Stencil Cloud access checks and ranking. continuum can set `spotlight.url` here
  * and use the gateway token as `STENCIL_API_KEY`; the gateway supplies its own Stencil Cloud credential.
  *
  * The route fronts a service, not a model: the request's `model` names a Spotlight model, so the body goes upstream
@@ -7,19 +7,19 @@
  * client for hours), backoff hints and cost header therefore reach the client intact. Failures of the gateway's own
  * use Cloud's error envelope, `{ error: <code>, message }`, which the Spotlight client already reads.
  */
-import { stencilCloudUrl } from "@oh-my-pi/pi-catalog/wire/stencil-cloud";
-import { CLIENT_IDENTITY, logger, USER_AGENT } from "@oh-my-pi/pi-utils";
+import { stencilCloudUrl } from "@swcstudio/continuum-catalog/wire/stencil-cloud";
+import { CLIENT_IDENTITY, logger, PARTNER_USER_AGENT } from "@swcstudio/continuum-utils";
 import {
 	MAX_SPOTLIGHT_BODY_BYTES,
 	STENCIL_CLIENT_HEADER,
 	STENCIL_SESSION_HEADER,
 	STREAM_AUTH_PROVIDER,
-} from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-wire";
 import { deterministicUuid } from "../../utils/deterministic-id";
 import { readBoundedRequestBody } from "../../utils/request-body";
 import { type AuthGatewayRouteOptions, gatewayRequestLogFields, resolveGatewayProviderKey } from "../dispatch";
 import { json, mirrorRequestAbort } from "../http";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Allow ranking a cold start; the access check only needs Cloud itself. */
 const RANK_TIMEOUT_MS = 120_000;
@@ -102,7 +102,7 @@ export async function handleSpotlight(
 				authorization: `Bearer ${apiKey.apiKey}`,
 				...(ranking && { "content-type": "application/json" }),
 				...(encoding !== null && { "content-encoding": encoding }),
-				"user-agent": USER_AGENT,
+				"user-agent": PARTNER_USER_AGENT,
 				// Cloud attributes the ranking to the client behind the gateway, else to the gateway itself.
 				[STENCIL_CLIENT_HEADER]: req.headers.get(STENCIL_CLIENT_HEADER) || CLIENT_IDENTITY,
 				...(sessionId && { [STENCIL_SESSION_HEADER]: sessionId }),

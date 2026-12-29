@@ -1,15 +1,15 @@
 /**
- * The session picker's terminal look (`term.look = "omp.sessions"`; the
- * rename card `omp.overlay.sessions` too): compact titles with a trailing
+ * The session picker's terminal look (`term.look = "continuum.sessions"`; the
+ * rename card `continuum.overlay.sessions` too): compact titles with a trailing
  * age, size and model and a detail line: the session's folder across projects,
  * then any search excerpt. A delete question or rename form replaces the list;
  * the fullscreen picker keeps its key hints on the last rows.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
+import type { UiNode } from "@swcstudio/continuum-tui";
 import type { SessionFamilyShape } from "../../../modes/view-model/overlays/session-families";
 import { graphRow, laneGuide, termLaneWindow } from "./fork-graph";
 import type { SessionSelectorEntry } from "../../../modes/view-model/overlays/session-selector";
-import { type Block, defineRolePainter, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
+import { type Block, defineRolePainter, type Hit, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
 import {
 	boxBottom,
 	boxRow,
@@ -18,14 +18,14 @@ import {
 	PICKER_WINDOW,
 	type PickerTerm,
 	sheetHit,
-} from "@oh-my-pi/pi-tui/term/painters/picker";
-import { nodeState } from "@oh-my-pi/pi-tui/term/widgets";
-import { padTo, sliceColumns, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+} from "@swcstudio/continuum-tui/term/painters/picker";
+import { nodeState } from "@swcstudio/continuum-tui/term/widgets";
+import { padTo, sliceColumns, truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
 import { replaceTabs } from "../../../utils/text-width";
 import { paintHookPanel } from "./hook";
-import type { TspPickerProps } from "@oh-my-pi/pi-wire";
+import type { TspPickerProps } from "@swcstudio/continuum-wire";
 import { caretField, highlightRanges, tokenHits } from "./common";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** One session row. */
 export type SessionsLookRow = {
@@ -57,7 +57,7 @@ export type SessionsLookRow = {
 
 /** The look's term facts. */
 export type SessionsLookTerm = PickerTerm & {
-	readonly look: "omp.sessions";
+	readonly look: "continuum.sessions";
 	readonly title: string;
 	readonly field: { readonly text: string; readonly cursor: number };
 	readonly sessions: readonly SessionSelectorEntry[];
@@ -354,7 +354,7 @@ function listRows(
 /** The delete question in place of the list: the session's name and a Yes/No choice. */
 function confirmRows(cx: PaintContext, width: number, confirm: NonNullable<SessionsLookTerm["confirm"]>): string[] {
 	return paintHookPanel(cx.theme, width, {
-		look: "omp.hook",
+		look: "continuum.hook",
 		title: "Delete session?",
 		details: [confirm.name],
 		outline: false,
@@ -447,7 +447,7 @@ function paintSessions(node: UiNode, cx: PaintContext): Block {
 	return paintFrame(node, cx, props.term, props.selected);
 }
 
-definePickerLook("omp.sessions", paintSessions);
+definePickerLook("continuum.sessions", paintSessions);
 
 /** The sheet while a session is renamed (the picker gives way to the session card holding the form). */
 function paintRename(node: UiNode, cx: PaintContext): Block {
@@ -456,4 +456,4 @@ function paintRename(node: UiNode, cx: PaintContext): Block {
 	return paintFrame(node, cx, term, undefined);
 }
 
-defineRolePainter("card", "omp.overlay.sessions", paintRename);
+defineRolePainter("card", "continuum.overlay.sessions", paintRename);

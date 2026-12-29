@@ -1,5 +1,5 @@
 /**
- * Downloads omp's WebKit engine, ABKit, from Stencil's build service (product `abkit`, its newest
+ * Downloads continuum's WebKit engine, ABKit, from Stencil's build service (product `abkit`, its newest
  * {@link ABKIT_CHANNEL} build) into an engine directory, normally `~/.o2/lib/abkit`: when it holds no engine, and to
  * update an older one, checked once per process. An engine another app manages (Tern) or a local build is left as is.
  *
@@ -7,7 +7,7 @@
  * and must hold the engine as `abkit/` with its host executable. Its version is recorded in {@link ENGINE_VERSION_FILE}
  * and it is kept as `<engine dir>-versions/<version>`; the engine directory is a link (a junction on Windows) to the
  * version in use, replaced by rename. A host runs from its version's real path, so an update never waits for running
- * hosts; a version nothing runs from is deleted at a later check. An OS lock makes concurrent omp processes install once.
+ * hosts; a version nothing runs from is deleted at a later check. An OS lock makes concurrent continuum processes install once.
  *
  * @example
  * // ~/.o2/lib/abkit -> ~/.o2/lib/abkit-versions/0.1.2
@@ -15,7 +15,7 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { executeShell } from "@oh-my-pi/pi-natives";
+import { executeShell } from "@swcstudio/continuum-natives";
 import {
 	compareVersions,
 	errorMessage,
@@ -25,9 +25,9 @@ import {
 	parseFlag,
 	tryAcquireFileLock,
 	withFileLock,
-} from "@oh-my-pi/pi-utils";
-import { extractArchive } from "@oh-my-pi/pi-utils/ar";
-import { BROWSER_ARCHIVE_LIMITS } from "@oh-my-pi/pi-utils/browsers";
+} from "@swcstudio/continuum-utils";
+import { extractArchive } from "@swcstudio/continuum-utils/ar";
+import { BROWSER_ARCHIVE_LIMITS } from "@swcstudio/continuum-utils/browsers";
 import { STENCIL_RELEASE_KEYS } from "../../../cli/build-manifest";
 import {
 	BUILD_DOWNLOAD_TIMEOUT_MS,
@@ -43,15 +43,15 @@ import {
 import { managedInstallName } from "../../../cli/managed-install";
 import { withDownload } from "../../../downloads/activity";
 import { hostExecutableAt, hostExecutableName, type ResolveWebKitKindOptions } from "./kind";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
-/** The ABKit channel omp follows (each `v<version>` tag of stencil-hq/abkit publishes one build). */
+/** The ABKit channel continuum follows (each `v<version>` tag of stencil-hq/abkit publishes one build). */
 const ABKIT_CHANNEL: UpdateChannel = "stable";
 
 /** How long the update check of an installed engine waits for the build service before the open runs that engine. */
 const UPDATE_CHECK_TIMEOUT_MS = 5_000;
 
-/** The file in an engine directory naming its version: the release omp installed, or `dev` for a local build. */
+/** The file in an engine directory naming its version: the release continuum installed, or `dev` for a local build. */
 export const ENGINE_VERSION_FILE = "VERSION";
 
 /**
@@ -71,7 +71,7 @@ export interface InstallWebKitEngineOptions {
 	fetchImpl?: Fetch;
 }
 
-/** A default engine directory omp should install ABKit into ({@link webKitEngineToInstall}). */
+/** A default engine directory continuum should install ABKit into ({@link webKitEngineToInstall}). */
 export interface WebKitEngineInstall {
 	engineDir: string;
 	/** Whether an engine is there already: replaced only when a newer build is out, still run when that fails. */
@@ -79,8 +79,8 @@ export interface WebKitEngineInstall {
 }
 
 /**
- * The default engine directory when omp should install or update ABKit there, or null: only while the backend is on,
- * no other location is configured (`PI_BROWSER_WEBKIT_PATH`, `browser.webkitPath`), and it holds no host executable or
+ * The default engine directory when continuum should install or update ABKit there, or null: only while the backend is on,
+ * no other location is configured (`CONTINUUM_BROWSER_WEBKIT_PATH`, `browser.webkitPath`), and it holds no host executable or
  * an unmanaged release (or versionless engine). Asks the build service nothing; throws when the version file is unreadable.
  */
 export async function webKitEngineToInstall(
@@ -88,8 +88,8 @@ export async function webKitEngineToInstall(
 	env: Record<string, string | undefined> = process.env,
 	platform: NodeJS.Platform = process.platform,
 ): Promise<WebKitEngineInstall | null> {
-	if (!parseFlag(env.PI_BROWSER_WEBKIT, options?.settingEnabled ?? true)) return null;
-	if (env.PI_BROWSER_WEBKIT_PATH?.trim() || options?.settingPath?.trim()) return null;
+	if (!parseFlag(env.CONTINUUM_BROWSER_WEBKIT, options?.settingEnabled ?? true)) return null;
+	if (env.CONTINUUM_BROWSER_WEBKIT_PATH?.trim() || options?.settingPath?.trim()) return null;
 	const engineDir = path.dirname(getWebKitHostPath(platform));
 	if (hostExecutableAt(engineDir, platform) === null) return { engineDir, installed: false };
 	if (isLocalBuild(await engineVersion(engineDir))) return null;
@@ -107,12 +107,12 @@ async function unlessMissing<T>(read: () => Promise<T>): Promise<T | undefined> 
 	}
 }
 
-/** The version the engine in `engineDir` names, or undefined when it names none (installed before omp recorded one). */
+/** The version the engine in `engineDir` names, or undefined when it names none (installed before continuum recorded one). */
 async function engineVersion(engineDir: string): Promise<string | undefined> {
 	return (await unlessMissing(() => fs.readFile(path.join(engineDir, ENGINE_VERSION_FILE), "utf8")))?.trim();
 }
 
-/** Whether an engine's version is not a release, such as a local build's `dev`: omp never replaces it. */
+/** Whether an engine's version is not a release, such as a local build's `dev`: continuum never replaces it. */
 function isLocalBuild(version: string | undefined): boolean {
 	return version !== undefined && !isBuildVersion(version);
 }
@@ -143,7 +143,7 @@ const current = new Set<string>();
  * current or newer one, a local build, or an engine another app manages. Checked once per process; concurrent calls
  * share the check. Checking an installed engine waits {@link UPDATE_CHECK_TIMEOUT_MS} for the build service (keeping
  * the engine when it does not answer) and is skipped while another process installs: an open never waits on another
- * omp's download.
+ * continuum's download.
  *
  * Throws when no engine is installed and no build is available, an outdated plain engine folder is in use (its hosts
  * find helpers through that path), the download fails or mismatches, or the archive holds no `abkit/` host. Nothing is
@@ -178,7 +178,7 @@ async function install(engineDir: string, options: InstallWebKitEngineOptions): 
 			retryDelayMs: 100,
 		});
 	}
-	// Another omp is installing or updating it, which can take a whole download: the engine there runs now.
+	// Another continuum is installing or updating it, which can take a whole download: the engine there runs now.
 	const lock = tryAcquireFileLock(lockPath);
 	if (lock === null) return installed;
 	try {
@@ -220,7 +220,7 @@ async function installLocked(engineDir: string, options: InstallWebKitEngineOpti
 	}
 	const linkedTo = await linkTarget(engineDir);
 	if (installed !== null) {
-		// Current, or newer: another omp may have updated it while this one waited for the lock.
+		// Current, or newer: another continuum may have updated it while this one waited for the lock.
 		if (version !== undefined && compareVersions(version, build.version) >= 0) {
 			if (linkedTo !== undefined) await sweepVersions(versionsDir, linkedTo);
 			return installed;
@@ -234,7 +234,7 @@ async function installLocked(engineDir: string, options: InstallWebKitEngineOpti
 	}
 	const target = path.join(versionsDir, build.version);
 	if (hostExecutableAt(target, process.platform) === null) {
-		logger.warn(installed === null ? "Downloading omp's WebKit engine" : "Updating omp's WebKit engine", {
+		logger.warn(installed === null ? "Downloading continuum's WebKit engine" : "Updating continuum's WebKit engine", {
 			version: build.version,
 			file: build.file.name,
 			engineDir,

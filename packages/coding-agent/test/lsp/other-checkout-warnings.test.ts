@@ -1,27 +1,27 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EditTool } from "@oh-my-pi/pi-coding-agent/edit";
-import { LspTool } from "@oh-my-pi/pi-coding-agent/lsp";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EditTool } from "@swcstudio/continuum-coding-agent/edit";
+import { LspTool } from "@swcstudio/continuum-coding-agent/lsp";
 import {
 	getOrCreateClient,
 	notifyWorkspaceWatchedFiles,
 	sendRequest,
 	shutdownAll,
-} from "@oh-my-pi/pi-coding-agent/lsp/client";
-import { configCache, getConfig } from "@oh-my-pi/pi-coding-agent/lsp/config";
+} from "@swcstudio/continuum-coding-agent/lsp/client";
+import { configCache, getConfig } from "@swcstudio/continuum-coding-agent/lsp/config";
 import {
 	type CodeAction,
 	FileChangeType,
 	type Location,
 	type LocationLink,
 	type WorkspaceEdit,
-} from "@oh-my-pi/pi-coding-agent/lsp/types";
-import { fileToUri } from "@oh-my-pi/pi-coding-agent/lsp/uri";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import type { LspParams } from "@oh-my-pi/pi-coding-agent/tools/details/lsp";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/lsp/types";
+import { fileToUri } from "@swcstudio/continuum-coding-agent/lsp/uri";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import type { LspParams } from "@swcstudio/continuum-coding-agent/tools/details/lsp";
+import { TempDir } from "@swcstudio/continuum-utils";
 import type { FakeLspOptions } from "../fixtures/fake-lsp-server";
 
 const EXT = ".lsp-checkout";
@@ -38,7 +38,7 @@ let queriedFile: string;
 let otherFile: string;
 
 beforeEach(async () => {
-	dir = await TempDir.create("omp-lsp-checkout-");
+	dir = await TempDir.create("continuum-lsp-checkout-");
 	const root = await fs.realpath(dir.path());
 	cwd = path.join(root, "main");
 	checkout = path.join(root, "feature");

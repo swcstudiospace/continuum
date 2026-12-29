@@ -1,7 +1,7 @@
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { logger, sanitizeText, spillUrl } from "@oh-my-pi/pi-utils";
-import type { VcsGitRepo } from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { logger, sanitizeText, spillUrl } from "@swcstudio/continuum-utils";
+import type { VcsGitRepo } from "@swcstudio/continuum-natives";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
 import { CwdLookupMemo } from "../utils/forge-cli";
 import { github } from "../utils/github";
 import type { ToolSession } from ".";
@@ -9,7 +9,7 @@ import type { GhToolDetails } from "./details/github";
 import type { GhLabel, GhUser } from "./gh-types";
 import { ToolError } from "./tool-errors";
 import { toolResult } from "./tool-result";
-import { type Returned, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 function normalizeNewlinesAndTabs(value: string | null | undefined): string {
 	return (value ?? "").replaceAll("\r\n", "\n").replaceAll("\r", "\n").replaceAll("\t", "    ");

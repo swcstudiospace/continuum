@@ -244,13 +244,13 @@ type Program = Record<string, (...args: never[]) => unknown>;
 
 const modules = await fs.mkdtemp(path.join(os.tmpdir(), "codemod-"));
 afterAll(() => fs.rm(modules, { recursive: true, force: true }));
-const kernelPath = JSON.stringify(Bun.resolveSync("@oh-my-pi/pi-continuum/unfold", import.meta.dir));
+const kernelPath = JSON.stringify(Bun.resolveSync("@swcstudio/continuum-kernel/unfold", import.meta.dir));
 let loaded = 0;
 
 /** Writes a program to a temporary module and imports it. */
 async function load(source: string): Promise<Program> {
 	const file = path.join(modules, `program${loaded++}.ts`);
-	await Bun.write(file, source.replace('"@oh-my-pi/pi-continuum/unfold"', kernelPath));
+	await Bun.write(file, source.replace('"@swcstudio/continuum-kernel/unfold"', kernelPath));
 	// The module is generated while the test runs, so its path cannot be a static import.
 	return (await import(file)) as Program;
 }
@@ -479,7 +479,7 @@ describe("loop codemod", () => {
 
 	it("keeps the aliases of a kernel import it extends", async () => {
 		const source = [
-			'import { first as findFirst } from "@oh-my-pi/pi-continuum/unfold";',
+			'import { first as findFirst } from "@swcstudio/continuum-kernel/unfold";',
 			"export function scan(rows: number[]): [number | undefined, number] {",
 			"\tlet sum = 0;",
 			"\tfor (const row of rows) sum += row;",

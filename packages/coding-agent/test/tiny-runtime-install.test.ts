@@ -16,7 +16,7 @@ afterEach(async () => {
 });
 
 async function makeRuntimeWithOnnxInstallScript(): Promise<string> {
-	const runtimeDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-tiny-runtime-install-"));
+	const runtimeDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-tiny-runtime-install-"));
 	tempDirs.push(runtimeDir);
 	const packageDir = path.join(runtimeDir, "node_modules", "onnxruntime-node");
 	await Bun.write(
@@ -53,7 +53,7 @@ describe("tiny runtime CUDA provider repair", () => {
 		await ensureOnnxRuntimeCudaProviders(runtimeDir, "cuda");
 
 		const diagnostic = await formatOnnxRuntimeCudaDiagnostics(
-			{ __ompRuntimeNodeModules: path.join(runtimeDir, "node_modules") },
+			{ __continuumRuntimeNodeModules: path.join(runtimeDir, "node_modules") },
 			"cuda",
 			new Error(
 				"CUDA failure 100: no CUDA-capable device is detected ; GPU=-1 ; expr=cudaSetDevice(info_.device_id);",
@@ -70,8 +70,8 @@ describe("tiny runtime CUDA provider repair", () => {
 
 		const diagnostic = await formatOnnxRuntimeCudaDiagnostics(
 			{
-				__ompRuntimeNodeModules: path.join(runtimeDir, "node_modules"),
-				__ompCudaRepairError:
+				__continuumRuntimeNodeModules: path.join(runtimeDir, "node_modules"),
+				__continuumCudaRepairError:
 					"Failed to install ONNX Runtime CUDA provider binaries: connect ENETUNREACH api.nuget.org",
 			},
 			"cuda",

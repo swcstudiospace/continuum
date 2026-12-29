@@ -198,7 +198,7 @@ const fn iso_week(tm: &Tm) -> (i64, i64) {
 /// hands it (one conversion with its flags).
 fn bsd_strftime(fmt: &[u8], tm: &Tm, out: &mut Vec<u8>) {
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= fmt.len() {
 			return Some(());
 		}
@@ -208,7 +208,7 @@ fn bsd_strftime(fmt: &[u8], tm: &Tm, out: &mut Vec<u8>) {
 			return None;
 		}
 		let mut pad = Pad::Default;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			i += 1;
 			let Some(&c) = fmt.get(i) else {
 				// `case '\0': --format; break;`: the character before.
@@ -324,7 +324,7 @@ fn ztrftime(fmt: &[u8], tm: &Tm, nsec: i64, locale: &[u8]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(fmt.len() * 2);
 	let mut i = 0;
 	let at = |j: usize| fmt.get(j).copied().unwrap_or(0);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= fmt.len() {
 			return Some(());
 		}
@@ -343,7 +343,7 @@ fn ztrftime(fmt: &[u8], tm: &Tm, nsec: i64, locale: &[u8]) -> Vec<u8> {
 		let mut digs: u64 = 3;
 		if at(i).is_ascii_digit() {
 			let mut end = i + 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(at(end).is_ascii_digit()) {
 					return Some(());
 				}
@@ -357,9 +357,9 @@ fn ztrftime(fmt: &[u8], tm: &Tm, nsec: i64, locale: &[u8]) -> Vec<u8> {
 				i = end;
 			}
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i - start == 1 || (i - start == 2 && strip) || at(i) == b'.') {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(i < fmt.len() && b"OE^#_-0123456789".contains(&fmt[i])) {
 						return Some(());
 					}
@@ -769,7 +769,7 @@ impl Fields {
 		{
 			if !self.has_mon {
 				let mut m = 0;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(m < 11 && yday >= start(self.year, m + 1)) {
 						return Some(());
 					}
@@ -814,7 +814,7 @@ fn digits(b: &[u8], i: &mut usize, len: usize) -> Option<i64> {
 	}
 	let mut v = 0i64;
 	let mut n = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(n < len && b.get(*i).is_some_and(u8::is_ascii_digit)) {
 			return Some(());
 		}
@@ -839,7 +839,7 @@ impl Strptime<'_> {
 		let mut yy: Option<i64> = None;
 		let mut f = 0;
 		let space = |c: u8| c.is_ascii_whitespace() || c == b'\x0b';
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 			|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				if f >= fmt.len() {
 					return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -848,7 +848,7 @@ impl Strptime<'_> {
 				f += 1;
 				if c != b'%' {
 					if space(c) {
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(b.get(i).is_some_and(|&x| space(x))) {
 								return Some(());
 							}
@@ -864,7 +864,7 @@ impl Strptime<'_> {
 				}
 				let mut c = *fmt.get(f)?;
 				f += 1;
-				omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+				continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 					if !(c == b'E' || c == b'O') {
 						return Some(std::ops::ControlFlow::Break(()));
 					}
@@ -1102,7 +1102,7 @@ impl Strptime<'_> {
 						self.gmt = true;
 					},
 					b'n' | b't' => {
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(b.get(i).is_some_and(|&x| space(x))) {
 								return Some(());
 							}

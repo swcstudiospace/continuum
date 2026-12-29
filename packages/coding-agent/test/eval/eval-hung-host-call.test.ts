@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { disposeAllVmContexts } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import { executeJs } from "@oh-my-pi/pi-coding-agent/eval/js/executor";
-import type { EvalPreludeCallInfo, EvalPreludeDefinition } from "@oh-my-pi/pi-coding-agent/eval/preludes";
-import { disposeAllKernelSessions, executePython } from "@oh-my-pi/pi-coding-agent/eval/py/executor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { disposeAllVmContexts } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import { executeJs } from "@swcstudio/continuum-coding-agent/eval/js/executor";
+import type { EvalPreludeCallInfo, EvalPreludeDefinition } from "@swcstudio/continuum-coding-agent/eval/preludes";
+import { disposeAllKernelSessions, executePython } from "@swcstudio/continuum-coding-agent/eval/py/executor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/sdk";
+import { createBrowserPrelude } from "@swcstudio/continuum-coding-agent/tools/browser";
 
 const STALL_ERROR =
 	'tab.waitForDownload() on tab "main" got no answer within its 200ms budget plus 100ms for cleanup, so Continuum stopped waiting and cancelled it';

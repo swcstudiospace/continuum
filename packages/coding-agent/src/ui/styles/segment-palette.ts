@@ -1,5 +1,5 @@
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { BREAK, first } from "@oh-my-pi/pi-continuum/unfold";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { BREAK, first } from "@swcstudio/continuum-kernel/unfold";
 
 /** Colors that tell ctrl+p segments apart, most preferred first. */
 const SEGMENT_COLORS = [

@@ -7,11 +7,11 @@ export type {
 	HookMessageRenderer,
 	HookMessageRenderOptions,
 } from "../extensions/render-types";
-import type { type as ArkType } from "@oh-my-pi/omptype";
-import type * as TypeBox from "@oh-my-pi/omptype/typebox";
-import type * as zod from "@oh-my-pi/omptype/zod";
-import type { ImageContent, Message, Model } from "@oh-my-pi/pi-ai";
-import type { logger as PiLogger } from "@oh-my-pi/pi-utils";
+import type { type as ArkType } from "@swcstudio/continuum-schema";
+import type * as TypeBox from "@swcstudio/continuum-schema/typebox";
+import type * as zod from "@swcstudio/continuum-schema/zod";
+import type { ImageContent, Message, Model } from "@swcstudio/continuum-ai";
+import type { logger as PiLogger } from "@swcstudio/continuum-utils";
 import type { ExtensionUIContext } from "../extensions/types";
 import type { KeybindingsManager } from "../../config/keybindings/keybindings";
 import type { ModelRegistry } from "../../config/model-registry";
@@ -480,9 +480,9 @@ export interface HookAPI {
 	logger: typeof PiLogger;
 	/** Injected TypeBox shim (legacy/compat — prefer `arktype`). */
 	typebox: typeof TypeBox;
-	/** Injected omptype schema builder for hooks. */
+	/** Injected continuum-schema schema builder for hooks. */
 	arktype: typeof ArkType;
-	/** Injected Zod-compatible omptype builder for hooks. */
+	/** Injected Zod-compatible continuum-schema builder for hooks. */
 	zod: typeof zod;
 	/** Injected pi-coding-agent exports */
 	pi: typeof PiCodingAgent;

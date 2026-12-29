@@ -7,18 +7,18 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { loadCustomCommands } from "@oh-my-pi/pi-coding-agent/extensibility/custom-commands/loader";
-import { loadCustomTools } from "@oh-my-pi/pi-coding-agent/extensibility/custom-tools/loader";
-import { importExtensionModule } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { loadHooks } from "@oh-my-pi/pi-coding-agent/extensibility/hooks/loader";
-import { assertBunCanImport } from "@oh-my-pi/pi-coding-agent/extensibility/module-path";
-import { loadLegacyPiModule } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/legacy-pi-compat";
+import { loadCustomCommands } from "@swcstudio/continuum-coding-agent/extensibility/custom-commands/loader";
+import { loadCustomTools } from "@swcstudio/continuum-coding-agent/extensibility/custom-tools/loader";
+import { importExtensionModule } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { loadHooks } from "@swcstudio/continuum-coding-agent/extensibility/hooks/loader";
+import { assertBunCanImport } from "@swcstudio/continuum-coding-agent/extensibility/module-path";
+import { loadLegacyPiModule } from "@swcstudio/continuum-coding-agent/extensibility/plugins/legacy-pi-compat";
 import { loadLegacy, rewrite, useFixtureDirs } from "../helpers/tcodingagen27";
 
 const LIMIT =
 	'Bun cannot load a module from a path that contains "?". Move the files to a directory whose path has no "?".';
 const DEFAULT_MODULE = "export default function () {}\n";
-const mkdtemp = useFixtureDirs("omp-module-path-q-");
+const mkdtemp = useFixtureDirs("continuum-module-path-q-");
 
 /** A new root by its real path (macOS's tmpdir is a link), holding a `q?x` directory and optionally a `?`-free link to it. */
 async function makeRoot(files: Record<string, string> = {}) {
@@ -135,8 +135,8 @@ describe.skipIf(process.platform === "win32")("a module under a path that contai
 		const { questionDir, link } = await makeRoot();
 		const probe = [
 			'import * as fs from "node:fs/promises";',
-			'import { loadCustomCommands } from "@oh-my-pi/pi-coding-agent/extensibility/custom-commands/loader";',
-			'import { loadHooks } from "@oh-my-pi/pi-coding-agent/extensibility/hooks/loader";',
+			'import { loadCustomCommands } from "@swcstudio/continuum-coding-agent/extensibility/custom-commands/loader";',
+			'import { loadHooks } from "@swcstudio/continuum-coding-agent/extensibility/hooks/loader";',
 			"const { PROBE_LINK: link } = process.env;",
 			'await fs.writeFile(link + "/hook.ts", "export default function () {}\\n");',
 			'await loadHooks([link + "/hook.ts"], link);',
@@ -158,11 +158,11 @@ describe.skipIf(process.platform === "win32")("a module under a path that contai
 	it("is reported by the custom share script's load", async () => {
 		const { questionDir } = await makeRoot({ "agent/share.ts": DEFAULT_MODULE });
 		const probe = [
-			'import { loadCustomShare } from "@oh-my-pi/pi-coding-agent/export/custom-share";',
+			'import { loadCustomShare } from "@swcstudio/continuum-coding-agent/export/custom-share";',
 			"try { await loadCustomShare(); console.log('loaded'); }",
 			"catch (error) { console.log(error instanceof Error ? error.message : String(error)); }",
 		].join("\n");
-		expect(await runProbe(probe, { PI_CODING_AGENT_DIR: path.join(questionDir, "agent") })).toBe(
+		expect(await runProbe(probe, { CONTINUUM_CODING_AGENT_DIR: path.join(questionDir, "agent") })).toBe(
 			`Failed to load share script: ${message(path.join(questionDir, "agent/share.ts"))}`,
 		);
 	}, 60_000);

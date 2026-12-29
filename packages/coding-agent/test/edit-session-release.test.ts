@@ -6,10 +6,10 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EditTool } from "@oh-my-pi/pi-coding-agent/edit";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EditTool } from "@swcstudio/continuum-coding-agent/edit";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { liveAfterGc } from "./helpers/gc";
 
 /** Tools per case: the collector may pin the most recently dropped one (see `liveAfterGc`). */
@@ -80,7 +80,7 @@ async function reachableAfter(
 
 beforeEach(async () => {
 	resetSettingsForTest();
-	tmp = TempDir.createSync("omp-edit-release-");
+	tmp = TempDir.createSync("continuum-edit-release-");
 	tmpDir = tmp.path();
 	await Settings.init({ inMemory: true, cwd: tmpDir });
 });

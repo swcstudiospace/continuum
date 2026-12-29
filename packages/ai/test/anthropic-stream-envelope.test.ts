@@ -1,12 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import { scheduler } from "node:timers/promises";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { type AnthropicOptions, convertAnthropicMessages, streamAnthropic } from "@oh-my-pi/pi-ai/providers/anthropic";
-import { AnthropicMessages, type AnthropicRequestOptions } from "@oh-my-pi/pi-ai/providers/anthropic-client";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import {
+	type AnthropicOptions,
+	convertAnthropicMessages,
+	streamAnthropic,
+} from "@swcstudio/continuum-ai/providers/anthropic";
+import { AnthropicMessages, type AnthropicRequestOptions } from "@swcstudio/continuum-ai/providers/anthropic-client";
 import type {
 	ToolSearchToolResultBlockParam,
 	WebSearchToolResultBlockParam,
-} from "@oh-my-pi/pi-ai/providers/anthropic-wire";
+} from "@swcstudio/continuum-ai/providers/anthropic-wire";
 import type {
 	AnthropicFallbackCreditHandle,
 	AssistantMessage,
@@ -16,10 +20,10 @@ import type {
 	ModelSpec,
 	ProviderSessionState,
 	StopReason,
-} from "@oh-my-pi/pi-ai/types";
-import { validateToolArguments } from "@oh-my-pi/pi-ai/utils/validation";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { structuredCloneJSON } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/types";
+import { validateToolArguments } from "@swcstudio/continuum-ai/utils/validation";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { structuredCloneJSON } from "@swcstudio/continuum-utils";
 import { withEnv, withOfficialAnthropicEndpoint } from "./helpers";
 import {
 	type AnthropicEvent,
@@ -1023,11 +1027,11 @@ describe("anthropic stream envelope handling", () => {
 			{ type: "ephemeral" },
 		],
 		["default retention", model, undefined, undefined, { type: "ephemeral" }],
-		["PI_CACHE_RETENTION=long", model, undefined, "long", { type: "ephemeral", ttl: "1h" }],
+		["CONTINUUM_CACHE_RETENTION=long", model, undefined, "long", { type: "ephemeral", ttl: "1h" }],
 	] as const)("sets the cache TTL for %s", async (_case, testModel, cacheRetention, envRetention, cacheControl) => {
 		const bodies = stubCreate(() => textEvents("ok"));
 
-		await withEnv({ PI_CACHE_RETENTION: envRetention }, async () => {
+		await withEnv({ CONTINUUM_CACHE_RETENTION: envRetention }, async () => {
 			await run({ cacheRetention }, testModel);
 		});
 

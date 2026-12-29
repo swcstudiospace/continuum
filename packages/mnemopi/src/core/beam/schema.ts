@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
-import { initializeSqliteSchema } from "@oh-my-pi/pi-utils";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { initializeSqliteSchema } from "@swcstudio/continuum-utils";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 type PragmaTableInfoRow = {
 	name: string;

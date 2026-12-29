@@ -1,5 +1,5 @@
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
 import { formatShortSha, pushLine } from "./gh-format";
 import type { GlToolDetails } from "./details/gitlab";
 import { ToolError } from "./tool-errors";
@@ -29,7 +29,7 @@ import type {
 } from "./gl-types";
 import type { ToolSession } from ".";
 import { ToolAbortError } from "./tool-errors";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const ALLOWED_MR_STATES = new Set(["opened", "closed", "merged", "all"]);
 const ALLOWED_ISSUE_STATES = new Set(["opened", "closed", "all"]);

@@ -1,14 +1,14 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import { createRoot } from "@oh-my-pi/pi-tui";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgComposerRecallClearedDrafts } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
+import type { ImageContent } from "@swcstudio/continuum-ai";
+import { createRoot } from "@swcstudio/continuum-tui";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgComposerRecallClearedDrafts } from "@swcstudio/continuum-coding-agent/modes/settings";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { UiHelpers } from "@swcstudio/continuum-coding-agent/modes/utils/ui-helpers";
 import { formatAtomChip } from "../../../src/atoms";
 import { Composer, type ComposerOptions } from "../../../src/ui/composer";
 import { KEYS, key, sendKey, sendPaste } from "../../ui/composer/harness";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 
 const restoreTheme = currentTheme();
 afterAll(() => setCurrentTheme(restoreTheme));

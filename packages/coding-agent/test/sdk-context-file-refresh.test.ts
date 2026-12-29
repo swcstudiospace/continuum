@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { cfgAdvisorEnabled } from "@oh-my-pi/pi-coding-agent/advisor/settings";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { initializeWithSettings } from "@oh-my-pi/pi-coding-agent/discovery";
-import { cfgDisabledExtensionList } from "@oh-my-pi/pi-coding-agent/extensibility/settings";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { cfgAdvisorEnabled } from "@swcstudio/continuum-coding-agent/advisor/settings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { initializeWithSettings } from "@swcstudio/continuum-coding-agent/discovery";
+import { cfgDisabledExtensionList } from "@swcstudio/continuum-coding-agent/extensibility/settings";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
 const INITIAL_CONTEXT = "reload-context-initial-marker";
@@ -17,7 +17,7 @@ const prompt = (session: AgentSession) => session.systemPrompt.join("\n");
 describe("context-file prompt refresh", () => {
 	let kit: LeanSessionKit;
 	beforeEach(() => {
-		kit = new LeanSessionKit("omp-context-refresh-", { keys: ["openai"] });
+		kit = new LeanSessionKit("continuum-context-refresh-", { keys: ["openai"] });
 	});
 	afterEach(() => kit[Symbol.asyncDispose]());
 

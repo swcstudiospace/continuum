@@ -2,10 +2,10 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { HistoryStorage } from "@oh-my-pi/pi-coding-agent/session/history-storage";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { HistoryStorage } from "@swcstudio/continuum-coding-agent/session/history-storage";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 async function corruptDatabase(dbPath: string): Promise<Uint8Array<ArrayBuffer>> {
 	const db = new Database(dbPath);
@@ -41,7 +41,7 @@ async function recover<T>(
 	verifyEmpty: (storage: T) => void,
 	verifyReopened: (storage: T) => void,
 ): Promise<void> {
-	await using temp = await TempDir.create("omp-storage-errors-");
+	await using temp = await TempDir.create("continuum-storage-errors-");
 	const dbPath = temp.join(file);
 	async function withOpen(run: (storage: T) => unknown | Promise<unknown>) {
 		const storage = await open(dbPath);
@@ -109,7 +109,7 @@ test("auth startup quarantines corruption and persists new credentials", async (
 });
 
 test("concurrent agent and auth startup share one private recovered database", async () => {
-	await using tempDir = await TempDir.create("omp-storage-errors-");
+	await using tempDir = await TempDir.create("continuum-storage-errors-");
 	const dbPath = tempDir.join("agent.db");
 	const damaged = await corruptDatabase(dbPath);
 

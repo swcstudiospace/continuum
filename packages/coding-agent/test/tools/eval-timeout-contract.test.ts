@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { toolWireSchema } from "@oh-my-pi/pi-ai";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { jsBackend, pythonBackend } from "@oh-my-pi/pi-coding-agent/eval";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { EvalTool } from "@oh-my-pi/pi-coding-agent/tools/eval";
-import { cfgToolsMaxTimeout } from "@oh-my-pi/pi-coding-agent/tools/settings";
-import { TOOL_TIMEOUTS } from "@oh-my-pi/pi-coding-agent/tools/tool-timeouts";
+import { toolWireSchema } from "@swcstudio/continuum-ai";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { jsBackend, pythonBackend } from "@swcstudio/continuum-coding-agent/eval";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { EvalTool } from "@swcstudio/continuum-coding-agent/tools/eval";
+import { cfgToolsMaxTimeout } from "@swcstudio/continuum-coding-agent/tools/settings";
+import { TOOL_TIMEOUTS } from "@swcstudio/continuum-coding-agent/tools/tool-timeouts";
 import { evalResult, toolSession } from "../helpers/ucodingagen7";
 
 function makeSession(settings: Settings, asyncJobManager?: AsyncJobManager): ToolSession {

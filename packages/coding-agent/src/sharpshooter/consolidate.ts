@@ -1,10 +1,10 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { Tokenizer } from "@oh-my-pi/pi-agent-core";
-import { completeSimple, Effort, type Model, retryTransientCompletion } from "@oh-my-pi/pi-ai";
-import { clampThinkingLevelForModel } from "@oh-my-pi/pi-catalog/model-thinking";
-import { errorMessage, prompt, withFileLock } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import { Tokenizer } from "@swcstudio/continuum-agent-core";
+import { completeSimple, Effort, type Model, retryTransientCompletion } from "@swcstudio/continuum-ai";
+import { clampThinkingLevelForModel } from "@swcstudio/continuum-catalog/model-thinking";
+import { errorMessage, prompt, withFileLock } from "@swcstudio/continuum-utils";
 
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { ModelRegistry } from "../config/model-registry";
@@ -31,7 +31,7 @@ import {
 } from "./types";
 
 import { cfgSharpshooterIntervalMinutes } from "./settings";
-import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, eachAsync, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const PROJECT_DOC_TOKEN_LIMIT = 6000;
 

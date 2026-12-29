@@ -124,7 +124,7 @@ fn quote_bare_metavars(pattern: &str) -> String {
 	let mut out = String::with_capacity(pattern.len() + 4);
 	let mut in_string = false;
 	let mut index = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if index >= bytes.len() {
 			return Some(());
 		}
@@ -142,7 +142,7 @@ fn quote_bare_metavars(pattern: &str) -> String {
 			if bytes[index..].starts_with(b"$$") {
 				index += 2;
 			}
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(index < bytes.len()
 					&& (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_'))
 				{
@@ -219,7 +219,7 @@ pub fn apply_edits<'e>(
 	// once instead of shifting the tail of the string for every edit.
 	let mut output = String::with_capacity(capacity);
 	let mut copied = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(sorted),
 		|edit| -> Result<std::ops::ControlFlow<_>> {
 			let start = edit.position;

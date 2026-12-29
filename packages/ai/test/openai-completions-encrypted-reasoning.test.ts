@@ -3,8 +3,8 @@
 // text: it is stored as redacted thinking and replayed on the reasoning field,
 // which SubQ decrypts back into its prompt.
 import { expect, it } from "bun:test";
-import { convertMessages, streamOpenAICompletions } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai/types";
+import { convertMessages, streamOpenAICompletions } from "@swcstudio/continuum-ai/providers/openai-completions";
+import type { AssistantMessage } from "@swcstudio/continuum-ai/types";
 import { assistantMessage } from "./helpers/tai8";
 import { scriptedChat, testModel, userMessage } from "./helpers/uai7";
 

@@ -3,11 +3,11 @@
  * glyph or a block row, then `label / total`. Thresholds turn the fill to
  * warning or error.
  */
-import type { TspMeterProps, TspTone } from "@oh-my-pi/pi-wire";
+import type { TspMeterProps, TspTone } from "@swcstudio/continuum-wire";
 import { definePainter, type PaintContext } from "../paint";
 import { lineBlock } from "./badge";
 import { styledText } from "./layout";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const TRACK_CELLS: Readonly<Record<string, number>> = { sm: 8, md: 16, lg: 24 };
 const RING = ["○", "◔", "◑", "◕", "●"];

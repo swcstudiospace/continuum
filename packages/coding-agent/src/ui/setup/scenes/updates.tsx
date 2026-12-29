@@ -1,6 +1,6 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /** Updates: install new releases automatically, or only announce them. */
-import { CLI_NAME } from "@oh-my-pi/pi-utils";
+import { CLI_NAME } from "@swcstudio/continuum-utils";
 import "../../styles/setup";
 import type { SetupScene } from "../types";
 import { ChoiceList, ChoiceModel } from "./choice";
@@ -34,7 +34,7 @@ export const updatesScene: SetupScene = {
 		return {
 			body: (
 				<col
-					role="omp.setup.updates"
+					role="continuum.setup.updates"
 					gap="sm"
 					term={() => ({ maxLines: context.maxLines() })}
 					onKey={key => model.key(key)}

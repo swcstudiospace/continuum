@@ -1,5 +1,5 @@
 /**
- * Data layer shared by the `omp ps` renderers (plain CLI and interactive TUI):
+ * Data layer shared by the `continuum ps` renderers (plain CLI and interactive TUI):
  * the single daemon's board.
  *
  * Listing never spawns the daemon: a running one is asked for its units over
@@ -7,7 +7,7 @@
  * daemon's sqlite store, and every live row that could not have outlived the
  * daemon is shown as exited.
  */
-import { getProjectDir } from "@oh-my-pi/pi-utils";
+import { getProjectDir } from "@swcstudio/continuum-utils";
 import type { DaemonClient, UnitSnapshot } from "../daemon/protocol";
 import { canonicalProjectDir, daemonDbPath } from "../daemon/paths";
 import { readStoredUnits } from "../daemon/store";

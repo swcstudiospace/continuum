@@ -133,7 +133,7 @@ stdenv.mkDerivation {
   buildPhase = ''
     runHook preBuild
 
-    echo "Preparing omp-natives"
+    echo "Preparing continuum-natives"
     install -Dm755 "${nativeBuild}/lib/${platform.nativeLibrary}" \
       "packages/natives/native/${platform.addon}"
     # The loader and embed-native.ts require the release version, which is
@@ -152,7 +152,7 @@ stdenv.mkDerivation {
       # The loader extracts this archived addon at runtime, so fix its
       # interpreter-independent Nix RPATH before Bun embeds it.
       autoPatchelf -- "packages/natives/native/${platform.addon}"
-      # omp-voice dlopens libpulse-simple.so.0 / libpulse.so.0 / libasound.so.2,
+      # continuum-voice dlopens libpulse-simple.so.0 / libpulse.so.0 / libasound.so.2,
       # and Wayland capture libpipewire-0.3.so.0, by bare name; glibc resolves
       # those through the calling object's RUNPATH, so append the client
       # libraries here. Nothing links them, so autoPatchelf cannot discover
@@ -182,7 +182,7 @@ stdenv.mkDerivation {
       signIfRequired "packages/natives/native/${platform.addon}"
     ''}
 
-    echo "Compiling OMP"
+    echo "Compiling CONTINUUM"
     BUN_COMPILE_EXECUTABLE_PATH="${bunRuntimeTemplate}/libexec/bun" \
       bun --cwd="$PWD/packages/coding-agent" run build
 
@@ -193,14 +193,14 @@ stdenv.mkDerivation {
     runHook preInstall
 
     install -Dm755 packages/coding-agent/dist/continuum "$out/bin/continuum"
-    install -Dm644 LICENSE "$out/share/doc/omp/LICENSE"
-    install -Dm644 NOTICE "$out/share/doc/omp/NOTICE"
+    install -Dm644 LICENSE "$out/share/doc/continuum/LICENSE"
+    install -Dm644 NOTICE "$out/share/doc/continuum/NOTICE"
     # The executable embeds the CLI and the native addon; ship both notices.
     {
       cat packages/coding-agent/THIRD-PARTY-NOTICES.txt
       echo
       cat packages/natives/THIRD-PARTY-NOTICES.txt
-    } > "$out/share/doc/omp/THIRD-PARTY-NOTICES.txt"
+    } > "$out/share/doc/continuum/THIRD-PARTY-NOTICES.txt"
 
     ${lib.optionalString stdenv.hostPlatform.isLinux ''
       # The addon is gzip-compressed inside the compiled binary, so its linked
@@ -220,7 +220,7 @@ stdenv.mkDerivation {
     remove-references-to -t ${bun} "$out/bin/continuum"
   '';
 
-  # Prebuilt addons that omp bun-installs into its cache at first use
+  # Prebuilt addons that continuum bun-installs into its cache at first use
   # (onnxruntime-node, sherpa-onnx-node, sharp, fastembed) are process.dlopen'd and
   # need libstdc++.so.6 / libgcc_s.so.1, which nix glibc's default loader path lacks;
   # their own DT_RUNPATH means this executable's RPATH is never consulted for their
@@ -235,11 +235,11 @@ stdenv.mkDerivation {
   # stdenv.cc.cc.lib is already in buildInputs, so the autoPatchelfHook pass that
   # follows resolves the new dependency and sets the RPATH. patchelf must run before
   # wrapProgram: the wrapper replaces $out/bin/continuum with a script and moves the ELF
-  # to $out/bin/.omp-wrapped.
+  # to $out/bin/.continuum-wrapped.
   postFixup = lib.optionalString stdenv.hostPlatform.isLinux ''
     patchelf --add-needed libstdc++.so.6 "$out/bin/continuum"
     wrapProgram "$out/bin/continuum" \
-      --set-default OMP_NATIVE_LIBRARY_PATH "${lib.makeLibraryPath runtimeNativeLibraries}"
+      --set-default CONTINUUM_NATIVE_LIBRARY_PATH "${lib.makeLibraryPath runtimeNativeLibraries}"
   '';
 
   disallowedReferences = [
@@ -256,17 +256,17 @@ stdenv.mkDerivation {
   # section address. preInstallCheck runs after every fixupPhase hook, including
   # the autoPatchelfHook pass that follows postFixup, so it is the last point at
   # which the field can be corrected; wrapProgram moved the real ELF to
-  # `.omp-wrapped`.
+  # `.continuum-wrapped`.
   preInstallCheck = lib.optionalString stdenv.hostPlatform.isLinux ''
-    bun ${../scripts/fix-dt-verdef.ts} "$out/bin/.omp-wrapped"
+    bun ${../scripts/fix-dt-verdef.ts} "$out/bin/.continuum-wrapped"
   '';
 
   doInstallCheck = true;
   installCheckPhase = ''
     runHook preInstallCheck
-    # Capture rather than pipe into grep: piping masks a signal death of omp
+    # Capture rather than pipe into grep: piping masks a signal death of continuum
     # under `set -o pipefail` (grep -q's exit status wins), which hid the
-    # loader SIGSEGV in issue #9881. With a variable, errexit surfaces omp's
+    # loader SIGSEGV in issue #9881. With a variable, errexit surfaces continuum's
     # real exit status and stderr in the build log.
     smokeOutput="$(HOME="$TMPDIR" "$out/bin/continuum" --smoke-test)"
     grep -q "smoke-test: ok" <<<"$smokeOutput"
@@ -276,11 +276,11 @@ stdenv.mkDerivation {
       # The addons are dlopen'd, so prove the advertised directories actually
       # resolve the libraries rather than merely carrying a plausible string.
       env -u LD_LIBRARY_PATH BUN_BE_BUN=1 "$out/bin/continuum" -e \
-        'const {dlopen}=require("bun:ffi");const dirs=(process.env.OMP_NATIVE_LIBRARY_PATH||"").split(":").filter(Boolean);const need={"libstdc++.so.6":{__cxa_demangle:{args:["ptr","ptr","ptr","ptr"],returns:"ptr"}},"libgcc_s.so.1":{_Unwind_Backtrace:{args:["ptr","ptr"],returns:"i32"}}};for(const lib of Object.keys(need)){let ok=false;for(const d of dirs){try{dlopen(d+"/"+lib,need[lib]);ok=true;break}catch(e){}}if(!ok){console.error("unresolved: "+lib);process.exit(1)}}'
+        'const {dlopen}=require("bun:ffi");const dirs=(process.env.CONTINUUM_NATIVE_LIBRARY_PATH||"").split(":").filter(Boolean);const need={"libstdc++.so.6":{__cxa_demangle:{args:["ptr","ptr","ptr","ptr"],returns:"ptr"}},"libgcc_s.so.1":{_Unwind_Backtrace:{args:["ptr","ptr"],returns:"i32"}}};for(const lib of Object.keys(need)){let ok=false;for(const d of dirs){try{dlopen(d+"/"+lib,need[lib]);ok=true;break}catch(e){}}if(!ok){console.error("unresolved: "+lib);process.exit(1)}}'
       # The libstdc++ preload (see postFixup) must survive: without it addons the
       # main process dlopen's directly fail to resolve libstdc++.so.6 on NixOS.
-      # wrapProgram moved the real ELF to .omp-wrapped.
-      patchelf --print-needed "$out/bin/.omp-wrapped" | grep -q '^libstdc++\.so\.6$'
+      # wrapProgram moved the real ELF to .continuum-wrapped.
+      patchelf --print-needed "$out/bin/.continuum-wrapped" | grep -q '^libstdc++\.so\.6$'
     ''}${
       lib.optionalString (cudaSupport && stdenv.hostPlatform.isLinux && cudaPackages_13 != null) ''
         # The CUDA provider must actually resolve, not merely be advertised: the
@@ -290,7 +290,7 @@ stdenv.mkDerivation {
         # lives at the host's driver link, which does not exist in this sandbox
         # and is not a property of the build.
         env -u LD_LIBRARY_PATH BUN_BE_BUN=1 "$out/bin/continuum" -e \
-          'const {dlopen}=require("bun:ffi");const dirs=(process.env.OMP_NATIVE_LIBRARY_PATH||"").split(":").filter(Boolean);const need={"libcublasLt.so.13":{cublasLtGetVersion:{args:[],returns:"ptr"}},"libcublas.so.13":{cublasGetVersion:{args:[],returns:"ptr"}},"libcurand.so.10":{curandGetVersion:{args:["ptr"],returns:"i32"}},"libcudart.so.13":{cudaRuntimeGetVersion:{args:["ptr"],returns:"i32"}}};for(const lib of Object.keys(need)){let ok=false;for(const d of dirs){try{dlopen(d+"/"+lib,need[lib]);ok=true;break}catch(e){}}if(!ok){console.error("unresolved: "+lib);process.exit(1)}}'
+          'const {dlopen}=require("bun:ffi");const dirs=(process.env.CONTINUUM_NATIVE_LIBRARY_PATH||"").split(":").filter(Boolean);const need={"libcublasLt.so.13":{cublasLtGetVersion:{args:[],returns:"ptr"}},"libcublas.so.13":{cublasGetVersion:{args:[],returns:"ptr"}},"libcurand.so.10":{curandGetVersion:{args:["ptr"],returns:"i32"}},"libcudart.so.13":{cudaRuntimeGetVersion:{args:["ptr"],returns:"i32"}}};for(const lib of Object.keys(need)){let ok=false;for(const d of dirs){try{dlopen(d+"/"+lib,need[lib]);ok=true;break}catch(e){}}if(!ok){console.error("unresolved: "+lib);process.exit(1)}}'
       ''
     }
     ${lib.optionalString stdenv.hostPlatform.isDarwin ''

@@ -9,11 +9,11 @@ import {
 	logger,
 	type RuntimeInstallSpec,
 	resolveRuntimeModule,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import type * as Fastembed from "fastembed";
 import type * as Ort from "onnxruntime-node";
 import packageManifest from "../../package.json" with { type: "json" };
-import { BREAK, forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 type FastembedModule = typeof Fastembed;
 type OrtModule = typeof Ort;

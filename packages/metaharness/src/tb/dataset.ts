@@ -1,9 +1,9 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEnoent } from "@oh-my-pi/pi-utils";
+import { isEnoent } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
 import type { TbTask } from "./types";
-import { type Returned, each, eachAsync, firstAsync, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, eachAsync, firstAsync, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 interface TaskFilter {
 	include?: string[];

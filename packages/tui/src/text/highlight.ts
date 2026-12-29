@@ -10,12 +10,12 @@ import {
 	highlightCode as nativeHighlight,
 	supportsLanguage as nativeSupports,
 	warmHighlighter,
-} from "@oh-my-pi/pi-natives";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-natives";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import type { Theme } from "../theme/contract";
 import { sgrParams, tokens } from "./ansi";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Theme keys of the token classes, in sentinel order (`38;5;<index + 1>`). */
 const TOKEN_KEYS = [

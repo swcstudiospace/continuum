@@ -1,6 +1,6 @@
 /**
- * `omp.app.ps`: the `omp ps` monitor in the terminal (`term.ps`), btop
- * style, filling the screen: a head line (`omp ps · 4 units in 2 scopes`
+ * `continuum.app.ps`: the `continuum ps` monitor in the terminal (`term.ps`), btop
+ * style, filling the screen: a head line (`continuum ps · 4 units in 2 scopes`
  * with the refresh age at the right), the view's body in a scrolling window
  * (a scrollbar in the last column while it overflows), the status line and
  * the key hints.
@@ -14,11 +14,11 @@
  * the theme says) with bold, faint and inverse, like the CLI's other
  * plain-text output.
  */
-import { type Block, defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { padTo, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { CLI_NAME, formatDuration } from "@oh-my-pi/pi-utils";
+import { type Block, defineRolePainter } from "@swcstudio/continuum-tui/term/paint";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { padTo, truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { CLI_NAME, formatDuration } from "@swcstudio/continuum-utils";
 import { keyLabel } from "../../../keys/hints";
 import {
 	collapseCommand,
@@ -33,7 +33,7 @@ import {
 } from "../../../../cli/ps-model";
 import type { UnitScope, UnitSnapshot } from "../../../../daemon/daemon-types";
 import type { PsStatusTone, PsTopModel } from "../../../apps/ps-top/model";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Terminal palette slots of the status tones. */
 const GREEN = 2;
@@ -121,7 +121,7 @@ const padRight = (text: string, width: number) => `${text}${" ".repeat(Math.max(
 
 const clampTop = (top: number, total: number, height: number) => Math.max(0, Math.min(top, total - height));
 
-defineRolePainter("col", "omp.app.ps", (node, cx): Block => {
+defineRolePainter("col", "continuum.app.ps", (node, cx): Block => {
 	const model = (node.props() as { term?: { ps?: PsTopModel } }).term?.ps;
 	if (!model) return { rows: [] };
 	const theme = cx.theme;

@@ -10,7 +10,7 @@
  * tray and composer, and flows the deferred shell runs, running tangents and
  * a waiting ask at the transcript's end instead (see {@link NATIVE_TAIL}).
  */
-import { type Accessor, type JSXNode, jsx } from "@oh-my-pi/pi-tui";
+import { type Accessor, type JSXNode, jsx } from "@swcstudio/continuum-tui";
 import { Slot } from "./views";
 
 /** Every dock position. */
@@ -134,7 +134,7 @@ export class Dock {
 	terminalViews(): JSXNode {
 		return TERMINAL_DOCK.map(name =>
 			COVERING.includes(name)
-				? jsx("col", { role: "omp.dock.covering", children: this.slot(name).view }, name)
+				? jsx("col", { role: "continuum.dock.covering", children: this.slot(name).view }, name)
 				: this.slot(name).view,
 		);
 	}

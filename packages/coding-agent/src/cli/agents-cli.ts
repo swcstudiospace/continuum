@@ -1,17 +1,17 @@
 /**
  * Agents CLI command handlers.
  *
- * Handles `omp agents unpack` for writing bundled agent definitions to disk.
+ * Handles `continuum agents unpack` for writing bundled agent definitions to disk.
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getAgentDir, getProjectDir, isEnoent } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import { getAgentDir, getProjectAgentDir, getProjectDir, isEnoent } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import { YAML } from "bun";
 import { loadBundledAgents } from "../task/agents";
 import type { AgentDefinition } from "../task/types";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export type AgentsAction = "unpack";
 
@@ -47,7 +47,7 @@ function resolveTargetDir(flags: AgentsCommandArgs["flags"]): string {
 	}
 
 	if (flags.project) {
-		return path.resolve(getProjectDir(), ".omp", "agents");
+		return path.join(getProjectAgentDir(), "agents");
 	}
 
 	return path.join(getAgentDir(), "agents");

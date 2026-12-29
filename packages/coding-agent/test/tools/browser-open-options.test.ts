@@ -3,22 +3,25 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterAll, afterEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { CLAUDE_TRACE_DEBUG_CERT, CLAUDE_TRACE_DEBUG_KEY } from "@oh-my-pi/pi-coding-agent/cli/claude-trace-cli";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { disposeAllVmContexts } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
-import { findFreeCdpPort } from "@oh-my-pi/pi-coding-agent/tools/browser/attach";
-import { DownloadManager, responseFilename } from "@oh-my-pi/pi-coding-agent/tools/browser/downloads";
+import {
+	CLAUDE_TRACE_DEBUG_CERT,
+	CLAUDE_TRACE_DEBUG_KEY,
+} from "@swcstudio/continuum-coding-agent/cli/claude-trace-cli";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { disposeAllVmContexts } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import { createBrowserPrelude } from "@swcstudio/continuum-coding-agent/tools/browser";
+import { findFreeCdpPort } from "@swcstudio/continuum-coding-agent/tools/browser/attach";
+import { DownloadManager, responseFilename } from "@swcstudio/continuum-coding-agent/tools/browser/downloads";
 import {
 	buildHeadlessLaunchArgs,
 	closeLaunchedBrowser,
 	launchHeadlessBrowser,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
-import { resolveInitScriptSources } from "@oh-my-pi/pi-coding-agent/tools/browser/open-options";
-import { getTab, releaseAllTabs } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
-import { ToolAbortError, ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
-import { isEnoent } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/browser/launch";
+import { resolveInitScriptSources } from "@swcstudio/continuum-coding-agent/tools/browser/open-options";
+import { getTab, releaseAllTabs } from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
+import { ToolAbortError, ToolError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
+import { isEnoent } from "@swcstudio/continuum-utils";
 import type { Browser, Page } from "puppeteer-core";
 import { rejectionOf } from "../helpers/rejection";
 import { chromiumAvailable } from "./chromium-probe";
@@ -26,7 +29,7 @@ import { chromiumAvailable } from "./chromium-probe";
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
 const tempDirs: string[] = [];
 
-async function tempDir(prefix = "omp-browser-download-test-"): Promise<string> {
+async function tempDir(prefix = "continuum-browser-download-test-"): Promise<string> {
 	const directory = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
 	tempDirs.push(directory);
 	return directory;
@@ -39,7 +42,7 @@ function browserHost(settings: Record<string, unknown> = {}) {
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
 		settings: Settings.isolated({
-			// Managed Chromium, whether or not omp's WebKit engine is installed on this machine.
+			// Managed Chromium, whether or not continuum's WebKit engine is installed on this machine.
 			"browser.webkit": false,
 			"browser.enabled": true,
 			"browser.headless": true,
@@ -123,7 +126,7 @@ describe("browser open options CDP helpers", () => {
 	});
 
 	it("loads existing init-script files and preserves inline source", async () => {
-		const directory = await tempDir("omp-browser-init-test-");
+		const directory = await tempDir("continuum-browser-init-test-");
 		await Bun.write(path.join(directory, "init.js"), "globalThis.fromFile = true;");
 		expect(await resolveInitScriptSources(["init.js", "globalThis.inline = true;"], directory)).toEqual([
 			"globalThis.fromFile = true;",
@@ -318,8 +321,8 @@ describe("browser open options CDP helpers", () => {
 	});
 
 	/**
-	 * A relay tab's downloads: the relay's root-session `OMP.*` events for tab `PAGEx.1`, and its answer to each
-	 * `OMP.*` command from `answer`.
+	 * A relay tab's downloads: the relay's root-session `CONTINUUM.*` events for tab `PAGEx.1`, and its answer to each
+	 * `CONTINUUM.*` command from `answer`.
 	 */
 	function fakeRelayDownloads(answer: (method: string, params: Record<string, unknown>) => unknown = () => ({})) {
 		const listeners = new Map<string, (event: unknown) => void>();
@@ -370,7 +373,7 @@ describe("browser open options CDP helpers", () => {
 	}
 
 	it("resolves a relay wait with Chrome's download item and lists it, from the relay's events alone", async () => {
-		const saved = path.join(await tempDir("omp-relay-item-"), "statement.csv");
+		const saved = path.join(await tempDir("continuum-relay-item-"), "statement.csv");
 		await Bun.write(saved, "a,b\n1,2\n");
 		const { downloads, sent, item, emit } = fakeRelayDownloads();
 		await downloads.start();
@@ -407,8 +410,8 @@ describe("browser open options CDP helpers", () => {
 	});
 
 	it("moves a relay download where the wait asked, after asking Chrome for its name", async () => {
-		const chromeFolder = await tempDir("omp-relay-chrome-");
-		const wanted = await tempDir("omp-relay-wanted-");
+		const chromeFolder = await tempDir("continuum-relay-chrome-");
+		const wanted = await tempDir("continuum-relay-wanted-");
 		const saved = path.join(chromeFolder, "march.csv");
 		await Bun.write(saved, "data");
 		const { downloads, sent, item, emit } = fakeRelayDownloads();
@@ -573,25 +576,25 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("browser open options", () => {
 		await open({
 			name,
 			url: "data:text/html,<title>first</title>",
-			init_scripts: ["globalThis.__omp_init = (globalThis.__omp_init || 0) + 1"],
+			init_scripts: ["globalThis.__continuum_init = (globalThis.__continuum_init || 0) + 1"],
 		});
 		const after = (title: string, global: string) =>
 			run(
 				name,
 				`await tab.goto('data:text/html,<title>${title}</title>'); return await tab.evaluate(() => globalThis.${global});`,
 			);
-		expect(await run(name, "return await tab.evaluate(() => globalThis.__omp_init);")).toBe(1);
-		expect(await after("second", "__omp_init")).toBe(1);
-		const added = (await call(name, "addInitScript", "globalThis.__omp_runtime = 42")) as { id: string };
+		expect(await run(name, "return await tab.evaluate(() => globalThis.__continuum_init);")).toBe(1);
+		expect(await after("second", "__continuum_init")).toBe(1);
+		const added = (await call(name, "addInitScript", "globalThis.__continuum_runtime = 42")) as { id: string };
 		expect(typeof added.id).toBe("string");
-		expect(await after("third", "__omp_runtime")).toBe(42);
+		expect(await after("third", "__continuum_runtime")).toBe(42);
 		expect(await call(name, "initScripts")).toEqual(
 			expect.arrayContaining([
-				expect.objectContaining({ id: added.id, source: expect.stringContaining("__omp_runtime") }),
+				expect.objectContaining({ id: added.id, source: expect.stringContaining("__continuum_runtime") }),
 			]),
 		);
 		await call(name, "removeInitScript", added.id);
-		expect(await after("fourth", "__omp_runtime")).toBeUndefined();
+		expect(await after("fourth", "__continuum_runtime")).toBeUndefined();
 	});
 
 	it("overrides navigator and request user agents", async () => {
@@ -602,9 +605,11 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("browser open options", () => {
 		});
 		const { run, open } = browserHost();
 		const name = `ua-${crypto.randomUUID()}`;
-		await open({ name, url: server.url.href, user_agent: "omp-open-options/1.0" });
-		expect(await run(name, "return await tab.evaluate(() => navigator.userAgent);")).toBe("omp-open-options/1.0");
-		expect(await seen.promise).toBe("omp-open-options/1.0");
+		await open({ name, url: server.url.href, user_agent: "continuum-open-options/1.0" });
+		expect(await run(name, "return await tab.evaluate(() => navigator.userAgent);")).toBe(
+			"continuum-open-options/1.0",
+		);
+		expect(await seen.promise).toBe("continuum-open-options/1.0");
 	});
 
 	it("accepts an untrusted certificate for the tab's lifetime, across a worker recycle, and checks it again once the tab closes", async () => {
@@ -836,7 +841,7 @@ await Promise.withResolvers().promise;`;
 		await open({ name: bare, url: server.url.href });
 		const tracked = (await run(bare, clickDownload(3000))) as Download;
 		tempDirs.push(path.dirname(tracked.path));
-		expect(path.dirname(tracked.path)).toStartWith(path.join(os.tmpdir(), "omp-downloads-"));
+		expect(path.dirname(tracked.path)).toStartWith(path.join(os.tmpdir(), "continuum-downloads-"));
 		expect(tracked.bytes).toBe(payload.byteLength);
 		expect(new Uint8Array(await Bun.file(tracked.path).arrayBuffer())).toEqual(payload);
 	});

@@ -11,9 +11,9 @@
  */
 
 import type { UsageReport } from "../usage";
-import { type Type, type } from "@oh-my-pi/omptype";
-import { authPolicyFor } from "@oh-my-pi/pi-catalog/compat/auth";
-import { logger } from "@oh-my-pi/pi-utils";
+import { type Type, type } from "@swcstudio/continuum-schema";
+import { authPolicyFor } from "@swcstudio/continuum-catalog/compat/auth";
+import { logger } from "@swcstudio/continuum-utils";
 import type { AuthCredentialSnapshotEntry, AuthStorage, StoredCredentialBlock } from "../auth-storage";
 import { parseBind } from "../utils/parse-bind";
 import { resolvePeer } from "../utils/resolve-peer";
@@ -55,7 +55,7 @@ import {
 	credentialDisableRequestSchema,
 	credentialUploadRequestSchema,
 } from "./wire-schemas";
-import { BREAK, drain, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, drain, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_EXTERNAL_CHANGE_POLL_MS = 250;
 const AUTH_RECOVERY_REFRESH_OPTIONS = { reuseRecentMint: true } as const;

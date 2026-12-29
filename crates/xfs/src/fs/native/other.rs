@@ -47,7 +47,7 @@ pub(super) fn list(
 	// SAFETY: `stream` is a valid directory stream; the duplicate shares the
 	// original's offset, so rewind before reading.
 	unsafe { libc::rewinddir(stream) };
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		// SAFETY: `stream` is a valid directory stream.
 		let entry = unsafe { libc::readdir(stream) };
 		if entry.is_null() {
@@ -82,7 +82,7 @@ pub(super) fn list(
 
 fn fstatat(dir: RawFd, path: *const c_char, flags: c_int) -> io::Result<libc::stat> {
 	let mut st = MaybeUninit::<libc::stat>::uninit();
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		// SAFETY: `path` is NUL-terminated and `st` is a valid out-pointer.
 		if unsafe { libc::fstatat(dir, path, st.as_mut_ptr(), flags) } == 0 {
 			// SAFETY: `fstatat` succeeded and filled `st`.

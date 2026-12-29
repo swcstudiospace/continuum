@@ -78,7 +78,7 @@ Continuum retries failed requests on its own (`retry.enabled`, on by default, up
 | A shell command never returns | It may be waiting for input. Press `Esc`, then ask Continuum to run it without prompts or in the background. |
 | The model is slow, not Continuum | Try `/fast` on models that support it, or switch models with `/switch`. |
 | The interface itself is sluggish or frozen | Run `/debug` and choose **Report: performance issue**. If you cannot type, run `continuum debug profile <pid>` from another terminal. |
-| Continuum hangs before the prompt appears | Start it with `PI_DEBUG_STARTUP=1 continuum` to print each startup phase, and note the last one shown. |
+| Continuum hangs before the prompt appears | Start it with `CONTINUUM_DEBUG_STARTUP=1 continuum` to print each startup phase, and note the last one shown. |
 
 ## Terminal display
 
@@ -87,7 +87,7 @@ Continuum retries failed requests on its own (`retry.enabled`, on by default, up
 | The screen is garbled or misaligned | Press `Alt+L` to redraw. |
 | `Shift+Enter` sends the message | Your terminal does not report that key. Use `Ctrl+J` or `Alt+Enter` for a new line. |
 | `Ctrl+Enter` does nothing | Windows Terminal does not send it. Use `Ctrl+Q`. |
-| Images show as broken characters, or not at all | Set `PI_FORCE_IMAGE_PROTOCOL` to `kitty`, `iterm2`, `sixel`, or `none` to match your terminal. |
+| Images show as broken characters, or not at all | Set `CONTINUUM_FORCE_IMAGE_PROTOCOL` to `kitty`, `iterm2`, `sixel`, or `none` to match your terminal. |
 | Animations flicker or distract | Start with `--motion reduced` or `--motion none`, or set `tui.motion`. |
 | Pasting an image does nothing on Windows | Use `Alt+V`. |
 | Colors, links, or notifications do not work | Run `/debug` and choose **Test: terminal protocols** to see what your terminal supports. |
@@ -103,10 +103,10 @@ See [Keybindings](/docs/keybindings) for key problems and [Themes & status line]
 | A server connected late or dropped | Run `/mcp reconnect <name>`. To reload every server and its tools, run `/mcp reload`. |
 | A server needs you to sign in again | Run `/mcp reauth <name>`. |
 | A server is listed but turned off | Run `/mcp enable <name>`. |
-| A slow server times out | Raise the request limit with `OMP_MCP_TIMEOUT_MS`, in milliseconds. The default is `30000`. |
+| A slow server times out | Raise the request limit with `CONTINUUM_MCP_TIMEOUT_MS`, in milliseconds. The default is `30000`. |
 | A slow server is not ready when the session starts | Interactive startup waits `250` ms by default, then servers finish connecting while you work. Raise `mcp.startupTimeoutMs` to wait longer. |
 | No MCP servers load at all | Check that you did not start with `--no-tools`. |
-| A CI run should fail when a server is down | Set `OMP_MCP_REQUIRE_READY=1`. |
+| A CI run should fail when a server is down | Set `CONTINUUM_MCP_REQUIRE_READY=1`. |
 
 See [MCP servers](/docs/mcp).
 
@@ -152,14 +152,14 @@ continuum debug report 12345               # the same bundle as "Report: dump se
 continuum debug memory 12345               # memory statistics and a bundle
 ```
 
-Results are saved in `~/.omp/reports`, and the command prints the path. `continuum debug` works only on a running Continuum session. A session that is completely frozen cannot answer; in that case, send the log file instead.
+Results are saved in `~/.continuum/reports`, and the command prints the path. `continuum debug` works only on a running Continuum session. A session that is completely frozen cannot answer; in that case, send the log file instead.
 
 ### Logs and session copies
 
 | You need | Where to get it |
 |---|---|
-| Log files | `~/.omp/logs`, one file per day and process. |
-| Less or more log detail | Set `OMP_LOG_LEVEL` to `error`, `warn`, `info`, or `debug`. |
+| Log files | `~/.continuum/logs`, one file per day and process. |
+| Less or more log detail | Set `CONTINUUM_LOG_LEVEL` to `error`, `warn`, `info`, or `debug`. |
 | A session you can share safely | Run `/dump anon` in the session, or `continuum anonymize` from the shell. Both write a copy with contents redacted and structure kept. |
 | The full transcript | Run `/dump`, or `/dump all` for a zip that includes subagents. This can contain code and secrets. |
 

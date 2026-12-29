@@ -1,5 +1,5 @@
 import { extractFlatShellCommandSegments, tokenizeShellSegments } from "./shell-tokenize";
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const SHELL_EXPANSION = /[$`~*?[\]{}<>]/;
 const BARE_SAFE = /^[A-Za-z0-9_./:@%+=,-]+$/;
@@ -8,7 +8,7 @@ function shellQuote(value: string): string {
 	return BARE_SAFE.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
-function rewriteSegment(text: string, ompCmd: readonly string[]): string | undefined {
+function rewriteSegment(text: string, continuumCmd: readonly string[]): string | undefined {
 	if (SHELL_EXPANSION.test(text)) return undefined;
 	const tokenLists = tokenizeShellSegments(text);
 	if (tokenLists.length !== 1) return undefined;
@@ -53,7 +53,7 @@ function rewriteSegment(text: string, ompCmd: readonly string[]): string | undef
 	}
 	if (positionals.length < 1 || positionals.length > 2) return undefined;
 
-	const argv = [...ompCmd, "worktree", "add"];
+	const argv = [...continuumCmd, "worktree", "add"];
 	if (cwd) argv.push("-C", cwd);
 	if (branch) argv.push(...branch);
 	if (detach) argv.push("--detach");
@@ -62,8 +62,8 @@ function rewriteSegment(text: string, ompCmd: readonly string[]): string | undef
 	return argv.map(shellQuote).join(" ");
 }
 
-/** Route supported `git worktree add` segments through omp (clone-first materialization); anything else is left to git. */
-export function rewriteGitWorktreeAdd(command: string, ompCmd: readonly string[]): string {
+/** Route supported `git worktree add` segments through continuum (clone-first materialization); anything else is left to git. */
+export function rewriteGitWorktreeAdd(command: string, continuumCmd: readonly string[]): string {
 	const segments = extractFlatShellCommandSegments(command);
 	if (segments.length === 0 || segments.some(segment => segment.pipedStdin)) return command;
 
@@ -74,7 +74,7 @@ export function rewriteGitWorktreeAdd(command: string, ompCmd: readonly string[]
 			const start = command.indexOf(segment.text, cursor);
 			if (start < 0) return returning(command);
 			result += command.slice(cursor, start);
-			result += rewriteSegment(segment.text, ompCmd) ?? segment.text;
+			result += rewriteSegment(segment.text, continuumCmd) ?? segment.text;
 			cursor = start + segment.text.length;
 		});
 		if (walked1) return walked1.value;

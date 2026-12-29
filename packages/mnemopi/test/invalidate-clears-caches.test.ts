@@ -1,9 +1,9 @@
 import { expect, spyOn, test } from "bun:test";
-import { initBeam } from "@oh-my-pi/pi-mnemopi/core/beam/schema";
-import { invalidate, remember } from "@oh-my-pi/pi-mnemopi/core/beam/store";
-import type { RecallResult } from "@oh-my-pi/pi-mnemopi/core/beam/types";
-import { QueryCache } from "@oh-my-pi/pi-mnemopi/core/query-cache";
-import { openDatabase } from "@oh-my-pi/pi-mnemopi/db";
+import { initBeam } from "@swcstudio/continuum-mnemopi/core/beam/schema";
+import { invalidate, remember } from "@swcstudio/continuum-mnemopi/core/beam/store";
+import type { RecallResult } from "@swcstudio/continuum-mnemopi/core/beam/types";
+import { QueryCache } from "@swcstudio/continuum-mnemopi/core/query-cache";
+import { openDatabase } from "@swcstudio/continuum-mnemopi/db";
 import { beamState, owned as closing } from "./helpers/Umnemopi1";
 
 test.each(["working", "episodic", "missing"] as const)(

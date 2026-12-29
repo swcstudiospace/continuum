@@ -1,15 +1,15 @@
 /**
- * omp settings every metaharness launch path pins, so a run measures the model on
- * its task alone: no messaging with other omp instances, no `report_issue` tool,
+ * continuum settings every metaharness launch path pins, so a run measures the model on
+ * its task alone: no messaging with other continuum instances, no `report_issue` tool,
  * no marketplace update checks, and no model name in the system prompt.
  *
  * Harbor merges them under `--setting` values (`runner.ts`), TB and compaction
  * write them into `config.yml`, and the edit/scope adapters pass them as
  * in-process Settings overrides (a `config.yml` overlay for RPC runs).
  */
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { YAML } from "bun";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Benchmark-neutral values keyed by setting id. */
 export const BENCH_SETTINGS: Readonly<Record<string, unknown>> = {

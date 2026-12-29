@@ -10,8 +10,8 @@ use crate::perl::{
 };
 
 const PKG: &str = "POSIX";
-const TZNAMES: &str = "POSIX::_omp_tznames";
-const TZSOURCE: &str = "POSIX::_omp_tzsource";
+const TZNAMES: &str = "POSIX::_continuum_tznames";
+const TZSOURCE: &str = "POSIX::_continuum_tzsource";
 const NULL: &str = "NULL";
 
 /// Install the supported POSIX functions and their header export tags.
@@ -344,7 +344,7 @@ fn parse_hex_double(s: &[u8]) -> Option<(f64, usize)> {
 	let mut n = 0.0;
 	let mut after_point = false;
 	let mut digits = 0;
-	omp_continuum::unfold(|| match mantissa.get(i) {
+	continuum_kernel::unfold(|| match mantissa.get(i) {
 		Some(&d) => {
 		if d == b'.' && !after_point { after_point = true; i += 1; return None; }
 		let Some(d) = char::from(d).to_digit(16) else { return Some(()); };
@@ -366,7 +366,7 @@ fn parse_hex_double(s: &[u8]) -> Option<(f64, usize)> {
 		let j = usize::from(matches!(extra.first(), Some(b'-' | b'+')));
 		let mut k = j;
 		let mut additional = 0i32;
-		omp_continuum::unfold(|| match extra.get(k).filter(|d| d.is_ascii_digit()) {
+		continuum_kernel::unfold(|| match extra.get(k).filter(|d| d.is_ascii_digit()) {
 			Some(&d) => {
 			k += 1;
 			additional = additional.saturating_mul(10).saturating_add(i32::from(d - b'0'));
@@ -403,7 +403,7 @@ fn int_conversion(interp: &mut Interp<'_>, a: &[Sv], cx: Cx, signed: bool) -> PR
 	let limit = if !signed { u64::MAX } else if negative { 1_u64 << 63 } else { i64::MAX as u64 };
 	let mut n: u64 = 0;
 	let mut overflow = false;
-	omp_continuum::unfold(|| match input.get(i).and_then(|b| char::from(*b).to_digit(radix)) {
+	continuum_kernel::unfold(|| match input.get(i).and_then(|b| char::from(*b).to_digit(radix)) {
 		Some(digit) => {
 		i += 1;
 		if let Some(value) = n.checked_mul(radix.into()).and_then(|n| n.checked_add(digit.into())).filter(|&x| x <= limit) { n = value; }
@@ -467,13 +467,13 @@ fn scale_pow2(x: f64, exp: f64) -> f64 {
 	let e = (exp as i32).clamp(-2200, 2200);
 	let mut value = x;
 	let mut left = e;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(left > 1023) {
 			return Some(());
 		} value *= 2.0_f64.powi(1023); left -= 1023;
 		None
 	});
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(left < -1022) {
 			return Some(());
 		} value *= f64::MIN_POSITIVE; left += 1022;

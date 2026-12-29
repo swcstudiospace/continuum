@@ -5,13 +5,13 @@
  * `… N more lines` row, without one it shows its head only. Also the
  * disclosure helpers `section` and the generic `tool` share.
  */
-import type { TspCardProps, TspCardStatus, TspPreview, TspTone } from "@oh-my-pi/pi-wire";
+import type { TspCardProps, TspCardStatus, TspPreview, TspTone } from "@swcstudio/continuum-wire";
 import type { UiNode } from "../../node";
 import { padTo, truncate, visibleWidth } from "../../text/width";
 import type { Theme } from "../../theme/contract";
 import { type Block, definePainter, EMPTY_BLOCK, type PaintContext } from "../paint";
 import { styledText } from "./layout";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Children painted at `width`, stacked. */
 export function bodyRows(node: UiNode, cx: PaintContext, width: number): string[] {

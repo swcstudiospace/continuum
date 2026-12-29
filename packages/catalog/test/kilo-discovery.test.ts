@@ -1,8 +1,8 @@
 import { expect, it } from "bun:test";
 import * as path from "node:path";
-import { resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { kiloModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
+import { resolveProviderModels } from "@swcstudio/continuum-catalog/model-manager";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { kiloModelManagerOptions } from "@swcstudio/continuum-catalog/provider-models/openai-compat";
 import { discoverById, listFetch, withTempDir } from "./helpers/ucatalog2";
 
 it("prices rows from the gateway's per-token pricing and leaves router-priced rows unpriced", async () => {
@@ -29,7 +29,7 @@ it("prices rows from the gateway's per-token pricing and leaves router-priced ro
 	expect(models.get("kilo-auto/efficient")?.cost).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
 });
 
-it("takes listed limits and image input for a model omp has none for, and keeps bundled limits", async () => {
+it("takes listed limits and image input for a model continuum has none for, and keeps bundled limits", async () => {
 	const bundled = getBundledModel("kilo", "anthropic/claude-opus-5.6");
 	const { fetch } = listFetch([
 		{

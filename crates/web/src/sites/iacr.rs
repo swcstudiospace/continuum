@@ -56,7 +56,7 @@ fn paper(path: &str) -> Option<(&str, &str)> {
 	{
 		return None;
 	}
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(path.match_indices('/')),
 		|(index, _)| -> Option<std::ops::ControlFlow<_>> {
 			let rest = path.get(index + 1..)?;

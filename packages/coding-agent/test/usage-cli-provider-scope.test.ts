@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test, vi } from "bun:test";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { runUsageCommand } from "@oh-my-pi/pi-coding-agent/cli/usage-cli";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import { runUsageCommand } from "@swcstudio/continuum-coding-agent/cli/usage-cli";
 import { type CapturedOutput, captureOutput, useUsageEnv } from "./helpers/tcodingagen35-usage";
 
 let db: Database;
@@ -22,8 +22,8 @@ afterEach(() => {
 });
 
 test.each([
-	["omp usage --provider", undefined, "claude"],
-	["omp usage invalidate", "invalidate" as const, "nosuch"],
+	["continuum usage --provider", undefined, "claude"],
+	["continuum usage invalidate", "invalidate" as const, "nosuch"],
 ])("%s with no stored credentials names the providers that have them", async (_name, action, provider) => {
 	await runUsageCommand({ action, provider, noExtensions: true });
 	const message = Bun.stripANSI(out.stderr);
@@ -40,7 +40,7 @@ test.each([
 	["a provider with a usage endpoint but no stored credential", "anthropic"],
 	// Another process stored this credential after the snapshot was loaded.
 	["a credential missing from a stale snapshot", "xai"],
-])("omp usage invalidate accepts %s", async (_name, provider) => {
+])("continuum usage invalidate accepts %s", async (_name, provider) => {
 	const writer = new AuthStorage(new SqliteAuthCredentialStore(db));
 	await writer.credentials.reload();
 	await writer.credentials.set("xai", { type: "api_key", key: "xai-test" });
@@ -56,7 +56,7 @@ test.each([
 	// A retry-after block still yields a report for its provider, beside the failed broker fetch.
 	["a block-derived report for another provider", true],
 ])(
-	"omp usage fails instead of reporting no usage when the broker's usage fetch failed, with %s",
+	"continuum usage fails instead of reporting no usage when the broker's usage fetch failed, with %s",
 	async (_name, blocked) => {
 		class UnreachableBrokerStore extends SqliteAuthCredentialStore {
 			async fetchUsageReports(): Promise<null> {

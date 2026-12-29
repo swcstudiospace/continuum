@@ -20,10 +20,10 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, AssistantMessageEvent, ImageContent } from "@oh-my-pi/pi-ai";
-import { getConfigRootDir, logger, toError } from "@oh-my-pi/pi-utils";
-import { takeAutoRejoin } from "@oh-my-pi/pi-wire";
+import type { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, AssistantMessageEvent, ImageContent } from "@swcstudio/continuum-ai";
+import { getConfigRootDir, logger, toError } from "@swcstudio/continuum-utils";
+import { takeAutoRejoin } from "@swcstudio/continuum-wire";
 import type { AgentHubRemote, AgentHubRemoteTranscript } from "../modes/view-model/overlays/agent-hub";
 import type { GuestHostActivity } from "../modes/controllers/event-controller";
 import type { InteractiveModeContext } from "../modes/types";
@@ -48,7 +48,7 @@ import {
 	parseCollabLink,
 } from "./protocol";
 import { CollabSocket } from "./relay-client";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Commands a guest may run locally; everything else is host-only. */
 export const COLLAB_GUEST_ALLOWED_COMMANDS: Record<string, true> = {
@@ -217,7 +217,7 @@ export class CollabGuestLink {
 	 * The replica's ownership lease, held from the first snapshot write until
 	 * the guest has left. Opening and reloading the replica never claims it, so
 	 * without this an idle guest would leave its live replica unowned (and
-	 * collectable by `omp gc`).
+	 * collectable by `continuum gc`).
 	 */
 	#replicaLease: (() => void) | undefined;
 	/** Previous session file to restore on leave; null = previous session was unsaved. */
@@ -559,7 +559,7 @@ export class CollabGuestLink {
 		const lines = [header, ...pending.entries].map(entry => JSON.stringify(entry)).join("\n");
 		const storage = new FileSessionStorage();
 		this.#replicaLease ??= storage.claimSession(this.#replicaId, replicaPath) ?? undefined;
-		// Published atomically: `omp gc` reads the replica's header to find its
+		// Published atomically: `continuum gc` reads the replica's header to find its
 		// lease, so a resync must never expose a truncated, headerless file.
 		const tempPath = `${replicaPath}.${mintSessionId()}.tmp`;
 		try {

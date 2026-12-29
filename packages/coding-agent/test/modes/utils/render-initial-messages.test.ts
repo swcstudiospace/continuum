@@ -6,32 +6,32 @@
  */
 import { afterEach, beforeEach, describe, expect, it, type Mock, spyOn, vi } from "bun:test";
 import * as path from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, ImageContent, Message } from "@oh-my-pi/pi-ai";
-import { kStreamingPartialJson } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { legacyTextToRichText } from "@oh-my-pi/pi-coding-agent/atoms/legacy";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ExtensionActions, ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { ExtensionUiController } from "@oh-my-pi/pi-coding-agent/modes/controllers/extension-ui-controller";
-import type { ToolActivityMode } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, ImageContent, Message } from "@swcstudio/continuum-ai";
+import { kStreamingPartialJson } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { legacyTextToRichText } from "@swcstudio/continuum-coding-agent/atoms/legacy";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ExtensionActions, ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import { ExtensionUiController } from "@swcstudio/continuum-coding-agent/modes/controllers/extension-ui-controller";
+import type { ToolActivityMode } from "@swcstudio/continuum-coding-agent/modes/settings";
+import { UiHelpers } from "@swcstudio/continuum-coding-agent/modes/utils/ui-helpers";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
 import {
 	type SessionContext,
 	type StrippedToolCallsMarker,
 	type TranscriptSessionContextOptions,
-} from "@oh-my-pi/pi-coding-agent/session/session-context";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { SessionProviderBoundary } from "@oh-my-pi/pi-coding-agent/session/session-provider-boundary";
+} from "@swcstudio/continuum-coding-agent/session/session-context";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { SessionProviderBoundary } from "@swcstudio/continuum-coding-agent/session/session-provider-boundary";
 import {
 	LIVE_DELEGATION_MESSAGE_TYPE,
 	LIVE_TRANSCRIPT_ENTRY_TYPE,
 	normalizeCustomMessagePayload,
-} from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/transcript/messages";
+import { paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { ZERO_USAGE } from "../../helpers/agent-session-9";
 import { contextDisplay, createInteractiveModeContext, renderTranscript } from "../../helpers/interactive-mode-context";
 import { writeJsonl } from "../../helpers/session-dirs-3";
@@ -164,7 +164,7 @@ describe("UiHelpers.renderInitialMessages", () => {
 	});
 
 	it("replays old voice turns in journal order and leaves the coding turn and context intact", async () => {
-		using dir = TempDir.createSync("omp-live-replay-");
+		using dir = TempDir.createSync("continuum-live-replay-");
 		const at = 1_767_225_600_000;
 		const timestamp = new Date(at).toISOString();
 		const cwd = dir.path();

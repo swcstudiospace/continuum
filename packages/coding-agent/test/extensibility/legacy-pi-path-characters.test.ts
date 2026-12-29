@@ -5,7 +5,7 @@ import { expect, it } from "bun:test";
 import * as path from "node:path";
 import { dep, extEntry, loadLegacy, rewrite, useFixtureDirs } from "../helpers/tcodingagen27";
 
-const writeRoot = useFixtureDirs("omp-legacy-path-chars-");
+const writeRoot = useFixtureDirs("continuum-legacy-path-chars-");
 const NAMES = ["entry", "relative", "alias", "bare"] as const;
 const tagged = (name: string, version: string) => `export const ${name} = ${JSON.stringify(`${name}-${version}`)};\n`;
 

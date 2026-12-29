@@ -1,4 +1,4 @@
-//! Raw child processes for the omp daemon.
+//! Raw child processes for the continuum daemon.
 //!
 //! # Overview
 //! The daemon supervises children through plain OS pipe fds so they can be
@@ -341,7 +341,7 @@ pub fn reap_child(env: &Env, pid: i32) -> Result<PromiseRaw<'_, RawExit>> {
 #[cfg(unix)]
 fn wait_child(pid: i32) -> io::Result<RawExit> {
 	let mut status = 0;
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		// SAFETY: blocking waitpid on a specific pid with a valid out pointer.
 		let reaped = unsafe { libc::waitpid(pid, &mut status, 0) };
 		if reaped == pid {
@@ -520,7 +520,7 @@ impl FdIo {
 
 	async fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
 		use std::os::fd::AsRawFd;
-		omp_continuum::drive(buf, move |buf| async move {
+		continuum_kernel::drive(buf, move |buf| async move {
 			let mut guard = match self.0.readable().await {
 				Ok(guard) => guard,
 				Err(error) => return std::ops::ControlFlow::Break(Err(error)),
@@ -550,7 +550,7 @@ impl FdIo {
 
 	async fn write(&self, buf: &[u8]) -> io::Result<usize> {
 		use std::os::fd::AsRawFd;
-		omp_continuum::drive((), move |()| async move {
+		continuum_kernel::drive((), move |()| async move {
 			let mut guard = match self.0.writable().await {
 				Ok(guard) => guard,
 				Err(error) => return std::ops::ControlFlow::Break(Err(error)),
@@ -848,7 +848,7 @@ impl FdStream {
 	pub fn drained<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
 		let shared = Arc::clone(&self.shared);
 		task::future(env, "rawproc.fd_stream.drained", async move {
-			omp_continuum::drive(&*shared, |shared| async move {
+			continuum_kernel::drive(&*shared, |shared| async move {
 				let mut notified = pin!(shared.drained.notified());
 				notified.as_mut().enable();
 				if shared.queued.load(Ordering::Acquire) == 0 || shared.closed.load(Ordering::Acquire) {
@@ -893,7 +893,7 @@ fn spawn_reader(
 		let buf = vec![0u8; READ_CHUNK];
 		let exit = {
 			let (cancel, pause, io, sink) = (&cancel, &pause, &io, &sink);
-			omp_continuum::drive(buf, move |mut buf| async move {
+			continuum_kernel::drive(buf, move |mut buf| async move {
 				tokio::select! {
 					biased;
 					() = cancel.cancelled() => return std::ops::ControlFlow::Break(ReadExit::Close(None)),
@@ -943,7 +943,7 @@ fn spawn_reader(
 /// Write queued frames in order until closed or the fd fails.
 async fn run_writer(shared: Arc<FdShared>, io: Arc<FdIo>) {
 	let (shared, io) = (&*shared, &*io);
-	omp_continuum::drive((), move |()| async move {
+	continuum_kernel::drive((), move |()| async move {
 		let frame = shared.frames.lock().pop_front();
 		let Some(frame) = frame else {
 			tokio::select! {
@@ -952,7 +952,7 @@ async fn run_writer(shared: Arc<FdShared>, io: Arc<FdIo>) {
 			}
 		};
 		// Breaks with whether the writer is finished for good.
-		let finished = omp_continuum::drive((0, &frame[..]), move |(offset, frame)| async move {
+		let finished = continuum_kernel::drive((0, &frame[..]), move |(offset, frame)| async move {
 			if offset >= frame.len() {
 				return std::ops::ControlFlow::Break(false);
 			}

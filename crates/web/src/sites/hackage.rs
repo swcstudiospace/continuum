@@ -124,7 +124,7 @@ impl Cabal {
 fn field(content: &str, name: &str) -> Option<String> {
 	let lower = content.to_ascii_lowercase();
 	let mut offset = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			match lower[offset..].find(name) {
 				Some(found) => {

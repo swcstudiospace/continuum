@@ -1,8 +1,8 @@
 import { expect, it } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { resolveBrowserKind, resolveTernKind, type TernKind } from "@oh-my-pi/pi-coding-agent/tools/browser";
-import type { BrowserParams } from "@oh-my-pi/pi-coding-agent/tools/browser/actions";
-import { TERMINAL_OWNER_ENV } from "@oh-my-pi/pi-coding-agent/tools/browser/terminal-owner";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { resolveBrowserKind, resolveTernKind, type TernKind } from "@swcstudio/continuum-coding-agent/tools/browser";
+import type { BrowserParams } from "@swcstudio/continuum-coding-agent/tools/browser/actions";
+import { TERMINAL_OWNER_ENV } from "@swcstudio/continuum-coding-agent/tools/browser/terminal-owner";
 import { toolSession } from "../helpers/ucodingagen7";
 
 const ternEnv = { TERN_PANE_SOCKET: "/tmp/tern.sock", TERN_PANE: "42" };
@@ -31,9 +31,9 @@ it("requires a daemon socket and numeric pane, and gives the env precedence over
 	expect(resolveTernKind(null, ternEnv)).toEqual(tern);
 	expect(resolveTernKind(null, { TERN_PANE_SOCKET: tern.socketPath })).toBeNull();
 	expect(resolveTernKind(null, { ...ternEnv, TERN_PANE: "pane-1" })).toBeNull();
-	expect(resolveTernKind({ settingEnabled: true }, { ...ternEnv, PI_BROWSER_TERN: "0" })).toBeNull();
+	expect(resolveTernKind({ settingEnabled: true }, { ...ternEnv, CONTINUUM_BROWSER_TERN: "0" })).toBeNull();
 	expect(resolveTernKind({ settingEnabled: false }, ternEnv)).toBeNull();
-	expect(resolveTernKind({ settingEnabled: false }, { ...ternEnv, PI_BROWSER_TERN: "1" })).toEqual(tern);
+	expect(resolveTernKind({ settingEnabled: false }, { ...ternEnv, CONTINUUM_BROWSER_TERN: "1" })).toEqual(tern);
 });
 
 it.each<[string, Partial<BrowserParams>, Record<string, unknown>, Record<string, string>, object]>([
@@ -49,12 +49,12 @@ it.each<[string, Partial<BrowserParams>, Record<string, unknown>, Record<string,
 	["uses Tern for its owner", {}, {}, { ...pane, [TERMINAL_OWNER_ENV]: String(process.pid) }, tern],
 	["honors explicit app:tern in an occupied pane", { app: "tern" }, {}, occupied, tern],
 	["adopts a target in an occupied pane", { target: "github" }, {}, occupied, tern],
-	["honors env-forced Tern in an occupied pane", {}, {}, { ...occupied, PI_BROWSER_TERN: "1" }, tern],
+	["honors env-forced Tern in an occupied pane", {}, {}, { ...occupied, CONTINUUM_BROWSER_TERN: "1" }, tern],
 	[
 		"honors env-forced cmux in an occupied pane",
 		{},
 		{},
-		{ ...cmuxOnly, ...otherOwner, PI_BROWSER_CMUX: "1" },
+		{ ...cmuxOnly, ...otherOwner, CONTINUUM_BROWSER_CMUX: "1" },
 		{ kind: "cmux" },
 	],
 ])("%s", async (_, options, settings, env, expected) => {

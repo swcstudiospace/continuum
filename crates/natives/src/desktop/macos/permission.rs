@@ -1,6 +1,6 @@
 //! macOS privacy permissions. TCC charges each grant to the responsible
-//! process: the app that launched omp (a terminal or IDE), or omp itself when
-//! no app did.
+//! process: the app that launched continuum (a terminal or IDE), or continuum
+//! itself when no app did.
 
 use std::{
 	ffi::{CStr, OsStr},
@@ -47,15 +47,16 @@ pub(super) fn screen_recording_pane() -> &'static str {
 }
 
 /// A denial naming the app to enable in the Privacy & Security `pane`: the
-/// terminal or IDE that launched omp, or omp itself when nothing did.
+/// terminal or IDE that launched continuum, or continuum itself when nothing
+/// did.
 pub(super) fn denied(pane: &str) -> DesktopError {
 	let message = match responsible_app(RESPONSIBLE_PID) {
 		Some(app) => format!(
-			"macOS {pane} permission is not granted to {app}, which macOS holds responsible for omp; \
-			 enable {app} in System Settings > Privacy & Security > {pane}"
+			"macOS {pane} permission is not granted to {app}, which macOS holds responsible for \
+			 continuum; enable {app} in System Settings > Privacy & Security > {pane}"
 		),
 		None => format!(
-			"macOS {pane} permission is not granted to the app that launched omp; enable that \
+			"macOS {pane} permission is not granted to the app that launched continuum; enable that \
 			 terminal or IDE in System Settings > Privacy & Security > {pane}"
 		),
 	};
@@ -110,6 +111,6 @@ mod tests {
 
 	#[test]
 	fn missing_responsibility_export_names_no_app() {
-		assert_eq!(responsible_app(c"pi_natives_missing_responsibility_export"), None);
+		assert_eq!(responsible_app(c"continuum_natives_missing_responsibility_export"), None);
 	}
 }

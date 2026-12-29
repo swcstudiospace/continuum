@@ -19,8 +19,8 @@
  * SSH provider via `import "./discovery"` (sdk.ts) / `initializeWithSettings`
  * (main.ts) before any tool resolves.
  */
-import { type ShellFsDirEntry, ShellFsFileType } from "@oh-my-pi/pi-natives";
-import { $which } from "@oh-my-pi/pi-utils";
+import { type ShellFsDirEntry, ShellFsFileType } from "@swcstudio/continuum-natives";
+import { $which } from "@swcstudio/continuum-utils";
 import * as capability from "../capability";
 import { type SSHHost, sshCapability } from "../capability/ssh";
 import type { ScopeLike } from "../config/registry";
@@ -57,7 +57,7 @@ import type {
 	UrlCompletion,
 	WriteContext,
 } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Largest remote text file `ssh://` will materialize (mirrors the local:// cap). */
 const SSH_TEXT_MAX_BYTES = 1024 * 1024;

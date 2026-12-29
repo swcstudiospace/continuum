@@ -16,10 +16,10 @@
  * A request is defused once ({@link withDefusedToolMarkup}, or the in-band
  * rewrite through {@link defuseInbandMessages}) and marked
  * `Context.markupDefused`. Tool definitions are not defused: they come from
- * omp or from extensions and MCP servers the user chose to trust.
+ * continuum or from extensions and MCP servers the user chose to trust.
  */
 
-import type { Dialect } from "@oh-my-pi/pi-catalog/identity";
+import type { Dialect } from "@swcstudio/continuum-catalog/identity";
 import { DEEPSEEK_ENCODER_MARKUP, DEEPSEEK_MARKUP, DEEPSEEK_MOVED_MARKUP } from "../dialect/deepseek";
 import { getDialectDefinition } from "../dialect/factory";
 import type { MarkupOpener } from "../dialect/markup";
@@ -40,7 +40,7 @@ import type {
 import { AssistantMessageEventStream } from "./event-stream";
 import { transformValue } from "./glyph-codec";
 import { replyCallGrammar, type StreamMarkupHealingPattern } from "./stream-markup-healing";
-import { type Break, BREAK, each, forAwait, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, forAwait, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const ZWSP = "\u200b";
 
@@ -52,7 +52,7 @@ const EDIT_PAYLOAD: MarkupOpener = { head: "@@", tail: ":(?:open|find|repn?|befo
 
 /**
  * {@link EDIT_PAYLOAD} anywhere but at the start of a row (after any backslashes): in an edit's own
- * result, a column-zero header belongs to a copy-ready operation omp wrote, while the file excerpts
+ * result, a column-zero header belongs to a copy-ready operation continuum wrote, while the file excerpts
  * the result quotes are behind line numbers. A row starts only after `\n`, as the edit parser splits
  * rows (not `^`, which also matches after `\r`, U+2028 and U+2029).
  */
@@ -97,7 +97,7 @@ interface RequestDefusers {
 	readonly thinking: boolean;
 	/** For messages: the markup and, where calls are text or an edit payload tool is offered, the edit payload header. */
 	readonly content: Defuser;
-	/** For the system prompt, where omp documents the edit format itself: the markup alone. */
+	/** For the system prompt, where continuum documents the edit format itself: the markup alone. */
 	readonly instructions: Defuser;
 	/**
 	 * For an edit payload tool's ({@link Tool.editPayload}) calls: the markup alone. A header the model

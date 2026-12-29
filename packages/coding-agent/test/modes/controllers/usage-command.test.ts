@@ -1,16 +1,19 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
 import { stripVTControlCharacters } from "node:util";
-import { AuthStorage, type OAuthAccountIdentity, type UsageReport } from "@oh-my-pi/pi-ai";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { CommandController, renderUsageReports } from "@oh-my-pi/pi-coding-agent/modes/controllers/command-controller";
-import { SelectorController } from "@oh-my-pi/pi-coding-agent/modes/controllers/selector-controller";
-import type { UnavailableUsageAccount } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/usage-dashboard";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import * as activityClient from "@oh-my-pi/pi-coding-agent/stats/activity-client";
-import { type JSXNode, type KeyEvent, signal, type UiNode } from "@oh-my-pi/pi-tui";
-import { renderBlock } from "@oh-my-pi/pi-tui/term/render";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { AuthStorage, type OAuthAccountIdentity, type UsageReport } from "@swcstudio/continuum-ai";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import {
+	CommandController,
+	renderUsageReports,
+} from "@swcstudio/continuum-coding-agent/modes/controllers/command-controller";
+import { SelectorController } from "@swcstudio/continuum-coding-agent/modes/controllers/selector-controller";
+import type { UnavailableUsageAccount } from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/usage-dashboard";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import * as activityClient from "@swcstudio/continuum-coding-agent/stats/activity-client";
+import { type JSXNode, type KeyEvent, signal, type UiNode } from "@swcstudio/continuum-tui";
+import { renderBlock } from "@swcstudio/continuum-tui/term/render";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { printRows } from "../../../src/ui/print-rows";
 import { Overlays } from "../../../src/ui/shell/overlays";
 import { initTheme } from "../../../src/ui/theme/service";
@@ -560,7 +563,7 @@ describe("interactive /usage account visibility", () => {
 		const sheet = ui.node("overlay");
 		expect(sheet.parent).toBe("layer");
 		expect(sheet.p).toMatchObject({
-			role: "omp.overlay.usage",
+			role: "continuum.overlay.usage",
 			head: "Usage",
 			anchor: "center",
 			size: "lg",
@@ -571,9 +574,9 @@ describe("interactive /usage account visibility", () => {
 		// The renderer pads the direct content column and pins its last action row.
 		expect(sheet.c).toHaveLength(1);
 		expect(body.parent).toBe(sheet.c[0] ?? null);
-		expect(body.p.role).toBe("omp.usage.body");
+		expect(body.p.role).toBe("continuum.usage.body");
 		expect(footer.parent).toBe(body.parent);
-		expect(footer.p.role).toBe("omp.actions");
+		expect(footer.p.role).toBe("continuum.actions");
 		expect(mounted()?.children()[0]?.children().at(-1)?.key()).toBe("actions");
 		expect(ui.node("button", "close").parent).toBe(footer.id);
 
@@ -622,7 +625,7 @@ describe("interactive /usage account visibility", () => {
 
 		expect(mounted()?.props()).toMatchObject({
 			size: "full",
-			role: "omp.app.screen",
+			role: "continuum.app.screen",
 		});
 		const overview = display();
 		for (const text of ["2 accts", email, "org-personal", "usage unavailable", "75%"])

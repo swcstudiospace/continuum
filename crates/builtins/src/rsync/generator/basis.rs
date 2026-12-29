@@ -301,7 +301,7 @@ impl Gen<'_> {
 	}
 
 	/// open_tmpfile: a temp file beside `dest` (or in --temp-dir).
-	fn open_tmpfile(&self, dest: &Loc, file: &FileEntry) -> Option<(Tree, std::path::PathBuf, omp_vfs::File)> {
+	fn open_tmpfile(&self, dest: &Loc, file: &FileEntry) -> Option<(Tree, std::path::PathBuf, continuum_vfs::File)> {
 		let base = dest.rel.file_name()?.to_owned();
 		let mode = file.mode & 0o7777;
 		let (tree, dir, dotted) = match &self.trees.temp_dir {
@@ -427,7 +427,7 @@ impl Gen<'_> {
 		&mut self,
 		fd: &mut dyn Read,
 		len: i64,
-		mut copy: Option<&mut omp_vfs::File>,
+		mut copy: Option<&mut continuum_vfs::File>,
 	) -> Result<bool, RsyncError> {
 		let block_size = u32::try_from(self.opts.block_size).unwrap_or(0);
 		let xfer_len = self.ctx.xfer_sum.digest_len();
@@ -550,14 +550,14 @@ impl Gen<'_> {
 	}
 
 	/// unlink_and_reopen: remove an old backup and create the new one exclusively.
-	fn unlink_and_reopen(&self, tree: &Tree, rel: &Path, mode: u32) -> Option<omp_vfs::File> {
+	fn unlink_and_reopen(&self, tree: &Tree, rel: &Path, mode: u32) -> Option<continuum_vfs::File> {
 		if let Err(err) = tree.unlink(rel)
 			&& err.kind() != io::ErrorKind::NotFound
 		{
 			self.log.rsyserr(LogCode::ErrorXfer, &err, &[&b"unlink "[..], &meta::full_fname(tree, rel)].concat());
 			return None;
 		}
-		if let Err(err) = tree.mknod(rel, omp_vfs::NodeKind::Regular, mode) {
+		if let Err(err) = tree.mknod(rel, continuum_vfs::NodeKind::Regular, mode) {
 			self.log.rsyserr(LogCode::ErrorXfer, &err, &[&b"open "[..], &meta::full_fname(tree, rel)].concat());
 			return None;
 		}
@@ -600,7 +600,7 @@ impl Gen<'_> {
 /// Reads a whole block, padding with zeros if the file shrank (map_ptr semantics).
 fn read_block(fd: &mut dyn Read, block: &mut [u8]) {
 	let mut done = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(done < block.len()) {
 			return Some(());
 		}
@@ -617,7 +617,7 @@ fn read_block(fd: &mut dyn Read, block: &mut [u8]) {
 
 fn copy_stream(input: &mut dyn Read, out: &mut dyn Write) -> io::Result<()> {
 	let mut buf = vec![0u8; 256 * 1024];
-	match omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+	match continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		let n = match input.read(&mut buf) {
 			Ok(0) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 			Ok(n) => n,
@@ -644,7 +644,7 @@ impl Gen<'_> {
 fn read_dirlist_with(
 	tree: &Tree,
 	dir: &Path,
-	stat: &dyn Fn(&Path) -> io::Result<omp_vfs::Metadata>,
+	stat: &dyn Fn(&Path) -> io::Result<continuum_vfs::Metadata>,
 ) -> Option<Vec<FuzzyCand>> {
 	let names = tree.read_dir(dir).ok()?;
 	let mut out = Vec::with_capacity(names.len());
@@ -673,7 +673,7 @@ fn read_dirlist_with(
 /// when an earlier one exists.
 pub(super) fn find_filename_suffix(name: &[u8]) -> (usize, usize) {
 	let mut start = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(start < name.len() && name[start] == b'.') {
 			return Some(());
 		}
@@ -687,7 +687,7 @@ pub(super) fn find_filename_suffix(name: &[u8]) -> (usize, usize) {
 		fn_len -= 1;
 	}
 	let mut suf: (usize, usize) = (name.len(), 0);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(fn_len > 1) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}

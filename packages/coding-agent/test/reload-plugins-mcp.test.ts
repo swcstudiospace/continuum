@@ -2,18 +2,18 @@
  * Regressions for MCP rebinding and task-agent discovery on `/reload keep` and `/reload`.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { EffectiveExtensionRoots } from "@oh-my-pi/pi-coding-agent/capability/types";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { executeBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-registry";
-import { TaskTool } from "@oh-my-pi/pi-coding-agent/task";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import * as terminalTitle from "@oh-my-pi/pi-coding-agent/utils/title-generator";
-import { getProjectDir, removeWithRetries, setProjectDir } from "@oh-my-pi/pi-utils";
+import type { EffectiveExtensionRoots } from "@swcstudio/continuum-coding-agent/capability/types";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { executeBuiltinSlashCommand } from "@swcstudio/continuum-coding-agent/slash-commands/builtin-registry";
+import { TaskTool } from "@swcstudio/continuum-coding-agent/task";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import * as terminalTitle from "@swcstudio/continuum-coding-agent/utils/title-generator";
+import { getProjectDir, removeWithRetries, setProjectDir } from "@swcstudio/continuum-utils";
 
 const originalProjectDir = getProjectDir();
 const EXTENSION_ROOTS: EffectiveExtensionRoots = {
@@ -76,7 +76,7 @@ describe("/reload keep runtime refresh", () => {
 	let projectDir = "";
 
 	beforeEach(async () => {
-		projectDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-reload-plugins-mcp-"));
+		projectDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-reload-plugins-mcp-"));
 		setProjectDir(projectDir);
 	});
 
@@ -127,7 +127,7 @@ describe("/reload keep runtime refresh", () => {
 	});
 
 	test("republishes edited agents to an existing task tool", async () => {
-		const agentFile = path.join(projectDir, ".omp", "agents", "reload-agent.md");
+		const agentFile = path.join(projectDir, ".continuum", "agents", "reload-agent.md");
 		const agent = (description: string) =>
 			`---\nname: reload-agent\ndescription: ${description}\n---\nReload agent.\n`;
 		await Bun.write(agentFile, agent("VERSION_ONE"));

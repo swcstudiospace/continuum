@@ -1,19 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { findFreeCdpPort } from "@oh-my-pi/pi-coding-agent/tools/browser/attach";
-import { extensionIdForPath, relayExtensionFiles } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/extension-files";
-import { installRelayExtension } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/installs";
-import { serveRelayLink } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/native-relay";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import { VERSION } from "@oh-my-pi/pi-utils/dirs";
+import { findFreeCdpPort } from "@swcstudio/continuum-coding-agent/tools/browser/attach";
+import {
+	extensionIdForPath,
+	relayExtensionFiles,
+} from "@swcstudio/continuum-coding-agent/tools/browser/relay/extension-files";
+import { installRelayExtension } from "@swcstudio/continuum-coding-agent/tools/browser/relay/installs";
+import { serveRelayLink } from "@swcstudio/continuum-coding-agent/tools/browser/relay/native-relay";
+import { TempDir } from "@swcstudio/continuum-utils";
+import { VERSION } from "@swcstudio/continuum-utils/dirs";
 import { $ } from "bun";
-import { relayExtensionNotice } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/probe";
-import { type RelayServer, startRelayServer } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/server";
+import { relayExtensionNotice } from "@swcstudio/continuum-coding-agent/tools/browser/relay/probe";
+import { type RelayServer, startRelayServer } from "@swcstudio/continuum-coding-agent/tools/browser/relay/server";
 import type { FromNativeHost, ToNativeHost } from "../../../browser-relay/extension/messages";
 
 /**
- * The worker's port to omp's native host. Like the host Chrome starts, it serves the worker's `link` with omp's relay
+ * The worker's port to continuum's native host. Like the host Chrome starts, it serves the worker's `link` with continuum's relay
  * link on `relayPort`; {@link close} ends the host's side, as when the worker stops.
  */
 class NativeHostPort {
@@ -123,13 +126,13 @@ function runExtensionWorker(script: string, port: number, manifest: object, id: 
 	};
 }
 
-describe("omp browser-relay install", () => {
+describe("continuum browser-relay install", () => {
 	let dir: TempDir;
 	let relay: RelayServer | undefined;
 	let stopWorker: (() => void) | undefined;
 
 	beforeEach(async () => {
-		dir = await TempDir.create("omp-relay-install-");
+		dir = await TempDir.create("continuum-relay-install-");
 		spyOn(console, "log").mockImplementation(() => {});
 	});
 
@@ -142,7 +145,7 @@ describe("omp browser-relay install", () => {
 		await dir.remove();
 	});
 
-	it("stamps the installing omp's version into the extension manifest", async () => {
+	it("stamps the installing continuum's version into the extension manifest", async () => {
 		// The shared registry stays inside the test's directory, never the user's.
 		const installed = await installRelayExtension(dir.join("extension"), { registryFile: dir.join("installs.json") });
 		const registry = await Bun.file(dir.join("installs.json")).json();
@@ -183,8 +186,8 @@ describe("omp browser-relay install", () => {
 				...process.env,
 				HOME: home,
 				PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,
-				PI_CODING_AGENT_DIR: path.join(home, "agent"),
-				PI_CONFIG_DIR: ".omp",
+				CONTINUUM_CODING_AGENT_DIR: path.join(home, "agent"),
+				CONTINUUM_CONFIG_DIR: ".continuum",
 				XDG_CONFIG_HOME: config,
 				XDG_DATA_HOME: path.join(home, "data"),
 				XDG_STATE_HOME: path.join(home, "state"),
@@ -197,7 +200,7 @@ describe("omp browser-relay install", () => {
 		expect(result.text()).not.toContain("Google Chrome (Chris)");
 	});
 
-	it("reports the omp that installed the running script when Chrome restarts onto a newer manifest", async () => {
+	it("reports the continuum that installed the running script when Chrome restarts onto a newer manifest", async () => {
 		// After reinstalling, a Chrome restart re-reads manifest.json but keeps running the old service worker.
 		const registryFile = dir.join("installs.json");
 		const installed = await installRelayExtension(dir.join("extension"), { registryFile });

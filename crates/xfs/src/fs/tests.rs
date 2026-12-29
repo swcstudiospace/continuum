@@ -5,7 +5,7 @@ use std::{
 	time::UNIX_EPOCH,
 };
 
-use omp_vfs::testing::MemFs;
+use continuum_vfs::testing::MemFs;
 
 use super::*;
 

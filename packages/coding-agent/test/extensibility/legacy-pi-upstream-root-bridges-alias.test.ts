@@ -1,14 +1,14 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import * as host from "@oh-my-pi/pi-tui";
-import * as levels from "@oh-my-pi/pi-coding-agent/thinking/levels";
-import { importExtensionModule } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
+import * as host from "@swcstudio/continuum-tui";
+import * as levels from "@swcstudio/continuum-coding-agent/thinking/levels";
+import { importExtensionModule } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
 import {
 	installLegacyPiSpecifierShim,
 	PI_TUI_MIGRATION_DOC,
 	PiTuiImportError,
-} from "@oh-my-pi/pi-coding-agent/extensibility/plugins/legacy-pi-compat";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+} from "@swcstudio/continuum-coding-agent/extensibility/plugins/legacy-pi-compat";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { loadLegacy, src, useFixtureDirs } from "../helpers/tcodingagen27";
 
 const restoreTheme = currentTheme();
@@ -18,7 +18,7 @@ afterAll(() => setCurrentTheme(restoreTheme));
 // `getCurrentSystemMessage` (pi-ai root) and `parseSkillBlock` (pi-coding-agent root). Legacy
 // pi-tui is gone; importing it fails with an error naming the migration.
 installLegacyPiSpecifierShim();
-const writeDir = useFixtureDirs("omp-legacy-upstream-bridges-");
+const writeDir = useFixtureDirs("continuum-legacy-upstream-bridges-");
 const loadSource = async (...lines: string[]) => loadLegacy(await writeDir({ "index.ts": src(...lines) }));
 const loadError = (promise: Promise<unknown>) =>
 	promise.then(
@@ -51,12 +51,12 @@ describe("legacy aliased-scope roots resolve the upstream 1.1.0 bridges", () => 
 	it.each([
 		"@mariozechner/pi-tui",
 		"@earendil-works/pi-tui/components/editor",
-		"@oh-my-pi/pi-tui/prompt/custom-editor",
+		"@swcstudio/continuum-tui/prompt/custom-editor",
 	])("rejects an import of %s with the pi-tui migration error", async specifier => {
 		const error = await loadError(loadSource(`import { Text } from "${specifier}";`, "export const probe = Text;"));
 		expect(error).toBeInstanceOf(PiTuiImportError);
 		expect(error?.specifier).toBe(specifier);
-		expect(error?.message).toContain("@oh-my-pi/pi-tui");
+		expect(error?.message).toContain("@swcstudio/continuum-tui");
 		expect(error?.message).toContain(PI_TUI_MIGRATION_DOC);
 	});
 
@@ -83,11 +83,11 @@ describe("legacy aliased-scope roots resolve the upstream 1.1.0 bridges", () => 
 		expect(prepared.error).toContain(PI_TUI_MIGRATION_DOC);
 	});
 
-	it("resolves @oh-my-pi/pi-tui to the host copy and old pi-tui helpers to where they live now", async () => {
+	it("resolves @swcstudio/continuum-tui to the host copy and old pi-tui helpers to where they live now", async () => {
 		const loaded = await loadSource(
-			'import { isUiNode, jsx } from "@oh-my-pi/pi-tui";',
-			'import { concreteThinkingLevel, toReasoningEffort } from "@oh-my-pi/pi-tui/thinking";',
-			'import { fuzzyMatch } from "@oh-my-pi/pi-tui/fuzzy";',
+			'import { isUiNode, jsx } from "@swcstudio/continuum-tui";',
+			'import { concreteThinkingLevel, toReasoningEffort } from "@swcstudio/continuum-tui/thinking";',
+			'import { fuzzyMatch } from "@swcstudio/continuum-tui/fuzzy";',
 			'export const node = jsx("text", { text: "x" });',
 			"export { isUiNode, concreteThinkingLevel, toReasoningEffort, fuzzyMatch };",
 		);

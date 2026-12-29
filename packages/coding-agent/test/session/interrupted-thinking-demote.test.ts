@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { demoteInterruptedThinking } from "@oh-my-pi/pi-coding-agent/session/messages";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { demoteInterruptedThinking } from "@swcstudio/continuum-coding-agent/session/messages";
 
 type Content = AssistantMessage["content"];
 const signed = { type: "thinking", thinking: "Complete signed reasoning", thinkingSignature: "sig" } as const;

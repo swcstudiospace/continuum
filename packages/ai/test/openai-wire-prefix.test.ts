@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { OpenAIResponsesTransportSessions } from "@oh-my-pi/pi-ai/providers/openai-responses-session";
+import { OpenAIResponsesTransportSessions } from "@swcstudio/continuum-ai/providers/openai-responses-session";
 import {
 	extendOpenAIWirePrefix,
 	extractOpenAIWireCacheRoot,
 	freezeOpenAIWirePrefix,
-} from "@oh-my-pi/pi-ai/providers/openai-wire-prefix";
+} from "@swcstudio/continuum-ai/providers/openai-wire-prefix";
 
 describe("OpenAIWirePrefix radix-tree invariants", () => {
 	const baseBody = {

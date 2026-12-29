@@ -68,7 +68,7 @@ impl<'a> ExactMatcher<'a> {
 impl Matcher for ExactMatcher<'_> {
 	fn next_match(&self, haystack: &[u8]) -> Option<(usize, usize)> {
 		let mut pos = 0usize;
-		return omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+		return continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 			let match_idx = memchr(self.needle[0], &haystack[pos..])?;
 			let match_idx = match_idx + pos; // account for starting from pos
 
@@ -90,7 +90,7 @@ impl Matcher for WhitespaceMatcher {
 		let match_idx = memchr2(b' ', b'\t', haystack)?;
 		let mut skip = match_idx + 1;
 
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(skip < haystack.len()) {
 				return Some(());
 			}
@@ -380,7 +380,7 @@ fn check_list(list: &str, fields: bool) -> Result<(), String> {
 		Err(_) if fields => Err(format!("invalid field value {}", text.quote())),
 		Err(_) => Err(format!("invalid byte/character position {}", text.quote())),
 	};
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(list.split([',', ' ']), |item| -> Result<std::ops::ControlFlow<_>, String> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(list.split([',', ' ']), |item| -> Result<std::ops::ControlFlow<_>, String> {
 		match item.split_once('-') {
 			None => _ = number(item)?,
 			Some(("", "")) => return Ok(std::ops::ControlFlow::Break(Err("invalid range with no endpoint: -".to_owned()))),
@@ -459,7 +459,7 @@ fn cut_fields_explicit_out_delim<R: Read, W: Write, M: Matcher>(
 			return Ok(true);
 		}
 
-		let flow = omp_continuum::try_each(ranges, |&Range { low, high }| -> io::Result<std::ops::ControlFlow<bool>> {
+		let flow = continuum_kernel::try_each(ranges, |&Range { low, high }| -> io::Result<std::ops::ControlFlow<bool>> {
 			if low - fields_pos > 0 {
 				// current field is not in the range, so jump to the field corresponding to the
 				// beginning of the range if any
@@ -470,7 +470,7 @@ fn cut_fields_explicit_out_delim<R: Read, W: Write, M: Matcher>(
 			}
 
 			// at this point, current field is the first in the range
-			let line_done = omp_continuum::try_each(0..=high - low, |_| -> io::Result<std::ops::ControlFlow<bool>> {
+			let line_done = continuum_kernel::try_each(0..=high - low, |_| -> io::Result<std::ops::ControlFlow<bool>> {
 				// skip printing delimiter if this is the first matching field for this line
 				if print_delim {
 					out.write_all(out_delim)?;
@@ -541,7 +541,7 @@ fn cut_fields_implicit_out_delim<R: Read, W: Write, M: Matcher>(
 			return Ok(true);
 		}
 
-		let flow = omp_continuum::try_each(ranges, |&Range { low, high }| -> io::Result<std::ops::ControlFlow<bool>> {
+		let flow = continuum_kernel::try_each(ranges, |&Range { low, high }| -> io::Result<std::ops::ControlFlow<bool>> {
 			if low - fields_pos > 0 {
 				if let Some((first, last)) = delim_search.nth(low - fields_pos - 1) {
 					low_idx = if print_delim { first } else { last }
@@ -598,7 +598,7 @@ fn cut_fields_newline_char_delim<R: Read, W: Write>(
 
 	let mut range_idx = 0;
 
-	omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 		line.clear();
 
 		let is_selected = range_idx < ranges.len() && current_field_idx >= ranges[range_idx].low;
@@ -608,7 +608,7 @@ fn cut_fields_newline_char_delim<R: Read, W: Write>(
 
 		if needs_data {
 			// Standard read: copies bytes into `line`
-			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 				let buf = reader.fill_buf()?;
 				if buf.is_empty() {
 					return Ok(std::ops::ControlFlow::Break(()));
@@ -631,7 +631,7 @@ fn cut_fields_newline_char_delim<R: Read, W: Write>(
 		} else {
 			// Zero-allocation skip: scans the buffer and advances the cursor without
 			// copying
-			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 				let buf = reader.fill_buf()?;
 				if buf.is_empty() {
 					return Ok(std::ops::ControlFlow::Break(())); // EOF

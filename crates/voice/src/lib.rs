@@ -1,17 +1,17 @@
 //! Native voice engine: microphone capture, speaker playback, and the WebRTC
 //! live-conversation peer.
 //!
-//! napi-free by design. `omp-natives` wraps these types in thin `#[napi]`
+//! napi-free by design. `continuum-natives` wraps these types in thin `#[napi]`
 //! adapters, so the webrtc/opus dependency graph compiles once into this
 //! rlib and rebuilds only when voice code changes — never when the N-API
 //! surface elsewhere in the addon does.
 //!
 //! # Architecture
 //! ```text
-//! JS (packages/natives) -> #[napi] adapters (omp-natives audio.rs / live.rs)
-//!   -> omp_voice::device (host device enumeration; ids to open devices by)
-//!   -> omp_voice::audio  (capture/playback engine over in-house OS backends)
-//!   -> omp_voice::live   (WebRTC peer + Opus media, feeds audio playback)
+//! JS (packages/natives) -> #[napi] adapters (continuum-natives audio.rs / live.rs)
+//!   -> continuum_voice::device (host device enumeration; ids to open devices by)
+//!   -> continuum_voice::audio  (capture/playback engine over in-house OS backends)
+//!   -> continuum_voice::live   (WebRTC peer + Opus media, feeds audio playback)
 //! ```
 //!
 //! Other hosts (Tern) depend on this crate directly: [`device::list_inputs`]

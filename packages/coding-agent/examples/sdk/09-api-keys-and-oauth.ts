@@ -9,10 +9,10 @@ import {
 	discoverAuthStorage,
 	ModelRegistry,
 	SessionManager,
-} from "@oh-my-pi/pi-coding-agent";
+} from "@swcstudio/continuum-coding-agent";
 
-// Default: discoverAuthStorage() uses ~/.omp/agent/agent.db
-// ModelRegistry loads built-in + custom models from ~/.omp/agent/models.yml
+// Default: discoverAuthStorage() uses ~/.continuum/agent/agent.db
+// ModelRegistry loads built-in + custom models from ~/.continuum/agent/models.yml
 const authStorage = await discoverAuthStorage();
 const modelRegistry = new ModelRegistry(authStorage);
 

@@ -1,21 +1,21 @@
 from __future__ import annotations
 
-# OMP prelude helpers (loaded once into the runner namespace)
-if "__omp_prelude_loaded__" not in globals():
-    __omp_prelude_loaded__ = True
+# CONTINUUM prelude helpers (loaded once into the runner namespace)
+if "__continuum_prelude_loaded__" not in globals():
+    __continuum_prelude_loaded__ = True
     from pathlib import Path
     import asyncio, collections.abc, inspect, os, json, math, re, time, types, typing
     # Private aliases: cell code may rebind `asyncio`/`inspect` in the shared namespace.
-    import asyncio as _omp_asyncio, inspect as _omp_inspect
-    from collections import deque as _omp_deque
-    from functools import reduce as _omp_reduce
+    import asyncio as _continuum_asyncio, inspect as _continuum_inspect
+    from collections import deque as _continuum_deque
+    from functools import reduce as _continuum_reduce
     from urllib.parse import unquote
 
 
-    # __omp_emit_status / __omp_emit_image are injected by runner.py before the
+    # __continuum_emit_status / __continuum_emit_image are injected by runner.py before the
     # prelude executes; they write `status` / `image` frames for the current cell.
-    _emit_status = __omp_emit_status  # type: ignore[name-defined]
-    _emit_image = __omp_emit_image  # type: ignore[name-defined]
+    _emit_status = __continuum_emit_status  # type: ignore[name-defined]
+    _emit_image = __continuum_emit_image  # type: ignore[name-defined]
 
     def env(key: str | None = None, value: str | None = None):
         """Get/set environment variables."""
@@ -31,12 +31,12 @@ if "__omp_prelude_loaded__" not in globals():
         _emit_status("env", key=key, value=val, action="get")
         return val
 
-    _OMP_INTERNAL_URL_RE = re.compile(r"^([a-z][a-z0-9+.-]*)://(.*)$", re.IGNORECASE)
+    _CONTINUUM_INTERNAL_URL_RE = re.compile(r"^([a-z][a-z0-9+.-]*)://(.*)$", re.IGNORECASE)
 
-    def _omp_url_roots() -> dict:
-        """On-disk roots for internal-URL schemes, keyed by scheme (PI_EVAL_LOCAL_ROOTS)."""
+    def _continuum_url_roots() -> dict:
+        """On-disk roots for internal-URL schemes, keyed by scheme (CONTINUUM_EVAL_LOCAL_ROOTS)."""
         try:
-            roots = json.loads(os.environ.get("PI_EVAL_LOCAL_ROOTS") or "{}")
+            roots = json.loads(os.environ.get("CONTINUUM_EVAL_LOCAL_ROOTS") or "{}")
         except (ValueError, TypeError):
             return {}
         return roots if isinstance(roots, dict) else {}
@@ -45,10 +45,10 @@ if "__omp_prelude_loaded__" not in globals():
         """Delegate `scheme://` reads to the read tool unless the scheme has an injected root."""
         if not isinstance(path, str):
             return False
-        match = _OMP_INTERNAL_URL_RE.match(path)
+        match = _CONTINUUM_INTERNAL_URL_RE.match(path)
         if match is None:
             return False
-        return match.group(1).lower() not in _omp_url_roots()
+        return match.group(1).lower() not in _continuum_url_roots()
 
     def _read_line_selector(offset: int, limit: int | None) -> str | None:
         if offset <= 1 and limit is None:
@@ -74,21 +74,21 @@ if "__omp_prelude_loaded__" not in globals():
         selector = _read_line_selector(offset, limit)
         return _read_tool_text(path if selector is None else f"{path}:{selector}")
 
-    def _resolve_omp_path(path: str | Path) -> Path:
+    def _resolve_continuum_path(path: str | Path) -> Path:
         """Map a helper path to a real filesystem Path.
 
         A `scheme://…` whose scheme has an injected on-disk root (via
-        PI_EVAL_LOCAL_ROOTS) is rewritten under that root so it lands where
+        CONTINUUM_EVAL_LOCAL_ROOTS) is rewritten under that root so it lands where
         `read scheme://…` resolves — not a literal `scheme:/` directory under
         the cwd (which `Path("scheme://x")` collapses to). Plain paths pass
         through unchanged; any other `scheme://` is rejected."""
         if not isinstance(path, str):
             return Path(path)
-        match = _OMP_INTERNAL_URL_RE.match(path)
+        match = _CONTINUUM_INTERNAL_URL_RE.match(path)
         if not match:
             return Path(path)
         scheme = match.group(1).lower()
-        root = _omp_url_roots().get(scheme)
+        root = _continuum_url_roots().get(scheme)
         if not root:
             raise ValueError(f"Protocol paths are not supported by this helper: {path}")
         relative = unquote(match.group(2).replace("\\", "/"))
@@ -111,7 +111,7 @@ if "__omp_prelude_loaded__" not in globals():
         if _should_delegate_read(path):
             return _read_through_tool(path, offset, limit)
         else:
-            p = _resolve_omp_path(path)
+            p = _resolve_continuum_path(path)
             if p.is_dir():
                 # The read tool renders the listing.
                 return _read_through_tool(str(p), offset, limit)
@@ -135,7 +135,7 @@ if "__omp_prelude_loaded__" not in globals():
                 raise RuntimeError(f"write() to {path} failed: {result.get('text', '')}")
             _emit_status("write", path=str(path), chars=len(content))
             return path
-        p = _resolve_omp_path(path)
+        p = _resolve_continuum_path(path)
         if _tool_bridge_available():
             # The host writes it (`eval/write-bridge.ts`) so the session's change journal records it.
             try:
@@ -207,12 +207,12 @@ if "__omp_prelude_loaded__" not in globals():
             output('scout_0', offset=10, limit=20)  # Lines 10-29
             output('scout_0', 'reviewer_1')  # Read multiple outputs
         """
-        # Prefer PI_ARTIFACTS_DIR so subagents resolve through the parent's
-        # shared artifacts dir; fall back to deriving from PI_SESSION_FILE
+        # Prefer CONTINUUM_ARTIFACTS_DIR so subagents resolve through the parent's
+        # shared artifacts dir; fall back to deriving from CONTINUUM_SESSION_FILE
         # for legacy callers / top-level sessions where the two coincide.
-        artifacts_dir = os.environ.get("PI_ARTIFACTS_DIR")
+        artifacts_dir = os.environ.get("CONTINUUM_ARTIFACTS_DIR")
         if not artifacts_dir:
-            session_file = os.environ.get("PI_SESSION_FILE")
+            session_file = os.environ.get("CONTINUUM_SESSION_FILE")
             if not session_file:
                 _emit_status("output", error="No session file available")
                 raise RuntimeError("No session - output artifacts unavailable")
@@ -318,7 +318,7 @@ if "__omp_prelude_loaded__" not in globals():
             else:
                 results.append({"id": output_id, "content": selected_content})
 
-        _omp_deque(map(_select_output, ids), maxlen=0)
+        _continuum_deque(map(_select_output, ids), maxlen=0)
 
         # Handle not found
         if not_found:
@@ -382,12 +382,12 @@ if "__omp_prelude_loaded__" not in globals():
                 return None
             return current[value]
 
-        return _omp_reduce(_step, tokens, data)
+        return _continuum_reduce(_step, tokens, data)
 
     def _tool_proxy_from_env() -> tuple[str, str, str]:
-        base = os.environ.get("PI_TOOL_BRIDGE_URL")
-        token = os.environ.get("PI_TOOL_BRIDGE_TOKEN")
-        session = os.environ.get("PI_TOOL_BRIDGE_SESSION")
+        base = os.environ.get("CONTINUUM_TOOL_BRIDGE_URL")
+        token = os.environ.get("CONTINUUM_TOOL_BRIDGE_TOKEN")
+        session = os.environ.get("CONTINUUM_TOOL_BRIDGE_SESSION")
         if not base or not token or not session:
             raise RuntimeError("tool bridge is unavailable in this kernel")
         return (base.rstrip("/"), token, session)
@@ -398,7 +398,7 @@ if "__omp_prelude_loaded__" not in globals():
             _tool_proxy_from_env()
         except RuntimeError:
             return False
-        getter = globals().get("__omp_current_run_id__")
+        getter = globals().get("__continuum_current_run_id__")
         return not callable(getter) or bool(getter())
 
     import urllib.error, urllib.request
@@ -410,11 +410,11 @@ if "__omp_prelude_loaded__" not in globals():
     def _bridge_call(name: str, args: dict):
         """POST one request to the host tool bridge and return its `value`."""
         base, token, session = _tool_proxy_from_env()
-        _run_id_getter = globals().get("__omp_current_run_id__")
+        _run_id_getter = globals().get("__continuum_current_run_id__")
         _run_id = (
             _run_id_getter()
             if callable(_run_id_getter)
-            else globals().get("__omp_run_id__")
+            else globals().get("__continuum_run_id__")
         )
         # Only the runner tracks executing cells; a bare prelude (no getter) sends what it has.
         if callable(_run_id_getter) and not _run_id:
@@ -473,9 +473,9 @@ if "__omp_prelude_loaded__" not in globals():
         surfaced["images"] = f"({shown} image{suffix} displayed)"
         return surfaced
 
-    async def _omp_prelude(name: str, parameters):
+    async def _continuum_prelude(name: str, parameters):
         """Invoke one enabled eval prelude capability through the host bridge."""
-        value = await _omp_asyncio.to_thread(
+        value = await _continuum_asyncio.to_thread(
             _bridge_call,
             "__prelude__",
             {"name": name, "parameters": parameters},
@@ -524,13 +524,13 @@ if "__omp_prelude_loaded__" not in globals():
                     f"tool.{self._name}(...) expects a dict of arguments or a FREEFORM tool's raw text (got {type(args).__name__})"
                 )
             value = _surface_bridged_tool_images(
-                await _omp_asyncio.to_thread(_bridge_call, self._name, merged)
+                await _continuum_asyncio.to_thread(_bridge_call, self._name, merged)
             )
             return _ToolResult(value) if isinstance(value, dict) else value
 
     def _annotation_schema(annotation) -> dict:
         """Map supported Python annotations to JSON Schema."""
-        if annotation is _omp_inspect.Parameter.empty or annotation is typing.Any:
+        if annotation is _continuum_inspect.Parameter.empty or annotation is typing.Any:
             return {}
 
         origin = typing.get_origin(annotation)
@@ -589,7 +589,7 @@ if "__omp_prelude_loaded__" not in globals():
 
     def _tool_schema(fn) -> dict:
         """Infer one eval-defined tool's object schema from its signature."""
-        signature = _omp_inspect.signature(fn)
+        signature = _continuum_inspect.signature(fn)
         try:
             hints = typing.get_type_hints(fn, include_extras=True)
         except Exception:
@@ -597,15 +597,15 @@ if "__omp_prelude_loaded__" not in globals():
         properties = {}
         required = []
         def _add_parameter(parameter):
-            if parameter.kind is _omp_inspect.Parameter.POSITIONAL_ONLY:
+            if parameter.kind is _continuum_inspect.Parameter.POSITIONAL_ONLY:
                 raise TypeError("tool parameters must be keyword-capable")
             if parameter.kind in (
-                _omp_inspect.Parameter.VAR_POSITIONAL,
-                _omp_inspect.Parameter.VAR_KEYWORD,
+                _continuum_inspect.Parameter.VAR_POSITIONAL,
+                _continuum_inspect.Parameter.VAR_KEYWORD,
             ):
                 return
             schema = _annotation_schema(hints.get(parameter.name, parameter.annotation))
-            if parameter.default is _omp_inspect.Parameter.empty:
+            if parameter.default is _continuum_inspect.Parameter.empty:
                 required.append(parameter.name)
             else:
                 try:
@@ -616,7 +616,7 @@ if "__omp_prelude_loaded__" not in globals():
                     schema = {**schema, "default": parameter.default}
             properties[parameter.name] = schema
 
-        _omp_deque(map(_add_parameter, signature.parameters.values()), maxlen=0)
+        _continuum_deque(map(_add_parameter, signature.parameters.values()), maxlen=0)
         return {
             "type": "object",
             "properties": properties,
@@ -642,8 +642,8 @@ if "__omp_prelude_loaded__" not in globals():
                 "parameters": self.parameters,
             }
 
-    __omp_tools__: dict[str, _EvalTool] = {}
-    globals()["__omp_tools__"] = __omp_tools__
+    __continuum_tools__: dict[str, _EvalTool] = {}
+    globals()["__continuum_tools__"] = __continuum_tools__
     _TOOL_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 
     class _ToolProxy:
@@ -667,9 +667,9 @@ if "__omp_prelude_loaded__" not in globals():
             resolved_description = (
                 description
                 if isinstance(description, str) and description
-                else _omp_inspect.getdoc(fn) or f"Python tool {resolved_name}"
+                else _continuum_inspect.getdoc(fn) or f"Python tool {resolved_name}"
             )
-            __omp_tools__[resolved_name] = _EvalTool(
+            __continuum_tools__[resolved_name] = _EvalTool(
                 resolved_name,
                 fn,
                 resolved_description,
@@ -683,10 +683,10 @@ if "__omp_prelude_loaded__" not in globals():
             return fn
 
         def defined(self) -> list[str]:
-            return list(__omp_tools__)
+            return list(__continuum_tools__)
 
         def undefine(self, name) -> bool:
-            return __omp_tools__.pop(name, None) is not None
+            return __continuum_tools__.pop(name, None) is not None
 
         def __getattr__(self, name: str) -> _ToolCallable:
             if name.startswith("_"):
@@ -697,7 +697,7 @@ if "__omp_prelude_loaded__" not in globals():
             return _ToolCallable(name)
 
         def __repr__(self) -> str:
-            session = os.environ.get("PI_TOOL_BRIDGE_SESSION")
+            session = os.environ.get("CONTINUUM_TOOL_BRIDGE_SESSION")
             return (
                 f"<tool proxy session={session}>"
                 if session
@@ -751,7 +751,7 @@ if "__omp_prelude_loaded__" not in globals():
         def __await__(self):
             # `to_thread` copies the cell's contextvars into the worker; a bare
             # `run_in_executor` drops them, so the bridge loses its run identity.
-            return _omp_asyncio.to_thread(self.wait).__await__()
+            return _continuum_asyncio.to_thread(self.wait).__await__()
 
     class AgentHandle(_Handle):
         """Background subagent handle returned by ``agent()``."""
@@ -872,7 +872,7 @@ if "__omp_prelude_loaded__" not in globals():
                 except Exception as error:
                     results[index] = error
 
-            _omp_deque(map(_settle, pending_indexes, snapshots), maxlen=0)
+            _continuum_deque(map(_settle, pending_indexes, snapshots), maxlen=0)
             if timeout_errors:
                 raise timeout_errors[0]
         if raise_errors:
@@ -882,7 +882,7 @@ if "__omp_prelude_loaded__" not in globals():
         return results
 
     # Async in the JS prelude; the runner drops a stray `await` on direct calls.
-    __omp_register_sync_helpers(read, write, output, wait, sh)  # type: ignore[name-defined]
+    __continuum_register_sync_helpers(read, write, output, wait, sh)  # type: ignore[name-defined]
 
     def completion(prompt, *, model="default", system=None, schema=None):
         """Start a stateless completion and return its handle."""
@@ -910,7 +910,7 @@ if "__omp_prelude_loaded__" not in globals():
         args = {"state": state, "questions": questions}
         if images is not None:
             args["images"] = images
-        result = await _omp_asyncio.to_thread(_bridge_call, "__judge__", args)
+        result = await _continuum_asyncio.to_thread(_bridge_call, "__judge__", args)
         if not isinstance(result, dict) or not isinstance(result.get("answers"), dict):
             raise RuntimeError("judge() did not return answers")
         return result["answers"]
@@ -980,7 +980,7 @@ if "__omp_prelude_loaded__" not in globals():
             args = {}
             if timeout is not None:
                 args["timeoutMs"] = max(0, float(timeout) * 1000)
-            result = await _omp_asyncio.to_thread(self._call, "drain", **args)
+            result = await _continuum_asyncio.to_thread(self._call, "drain", **args)
             items = result.get("items", []) if isinstance(result, dict) else []
             return [(item.get("key"), JudgmentItem(item)) for item in items]
 
@@ -1182,7 +1182,7 @@ if "__omp_prelude_loaded__" not in globals():
 
     def phase(title):
         """Record the current readable phase and emit a status ``phase`` event."""
-        globals()["__omp_current_phase__"] = str(title)
+        globals()["__continuum_current_phase__"] = str(title)
         _emit_status("phase", title=str(title))
         return None
 

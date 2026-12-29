@@ -38,7 +38,7 @@ pub fn reserve_spot_in_grid(
 	mut requested: GridCoord,
 ) -> GridCoord {
 	let direction = graph.config.direction;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(graph.grid.contains_key(&requested)) {
 			return Some(());
 		}
@@ -156,7 +156,7 @@ pub fn get_node_subgraph(graph: &AsciiGraph, node: NodeId) -> Option<SubgraphId>
 
 fn is_ancestor_or_self(graph: &AsciiGraph, candidate: SubgraphId, target: SubgraphId) -> bool {
 	let mut current = Some(target);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match current {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match current {
 		Some(subgraph_id) => {
 			if subgraph_id == candidate {
 				return Some(std::ops::ControlFlow::Break(true));

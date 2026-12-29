@@ -258,7 +258,7 @@ pub(super) fn capture(c: &mut Capture<'_>) -> VoiceResult<()> {
 		{
 			return Err(s.error());
 		}
-		if omp_continuum::try_unfold(
+		if continuum_kernel::try_unfold(
 			|| -> VoiceResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				if !(c.active()?) {
 					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -296,7 +296,7 @@ pub(super) fn capture(c: &mut Capture<'_>) -> VoiceResult<()> {
 		{
 			return Err(s.error());
 		}
-		if omp_continuum::try_unfold(
+		if continuum_kernel::try_unfold(
 			|| -> VoiceResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				if !(c.active()?) {
 					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -328,7 +328,7 @@ pub(super) fn capture(c: &mut Capture<'_>) -> VoiceResult<()> {
 		}
 		{
 			let _query = Operation(api, query);
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 				|| -> VoiceResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 					if (api.pa_operation_get_state)(query) != 0 {
 						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -354,7 +354,7 @@ pub(super) fn capture(c: &mut Capture<'_>) -> VoiceResult<()> {
 			return Err(s.error());
 		}
 		(api.pa_operation_unref)(uncork);
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 			|| -> VoiceResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				if !(c.active()?) {
 					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));

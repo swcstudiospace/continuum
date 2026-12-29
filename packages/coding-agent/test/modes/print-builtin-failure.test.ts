@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { type PrintModeOptions, runPrintMode } from "@oh-my-pi/pi-coding-agent/modes/print-mode";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { type PrintModeOptions, runPrintMode } from "@swcstudio/continuum-coding-agent/modes/print-mode";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 function printSession(cwd: string, overrides: Partial<AgentSession> = {}) {
 	const prompts: string[] = [];
@@ -40,7 +40,7 @@ describe("print mode builtin exit codes", () => {
 		{ label: "merged stdin/@file reauth", options: { initialMessage: reauth }, expected: [reauth], code: 0 },
 	];
 	test.each(dispatches)("respects the dispatch boundary for $label", async ({ options, expected, code }) => {
-		using dir = TempDir.createSync("omp-print-builtin-");
+		using dir = TempDir.createSync("continuum-print-builtin-");
 		const stderr: string[] = [];
 		vi.spyOn(process.stderr, "write").mockImplementation(chunk => {
 			stderr.push(String(chunk));
@@ -54,7 +54,7 @@ describe("print mode builtin exit codes", () => {
 	});
 
 	test("prints the answer of a builtin-started turn (/retry)", async () => {
-		using dir = TempDir.createSync("omp-print-retry-");
+		using dir = TempDir.createSync("continuum-print-retry-");
 		const stdout: string[] = [];
 		vi.spyOn(process.stdout, "write").mockImplementation((chunk, callback) => {
 			stdout.push(String(chunk));

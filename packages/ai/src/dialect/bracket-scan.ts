@@ -5,7 +5,7 @@
  */
 
 /** Index just past a string or comment span opening at `i`, or -1 when none opens there. */
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export type SpanSkip = (text: string, i: number) => number;
 

@@ -25,8 +25,8 @@
  * Main-side values that are plain functions (no type to match a codec on) are converted by
  * {@link bridgeIntegrationOptions} before an `ExecutorOptions` object crosses a link.
  */
-import type { TSchema } from "@oh-my-pi/pi-ai";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { TSchema } from "@swcstudio/continuum-ai";
+import { logger } from "@swcstudio/continuum-utils";
 import type { CustomTool } from "../../extensibility/custom-tools/types";
 import { importExtensionModule } from "../../extensibility/extensions/loader";
 import type { ExtensionFactory, PreparedExtension } from "../../extensibility/extensions/types";
@@ -49,7 +49,7 @@ import type { ThreadService, WorkerPeer } from "../services";
 import { MCP_MANAGER_KIND, type McpManagerProtocol, type McpToolsReply, RemoteMCPManager } from "./mcp-remote";
 import { toWorkerTelemetryConfig } from "./telemetry";
 import { toolContextCodec } from "./tool-context";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Codec kind of `LocalProtocolOptions`. */
 export const LOCAL_PROTOCOL_OPTIONS_KIND = "local-protocol-options";

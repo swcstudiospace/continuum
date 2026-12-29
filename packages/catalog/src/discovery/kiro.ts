@@ -4,9 +4,9 @@
  * missing its id or token limits is skipped, an unrecognised request schema
  * leaves the model without thinking controls.
  */
-import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
-import { readBoundedJson } from "@oh-my-pi/pi-utils/bounded-json";
+import { emit, end, generateAsync } from "@swcstudio/continuum-kernel/generate";
+import { isRecord, logger } from "@swcstudio/continuum-utils";
+import { readBoundedJson } from "@swcstudio/continuum-utils/bounded-json";
 import { Effort } from "../effort";
 import type { FetchImpl, ModelSpec, ThinkingConfig } from "../types";
 import { discoveryFetch } from "../utils";
@@ -18,13 +18,13 @@ import {
 	kiroRuntimeBaseUrl,
 } from "../wire/kiro";
 import { kiroCliServiceHeaders } from "../wire/kiro-cli";
-import { each, forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 const TIMEOUT_MS = 10_000;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 
 const ANTHROPIC_EFFORTS = [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh, Effort.Max] as const;
-/** GPT wire efforts in order; wire `none` is omp's `minimal`. */
+/** GPT wire efforts in order; wire `none` is continuum's `minimal`. */
 const GPT_EFFORTS: ReadonlyArray<readonly [string, Effort]> = [
 	["none", Effort.Minimal],
 	["low", Effort.Low],

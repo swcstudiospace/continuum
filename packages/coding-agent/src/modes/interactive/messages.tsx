@@ -1,16 +1,16 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Transcript faces of the session's non-assistant messages: prompts, summaries,
- * file mentions, and the custom messages extensions and omp itself persist
+ * file mentions, and the custom messages extensions and continuum itself persist
  * (background job events, IRC traffic, advisor notes, skill prompts, collab
  * prompts, handoffs). Assistant replies and `!`/`$` runs have their own
  * presenters.
  */
 import type { GlowingKeyword } from "../../ui/composer/magic-keywords";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import { type Accessor, type JSXNode, type Signal, signal } from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { ImageContent } from "@swcstudio/continuum-ai";
+import { type Accessor, type JSXNode, type Signal, signal } from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import type { AdvisorMessageDetails } from "../../advisor";
 import { legacyTextToRichText, richTextToPlainCopy } from "../../atoms";
 import { COLLAB_PROMPT_MESSAGE_TYPE } from "../../collab/protocol";
@@ -69,7 +69,7 @@ import {
 	type FleetSentDetails,
 	type FleetView,
 } from "../../ui/fleet/types";
-import { first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export type CustomOrHookMessage = Extract<AgentMessage, { role: "custom" | "hookMessage" }>;
 

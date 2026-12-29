@@ -8,7 +8,7 @@ import { saveEnv } from "./helpers/Uutils2";
 const tempDirs: string[] = [];
 
 function tempDir() {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-which-"));
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-which-"));
 	tempDirs.push(dir);
 	return dir;
 }
@@ -30,7 +30,7 @@ afterEach(() => {
 });
 
 it.skipIf(process.platform === "win32")("uses the current process PATH for each cached lookup", () => {
-	const command = `omp-which-${process.pid}`;
+	const command = `continuum-which-${process.pid}`;
 	for (const dir of [tempDir(), tempDir()]) {
 		const file = executable(dir, command);
 		process.env.PATH = dir;
@@ -46,7 +46,7 @@ it("returns null for relative-only PATH when absolute paths are required", () =>
 it.skipIf(process.platform === "win32")(
 	"finds absolute PATH hits in order while ignoring relative entries and duplicate results",
 	() => {
-		const command = `omp-which-all-${process.pid}`;
+		const command = `continuum-which-all-${process.pid}`;
 		const shim = tempDir();
 		const real = tempDir();
 		const first = executable(shim, command);

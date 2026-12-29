@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { expect, test } from "bun:test";
-import { createRoot, resolveChildren, signal, type UiNode } from "@oh-my-pi/pi-tui";
-import { bubbleEvent, bubbleKey, pathTo } from "@oh-my-pi/pi-tui/dispatch";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { createRoot, resolveChildren, signal, type UiNode } from "@swcstudio/continuum-tui";
+import { bubbleEvent, bubbleKey, pathTo } from "@swcstudio/continuum-tui/dispatch";
+import { paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import {
 	JobsPanel,
 	type JobsPanelJob,

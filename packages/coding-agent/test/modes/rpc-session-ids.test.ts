@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import * as path from "node:path";
-import { RpcClient } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-client";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { RpcClient } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-client";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { rejectionOf } from "../helpers/rejection";
 
 const HOST_ID = "019ea530-5e55-7000-8000-00000000b001";
@@ -10,12 +10,12 @@ const UNKNOWN_ID = "019ea530-5e55-7000-8000-00000000b0ff";
 const MODEL = { provider: "anthropic", modelId: "claude-sonnet-4-5" };
 
 it("a host names sessions with its own ids and switches between them by id", async () => {
-	using dir = TempDir.createSync("omp-rpc-session-ids-");
+	using dir = TempDir.createSync("continuum-rpc-session-ids-");
 	const directory = dir.path();
 	const client = new RpcClient({
 		command: [process.execPath, path.join(import.meta.dir, "..", "fixtures", "fork-rpc-agent.ts"), directory],
 		cwd: directory,
-		env: { PI_CODING_AGENT_DIR: directory, PI_NO_TITLE: "1" },
+		env: { CONTINUUM_CODING_AGENT_DIR: directory, CONTINUUM_NO_TITLE: "1" },
 	});
 	try {
 		await client.start();

@@ -7,11 +7,17 @@
  * in its last column when it overflows); the list scrolls to keep the
  * selection in view. Short or narrow terminals drop the frame.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { padTo, sliceColumns, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import {
+	type Block,
+	defineRolePainter,
+	EMPTY_BLOCK,
+	type Hit,
+	type PaintContext,
+} from "@swcstudio/continuum-tui/term/paint";
+import { defineRoleWidget } from "@swcstudio/continuum-tui/term/widgets";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { padTo, sliceColumns, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
 import { sanitizeErrorLine } from "../../../modes/view-model/chrome/error-block";
 import { getBtwCopyText, getBtwLatestTurn } from "../../../session/btw-history-model";
 import {
@@ -25,7 +31,7 @@ import {
 } from "../../overlays/panels/btw-history-panel-model";
 import { bindingGlyph, keyGlyph, roleOf, selectNavGlyphs, termOf } from "./common";
 import { findNode } from "../../node-tree";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const SPLIT_AT = 96;
 const LIST_RATIO = 0.42;
@@ -136,8 +142,8 @@ function readerLines(cx: PaintContext, model: BtwHistoryModel, sheet: UiNode, in
 	if (!record) return wrap(theme.fg("muted", "No side questions yet. Use /btw QUESTION to start one."), inner);
 	const lines: string[] = [];
 	if (model.isCopied(record)) lines.push(...wrap(theme.fg("success", "✓ Copied to clipboard"), inner), "");
-	const thread = findNode(sheet, node => roleOf(node) === "omp.btw.thread");
-	const turnNodes = thread?.children().filter(node => roleOf(node) === "omp.btw.turn") ?? [];
+	const thread = findNode(sheet, node => roleOf(node) === "continuum.btw.thread");
+	const turnNodes = thread?.children().filter(node => roleOf(node) === "continuum.btw.turn") ?? [];
 	displayTurns(record).forEach((turn, index) => {
 		if (index > 0) lines.push("", theme.fg("dim", theme.symbols.box.horizontal.repeat(inner)), "");
 		const status = BTW_STATUS[turn.status];
@@ -145,7 +151,7 @@ function readerLines(cx: PaintContext, model: BtwHistoryModel, sheet: UiNode, in
 		const question = node?.children()[0];
 		const answerNode = node
 			?.children()
-			.find(child => roleOf(child) === "omp.btw.answer")
+			.find(child => roleOf(child) === "continuum.btw.answer")
 			?.children()[0];
 		lines.push(
 			...wrap(theme.fg(status.color, `${status.label} · ${DATE_FORMAT.format(turn.createdAt)}`), inner),
@@ -241,7 +247,7 @@ function hints(theme: Theme, model: BtwHistoryModel, inner: number): string {
 	return parts.join(" · ");
 }
 
-defineRolePainter("col", "omp.btw.sheet", (node, cx): Block => {
+defineRolePainter("col", "continuum.btw.sheet", (node, cx): Block => {
 	const { model, caretGlyph } = termOf<{ model: BtwHistoryModel; caretGlyph?: string }>(node);
 	const theme = cx.theme;
 	const width = Math.max(0, Math.floor(cx.width));
@@ -365,7 +371,7 @@ defineRolePainter("col", "omp.btw.sheet", (node, cx): Block => {
 	return { rows: lines.slice(0, height).map(line => truncate(line, width)), hits };
 });
 
-defineRoleWidget("col", "omp.btw.sheet", {
+defineRoleWidget("col", "continuum.btw.sheet", {
 	mouse(node, mouse, _at, _cx, hit) {
 		const model = termOf<{ model: BtwHistoryModel }>(node).model;
 		if (!model || mouse.action !== "press") return false;

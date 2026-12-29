@@ -15,7 +15,7 @@ import type {
 	SimpleStreamOptions,
 	StreamOptions,
 } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const BUILTIN_API_IDS = [
 	"openai-completions",

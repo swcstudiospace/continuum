@@ -265,7 +265,7 @@ impl Interp<'_> {
 	async fn call_sub_kind(&mut self, mut cv: Cv, mut args: InvokeArgs, cx: Cx, as_lvalue: bool) -> PResult<Ret> {
 		self.check_headroom();
 		self.enter_depth()?;
-		let result = omp_continuum::unfold_async(async || -> ControlFlow<PResult<Ret>> {
+		let result = continuum_kernel::unfold_async(async || -> ControlFlow<PResult<Ret>> {
 			if let Err(flow) = self.poll() { return ControlFlow::Break(Err(flow)); }
 			let imp = cv.body.borrow().clone();
 			let explicit = args.has_args();
@@ -441,7 +441,7 @@ impl Interp<'_> {
 		let e = ungroup(e);
 		match &e.kind {
 			ExprKind::List(items) => {
-				let _: ControlFlow<()> = omp_continuum::each_async(items, async |item| -> PResult<ControlFlow<()>> {
+				let _: ControlFlow<()> = continuum_kernel::each_async(items, async |item| -> PResult<ControlFlow<()>> {
 					Box::pin(self.lvalue_items(item, out)).await?;
 					Ok(ControlFlow::Continue(()))
 				})
@@ -456,7 +456,7 @@ impl Interp<'_> {
 
 	async fn run_lvalue_body(&mut self, block: &Block, cx: Cx) -> PResult<Ret> {
 		let Some((last, before)) = block.stmts.split_last() else { return Err(self.die_msg("Can't return undef from lvalue subroutine")); };
-		let _: ControlFlow<()> = omp_continuum::each_async(before, async |stmt| -> PResult<ControlFlow<()>> {
+		let _: ControlFlow<()> = continuum_kernel::each_async(before, async |stmt| -> PResult<ControlFlow<()>> {
 			self.loc = stmt.location.clone();
 			self.poll()?;
 			self.run_statement(stmt, Cx::Void).await?;
@@ -473,7 +473,7 @@ impl Interp<'_> {
 				self.lvalue_result(e, cx).await
 			}
 			StmtKind::If(branches, otherwise) => {
-				let taken = omp_continuum::each_async(branches, async |(test, negate, block)| -> PResult<ControlFlow<_>> {
+				let taken = continuum_kernel::each_async(branches, async |(test, negate, block)| -> PResult<ControlFlow<_>> {
 					let value = self.eval_scalar_async(test).await?;
 					self.commit_declarations();
 					Ok(if self.truthy(&value)? != *negate { ControlFlow::Break(block) } else { ControlFlow::Continue(()) })
@@ -518,7 +518,7 @@ impl Interp<'_> {
 			return Err(self.die_msg(format!("Odd name/value argument for subroutine '{name}'")));
 		}
 		let mut i = 0;
-		let _: ControlFlow<()> = omp_continuum::each_async(signature.params.iter().zip(signature.registers.iter()), async |(p, id)| -> PResult<ControlFlow<()>> {
+		let _: ControlFlow<()> = continuum_kernel::each_async(signature.params.iter().zip(signature.registers.iter()), async |(p, id)| -> PResult<ControlFlow<()>> {
 			let slot = match p.sigil {
 				Sigil::Array => {
 					let values = args[i.min(got)..].iter().map(|a| self.read_sv(a)).collect::<PResult<Vec<_>>>()?;
@@ -636,7 +636,7 @@ impl Interp<'_> {
 			let mut specs = proto.bytes.iter().copied().filter(|b| !b.is_ascii_whitespace() && *b != b';').peekable();
 			let items: &[Expr] = match &args.kind { ExprKind::List(v) => v, _ => std::slice::from_ref(args.as_ref()) };
 			if !out.is_empty() && specs.peek() == Some(&b'&') { specs.next(); }
-			let _: ControlFlow<()> = omp_continuum::each_async(items, async |e| -> PResult<ControlFlow<()>> {
+			let _: ControlFlow<()> = continuum_kernel::each_async(items, async |e| -> PResult<ControlFlow<()>> {
 				let spec = specs.next();
 				match spec {
 					Some(b'\\') => {
@@ -1449,7 +1449,7 @@ impl Interp<'_> {
 		self.eval_contexts.push((Cx::List, false));
 		let result = self.scoped_async(async move |this| { 
 			let Some((last, before)) = args.program.body.stmts.split_last() else { return Ok(Vec::new()); };
-			let _: ControlFlow<()> = omp_continuum::each_async(before, async |stmt| -> PResult<ControlFlow<()>> {
+			let _: ControlFlow<()> = continuum_kernel::each_async(before, async |stmt| -> PResult<ControlFlow<()>> {
 				this.run_statement(stmt, Cx::Void).await?;
 				Ok(ControlFlow::Continue(()))
 			})

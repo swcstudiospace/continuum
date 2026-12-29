@@ -1,11 +1,11 @@
 /**
- * Which omp tab a Chrome download belongs to. Chrome's download items name no tab; the relay knows which tab's page
+ * Which continuum tab a Chrome download belongs to. Chrome's download items name no tab; the relay knows which tab's page
  * reported a download (exact), which driven tabs expect one now (armed: a download wait or a run in flight, or one that
  * just ended), the URLs of their documents and frames, and which tabs opened which (popups, `target=_blank`). A
  * download never goes to a tab by guess: one that fits several armed tabs, or none, belongs to no tab.
  */
 import type { RelayDownloadItem } from "./protocol";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** How long a tab stays armed after its last wait or run ended: a download clicked in one call often starts later. */
 export const DOWNLOAD_ARM_GRACE_MS = 30_000;
@@ -16,7 +16,7 @@ export const FINISHED_DOWNLOAD_MEMORY_MS = 10 * 60_000;
 /** Longest opener chain followed; Chrome's are short, and a cycle must end. */
 const MAX_OPENER_DEPTH = 16;
 
-/** Whose a download is: one tab's, several armed tabs' at once (so none's), or no omp tab's, and why. */
+/** Whose a download is: one tab's, several armed tabs' at once (so none's), or no continuum tab's, and why. */
 export type DownloadOwner =
 	| { kind: "tab"; tabKey: string }
 	| { kind: "ambiguous"; tabKeys: string[] }
@@ -48,7 +48,7 @@ function originOf(url: string): string | undefined {
 	}
 }
 
-/** Attributes Chrome's downloads to the omp tabs that started them, and remembers each item's owner. */
+/** Attributes Chrome's downloads to the continuum tabs that started them, and remembers each item's owner. */
 export class DownloadAttributor {
 	readonly #now: () => number;
 	readonly #tabs = new Map<string, TabView>();
@@ -128,7 +128,7 @@ export class DownloadAttributor {
 
 	/**
 	 * Attribute item `itemKey` Chrome just created and remember its owner. `reportedBy` is the tab whose page reported
-	 * it; `driven` tells whether omp drives a tab.
+	 * it; `driven` tells whether continuum drives a tab.
 	 */
 	created(
 		itemKey: string,

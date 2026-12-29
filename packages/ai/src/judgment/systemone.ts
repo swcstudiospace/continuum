@@ -37,10 +37,10 @@
  *   objects rather than assets, data URLs, or `image_url` parts. Box questions
  *   are not part of the API.
  */
-import { parseCloudflareCredential } from "@oh-my-pi/pi-catalog/wire/cloudflare";
-import { normalizeStencilCloudOrigin } from "@oh-my-pi/pi-catalog/wire/stencil-cloud";
-import { subqSystemOneBaseUrl } from "@oh-my-pi/pi-catalog/wire/subq";
-import { $env, isRecord } from "@oh-my-pi/pi-utils";
+import { parseCloudflareCredential } from "@swcstudio/continuum-catalog/wire/cloudflare";
+import { normalizeStencilCloudOrigin } from "@swcstudio/continuum-catalog/wire/stencil-cloud";
+import { subqSystemOneBaseUrl } from "@swcstudio/continuum-catalog/wire/subq";
+import { $env, isRecord } from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
 import { embeddedImageDataUrl } from "../images/shared";
 import type { ImageContent } from "../types";
@@ -63,7 +63,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 function decodeSystemOne(payload: unknown): DecodedJudgment | undefined {
 	if (!isRecord(payload) || !isRecord(payload.answers)) return undefined;
@@ -88,12 +88,12 @@ function refusedQuestions(answers: Readonly<Record<string, unknown>>): string[] 
 
 /**
  * `state` with `items` added and every original value kept: arrays gain them at the end, objects
- * under the first free `__omp_judgment_images[_N]` key, and a string root becomes `[state, ...items]`.
+ * under the first free `__continuum_judgment_images[_N]` key, and a string root becomes `[state, ...items]`.
  */
 function stateWithImages(state: JudgmentRequest["state"], items: readonly JsonValue[]): JudgmentRequest["state"] {
 	if (Array.isArray(state)) return [...state, ...items];
 	if (!isRecord(state)) return [state, ...items];
-	const baseKey = "__omp_judgment_images";
+	const baseKey = "__continuum_judgment_images";
 	let key = baseKey;
 	{
 		let cursor = 1;

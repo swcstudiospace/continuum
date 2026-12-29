@@ -251,7 +251,7 @@ See [Models & roles](/docs/roles) and [Speed, usage & cost](/docs/usage).
 | `continuum config reset <key>` | Restore a setting's default. |
 | `continuum config path` | Print the settings directory. |
 | `continuum config init-xdg` | Set up the XDG directory layout. |
-| `continuum agents unpack` | Copy the bundled subagent definitions to `~/.omp/agent/agents` so you can edit them. `--project` writes to `./.omp/agents`. |
+| `continuum agents unpack` | Copy the bundled subagent definitions to `~/.continuum/agent/agents` so you can edit them. `--project` writes to `./.continuum/agents`. |
 | `continuum ttsr <list\|test\|scan>` | List stream rules, test one against a snippet, or scan files. |
 
 See [Plugins & marketplaces](/docs/plugins), [Skills](/docs/skills), [Settings](/docs/settings), and [Stream rules](/docs/ttsr).
@@ -313,7 +313,7 @@ See [Editors (ACP)](/docs/acp) and [Web & browser](/docs/web).
 | `continuum setup python`, `continuum setup speech` | Install what an optional feature needs. `--check` only reports. |
 | `continuum update` | On a source checkout, only reminds you to run `git pull && bun setup`. `-l` updates plugins (`-c` lists what would change). On other installs it installs the latest upstream release, with `-c`, `-f`, `--canary` and `--stable`. |
 | `continuum completions <bash\|zsh\|fish>` | Print a shell completion script. |
-| `continuum debug <profile\|report\|memory> <pid>` | Collect a profile, a report bundle, or memory statistics from a running Continuum. Results land in `~/.omp/reports`. |
+| `continuum debug <profile\|report\|memory> <pid>` | Collect a profile, a report bundle, or memory statistics from a running Continuum. Results land in `~/.continuum/reports`. |
 | `continuum read <path-or-url>` | Print what Continuum's `read` tool returns for a file, URL, or archive member. |
 | `continuum search <query>` | Run a web search with your configured search providers. Aliases: `continuum q`, `continuum web-search`. |
 | `continuum say <text>` | Speak text with the local speech engine. `--out <file>` writes a WAV file instead. |

@@ -2,14 +2,14 @@
  * Client side of the browser relay: waiting for it to drive a browser, and asking an outdated one to restart. Nothing
  * on the port means no browser with the extension runs (or its next host is starting); a 503 means no hello yet.
  */
-import { untilAborted, withTimeout } from "@oh-my-pi/pi-utils";
-import { VERSION } from "@oh-my-pi/pi-utils/dirs";
+import { untilAborted, withTimeout } from "@swcstudio/continuum-utils";
+import { VERSION } from "@swcstudio/continuum-utils/dirs";
 import { ToolError, throwIfAborted } from "../../tool-errors";
 import { probeCdpResponse } from "../attach";
 import type { RelayKind } from "./kind";
-import { DISCARDED_TABS_PROTOCOL_VERSION, isOlderOmpVersion, RELAY_RESTART_PATH } from "./protocol";
+import { DISCARDED_TABS_PROTOCOL_VERSION, isOlderContinuumVersion, RELAY_RESTART_PATH } from "./protocol";
 import { discoverWindowsRelay } from "./windows-discovery";
-import { type Break, type Returned, BREAK, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** How long a relay that is up may go without its browser's hello. */
 const HELLO_WINDOW_MS = 10_000;
@@ -21,7 +21,7 @@ const POLL_INTERVAL_MS = 150;
 
 /**
  * Outcome of {@link waitForRelayExtension}: `unreachable` when no relay serves, `no-extension` when its browser sent no
- * hello in the window, `idle-older-relay` for a ready relay of an older omp without CDP clients.
+ * hello in the window, `idle-older-relay` for a ready relay of an older continuum without CDP clients.
  */
 export type RelayWaitOutcome =
 	| "ready"
@@ -141,10 +141,10 @@ function readyOutcome(parsed: VersionBody | null, windowsRelay: boolean): RelayW
 	const protocol = String(DISCARDED_TABS_PROTOCOL_VERSION);
 	if (parsed?.ompRelayDiscardedTabsProtocol !== protocol) return "outdated-relay";
 	if (parsed.ompExtensionDiscardedTabsProtocol !== protocol) {
-		// A local relay from another OMP version is the likelier culprit than the extension.
+		// A local relay from another CONTINUUM version is the likelier culprit than the extension.
 		return !windowsRelay && relayVersionOf(parsed) !== VERSION ? "outdated-relay" : "outdated-extension";
 	}
-	if (!windowsRelay && isOlderOmpVersion(relayVersionOf(parsed), VERSION) && relayCdpClientsOf(parsed) === 0)
+	if (!windowsRelay && isOlderContinuumVersion(relayVersionOf(parsed), VERSION) && relayCdpClientsOf(parsed) === 0)
 		return "idle-older-relay";
 	return "ready";
 }
@@ -223,12 +223,12 @@ export async function requestRelayRestart(
 export const UPDATE_RELAY_EXTENSION =
 	"Run `continuum browser-relay install` and reload the Continuum extension in Chrome.";
 
-/** Notice for an open through a ready relay whose extension an older omp installed (relay fixes stay inactive), or null. */
+/** Notice for an open through a ready relay whose extension an older continuum installed (relay fixes stay inactive), or null. */
 export async function relayExtensionNotice(cdpUrl: string, signal?: AbortSignal): Promise<string | null> {
 	const response = await probeVersion(cdpUrl, signal);
 	if (response === null || response.status < 200 || response.status >= 300) return null;
 	const installedBy = response.body?.ompExtensionVersion;
-	if (typeof installedBy !== "string" || !isOlderOmpVersion(installedBy, VERSION)) return null;
+	if (typeof installedBy !== "string" || !isOlderContinuumVersion(installedBy, VERSION)) return null;
 	const origin = installedBy === "" ? "an older Continuum" : `Continuum ${installedBy}; this is Continuum ${VERSION}`;
 	return `The Continuum extension is out of date (installed by ${origin}). ${UPDATE_RELAY_EXTENSION}`;
 }

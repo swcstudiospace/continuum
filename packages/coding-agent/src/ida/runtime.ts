@@ -1,4 +1,4 @@
-import { $env, logger } from "@oh-my-pi/pi-utils";
+import { $env, logger } from "@swcstudio/continuum-utils";
 import { DisasmUnavailableError, type WorkerRuntime } from "../disasm/backend";
 import { $ } from "bun";
 import { findWorkerRuntime, memoizeWorkerRuntime } from "../disasm/python-runtime";
@@ -6,7 +6,7 @@ import { envPassthroughKey, type PythonRuntime } from "../eval/py/runtime";
 import type { ToolSession } from "../tools";
 import { cfgIdaInstall } from "./install";
 import { cfgIdaPython } from "./settings";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 const PROBE =
 	"import importlib.util as u,sys;sys.exit(0 if u.find_spec('ida_domain') and u.find_spec('idapro') else 3)";

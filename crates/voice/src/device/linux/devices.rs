@@ -177,7 +177,8 @@ impl PulseSession {
 			return Err("pa_mainloop_new failed".to_owned());
 		}
 		// SAFETY: `mainloop` is live; the name is NUL-terminated.
-		let context = unsafe { (api.context_new)((api.mainloop_get_api)(mainloop), c"omp".as_ptr()) };
+		let context =
+			unsafe { (api.context_new)((api.mainloop_get_api)(mainloop), c"continuum".as_ptr()) };
 		let session = Self { api, mainloop, context, deadline: Instant::now() + PULSE_TIMEOUT };
 		if context.is_null() {
 			return Err("pa_context_new failed".to_owned());
@@ -190,7 +191,7 @@ impl PulseSession {
 		if status < 0 {
 			return Err("no PulseAudio server is reachable".to_owned());
 		}
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, String> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, String> {
 			// SAFETY: `context` is live.
 			match unsafe { (api.context_get_state)(context) } {
 				PA_CONTEXT_READY => Ok(std::ops::ControlFlow::Break(())),
@@ -224,7 +225,7 @@ impl PulseSession {
 		if operation.is_null() {
 			return Err(format!("PulseAudio refused {what}"));
 		}
-		let result = omp_continuum::unfold(|| {
+		let result = continuum_kernel::unfold(|| {
 			// SAFETY: `operation` is live until unref below.
 			if unsafe { (self.api.operation_get_state)(operation) } != PA_OPERATION_RUNNING {
 				return Some(Ok(()));
@@ -380,7 +381,7 @@ fn alsa_devices(kind: DeviceKind) -> Result<Vec<AudioDevice>, String> {
 	};
 	let mut devices = Vec::new();
 	let mut cursor = hints;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		// SAFETY: the array is NULL-terminated and stays live until freed.
 		match unsafe { cursor.as_ref() }
 			.copied()

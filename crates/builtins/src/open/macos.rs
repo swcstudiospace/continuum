@@ -4,7 +4,7 @@
 //! Services only takes through its private interface: `-F`, the header search
 //! (`-h`, `-H`, `-s`), `--stdin`/`--stdout`/`--stderr` and `--arch`. `-R` also
 //! goes elsewhere: `activateFileViewerSelectingURLs` sends its request only
-//! when the main thread runs a `CFRunLoop`, and in omp that thread runs Bun's
+//! when the main thread runs a `CFRunLoop`, and in continuum that thread runs Bun's
 //! loop instead, so a reveal made here never reaches Finder. A request using
 //! any of these runs `/usr/bin/open`, with the operands this shell resolved.
 //!
@@ -260,7 +260,7 @@ fn launch(host: &Host, start: impl FnOnce(&Completion)) -> Result<libc::pid_t, F
 			let _ = sender.try_send(outcome);
 		});
 	start(&completion);
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		match receiver.recv_timeout(POLL) {
 			Ok(outcome) => return Some(outcome.map_err(Failure::Refused)),
 			Err(mpsc::RecvTimeoutError::Timeout) if host.is_cancelled() => return Some(Err(Failure::Cancelled)),
@@ -307,7 +307,7 @@ fn wait_for_exit(host: &Host, pids: &mut Vec<libc::pid_t>) -> io::Result<bool> {
 		}
 	});
 	let slice = libc::timespec { tv_sec: 0, tv_nsec: POLL.subsec_nanos().into() };
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(running > 0) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -361,7 +361,7 @@ mod tests {
 				r#"<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>probe</string>
-<key>CFBundleIdentifier</key><string>dev.omp.open-test.p{}</string>
+<key>CFBundleIdentifier</key><string>dev.continuum.open-test.p{}</string>
 <key>CFBundleName</key><string>Probe</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSUIElement</key><true/>
@@ -423,10 +423,10 @@ mod tests {
 	fn an_unknown_application_is_reported() {
 		let (code, err) = run_open(&["-a", "No Such Application 5f3a", "/"], &[], Path::new("/"));
 		assert_eq!((code, err.as_str()), (1, "open: Unable to find application named 'No Such Application 5f3a'\n"));
-		let (code, err) = run_open(&["-b", "dev.omp.no-such-bundle-5f3a"], &[], Path::new("/"));
+		let (code, err) = run_open(&["-b", "dev.continuum.no-such-bundle-5f3a"], &[], Path::new("/"));
 		assert_eq!(
 			(code, err.as_str()),
-			(1, "open: Unable to find application with bundle identifier 'dev.omp.no-such-bundle-5f3a'\n")
+			(1, "open: Unable to find application with bundle identifier 'dev.continuum.no-such-bundle-5f3a'\n")
 		);
 	}
 }
@@ -509,7 +509,7 @@ fn system_open(request: &Request, host: &mut Host) -> i32 {
 			let _ = io::copy(&mut from, &mut to);
 		})
 	});
-	let status = omp_continuum::unfold(|| match child.try_wait() {
+	let status = continuum_kernel::unfold(|| match child.try_wait() {
 		Ok(Some(status)) => Some(status.code().unwrap_or(1)),
 		Ok(None) if host.is_cancelled() => {
 			let _ = child.kill();

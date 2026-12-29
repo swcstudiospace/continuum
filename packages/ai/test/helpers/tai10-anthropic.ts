@@ -1,6 +1,9 @@
-import type { AnthropicMessagesClientLike, AnthropicRequestOptions } from "@oh-my-pi/pi-ai/providers/anthropic-client";
-import type { AssistantMessage, Context, Model } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import type {
+	AnthropicMessagesClientLike,
+	AnthropicRequestOptions,
+} from "@swcstudio/continuum-ai/providers/anthropic-client";
+import type { AssistantMessage, Context, Model } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import { waitForDelayOrAbort } from "./index";
 
 /** One Anthropic SSE event as the SDK yields it. */

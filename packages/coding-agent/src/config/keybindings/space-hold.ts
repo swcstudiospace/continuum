@@ -1,5 +1,5 @@
-import type { KeyEvent } from "@oh-my-pi/pi-tui";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import type { KeyEvent } from "@swcstudio/continuum-tui";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Consecutive mechanical (fast + steady) deltas that confirm a configured key is held and start
  *  recording. Needs a sustained metronomic cadence, so jittery typing and deliberate taps never

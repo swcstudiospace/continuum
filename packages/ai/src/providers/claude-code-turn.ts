@@ -7,7 +7,7 @@
  * `cc_prompt_id`, `cc_turn_origin`, `cc_prompt_index`, `cc_turn_index`), the
  * response it follows (billing `cc_prev_req`; body `diagnostics.previous_message_id`
  * under `cache-diagnosis-2026-04-07`), and the tools the session has called
- * (`x-claude-code-sandy-plover`). omp derives the same facts from the
+ * (`x-claude-code-sandy-plover`). continuum derives the same facts from the
  * conversation each request carries.
  *
  * @example
@@ -17,7 +17,7 @@
  */
 import type { Message } from "../types";
 import { applyClaudeToolPrefix } from "./anthropic-identity";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** `x-claude-code-request-class`: an agent-loop turn, or a side query (title, summary, side question). */
 export type ClaudeCodeRequestClass = "main" | "auxiliary";

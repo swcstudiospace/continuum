@@ -1,9 +1,9 @@
 import { expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { type MCPStoredOAuthCredential, mcpOAuthCredentialId } from "@oh-my-pi/pi-coding-agent/mcp/oauth-flow";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import { type MCPStoredOAuthCredential, mcpOAuthCredentialId } from "@swcstudio/continuum-coding-agent/mcp/oauth-flow";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { isolatedCliEnv } from "./helpers/Ucodingagen29";
 
 const cliEntry = path.resolve(import.meta.dir, "../src/cli.ts");
@@ -35,10 +35,10 @@ async function storedRefreshToken(dbPath: string): Promise<string | undefined> {
 it.skipIf(process.platform === "win32")(
 	"saves a token the provider rotated after SIGTERM before exiting",
 	async () => {
-		using tempDir = TempDir.createSync("omp-auth-broker-shutdown-");
+		using tempDir = TempDir.createSync("continuum-auth-broker-shutdown-");
 		const home = tempDir.join("home");
 		fs.mkdirSync(home);
-		const dbPath = path.join(home, ".omp", "agent", "agent.db");
+		const dbPath = path.join(home, ".continuum", "agent", "agent.db");
 		fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
 		const tokenRequested = Promise.withResolvers<void>();
@@ -68,7 +68,7 @@ it.skipIf(process.platform === "win32")(
 
 		const proc = Bun.spawn([process.execPath, cliEntry, "auth-broker", "serve", "--bind=127.0.0.1:0"], {
 			cwd: tempDir.path(),
-			env: isolatedCliEnv(home, "OMP_LOG_LEVEL"),
+			env: isolatedCliEnv(home, "CONTINUUM_LOG_LEVEL"),
 			stdin: "ignore",
 			stdout: "pipe",
 			stderr: "pipe",

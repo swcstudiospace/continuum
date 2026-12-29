@@ -5,7 +5,7 @@
  * brings any card on top: a card revisited keeps its verdict and note until changed. Once every card is
  * decided the deck shows its tally and Enter sends it.
  */
-import { batch, type KeyEvent, type Signal, signal, type TextEdit, untrack } from "@oh-my-pi/pi-tui";
+import { batch, type KeyEvent, type Signal, signal, type TextEdit, untrack } from "@swcstudio/continuum-tui";
 import { getKeybindings } from "../../../config/keybindings/keybindings";
 import { listKeyId, matchesSelectCancel } from "../../../config/keybindings/matchers";
 import {
@@ -18,7 +18,7 @@ import {
 import type { HtmlForm, SwipeCard } from "../../../tools/html-form/parse";
 import { applyEdit } from "../../overlays/panels/common";
 import { editLine, type LineState } from "../../overlays/settings/line-edit";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** What the user did with a card: swiped it right, left, or skipped it. */
 export type Verdict = "yes" | "no" | "skip";

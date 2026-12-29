@@ -115,7 +115,7 @@ pub enum WorktreeClone {
 	/// Try every available copy-on-write tree-cloning backend.
 	Auto,
 	/// Try this backend first, then other available cloning backends.
-	Prefer(omp_iso::BackendKind),
+	Prefer(continuum_iso::BackendKind),
 }
 
 /// Options for linked-worktree creation.
@@ -132,7 +132,7 @@ pub struct WorktreeAddOptions {
 /// Outcome of linked-worktree creation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeAddResult {
-	pub cloned_with: Option<omp_iso::BackendKind>,
+	pub cloned_with: Option<continuum_iso::BackendKind>,
 	pub clone_error: Option<String>,
 }
 
@@ -348,7 +348,8 @@ pub struct CommitOptions {
 	pub hook_session:  Option<CommitHookSession>,
 }
 
-/// OMP metadata passed to commit hooks without changing the host environment.
+/// CONTINUUM metadata passed to commit hooks without changing the host
+/// environment.
 #[derive(Debug, Clone)]
 pub struct CommitHookSession {
 	pub session_id:   String,

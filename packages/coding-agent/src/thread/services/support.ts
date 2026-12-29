@@ -3,10 +3,10 @@
  * shapes as they cross a link, quiet settling of fire-and-forget calls, and
  * per-worker cleanup of registrations workers made on main objects.
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import type { ThreadId } from "../identity";
 import { rpcSync } from "../rpc";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Fire-and-forget callback the other thread may implement asynchronously. */
 export type WireCallback<A extends unknown[]> = (...args: A) => void | Promise<void>;

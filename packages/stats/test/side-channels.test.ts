@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { getOverviewStats } from "@oh-my-pi/omp-stats/aggregator";
-import { initDb, insertMessageStats } from "@oh-my-pi/omp-stats/db";
-import { refreshRollups } from "@oh-my-pi/omp-stats/rollup";
-import type { AgentType, MessageStats, UsageAttributionTotals } from "@oh-my-pi/omp-stats/types";
+import { getOverviewStats } from "@swcstudio/continuum-stats/aggregator";
+import { initDb, insertMessageStats } from "@swcstudio/continuum-stats/db";
+import { refreshRollups } from "@swcstudio/continuum-stats/rollup";
+import type { AgentType, MessageStats, UsageAttributionTotals } from "@swcstudio/continuum-stats/types";
 import { message, USAGE } from "./helpers/ustats2";
 import { installStatsTestIsolation } from "./helpers/temp-agent";
 

@@ -11,7 +11,7 @@ import "../src/config/all-settings";
 import { all } from "../src/config/registry";
 import { DEFAULT_CHANGES, type DefaultChange, storedDefault } from "../src/modes/default-changes";
 import released from "./setting-defaults.json" with { type: "json" };
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const SNAPSHOT = `${import.meta.dir}/setting-defaults.json`;
 

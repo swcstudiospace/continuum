@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { streamOpenAICompletions } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import { streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/openai-responses";
+import { type } from "@swcstudio/continuum-schema";
+import { streamOpenAICompletions } from "@swcstudio/continuum-ai/providers/openai-completions";
+import { streamOpenAIResponses } from "@swcstudio/continuum-ai/providers/openai-responses";
 import type {
 	Context,
 	FetchImpl,
@@ -10,9 +10,9 @@ import type {
 	OpenAICompat,
 	ProviderSessionState,
 	Tool,
-} from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+} from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { type Body, bodyFetch, capturePayload, chatSse, jsonResponse, responsesSse } from "./helpers/tai12";
 
 type Api = "openai-completions" | "openai-responses";

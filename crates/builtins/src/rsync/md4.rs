@@ -34,7 +34,7 @@ pub(super) fn md4(parts: &[&[u8]]) -> [u8; 16] {
 		message.extend_from_slice(part);
 	});
 	message.push(0x80);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(message.len() % 64 != 56) {
 			return Some(());
 		}

@@ -1,14 +1,14 @@
 /** Self-contained, shadow-scoped trace viewer registered by the export bundle. */
-import statsStyles from "@oh-my-pi/omp-stats/client/styles.css" with { type: "text" };
+import statsStyles from "@swcstudio/continuum-stats/client/styles.css" with { type: "text" };
 import {
 	type SessionTrace,
 	SessionTraceView,
 	type TraceEntryLoader,
 	TraceThemeRoot,
-} from "@oh-my-pi/omp-stats/client/traces";
-import traceStyles from "@oh-my-pi/omp-stats/client/traces/traces.css" with { type: "text" };
+} from "@swcstudio/continuum-stats/client/traces";
+import traceStyles from "@swcstudio/continuum-stats/client/traces/traces.css" with { type: "text" };
 import { createRoot, type Root } from "react-dom/client";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Embedded transcripts and trace consumed by the standalone export element. */
 export interface ExportTraceSessionData {
@@ -49,7 +49,7 @@ const styles = `${scopedStyles}\n${traceStyles}\n
 `;
 
 /** Hosts the shared trace viewer with offline entry lookup and scoped theme styles. */
-export class OmpSessionTraceElement extends HTMLElement {
+export class ContinuumSessionTraceElement extends HTMLElement {
 	static observedAttributes = ["view"];
 	#root: Root | null = null;
 	#mount: HTMLDivElement;
@@ -166,6 +166,6 @@ export class OmpSessionTraceElement extends HTMLElement {
 	}
 }
 
-if (!customElements.get("omp-session-trace")) {
-	customElements.define("omp-session-trace", OmpSessionTraceElement);
+if (!customElements.get("continuum-session-trace")) {
+	customElements.define("continuum-session-trace", ContinuumSessionTraceElement);
 }

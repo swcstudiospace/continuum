@@ -4,13 +4,13 @@
  * re-check queues the loser as a steer. Prompts dropped by a transition or abort during setup report it.
  */
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { initializeExtensions } from "@oh-my-pi/pi-coding-agent/modes/runtime-init";
-import { RpcPromptResults, reportPromptResult } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-prompt-results";
-import type { RpcPromptResultFrame } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-types";
-import { type AgentSession, PromptDroppedError } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import * as imageLoading from "@oh-my-pi/pi-coding-agent/utils/image-loading";
+import type { ExtensionAPI } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { initializeExtensions } from "@swcstudio/continuum-coding-agent/modes/runtime-init";
+import { RpcPromptResults, reportPromptResult } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-prompt-results";
+import type { RpcPromptResultFrame } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-types";
+import { type AgentSession, PromptDroppedError } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import * as imageLoading from "@swcstudio/continuum-coding-agent/utils/image-loading";
 import {
 	createExtensionSession,
 	createTestSession,

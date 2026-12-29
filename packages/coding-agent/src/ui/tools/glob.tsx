@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Glob: `Glob src/*.{ts,tsx}  25 files · in src` (the globs' wildcards, classes
  * and alternations highlighted), then the files: a few as path rows, more
@@ -7,15 +7,15 @@
  * Terminal look: `glob` (`src/ui/styles/tools/glob.ts`): a head line and a
  * branch tree of paths with file-type icons.
  */
-import type { TspSpan, TspText } from "@oh-my-pi/pi-wire";
-import { splitUrlScheme } from "@oh-my-pi/pi-utils";
+import type { TspSpan, TspText } from "@swcstudio/continuum-wire";
+import { splitUrlScheme } from "@swcstudio/continuum-utils";
 import type { ToolHead, ToolPresenter, ToolView } from "./contract";
 import { globSearchPath } from "../../tools/details/glob";
 import { shortenPath, splitTopLevelDelimitedPath, toPathList } from "../../utils/render-utils";
 import { resultText } from "./default";
 import { registerToolPresenter } from "./registry";
 import { countText, FileChip, FileRow, inlineErrorView, spansText, StatsFoot } from "./search-common";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The args glob shows. */
 export interface GlobArgs {
@@ -210,7 +210,7 @@ function truncationNote(details: GlobDetails | undefined): string | undefined {
 function fileList(files: readonly string[], cwd?: string) {
 	if (files.length <= LIST_MAX) {
 		return (
-			<col role="omp.tool.files" gap="none">
+			<col role="continuum.tool.files" gap="none">
 				{files.map(file => (
 					<FileRow id={file} path={file} cwd={cwd} />
 				))}
@@ -218,7 +218,7 @@ function fileList(files: readonly string[], cwd?: string) {
 		);
 	}
 	return (
-		<row role="omp.tool.files" gap="xs" wrap>
+		<row role="continuum.tool.files" gap="xs" wrap>
 			{files.map(file => (
 				<FileChip path={file} />
 			))}

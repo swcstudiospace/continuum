@@ -1,9 +1,9 @@
-import { flattenRichText, type RichText, type RichTextAtom, type RichTextPart } from "@oh-my-pi/pi-wire";
+import { flattenRichText, type RichText, type RichTextAtom, type RichTextPart } from "@swcstudio/continuum-wire";
 import type { SecretObfuscator } from "../secrets/obfuscator";
 import { TOKEN_OPENING_DELIMITERS, TOKEN_TRAILING_PUNCTUATION } from "../session/model-mention-syntax";
 import { richTextFromProviderText, richTextToLlmText } from "./format";
 import { type RichTextAtomRange, richTextFromRanges } from "./parse";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 type Media = Extract<RichTextAtom, { type: "image" | "video" }>;
 

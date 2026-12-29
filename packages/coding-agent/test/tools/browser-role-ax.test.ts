@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, jest, spyOn } from "bun:test";
-import { ensureChromiumExecutable, loadPuppeteer } from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
-import { isNavigatedContextError } from "@oh-my-pi/pi-coding-agent/tools/browser/navigation";
-import { registerSemanticQueryHandlers } from "@oh-my-pi/pi-coding-agent/tools/browser/query-handlers";
-import { TERN_KIT_SOURCE } from "@oh-my-pi/pi-coding-agent/tools/browser/tern/page-kit";
+import { ensureChromiumExecutable, loadPuppeteer } from "@swcstudio/continuum-coding-agent/tools/browser/launch";
+import { isNavigatedContextError } from "@swcstudio/continuum-coding-agent/tools/browser/navigation";
+import { registerSemanticQueryHandlers } from "@swcstudio/continuum-coding-agent/tools/browser/query-handlers";
+import { TERN_KIT_SOURCE } from "@swcstudio/continuum-coding-agent/tools/browser/tern/page-kit";
 import type { Browser, Page } from "puppeteer-core";
 import { chromiumAvailable } from "./chromium-probe";
 import { rejectionOf } from "../helpers/rejection";
@@ -283,7 +283,7 @@ describe.skipIf(!available)("Chromium role/ selectors through the accessibility 
 /** Observed role and name of each `observe({ includeAll: true })` entry the kit's own role/ engine cannot reselect. */
 function unreselectable(): { role: string; name: string }[] {
 	// The kit is installed in this page's realm before this runs; its tokens mark elements with this attribute.
-	const kit = (globalThis as unknown as { __ompTernKit: TernKitProbe }).__ompTernKit;
+	const kit = (globalThis as unknown as { __continuumTernKit: TernKitProbe }).__continuumTernKit;
 	const misses: { role: string; name: string }[] = [];
 	for (const entry of kit.observe({ includeAll: true }).elements) {
 		// Text entries name no element a role/ selector can ask for.
@@ -296,7 +296,7 @@ function unreselectable(): { role: string; name: string }[] {
 				token =>
 					kit.count({
 						engine: "pierce",
-						query: `[data-omp-tern-handle~="${own}"][data-omp-tern-handle~="${token}"]`,
+						query: `[data-continuum-tern-handle~="${own}"][data-continuum-tern-handle~="${token}"]`,
 					}) > 0,
 			)
 		)
@@ -327,8 +327,8 @@ describe.skipIf(!available)("Tern kit roles and names", () => {
 		await page.evaluate(KIT_INSTALL);
 		const observed = await page.evaluate(() => {
 			// The serialized kit installs this object in the page's realm.
-			const pageGlobal = globalThis as unknown as { __ompTernKit: TernKitProbe };
-			const kit = pageGlobal.__ompTernKit;
+			const pageGlobal = globalThis as unknown as { __continuumTernKit: TernKitProbe };
+			const kit = pageGlobal.__continuumTernKit;
 			return kit.observe({ includeAll: true });
 		});
 		expect(observed.elements).toEqual(
@@ -357,7 +357,7 @@ describe.skipIf(!available)("Tern kit roles and names", () => {
 		await page.evaluate(KIT_INSTALL);
 		expect(
 			await page.evaluate(() => {
-				const kit = (globalThis as unknown as { __ompTernKit: TernKitProbe }).__ompTernKit;
+				const kit = (globalThis as unknown as { __continuumTernKit: TernKitProbe }).__continuumTernKit;
 				return [
 					kit.observe({ includeAll: true }).elements.map(entry => `${entry.role} ${entry.name ?? ""}`),
 					kit.count({ engine: "role", query: 'BUTTON[name="Send" exact]' }),
@@ -400,7 +400,7 @@ describe.skipIf(!available)("Tern kit roles and names", () => {
 			</script>`);
 		await page.evaluate(KIT_INSTALL);
 		const [observed, interactive, docsLinks, complementary] = await page.evaluate(() => {
-			const kit = (globalThis as unknown as { __ompTernKit: TernKitProbe }).__ompTernKit;
+			const kit = (globalThis as unknown as { __continuumTernKit: TernKitProbe }).__continuumTernKit;
 			const entries = (includeAll: boolean) =>
 				kit.observe({ includeAll }).elements.map(entry => `${entry.role} ${entry.name ?? ""}`);
 			return [

@@ -2,13 +2,13 @@
  * Tool intent interceptor - redirects or blocks tool calls using regex patterns
  * and/or batched judge questions (`toolInterceptor.rules`).
  */
-import type { Judge, JudgmentState, NoulQuestion } from "@oh-my-pi/pi-ai";
-import { isRecord, logger, untilAborted } from "@oh-my-pi/pi-utils";
+import type { Judge, JudgmentState, NoulQuestion } from "@swcstudio/continuum-ai";
+import { isRecord, logger, untilAborted } from "@swcstudio/continuum-utils";
 import { jevPrefix, JUDGED_CONTENT_MAX_TOKENS, JUDGED_RULE_THRESHOLD } from "../export/ttsr";
 import type { ApprovalPolicy } from "./approval";
 import type { InterceptionResult } from "./bash-interceptor";
 import { DEFAULT_TOOL_INTERCEPTOR_RULES, type ToolInterceptorRule } from "./settings";
-import { type Returned, BREAK, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export interface CheckToolInterceptionOptions {
 	/** Tool names available in the current session (gates `suggestedTool` when provided). */

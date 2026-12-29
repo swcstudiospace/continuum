@@ -5,14 +5,14 @@
  */
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EditTool } from "@oh-my-pi/pi-coding-agent/edit";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EditTool } from "@swcstudio/continuum-coding-agent/edit";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
 import { assistantMessage, useSessionHarness } from "./helpers/agent-session-8";
 
 /**

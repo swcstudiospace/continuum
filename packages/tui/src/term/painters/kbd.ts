@@ -1,5 +1,5 @@
 /** `kbd`: a key combination (`ctrl+o`), dimmed. */
-import type { TspKbdProps } from "@oh-my-pi/pi-wire";
+import type { TspKbdProps } from "@swcstudio/continuum-wire";
 import { definePainter, EMPTY_BLOCK } from "../paint";
 import { lineBlock } from "./badge";
 

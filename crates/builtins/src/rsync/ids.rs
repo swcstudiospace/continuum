@@ -148,7 +148,7 @@ fn resolve_target(name: &str, kind: Kind) -> Result<Option<u32>, RsyncError> {
 fn parse_name_map(spec: &str, kind: Kind, logger: Option<&Logger>) -> Result<NameMap, RsyncError> {
 	let word = kind.word();
 	let mut rules = Vec::new();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(spec.rsplit(','), |item| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(spec.rsplit(','), |item| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 		let Some(colon) = item.find(':') else {
 			return Ok(std::ops::ControlFlow::Break(Err(syntax_err(format!("No colon found in --{word}map: {item}"), 514))));
 		};
@@ -360,7 +360,7 @@ impl IdLists {
 			if !(wanted || opts.preserve_acls) {
 				return Ok(());
 			}
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 				let id = r.read_varint30(proto).map_err(RsyncError::from_stream)? as u32;
 				if id == 0 {
 					return Ok(std::ops::ControlFlow::Break(()));
@@ -772,7 +772,7 @@ fn lookup_passwd(key: PwKey<'_>) -> Option<(Vec<u8>, u32)> {
 		PwKey::Uid(_) => None,
 	};
 	let mut buf = vec![0u8; LOOKUP_BUF_START];
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		// SAFETY: passwd is a plain C struct; all-zero is a valid (empty) value.
 		let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
 		let mut result: *mut libc::passwd = std::ptr::null_mut();
@@ -807,7 +807,7 @@ fn lookup_group(key: GrKey<'_>) -> Option<(Vec<u8>, u32)> {
 		GrKey::Gid(_) => None,
 	};
 	let mut buf = vec![0u8; LOOKUP_BUF_START];
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		// SAFETY: group is a plain C struct; all-zero is a valid (empty) value.
 		let mut grp: libc::group = unsafe { std::mem::zeroed() };
 		let mut result: *mut libc::group = std::ptr::null_mut();

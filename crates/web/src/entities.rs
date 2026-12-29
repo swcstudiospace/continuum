@@ -140,7 +140,7 @@ fn parse_entity(text: &str, amp: usize) -> Option<(usize, Decoded)> {
 fn find_entity(text: &str, start: usize) -> Option<(usize, usize, Decoded)> {
 	let bytes = text.as_bytes();
 	let mut p = start;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let Some(at) = bytes
 			.get(p..)
 			.and_then(|rest| rest.iter().position(|&byte| byte == b'&'))
@@ -171,7 +171,7 @@ pub fn decode_html_entities(text: &str) -> Cow<'_, str> {
 	push_decoded(&mut out, first);
 
 	let mut start = first_end;
-	omp_continuum::unfold(|| match find_entity(text, start) {
+	continuum_kernel::unfold(|| match find_entity(text, start) {
 		Some((entity_start, entity_end, value)) => {
 			out.push_str(&text[start..entity_start]);
 			push_decoded(&mut out, value);

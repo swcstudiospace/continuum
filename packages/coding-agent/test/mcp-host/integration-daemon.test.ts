@@ -6,15 +6,15 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { daemonClient } from "@oh-my-pi/pi-coding-agent/daemon/client";
-import type { UnitSnapshot } from "@oh-my-pi/pi-coding-agent/daemon/protocol";
-import { holdSharedMcp } from "@oh-my-pi/pi-coding-agent/mcp/host/access";
-import { MCP_DEFAULT_IDLE_MS } from "@oh-my-pi/pi-coding-agent/mcp/client";
-import { MCP_MODULE_KIND } from "@oh-my-pi/pi-coding-agent/mcp/host/contract";
-import { disposeLocalMcpHost } from "@oh-my-pi/pi-coding-agent/mcp/host/local";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import type { MCPTool } from "@oh-my-pi/pi-coding-agent/mcp/tool-bridge";
-import type { MCPStdioServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
+import { daemonClient } from "@swcstudio/continuum-coding-agent/daemon/client";
+import type { UnitSnapshot } from "@swcstudio/continuum-coding-agent/daemon/protocol";
+import { holdSharedMcp } from "@swcstudio/continuum-coding-agent/mcp/host/access";
+import { MCP_DEFAULT_IDLE_MS } from "@swcstudio/continuum-coding-agent/mcp/client";
+import { MCP_MODULE_KIND } from "@swcstudio/continuum-coding-agent/mcp/host/contract";
+import { disposeLocalMcpHost } from "@swcstudio/continuum-coding-agent/mcp/host/local";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import type { MCPTool } from "@swcstudio/continuum-coding-agent/mcp/tool-bridge";
+import type { MCPStdioServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
 import { IsolatedDaemon, isAlive, waitFor } from "../fixtures/daemon-harness";
 import { TOOL_NAME as LEGACY_TOOL, TOOL_RESULT as LEGACY_RESULT } from "../fixtures/instructions-mcp";
 

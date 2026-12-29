@@ -1,7 +1,7 @@
 /** Daemon-side client of the judgment cache migration worker (`./cache-worker`), plus its smoke probe. */
 import { Database } from "bun:sqlite";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
-import { workerHostEntry } from "@oh-my-pi/pi-utils/worker-host";
+import { TempDir } from "@swcstudio/continuum-utils/temp";
+import { workerHostEntry } from "@swcstudio/continuum-utils/worker-host";
 import { JUDGMENT_CACHE_WORKER_ARG } from "../cli/worker-selectors";
 
 /** Disk-heavy compression and VACUUM run off the daemon event loop; terminating rolls back the active batch. */
@@ -32,7 +32,7 @@ export async function runJudgmentMigrationWorker(path: string, signal: AbortSign
 
 /** Bundle probe: resume an interrupted final VACUUM in a private fixture, never the user's database. */
 export async function smokeTestJudgmentCacheWorker(): Promise<void> {
-	await using temp = await TempDir.create("omp-judgment-worker-");
+	await using temp = await TempDir.create("continuum-judgment-worker-");
 	const path = temp.join("cache.db");
 	{
 		using db = new Database(path);

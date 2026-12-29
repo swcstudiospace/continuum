@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { ASYNC_JOB_MANAGER_SHUTDOWN_REASON, AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async";
-import { HindsightSessionState } from "@oh-my-pi/pi-coding-agent/hindsight/state";
-import { MnemopiSessionState, setMnemopiSessionState } from "@oh-my-pi/pi-coding-agent/mnemopi/state";
-import { logger, postmortem } from "@oh-my-pi/pi-utils";
+import { ASYNC_JOB_MANAGER_SHUTDOWN_REASON, AsyncJobManager } from "@swcstudio/continuum-coding-agent/async";
+import { HindsightSessionState } from "@swcstudio/continuum-coding-agent/hindsight/state";
+import { MnemopiSessionState, setMnemopiSessionState } from "@swcstudio/continuum-coding-agent/mnemopi/state";
+import { logger, postmortem } from "@swcstudio/continuum-utils";
 import type { AgentSessionConfig } from "../src/session/agent-session-types";
 import { stubTool, toolCallResponse, useSessionHarness } from "./helpers/agent-session-8";
 

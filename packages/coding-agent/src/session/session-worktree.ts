@@ -1,9 +1,9 @@
 /** Session relocation and exit policy for worktrees created by `/wt`. */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
 import { sanitizeDisplayLines, sanitizeDisplayWarnings, shortenPath } from "../utils/render-utils";
-import { $which, logger } from "@oh-my-pi/pi-utils";
+import { $which, logger } from "@swcstudio/continuum-utils";
 import type { SettingValueOf } from "../config/registry";
 import type { Settings } from "../config/settings";
 import { cfgWorktreeCleanSource, type cfgWorktreeOnExit } from "../task/settings";
@@ -11,7 +11,7 @@ import { formatIsolationBackend } from "../task/worktree";
 import type { SessionWorktree } from "../worktree/backend";
 import { creationBackend, worktreeBackend, worktreeOrigin } from "../worktree/worktrees";
 import type { AgentSession } from "./agent-session";
-import { BREAK, eachAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, eachAsync, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** State of a session-owned worktree at exit. */
 export interface SessionWorktreeState {

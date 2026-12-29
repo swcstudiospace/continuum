@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { afterEach, expect, test } from "bun:test";
 import type { UiNode } from "../../src";
 import { renderBlock } from "../../src/term/render";

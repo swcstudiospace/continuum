@@ -1,10 +1,10 @@
 /** `bash` — shell command execution: prompt line with env prefix, badges, output tail. */
-import { parseSpillUrl, spillUrl } from "@oh-my-pi/pi-utils/spill-url";
+import { parseSpillUrl, spillUrl } from "@swcstudio/continuum-utils/spill-url";
 import type { ReactNode } from "react";
 import { Badge, Badges, InvalidArg, ResultImages, ResultText, Row } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, display, isRecord, normalizeWs, num, resultTextOf, shortenPath, str, truncate } from "../util";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Values safe to show unquoted in a `NAME=value` shell prefix. */
 const SHELL_SAFE = /^[\w@%+=:,./-]+$/;

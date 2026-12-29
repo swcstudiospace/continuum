@@ -3,14 +3,22 @@ import type { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { installSqliteLockShim } from "@oh-my-pi/pi-natives/sqlite-locks";
+import { installSqliteLockShim } from "@swcstudio/continuum-natives/sqlite-locks";
 import { sqlite } from "./bun/builtin";
 import { getDbBusyTimeoutMs } from "./env";
 import { withFileLockSync } from "./file-lock";
 import { isEnoent } from "./fs-error";
 import { toError } from "./type-guards";
 import * as logger from "./logger";
-import { type Break, type Returned, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@swcstudio/continuum-kernel/unfold";
 
 const BUSY_MAX_ATTEMPTS = 4;
 const BUSY_BASE_DELAY_MS = 100;
@@ -27,7 +35,7 @@ let sqliteLockShimInstalled: boolean | undefined;
  *
  * SQLite's POSIX record locks belong to the process, so any close of another
  * descriptor of a database or its `-shm` released them, including Bun's own file
- * APIs and the bash tool's builtins; a peer omp then unlinked the WAL under the live
+ * APIs and the bash tool's builtins; a peer continuum then unlinked the WAL under the live
  * connection (issue #15586). Call before the process opens its first database: a
  * connection opened earlier keeps POSIX locks. Returns whether the shim is active; a
  * Linux build where it cannot be installed (Bun's SQLite layout changed) logs a warning
@@ -602,7 +610,7 @@ function repairHeaderPageCount(copyPath: string): boolean {
  * Dispose the result to close the handle and delete the copy.
  */
 export function openQuarantinedStoreForSalvage(backupPath: string): SalvageSource {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-salvage-"));
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-salvage-"));
 	let db: Database | undefined;
 	const cleanup = (): void => {
 		try {

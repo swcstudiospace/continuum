@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { afterEach, expect, it } from "bun:test";
-import { signal } from "@oh-my-pi/pi-tui";
-import type { ScreenMode } from "@oh-my-pi/pi-tui/term/backend";
-import { cellGrid } from "@oh-my-pi/pi-tui/testing/cells";
-import { createTestTerminal, type TestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
+import { signal } from "@swcstudio/continuum-tui";
+import type { ScreenMode } from "@swcstudio/continuum-tui/term/backend";
+import { cellGrid } from "@swcstudio/continuum-tui/testing/cells";
+import { createTestTerminal, type TestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
 
 let term: TestTerminal | undefined;
 const searchStatus = (t: TestTerminal) => t.screen().at(-1);

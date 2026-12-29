@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { syncAllSessions } from "@oh-my-pi/omp-stats/aggregator";
-import { closeDb, getRecentRequests, initDb, insertMessageStats } from "@oh-my-pi/omp-stats/db";
-import { parseSessionFile } from "@oh-my-pi/omp-stats/parser";
-import { handleApi } from "@oh-my-pi/omp-stats/server";
-import { getSessionsDir } from "@oh-my-pi/pi-utils";
+import { syncAllSessions } from "@swcstudio/continuum-stats/aggregator";
+import { closeDb, getRecentRequests, initDb, insertMessageStats } from "@swcstudio/continuum-stats/db";
+import { parseSessionFile } from "@swcstudio/continuum-stats/parser";
+import { handleApi } from "@swcstudio/continuum-stats/server";
+import { getSessionsDir } from "@swcstudio/continuum-utils";
 import { installStatsTestIsolation } from "./helpers/temp-agent";
 
 installStatsTestIsolation("pi-stats-model-usage-");

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
-import { rewriteImports, wrapCode } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import { indirectEval } from "@oh-my-pi/pi-coding-agent/eval/js/shared/indirect-eval";
+import { rewriteImports, wrapCode } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import { indirectEval } from "@swcstudio/continuum-coding-agent/eval/js/shared/indirect-eval";
 
 // Test fixtures embed user-supplied `import(...)` syntax that the rewriter must
 // transform. The strings are split so static-analysis heuristics don't read them
@@ -10,11 +10,11 @@ const IMPORT = "import";
 const dyn = (rest: string) => `${IMPORT}${rest}`;
 
 // Dynamic `import(...)` callees are swapped for a shim that prefers the worker-injected
-// `__omp_import__` helper but falls back to native dynamic import. The fallback matters:
+// `__continuum_import__` helper but falls back to native dynamic import. The fallback matters:
 // puppeteer serializes functions with `Function.prototype.toString()` and re-evaluates
 // them inside the browser page, where the helper global does not exist.
-const SHIM = '(typeof __omp_import__ === "function" ? __omp_import__ : (s, o) => import(s, o))';
-const H = "await __omp_import__";
+const SHIM = '(typeof __continuum_import__ === "function" ? __continuum_import__ : (s, o) => import(s, o))';
+const H = "await __continuum_import__";
 
 const REWRITE_CASES: Array<[string, string[], string[], string[]]> = [
 	[
@@ -74,7 +74,7 @@ const REWRITE_CASES: Array<[string, string[], string[], string[]]> = [
 			`${IMPORT} e from "gamma";`,
 		],
 		[`${H}("alpha")`, `${H}("gamma")`, `${IMPORT} b from "beta";`, `${IMPORT} c from "comment";`],
-		[`${H}("beta")`, `${H}("comment")`, `${H}("string")`, "__omp_import__('"],
+		[`${H}("beta")`, `${H}("comment")`, `${H}("string")`, "__continuum_import__('"],
 	],
 ];
 
@@ -97,10 +97,10 @@ describe("rewriteImports", () => {
 	it("routes dynamic import through the helper when present and native import when serialized into a foreign realm", async () => {
 		const out = await rewriteImports(`const load = async () => await ${dyn('("node:path")')}; load;`);
 		const globals = globalThis as Record<string, unknown>;
-		const original = Object.getOwnPropertyDescriptor(globals, "__omp_import__");
+		const original = Object.getOwnPropertyDescriptor(globals, "__continuum_import__");
 		// Worker realm: helper global exists, call must route through it.
 		const seen: string[] = [];
-		globals.__omp_import__ = async (source: string) => {
+		globals.__continuum_import__ = async (source: string) => {
 			seen.push(source);
 			return { stubbed: true };
 		};
@@ -111,20 +111,24 @@ describe("rewriteImports", () => {
 			// Page realm: puppeteer ships `load.toString()` to a realm without the helper —
 			// the shim must fall back to native dynamic import instead of throwing.
 			const serialized = indirectEval(`(${load.toString()})`) as () => Promise<{ join: unknown }>;
-			delete globals.__omp_import__;
+			delete globals.__continuum_import__;
 			expect(typeof (await serialized()).join).toBe("function");
 		} finally {
-			delete globals.__omp_import__;
-			if (original) Object.defineProperty(globals, "__omp_import__", original);
+			delete globals.__continuum_import__;
+			if (original) Object.defineProperty(globals, "__continuum_import__", original);
 		}
 	});
 
 	it.each([
-		["trailing empty statements", "await Promise.resolve(1);;", "__omp_set_final_expr__((await Promise.resolve(1)))"],
+		[
+			"trailing empty statements",
+			"await Promise.resolve(1);;",
+			"__continuum_set_final_expr__((await Promise.resolve(1)))",
+		],
 		[
 			"type-only imports and top-level return",
 			`${IMPORT} type { Thing } from "./types";\nreturn 42;`,
-			"__omp_set_final_expr__(42)",
+			"__continuum_set_final_expr__(42)",
 		],
 	])("wrapCode captures the final expression despite %s", async (_label, code, expected) => {
 		const wrapped = await wrapCode(code);
@@ -153,44 +157,46 @@ describe("wrapCode cross-cell persistence", () => {
 
 	it("publishes function declarations, consts, and vars with closures bound to the retained globals", () =>
 		runAsyncCell(
-			`async function ompFn(n) { return (await Promise.resolve(n)) + 1; }
-const ompTotal = await ompFn(41);
-var ompClosureTotal = 42;
-function ompClosureAnswer() { return ompClosureTotal; }`,
-			["ompFn", "ompTotal", "ompClosureAnswer", "ompClosureTotal"],
+			`async function continuumFn(n) { return (await Promise.resolve(n)) + 1; }
+const continuumTotal = await continuumFn(41);
+var continuumClosureTotal = 42;
+function continuumClosureAnswer() { return continuumClosureTotal; }`,
+			["continuumFn", "continuumTotal", "continuumClosureAnswer", "continuumClosureTotal"],
 			async () => {
-				expect(await indirectEval("ompFn(1)")).toBe(2);
-				expect(indirectEval("[ompTotal, ompClosureAnswer()]")).toEqual([42, 42]);
-				indirectEval("ompClosureTotal += 1;");
-				expect(indirectEval("[ompClosureTotal, ompClosureAnswer()]")).toEqual([43, 43]);
+				expect(await indirectEval("continuumFn(1)")).toBe(2);
+				expect(indirectEval("[continuumTotal, continuumClosureAnswer()]")).toEqual([42, 42]);
+				indirectEval("continuumClosureTotal += 1;");
+				expect(indirectEval("[continuumClosureTotal, continuumClosureAnswer()]")).toEqual([43, 43]);
 			},
 		));
 
 	it("retains nested var bindings without exposing block lexicals, function locals, or catch parameters", () =>
 		runAsyncCell(
-			`if (true) { var ompBranchVar = 47; let ompBlockLet = 12; }
-if (false) { var ompSkippedVar = 1; }
-function nested() { var ompLocalVar = 9; return ompLocalVar; }
-function readBranch() { return ompBranchVar; }
+			`if (true) { var continuumBranchVar = 47; let continuumBlockLet = 12; }
+if (false) { var continuumSkippedVar = 1; }
+function nested() { var continuumLocalVar = 9; return continuumLocalVar; }
+function readBranch() { return continuumBranchVar; }
 if (nested() !== 9) throw new Error("function local was lost");
-for (var ompLoopIndex = 0; ompLoopIndex < 2; ompLoopIndex++) {}
-for (var ompLoopItem of [3, 5]) {}
-for (var ompLoopKey in { a: 1 }) {}
-try { throw 0; } catch (ompCaught) { var ompCaught = 1; var ompAfterCatch = ompCaught + 1; }`,
-			"ompBranchVar ompSkippedVar nested readBranch ompLoopIndex ompLoopItem ompLoopKey ompCaught ompAfterCatch".split(
+for (var continuumLoopIndex = 0; continuumLoopIndex < 2; continuumLoopIndex++) {}
+for (var continuumLoopItem of [3, 5]) {}
+for (var continuumLoopKey in { a: 1 }) {}
+try { throw 0; } catch (continuumCaught) { var continuumCaught = 1; var continuumAfterCatch = continuumCaught + 1; }`,
+			"continuumBranchVar continuumSkippedVar nested readBranch continuumLoopIndex continuumLoopItem continuumLoopKey continuumCaught continuumAfterCatch".split(
 				" ",
 			),
 			() => {
-				const retained = "[ompBranchVar, ompLoopIndex, ompLoopItem, ompLoopKey, ompAfterCatch]";
+				const retained =
+					"[continuumBranchVar, continuumLoopIndex, continuumLoopItem, continuumLoopKey, continuumAfterCatch]";
 				expect(indirectEval(retained)).toEqual([47, 2, 5, "a", 2]);
-				const hidden = "[typeof ompSkippedVar, typeof ompBlockLet, typeof ompLocalVar, typeof ompCaught]";
+				const hidden =
+					"[typeof continuumSkippedVar, typeof continuumBlockLet, typeof continuumLocalVar, typeof continuumCaught]";
 				expect(indirectEval(hidden)).toEqual(Array(4).fill("undefined"));
 				// Hoisted-but-unassigned vars still exist on the global object.
-				expect([Reflect.has(globalThis, "ompSkippedVar"), Reflect.has(globalThis, "ompCaught")]).toEqual([
-					true,
-					true,
-				]);
-				indirectEval("ompBranchVar = 48");
+				expect([
+					Reflect.has(globalThis, "continuumSkippedVar"),
+					Reflect.has(globalThis, "continuumCaught"),
+				]).toEqual([true, true]);
+				indirectEval("continuumBranchVar = 48");
 				expect(indirectEval("readBranch()")).toBe(48);
 			},
 		));

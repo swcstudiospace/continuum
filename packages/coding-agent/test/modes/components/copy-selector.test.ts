@@ -6,21 +6,21 @@
  * their blocks, Left/Right jump between user turns, and `f` filters.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
 import {
 	getKeybindings,
 	KeybindingsManager,
 	setKeybindings,
-} from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
-import "@oh-my-pi/pi-coding-agent/internal-urls/router";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { CopyPickSource } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/copy-selector";
-import type { SessionMessageEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { createRoot, isUiNode } from "@oh-my-pi/pi-tui";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+} from "@swcstudio/continuum-coding-agent/config/keybindings/keybindings";
+import "@swcstudio/continuum-coding-agent/internal-urls/router";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { CopyPickSource } from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/copy-selector";
+import type { SessionMessageEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { createRoot, isUiNode } from "@swcstudio/continuum-tui";
+import { paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { CopySelector } from "../../../src/ui/overlays/pickers/copy-selector";
 import { mountOverlay } from "../../helpers/overlay-terminal";
 import { assistantMessage } from "../../helpers/ucodingagen12";

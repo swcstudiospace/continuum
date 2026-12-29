@@ -194,8 +194,10 @@ describe("tmux", () => {
 describe("synchronized output", () => {
 	it("honors user overrides, opt-out first", () => {
 		expect(synchronizedOutputOverride({})).toBeNull();
-		expect(synchronizedOutputOverride({ PI_NO_SYNC_OUTPUT: "1", PI_FORCE_SYNC_OUTPUT: "1" })).toBe(false);
-		expect(synchronizedOutputOverride({ PI_TUI_SYNC_OUTPUT: "1" })).toBe(true);
+		expect(synchronizedOutputOverride({ CONTINUUM_NO_SYNC_OUTPUT: "1", CONTINUUM_FORCE_SYNC_OUTPUT: "1" })).toBe(
+			false,
+		);
+		expect(synchronizedOutputOverride({ CONTINUUM_TUI_SYNC_OUTPUT: "1" })).toBe(true);
 	});
 
 	it.each([
@@ -206,7 +208,7 @@ describe("synchronized output", () => {
 		[{ WT_SESSION: "0", TERM_PROGRAM: "Tabby" }, "trueColor", false],
 		[{ TERM_FEATURES: "ClSyTc" }, "base", true],
 		[{ TERM_FEATURES: "ClSyTc", TMUX: "1" }, "base", false],
-		[{ TERM_FEATURES: "ClSyTc", TMUX: "1", PI_FORCE_SYNC_OUTPUT: "1" }, "base", true],
+		[{ TERM_FEATURES: "ClSyTc", TMUX: "1", CONTINUUM_FORCE_SYNC_OUTPUT: "1" }, "base", true],
 		[{ TERM_FEATURES: "ClTc" }, "base", false],
 		[{ SSH_CONNECTION: "1 2 3 4" }, "iterm2", true],
 		[{ TMUX: "1" }, "kitty", false],
@@ -214,8 +216,8 @@ describe("synchronized output", () => {
 		[{ TERM: "screen-256color" }, "kitty", false],
 		[{ HERDR_ENV: "1" }, "base", true],
 		[{ HERDR_PANE_ID: "p", TMUX: "1" }, "kitty", true],
-		[{ HERDR_ENV: "1", PI_NO_SYNC_OUTPUT: "1" }, "kitty", false],
-		[{ PI_FORCE_SYNC_OUTPUT: "1", TMUX: "1" }, "base", true],
+		[{ HERDR_ENV: "1", CONTINUUM_NO_SYNC_OUTPUT: "1" }, "kitty", false],
+		[{ CONTINUUM_FORCE_SYNC_OUTPUT: "1", TMUX: "1" }, "base", true],
 	] as const)("%j on %s → %s", (env, id, expected) => {
 		expect(synchronizedOutputDefault(env, id as TerminalId)).toBe(expected);
 	});
@@ -225,8 +227,8 @@ describe("hyperlinks", () => {
 	const tmux = (version: string) => ({ TMUX: "/tmp/t,1,0", TERM_PROGRAM: "tmux", TERM_PROGRAM_VERSION: version });
 
 	it("only takes the literal 1 as an override", () => {
-		expect(hyperlinksOverride({ PI_FORCE_HYPERLINKS: "true" })).toBeNull();
-		expect(hyperlinksOverride({ PI_NO_HYPERLINKS: "1", PI_FORCE_HYPERLINKS: "1" })).toBe(false);
+		expect(hyperlinksOverride({ CONTINUUM_FORCE_HYPERLINKS: "true" })).toBeNull();
+		expect(hyperlinksOverride({ CONTINUUM_NO_HYPERLINKS: "1", CONTINUUM_FORCE_HYPERLINKS: "1" })).toBe(false);
 	});
 
 	it.each([
@@ -243,8 +245,8 @@ describe("hyperlinks", () => {
 		[{ HERDR_ENV: "1", TMUX: "1" }, "base", false],
 		[{ HERDR_ENV: "1", ZELLIJ: "0" }, "base", true],
 		[{ ZELLIJ: "0", TERM: "xterm-256color" }, "kitty", true],
-		[{ PI_FORCE_HYPERLINKS: "1", STY: "1" }, "base", true],
-		[{ PI_NO_HYPERLINKS: "1" }, "kitty", false],
+		[{ CONTINUUM_FORCE_HYPERLINKS: "1", STY: "1" }, "base", true],
+		[{ CONTINUUM_NO_HYPERLINKS: "1" }, "kitty", false],
 	] as const)("%j on %s → %s", (env, id, expected) => {
 		expect(hyperlinksDefault(env, id as TerminalId)).toBe(expected);
 	});
@@ -272,8 +274,8 @@ describe("images from the environment", () => {
 		["wezterm", { TMUX: "s" }, direct, null],
 		["iterm2", { ZELLIJ: "0" }, direct, "iterm"],
 		["iterm2", { TMUX: "s" }, direct, "iterm"],
-		["base", { PI_FORCE_IMAGE_PROTOCOL: "sixel" }, direct, "sixel"],
-		["kitty", { PI_FORCE_IMAGE_PROTOCOL: "none" }, direct, null],
+		["base", { CONTINUUM_FORCE_IMAGE_PROTOCOL: "sixel" }, direct, "sixel"],
+		["kitty", { CONTINUUM_FORCE_IMAGE_PROTOCOL: "none" }, direct, null],
 	] as const)("%s with %j → %s", (id, env, context, expected) => {
 		expect(imageProtocolFromEnv(id as TerminalId, env, context)).toBe(expected);
 	});
@@ -325,8 +327,8 @@ describe("raw 0x08 backspace", () => {
 		[{ WT_SESSION: "1", SSH_CONNECTION: "a" }, false],
 		[{ WT_SESSION: "1", TMUX: "s" }, false],
 		[{ WT_SESSION: "1", TERM: "screen-256color" }, false],
-		[{ WT_SESSION: "1", TMUX: "s", PI_TUI_RAW_BACKSPACE_IS_CTRL: "1" }, true],
-		[{ SSH_CONNECTION: "a", PI_TUI_RAW_BACKSPACE_IS_CTRL: "1" }, true],
+		[{ WT_SESSION: "1", TMUX: "s", CONTINUUM_TUI_RAW_BACKSPACE_IS_CTRL: "1" }, true],
+		[{ SSH_CONNECTION: "a", CONTINUUM_TUI_RAW_BACKSPACE_IS_CTRL: "1" }, true],
 	] as const)("%j → %s", (env, expected) => {
 		expect(rawBackspaceIsCtrl(env)).toBe(expected);
 	});

@@ -17,7 +17,7 @@
  * through {@link AnthropicSlowModeHooks}.
  */
 import type { HeadersLike } from "../utils/retry-after";
-import { type Returned, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Request header that opts a first-party OAuth request into the slow lane. */
 export const ANTHROPIC_USAGE_LIMIT_HEADER = "anthropic-usage-limit";

@@ -1,9 +1,9 @@
-import { errorMessage, untilAborted } from "@oh-my-pi/pi-utils";
+import { errorMessage, untilAborted } from "@swcstudio/continuum-utils";
 import type { Protocol } from "devtools-protocol";
 import type { CDPSession, Frame, Page } from "puppeteer-core";
 import { truncateHeadBytes } from "../streaming-output";
 import { ToolError } from "../tool-errors";
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_RESULT_BYTES = 64 * 1024;
 const MAX_SUMMARY_BYTES = 4 * 1024;
@@ -478,7 +478,7 @@ export class WebMcpController {
 		});
 		this.#catalog = next;
 		if (next.size > 0) return undefined;
-		// omp's Puppeteer evaluates in its isolated world, where `in` sees the platform API without creating the
+		// continuum's Puppeteer evaluates in its isolated world, where `in` sees the platform API without creating the
 		// page's context or reading anything the page defined.
 		const exposed = await untilAborted(signal, () =>
 			page.mainFrame().evaluate(() => "modelContext" in document || "modelContext" in navigator),

@@ -7,7 +7,7 @@
 import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import {
 	type DaemonCompletionEvent,
 	type ProcSpec,
@@ -16,7 +16,7 @@ import {
 	type UnitScope,
 	type UnitSnapshot,
 } from "./protocol";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const SCHEMA_VERSION = 1;
 
@@ -289,7 +289,7 @@ export class DaemonStore {
 	}
 }
 
-/** Read the persisted units without opening the store for writing (offline `omp ps`). Empty when absent. */
+/** Read the persisted units without opening the store for writing (offline `continuum ps`). Empty when absent. */
 export function readStoredUnits(dbPath: string): StoredUnit[] {
 	if (!fs.existsSync(dbPath)) return [];
 	const db = new Database(dbPath, { readonly: true });

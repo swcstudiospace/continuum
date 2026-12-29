@@ -14,9 +14,9 @@
  */
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { type AuthCredential, AuthStorage, type StoredAuthCredential } from "@oh-my-pi/pi-ai/auth-storage";
-import type { UsageReport } from "@oh-my-pi/pi-ai/usage";
-import * as codexUsage from "@oh-my-pi/pi-ai/usage/openai-codex";
+import { type AuthCredential, AuthStorage, type StoredAuthCredential } from "@swcstudio/continuum-ai/auth-storage";
+import type { UsageReport } from "@swcstudio/continuum-ai/usage";
+import * as codexUsage from "@swcstudio/continuum-ai/usage/openai-codex";
 import { diskAuthFixture, seededAuthStore } from "./helpers/uai1";
 
 const EMAIL = "shared@example.com";

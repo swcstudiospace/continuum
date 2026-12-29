@@ -10,7 +10,7 @@ import {
 } from "../perf/report";
 import { cfgDevPerfSampling } from "../perf/settings";
 import { PerfReportView } from "../ui/overlays/panels/perf-report";
-import { nativeRendering } from "@oh-my-pi/pi-tui";
+import { nativeRendering } from "@swcstudio/continuum-tui";
 import { numberedChipLabel } from "../atoms/format";
 import { isUnsafeSecretName } from "../secrets/detect";
 import { normalizeSecretId } from "../secrets/id";
@@ -22,7 +22,7 @@ import {
 	type PromptScheduler,
 	resolveScheduleWhen,
 } from "../session/scheduled-prompts";
-import { getOAuthProviders } from "@oh-my-pi/pi-ai/oauth";
+import { getOAuthProviders } from "@swcstudio/continuum-ai/oauth";
 import { journalJudgmentUsage, resolveJudge, sharedJudgmentCache } from "../judgment";
 import type { AgentSession } from "../session/agent-session";
 import { isLocalAgentSession } from "../session/agent-session-handle";
@@ -41,9 +41,9 @@ import { formatCoarseDuration } from "../modes/view-model/chrome/format";
 import { shortenEmbeddedPaths } from "../utils/render-utils";
 import { truncateToWidth } from "../utils/text-width";
 import { buildJobTree, jobTreeGuide, jobTreeIndent } from "../modes/view-model/overlays/job-tree";
-import { errorMessage, sanitizeText } from "@oh-my-pi/pi-utils";
+import { errorMessage, sanitizeText } from "@swcstudio/continuum-utils";
 import { handleMcpAcp } from "./helpers/mcp";
-import { markdownFenceFor } from "@oh-my-pi/pi-utils/template";
+import { markdownFenceFor } from "@swcstudio/continuum-utils/template";
 import { openLocalFileInEditor } from "../modes/local-file-editor";
 import { sessionModeRows } from "./helpers/session-modes";
 import { commandConsumed, parseSubcommand, usage } from "./helpers/parse";
@@ -60,9 +60,9 @@ import { launchStatsDashboard, parseStatsDashboardArgs, type StatsDashboardArgs 
 import { handleTodoAcp } from "./helpers/todo";
 import { buildUsageReportText } from "./helpers/usage-report";
 import type { ParsedSlashCommand, SlashCommandRuntime, SlashCommandSpec, TuiSlashCommandRuntime } from "./types";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { StatsNotice } from "../ui/overlays/panels/stats-notice";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const SESSION_INPUT_HINT = "[info|delete|pin [account]|unpin]";
 const SESSION_USAGE = `Usage: /session ${SESSION_INPUT_HINT}`;
@@ -220,7 +220,7 @@ async function sessionPinReply(arg: string, session: AgentSession): Promise<stri
 	return `Pinned ${account.label} to this session for ${providerName}.`;
 }
 
-/** `/session unpin`: drop this session's pinned OAuth account so OMP picks the provider account again. */
+/** `/session unpin`: drop this session's pinned OAuth account so CONTINUUM picks the provider account again. */
 async function sessionUnpinReply(session: AgentSession): Promise<string> {
 	if (session.isStreaming) return "Cannot unpin an account while the session is streaming.";
 	let accountList: SessionOAuthAccountList | undefined;

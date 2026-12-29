@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
-import type { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { buildSessionContextView } from "@oh-my-pi/pi-coding-agent/session/context-view";
-import type { BuildSessionContextOptions } from "@oh-my-pi/pi-coding-agent/session/session-context";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import type { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import { buildSessionContextView } from "@swcstudio/continuum-coding-agent/session/context-view";
+import type { BuildSessionContextOptions } from "@swcstudio/continuum-coding-agent/session/session-context";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import { createTestSession, disposeTestSessions, harnessDir } from "./helpers/t-agent-session-7";
 
 function dir(name: string): string {

@@ -1,12 +1,12 @@
 import { expect, it } from "bun:test";
 import * as path from "node:path";
-import { loadExtensions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { __resetDirsFromEnvForTests, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
+import { loadExtensions } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { __resetDirsFromEnvForTests, setAgentDir, TempDir } from "@swcstudio/continuum-utils";
 
 it("legacy AuthStorage creates a fresh agent database while a provider extension reads auth at init", async () => {
 	const projectDir = TempDir.createSync("legacy-pi-auth-storage-");
 	const freshAgentDir = projectDir.join("fresh", "agent");
-	const envKeys = ["PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE"];
+	const envKeys = ["CONTINUUM_CODING_AGENT_DIR", "CONTINUUM_PROFILE", "CONTINUUM_PROFILE"];
 	const savedEnv = envKeys.map(key => process.env[key]);
 	const extensionPath = path.join(projectDir.path(), "pi-provider-like-plugin", "index.ts");
 	await Bun.write(

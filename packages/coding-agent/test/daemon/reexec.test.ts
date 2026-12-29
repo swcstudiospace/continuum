@@ -10,8 +10,8 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as net from "node:net";
 import * as path from "node:path";
-import { IpcConnection } from "@oh-my-pi/pi-natives";
-import { getSessionsDir } from "@oh-my-pi/pi-utils";
+import { IpcConnection } from "@swcstudio/continuum-natives";
+import { getSessionsDir } from "@swcstudio/continuum-utils";
 import { closeDaemonClient, daemonClient, probeDaemon } from "../../src/daemon/client";
 import { daemonEndpoint, daemonTokenPath, unitLogDir } from "../../src/daemon/paths";
 import {
@@ -35,7 +35,7 @@ beforeEach(async () => {
 });
 
 // Past the harness's 10s lock wait: a daemon stuck mid-exec is killed before the next test swaps
-// `OMP_DAEMON_DIR`, instead of a timed-out teardown restoring the env and removing the dir under it.
+// `CONTINUUM_DAEMON_DIR`, instead of a timed-out teardown restoring the env and removing the dir under it.
 afterEach(async () => {
 	await harness.dispose();
 }, 30_000);

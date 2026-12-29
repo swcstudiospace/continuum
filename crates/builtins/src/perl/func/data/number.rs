@@ -134,7 +134,7 @@ fn radix(interp: &mut Interp<'_>, s: PStr, b: Builtin) -> PResult<Value> {
 	};
 	let mut int = 0_u64;
 	let mut float = None;
-	omp_continuum::unfold(|| match rest.split_first() {
+	continuum_kernel::unfold(|| match rest.split_first() {
 		Some((&head, tail)) => {
 		let mut c = head;
 		rest = tail;

@@ -211,7 +211,7 @@ fn iwsep(b: u8, env: &CharEnv) -> bool {
 	}
 	let ifs = env.ifs;
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if i >= ifs.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}

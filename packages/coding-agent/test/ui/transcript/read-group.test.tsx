@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Corpus checks for grouped reads (`transcript/read-group`): a {@link ReadGroup}
  * driven through the recorded steps (args, results, usage, toggles, renames,
@@ -7,7 +7,7 @@
  */
 
 import { expect, test } from "bun:test";
-import { createRoot, isUiNode, type JSXNode, type UiNode, untrack } from "@oh-my-pi/pi-tui";
+import { createRoot, isUiNode, type JSXNode, type UiNode, untrack } from "@swcstudio/continuum-tui";
 import "../../../src/ui/styles/tools";
 import "../../../src/ui/styles/transcript/read-group";
 import { ReadGroup, ReadGroupBlock, type ReadResult } from "../../../src/ui/transcript/read-group";
@@ -30,7 +30,7 @@ function propsOf(node: UiNode): Record<string, unknown> {
 	return untrack(() => node.props() as Record<string, unknown>);
 }
 
-if (!Bun.env.PI_UI_SCREEN_RUNNER) {
+if (!Bun.env.CONTINUUM_UI_SCREEN_RUNNER) {
 	// A new node per delta made the native transcript re-send the whole block on every streamed argument.
 	test("streaming a read redraws the group's node in place", () => {
 		const group = new ReadGroup();

@@ -1,17 +1,17 @@
 /**
- * Terminal look of the startup splash (`omp.setup.splash`): three braille
+ * Terminal look of the startup splash (`continuum.setup.splash`): three braille
  * currents flowing round and under the Continuum mark, drawn at double size
  * with its pulse, and "press ⏎ to skip" on the last row. The frame fills the
  * rows the screen gives it and animates on the terminal clock.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import type { ColorDepth } from "@oh-my-pi/pi-tui/theme/color";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import type { ColorDepth } from "@swcstudio/continuum-tui/theme/color";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
 import { MARK_WIDTH, markRows, PULSE_MS, stopSgr } from "../../welcome/logo";
-import { formatKey, keyStyleOf } from "@oh-my-pi/pi-tui/theme/keys";
-import { BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { formatKey, keyStyleOf } from "@swcstudio/continuum-tui/theme/keys";
+import { BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Terminal facts of the splash: the clock time the animation counts from. */
 export type SplashTerm = { readonly start: number };
@@ -132,4 +132,4 @@ function paintSplash(node: UiNode, cx: PaintContext): Block {
 	};
 }
 
-defineRolePainter("col", "omp.setup.splash", paintSplash);
+defineRolePainter("col", "continuum.setup.splash", paintSplash);

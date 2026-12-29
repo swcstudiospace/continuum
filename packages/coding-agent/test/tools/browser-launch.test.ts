@@ -3,7 +3,7 @@ import { describe, expect, it, onTestFinished } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { findFreeCdpPort, gracefulKillTreeOnce } from "@oh-my-pi/pi-coding-agent/tools/browser/attach";
+import { findFreeCdpPort, gracefulKillTreeOnce } from "@swcstudio/continuum-coding-agent/tools/browser/attach";
 import {
 	chromiumExecutableProbeForTest,
 	closeLaunchedBrowser,
@@ -13,10 +13,10 @@ import {
 	resolveSharedBrowserLaunchSpec,
 	stealthIgnoreDefaultArgs,
 	systemChromiumCandidatesForTest,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
-import { readJsonl, TempDir } from "@oh-my-pi/pi-utils";
-import { BrowserPlatform, computeExecutablePath, detectBrowserPlatform } from "@oh-my-pi/pi-utils/browsers";
-import { STORAGE_NAME } from "@oh-my-pi/pi-utils/dirs";
+} from "@swcstudio/continuum-coding-agent/tools/browser/launch";
+import { readJsonl, TempDir } from "@swcstudio/continuum-utils";
+import { BrowserPlatform, computeExecutablePath, detectBrowserPlatform } from "@swcstudio/continuum-utils/browsers";
+import { STORAGE_NAME } from "@swcstudio/continuum-utils/dirs";
 import type { Browser } from "puppeteer-core";
 import { PUPPETEER_REVISIONS } from "puppeteer-core/internal/revisions.js";
 import { chromiumAvailable } from "./chromium-probe";
@@ -33,8 +33,14 @@ function probeEnv(): Record<string, string | undefined> {
 	for (const key in env) {
 		if (key.startsWith("XDG_") || key.startsWith("PUPPETEER_")) delete env[key];
 	}
-	// PI_TEST_RUNTIME (set by the CI runner) would make the probe skip the cache updates these tests observe.
-	for (const key of ["PI_CODING_AGENT_DIR", "PI_CONFIG_DIR", "OMP_PROFILE", "PI_PROFILE", "PI_TEST_RUNTIME"]) {
+	// CONTINUUM_TEST_RUNTIME (set by the CI runner) would make the probe skip the cache updates these tests observe.
+	for (const key of [
+		"CONTINUUM_CODING_AGENT_DIR",
+		"CONTINUUM_CONFIG_DIR",
+		"CONTINUUM_PROFILE",
+		"CONTINUUM_PROFILE",
+		"CONTINUUM_TEST_RUNTIME",
+	]) {
 		delete env[key];
 	}
 	return env;
@@ -304,7 +310,7 @@ describe("browser executable selection", () => {
 			expect(
 				runExecutableProbe({
 					...probeEnv(),
-					OMP_BROWSER_PROBE_PLATFORM: "win32",
+					CONTINUUM_BROWSER_PROBE_PLATFORM: "win32",
 					ProgramFiles: tempDir.path(),
 					"ProgramFiles(x86)": tempDir.join("missing-x86"),
 					LOCALAPPDATA: tempDir.join("missing-local"),
@@ -328,7 +334,11 @@ describe("browser executable selection", () => {
 				await Bun.write(system, "#!/bin/sh\necho 'Google Chrome 151'\n");
 				fs.chmodSync(system, 0o755);
 				expect(
-					runExecutableProbe({ ...env, OMP_BROWSER_PROBE_PLATFORM: "darwin", PUPPETEER_EXECUTABLE_PATH: "" }),
+					runExecutableProbe({
+						...env,
+						CONTINUUM_BROWSER_PROBE_PLATFORM: "darwin",
+						PUPPETEER_EXECUTABLE_PATH: "",
+					}),
 				).toBe(executable);
 			} finally {
 				await dir.remove();
@@ -352,10 +362,10 @@ describe("browser executable selection", () => {
 				const probe = (awaitInstall?: string) =>
 					runExecutableProbe({
 						...env,
-						OMP_BROWSER_PROBE_PLATFORM: "darwin",
-						OMP_BROWSER_PROBE_STABLE: "999.0.0.0",
-						OMP_BROWSER_PROBE_INSTALLS: "1",
-						OMP_BROWSER_PROBE_AWAIT_INSTALL: awaitInstall,
+						CONTINUUM_BROWSER_PROBE_PLATFORM: "darwin",
+						CONTINUUM_BROWSER_PROBE_STABLE: "999.0.0.0",
+						CONTINUUM_BROWSER_PROBE_INSTALLS: "1",
+						CONTINUUM_BROWSER_PROBE_AWAIT_INSTALL: awaitInstall,
 						PUPPETEER_EXECUTABLE_PATH: "",
 					});
 				expect(probe("1")).toBe(pinned);
@@ -383,8 +393,8 @@ describe("browser executable selection", () => {
 				expect(
 					runExecutableProbe({
 						...env,
-						OMP_BROWSER_PROBE_PLATFORM: "darwin",
-						OMP_BROWSER_PROBE_REPLACE: "999.0.0.0",
+						CONTINUUM_BROWSER_PROBE_PLATFORM: "darwin",
+						CONTINUUM_BROWSER_PROBE_REPLACE: "999.0.0.0",
 						PUPPETEER_EXECUTABLE_PATH: "",
 					}),
 				).toBe(replacement);
@@ -405,9 +415,9 @@ describe("browser executable selection", () => {
 			expect(
 				runExecutableProbe({
 					...env,
-					OMP_BROWSER_PROBE_PLATFORM: "darwin",
-					OMP_BROWSER_PROBE_STABLE: "999.0.0.0",
-					OMP_BROWSER_PROBE_INSTALLS: "1",
+					CONTINUUM_BROWSER_PROBE_PLATFORM: "darwin",
+					CONTINUUM_BROWSER_PROBE_STABLE: "999.0.0.0",
+					CONTINUUM_BROWSER_PROBE_INSTALLS: "1",
 					PUPPETEER_EXECUTABLE_PATH: "",
 				}),
 			).toBe(stable);
@@ -430,7 +440,7 @@ describe("browser executable selection", () => {
 				HOME: dir.join("home"),
 				PATH: bin,
 				XDG_CACHE_HOME: dir.join("cache"),
-				OMP_BROWSER_PROBE_PLATFORM: "linux-arm64",
+				CONTINUUM_BROWSER_PROBE_PLATFORM: "linux-arm64",
 			};
 			const missing = Bun.spawnSync([process.execPath, EXECUTABLE_PROBE], { env, stdout: "pipe", stderr: "pipe" });
 			const stderr = new TextDecoder().decode(missing.stderr);
@@ -461,7 +471,7 @@ describe("browser executable selection", () => {
 					runExecutableProbe({
 						...env,
 						PUPPETEER_EXECUTABLE_PATH: edge,
-						OMP_BROWSER_PROBE_PURPOSE: purpose,
+						CONTINUUM_BROWSER_PROBE_PURPOSE: purpose,
 					});
 				expect(probe("sign-in")).toBe(executable);
 				expect(probe("browser")).toBe(edge);

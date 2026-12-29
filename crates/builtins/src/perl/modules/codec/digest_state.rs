@@ -167,7 +167,7 @@ impl State {
 		if matches!(alg, Algo::Md5) { return None; }
 		let mut ctx = Self::new(alg);
 		let mut hash = lines.next()?.strip_prefix("H:")?.split(':');
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(&mut ctx.h), |h| -> Option<std::ops::ControlFlow<_>> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(&mut ctx.h), |h| -> Option<std::ops::ControlFlow<_>> {
 			*h = u64::from_str_radix(hash.next()?, 16).ok()?;
 			if alg.block() == 64 && *h > u64::from(u32::MAX) { return Some(std::ops::ControlFlow::Break(None)); }
 			Some(std::ops::ControlFlow::Continue(()))

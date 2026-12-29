@@ -1,5 +1,5 @@
 [package]
-name = "omp-natives"
+name = "continuum-natives"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,8 +8,8 @@ homepage.workspace = true
 repository.workspace = true
 
 [lib]
-# Keeps the cdylib and shipped `pi_natives.<platform>.node` addon names stable.
-name = "pi_natives"
+# Keeps the cdylib and shipped `continuum_natives.<platform>.node` addon names stable.
+name = "continuum_natives"
 crate-type = ["cdylib"]
 
 [lints]
@@ -17,7 +17,7 @@ workspace = true
 
 # Pure-Rust dependencies shared by the native and WebAssembly builds.
 [dependencies]
-omp-continuum.workspace = true
+continuum-kernel.workspace = true
 fontdb.workspace = true
 fontdue.workspace = true
 ttf-parser.workspace = true
@@ -25,10 +25,10 @@ futures.workspace = true
 napi.workspace = true
 napi-derive.workspace = true
 log = "0.4"
-# Already in the graph via omp-builtins; SIMD newline search for IPC line framing.
+# Already in the graph via continuum-builtins; SIMD newline search for IPC line framing.
 memchr = "2.8.3"
 phf.workspace = true
-omp-web.workspace = true
+continuum-web.workspace = true
 parking_lot.workspace = true
 png.workspace = true
 regex.workspace = true
@@ -54,26 +54,26 @@ image.workspace = true
 stencil-clipboard.workspace = true
 stencil-image.workspace = true
 grep-matcher.workspace = true
-# Already in the graph via omp-builtins; git-ignore rules for the shell's file change reports.
+# Already in the graph via continuum-builtins; git-ignore rules for the shell's file change reports.
 ignore.workspace = true
-# Already in the graph via omp-shell; transcript timestamps and local days for archive scans.
+# Already in the graph via continuum-shell; transcript timestamps and local days for archive scans.
 jiff.workspace = true
 # Snapcompact ranks installed faces by coverage; WASI only uses bundled fonts.
 fontdb = { workspace = true, features = ["fs", "fontconfig"] }
 stencil-hash.workspace = true
 stencil-path.workspace = true
 stencil-svg.workspace = true
-omp-vcs.workspace = true
+continuum-vcs.workspace = true
 flume.workspace = true
-omp-ast = { workspace = true, features = ["wasm"] }
-omp-builtins.workspace = true
-omp-edit.workspace = true
-omp-xfs.workspace = true
-omp-iso.workspace = true
-omp-predict.workspace = true
-omp-shell.workspace = true
-omp-vfs.workspace = true
-omp-voice.workspace = true
+continuum-ast = { workspace = true, features = ["wasm"] }
+continuum-builtins.workspace = true
+continuum-edit.workspace = true
+continuum-xfs.workspace = true
+continuum-iso.workspace = true
+continuum-predict.workspace = true
+continuum-shell.workspace = true
+continuum-vfs.workspace = true
+continuum-voice.workspace = true
 ptts.workspace = true
 prost.workspace = true
 rayon.workspace = true

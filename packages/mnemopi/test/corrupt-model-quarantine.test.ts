@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { quarantineCorruptModelFile } from "../src/core/embeddings";
 
 test.each(["corrupt", "unrelated", "missing", "outside"] as const)(

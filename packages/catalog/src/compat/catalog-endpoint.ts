@@ -1,7 +1,7 @@
 import { getBundledModels, isGeneratedProvider } from "../models";
 import type { Model } from "../types";
 import { resolveCatalogPolicy } from "./catalog-policy";
-import { BREAK, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, first } from "@swcstudio/continuum-kernel/unfold";
 
 const bundledHosts = new Map<string, string | null>();
 

@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The /agents hub: every agent definition (project, user, bundled) with its
  * per-agent settings, a scope sidebar, and an AI-drafted "New agent" flow.
@@ -7,17 +7,17 @@
  * agent's prompt as preview; Enter opens a chip strip: enable/disable and the
  * model/prewalk/advisor knobs, each opening its value chips). The pattern
  * input, the model browser ("pick model…") and the create flow need a body
- * the picker has no slot for: then the hub is a card (`omp.hub.agents`):
+ * the picker has no slot for: then the hub is a card (`continuum.hub.agents`):
  * the scope sidebar beside the body, a rule and the footer.
  *
- * The terminal draws the fullscreen hub frame for both (`omp.agents` look,
+ * The terminal draws the fullscreen hub frame for both (`continuum.agents` look,
  * `src/ui/styles/pickers/agents-hub.ts`): sidebar, status row, the list with
  * the selected agent's summary pinned under it (or the browser / the create
  * flow), and the footer's hints or chip strip.
  */
-import type { Model } from "@oh-my-pi/pi-ai";
-import { computed, type JSXNode, type KeyEvent, signal, type UiEvent, untrack } from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import type { Model } from "@swcstudio/continuum-ai";
+import { computed, type JSXNode, type KeyEvent, signal, type UiEvent, untrack } from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import type {
 	TspKvProps,
 	TspPickerAction,
@@ -26,7 +26,7 @@ import type {
 	TspPickerProps,
 	TspPickerScope,
 	TspSpan,
-} from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-wire";
 import { sanitizeDisplaySingleLine } from "../../../extensibility/inventory/display-text";
 import {
 	buildBrowserItems,
@@ -52,7 +52,7 @@ import { closeAction, pickerKeys } from "./select-sheet";
 import { appFollowUpKeys, matchesAnyKey, matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
 import { bindingGlyph } from "../../styles/panels/common";
 import { actionKeyId, cancelKbd, confirmKbd } from "../../keys/hints";
-import { BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** One agent with its per-agent settings overrides resolved for display. */
 export interface HubAgent {
@@ -987,7 +987,7 @@ export function AgentsHub(props: AgentsHubProps): JSXNode {
 		if (!row) return [];
 		if (row.kind === "new")
 			return [
-				<text text="New agent" role="omp.picker.title" />,
+				<text text="New agent" role="continuum.picker.title" />,
 				<md text="Describe what the agent should do; the architect drafts its name, when to use it and its system prompt." />,
 			];
 		const agent = row.agent;
@@ -1009,11 +1009,11 @@ export function AgentsHub(props: AgentsHubProps): JSXNode {
 			facts.push({ k: "File", v: [{ t: shortenPath(agent.filePath), s: "path", ...(href ? { href } : {}) }] });
 		}
 		return [
-			<text key="title" text={agent.name} role="omp.picker.title" />,
+			<text key="title" text={agent.name} role="continuum.picker.title" />,
 			<md key="description" text={agent.description} />,
 			<kv key="facts" items={facts} layout="grid" />,
 			agent.systemPrompt.trim() && (
-				<section key="prompt" head="System prompt" role="omp.agents.prompt">
+				<section key="prompt" head="System prompt" role="continuum.agents.prompt">
 					<code text={agent.systemPrompt} lang="md" wrap />
 				</section>
 			),
@@ -1124,7 +1124,7 @@ export function AgentsHub(props: AgentsHubProps): JSXNode {
 			);
 			if (create && !generating)
 				nodes.push(
-					<col role="omp.field">
+					<col role="continuum.field">
 						<editor
 							key="input"
 							text={create.text}
@@ -1236,7 +1236,7 @@ export function AgentsHub(props: AgentsHubProps): JSXNode {
 	};
 
 	const hintsNode = (): JSXNode => (
-		<row key="hints" gap="md" wrap role="omp.overlay.hints">
+		<row key="hints" gap="md" wrap role="continuum.overlay.hints">
 			{hints().map(hint => (
 				<row gap="xs" align="center">
 					{hint.keys.map(key => (
@@ -1400,8 +1400,8 @@ export function AgentsHub(props: AgentsHubProps): JSXNode {
 	const term = computed((): AgentsHubTerm => {
 		revision();
 		return {
-			look: "omp.agents",
-			role: "omp.agents",
+			look: "continuum.agents",
+			role: "continuum.agents",
 			height: Math.max(16, props.rows()),
 			sidebar,
 			activeEntryId,
@@ -1469,7 +1469,7 @@ export function AgentsHub(props: AgentsHubProps): JSXNode {
 				}}
 			</picker>
 		) : (
-			<card {...handlers} head="Agents" role="omp.hub.agents">
+			<card {...handlers} head="Agents" role="continuum.hub.agents">
 				{() => {
 					revision();
 					return untrack(cardChildren);

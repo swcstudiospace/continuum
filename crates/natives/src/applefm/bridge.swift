@@ -1,19 +1,19 @@
-// Apple Foundation Models bridge for omp, linked into the omp-natives addon.
+// Apple Foundation Models bridge for continuum, linked into the continuum-natives addon.
 //
 // Drives the on-device system language model through the stateless
 // `LanguageModelExecutor` API (macOS 27+): every generation request carries the
 // full transcript (instructions + tool definitions, prompts, responses, tool
 // calls, tool outputs) and streams exactly one model turn back. Tool calls are
-// surfaced to the caller instead of being executed, so omp's agent loop owns
+// surfaced to the caller instead of being executed, so continuum's agent loop owns
 // tool execution and resumes by sending the tool outputs in the next request.
 //
 // C ABI (declared in `mod.rs`):
-//   char *omp_applefm_availability(void);                  // JSON, free with omp_applefm_free
-//   void  omp_applefm_generate(uint64_t handle, const char *request_json,
-//                              void *context, omp_applefm_emit emit);
-//   typedef void (*omp_applefm_emit)(void *context, const char *event_json, bool final);
-//   void  omp_applefm_cancel(uint64_t handle);
-//   void  omp_applefm_free(char *);
+//   char *continuum_applefm_availability(void);                  // JSON, free with continuum_applefm_free
+//   void  continuum_applefm_generate(uint64_t handle, const char *request_json,
+//                              void *context, continuum_applefm_emit emit);
+//   typedef void (*continuum_applefm_emit)(void *context, const char *event_json, bool final);
+//   void  continuum_applefm_cancel(uint64_t handle);
+//   void  continuum_applefm_free(char *);
 //
 // `emit` runs on arbitrary threads, strictly sequentially per request. Events:
 // text · reasoning · toolCall · usage · finish, then exactly one terminal
@@ -444,7 +444,7 @@ struct ChannelDecoder {
 
 // MARK: - Generation
 
-let sentinel = "omp.end"
+let sentinel = "continuum.end"
 
 @available(macOS 27, *)
 func generate(_ request: Request, emit: Emitter) async throws {
@@ -558,15 +558,15 @@ func describe(_ error: NSError) -> String {
 }
 
 func log(_ message: String) {
-	FileHandle.standardError.write(Data("omp-applefm: \(message)\n".utf8))
+	FileHandle.standardError.write(Data("continuum-applefm: \(message)\n".utf8))
 }
 
 let unsupportedOS = BridgeError(code: "unsupported_os", message: "Apple Foundation Models requires macOS 27 or later")
 
 // MARK: - C ABI
 
-@_cdecl("omp_applefm_availability")
-public func ompAppleFmAvailability() -> UnsafeMutablePointer<CChar>? {
+@_cdecl("continuum_applefm_availability")
+public func continuumAppleFmAvailability() -> UnsafeMutablePointer<CChar>? {
 	var event: Event
 	if #available(macOS 27, *) {
 		event = availability()
@@ -578,8 +578,8 @@ public func ompAppleFmAvailability() -> UnsafeMutablePointer<CChar>? {
 	return strdup(event.json)
 }
 
-@_cdecl("omp_applefm_generate")
-public func ompAppleFmGenerate(
+@_cdecl("continuum_applefm_generate")
+public func continuumAppleFmGenerate(
 	_ handle: UInt64,
 	_ requestJSON: UnsafePointer<CChar>,
 	_ context: UnsafeMutableRawPointer?,
@@ -613,12 +613,12 @@ public func ompAppleFmGenerate(
 	}
 }
 
-@_cdecl("omp_applefm_cancel")
-public func ompAppleFmCancel(_ handle: UInt64) {
+@_cdecl("continuum_applefm_cancel")
+public func continuumAppleFmCancel(_ handle: UInt64) {
 	Task { await registry.cancel(handle) }
 }
 
-@_cdecl("omp_applefm_free")
-public func ompAppleFmFree(_ pointer: UnsafeMutablePointer<CChar>?) {
+@_cdecl("continuum_applefm_free")
+public func continuumAppleFmFree(_ pointer: UnsafeMutablePointer<CChar>?) {
 	free(pointer)
 }

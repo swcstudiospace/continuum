@@ -6,10 +6,10 @@
  * State objects are built with alphabetically ordered keys, so the wire bytes
  * are deterministic.
  */
-import { type JsonValue, judgeQuestions, type NoulQuestion, renderQuestion } from "@oh-my-pi/pi-ai";
-import { countTokens, Encoding } from "@oh-my-pi/pi-natives";
-import { prompt } from "@oh-my-pi/pi-utils";
-import { MAX_SPOTLIGHT_BODY_BYTES } from "@oh-my-pi/pi-wire";
+import { type JsonValue, judgeQuestions, type NoulQuestion, renderQuestion } from "@swcstudio/continuum-ai";
+import { countTokens, Encoding } from "@swcstudio/continuum-natives";
+import { prompt } from "@swcstudio/continuum-utils";
+import { MAX_SPOTLIGHT_BODY_BYTES } from "@swcstudio/continuum-wire";
 import questionFile from "../../prompts/judge/find.json" with { type: "json" };
 import spotlightProbe from "../../prompts/tools/find-spotlight-probe.md" with { type: "text" };
 import spotlightTask from "../../prompts/tools/find-spotlight-task.md" with { type: "text" };
@@ -17,7 +17,7 @@ import type { SpotlightRequest } from "../../spotlight/client";
 import type { SpotlightThinking } from "../../spotlight/types";
 import { type Passage, plainContent } from "./passages";
 import { type FileEntry, renderTree } from "./tree";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** One template per request shape; its rubric rides in the state's `criteria`. */
 const QUESTIONS = judgeQuestions(questionFile);

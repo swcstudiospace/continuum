@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import * as path from "node:path";
-import { type CustomTool, toolCapability } from "@oh-my-pi/pi-coding-agent/capability/tool";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { initializeWithSettings, loadCapability } from "@oh-my-pi/pi-coding-agent/discovery";
+import { type CustomTool, toolCapability } from "@swcstudio/continuum-coding-agent/capability/tool";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { initializeWithSettings, loadCapability } from "@swcstudio/continuum-coding-agent/discovery";
 import { useTempHome, writeFiles, writeRegistry } from "../helpers/tcodingagen30-discovery-plugins";
 
-const ctx = useTempHome("omp-claude-tools-");
+const ctx = useTempHome("continuum-claude-tools-");
 
 beforeEach(async () => {
 	resetSettingsForTest();

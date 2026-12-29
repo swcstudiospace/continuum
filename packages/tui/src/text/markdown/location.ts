@@ -3,7 +3,7 @@
  * `src/y.rs:108,234`) as inline chips: a code span whose whole content is a
  * location, or a bare location in text between word boundaries.
  */
-import type { TokenizerAndRendererExtension } from "@oh-my-pi/pi-utils/marked";
+import type { TokenizerAndRendererExtension } from "@swcstudio/continuum-utils/marked";
 
 /** A parsed location. */
 export interface Location {
@@ -74,7 +74,7 @@ const CODE_SPAN = /^(`+)([^`]*)\1(?!`)/;
 
 /** File:line chips. URLs and `www.` autolinks stay links; link labels draw them as text (see `renderInline`). */
 export const locationExtension: TokenizerAndRendererExtension = {
-	name: "omp-location",
+	name: "continuum-location",
 	level: "inline",
 	startFrom(src, from) {
 		LOCATION_SCAN.lastIndex = from;

@@ -2,8 +2,8 @@
  * Check for and install updates.
  */
 
-import chalk from "@oh-my-pi/pi-utils/chalk";
-import { Command, Flags } from "@oh-my-pi/pi-utils/cli";
+import chalk from "@swcstudio/continuum-utils/chalk";
+import { Command, Flags } from "@swcstudio/continuum-utils/cli";
 import { updateHelp as commandHelp } from "../cli/command-help";
 import { RELEASES_PUBLISHED } from "../cli/managed-install";
 import * as pluginCli from "../cli/plugin-cli";

@@ -2,10 +2,10 @@
  * One tool call as a continuum node: Wanda judges it and Cosmo records its
  * phases (proposed → active → [gated →] landed, or held).
  */
-import type { AgentTool, AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import type { CosmoNode } from "@oh-my-pi/pi-continuum/cosmo/cosmo";
-import { digest, type Effect, type Policy, type Receipt, type Verdict } from "@oh-my-pi/pi-continuum/wanda/index";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import type { AgentTool, AgentToolResult } from "@swcstudio/continuum-agent-core";
+import type { CosmoNode } from "@swcstudio/continuum-kernel/cosmo/cosmo";
+import { digest, type Effect, type Policy, type Receipt, type Verdict } from "@swcstudio/continuum-kernel/wanda/index";
+import { sanitizeText } from "@swcstudio/continuum-utils";
 import type { Settings } from "../config/settings";
 import type { ToolTier } from "../tools/approval";
 import { type ContinuumJournal, sessionCosmo } from "./journal";

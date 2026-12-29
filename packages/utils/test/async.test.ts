@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import { scheduler } from "node:timers/promises";
-import { MAX_TIMER_DELAY_MS, sleepLong, withTimeout } from "@oh-my-pi/pi-utils/async";
+import { MAX_TIMER_DELAY_MS, sleepLong, withTimeout } from "@swcstudio/continuum-utils/async";
 
 function mockMonotonicScheduler(elapsedForWait: (delayMs: number) => number = delayMs => delayMs) {
 	const startedAt = 10_000;

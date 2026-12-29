@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { anchoredRows, dropCutImages } from "@oh-my-pi/pi-tui/driver/images/anchor";
-import { drawRow } from "@oh-my-pi/pi-tui/driver/output/ansi";
+import { anchoredRows, dropCutImages } from "@swcstudio/continuum-tui/driver/images/anchor";
+import { drawRow } from "@swcstudio/continuum-tui/driver/output/ansi";
 import { duplicated, lines, Vt } from "./vt";
 
 const CURSOR_HIDE = "\x1b[?25l";
@@ -31,11 +31,11 @@ describe("history", () => {
 	});
 
 	it("leaves the shell's lines above the viewport", () => {
-		const vt = new Vt({ rows: 6, shell: ["$ omp"] });
+		const vt = new Vt({ rows: 6, shell: ["$ continuum"] });
 		vt.present({ viewport: ["hello", "status"], cursor: null });
-		expect(vt.screen().slice(0, 3)).toEqual(["$ omp", "hello", "status"]);
+		expect(vt.screen().slice(0, 3)).toEqual(["$ continuum", "hello", "status"]);
 		vt.present({ viewport: lines("v", 1, 6), cursor: null });
-		expect(vt.scrollback()).toEqual(["$ omp"]);
+		expect(vt.scrollback()).toEqual(["$ continuum"]);
 		expect(vt.screen()).toEqual(lines("v", 1, 6));
 	});
 });
@@ -195,7 +195,7 @@ describe("images", () => {
 
 describe("cursor", () => {
 	it("places a visible cursor at the frame position and hides it for null", () => {
-		const vt = new Vt({ rows: 6, shell: ["$ omp"] });
+		const vt = new Vt({ rows: 6, shell: ["$ continuum"] });
 		vt.present({ viewport: ["text", "> abc", "status"], cursor: { row: 1, col: 5 } });
 		expect(vt.term.cursor).toMatchObject({ x: 5, y: 2, visible: true });
 		vt.present({ viewport: ["text", "> abcd", "status"], cursor: { row: 1, col: 6 } });

@@ -4,21 +4,26 @@
 // it reads that text better (DeepSeek V4.1 Flash), and a model that reads another frame shape best the archive
 // re-rendered in its own. The original stays intact.
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { type AssistantMessage, createAssistantMessageEventStream, type Message, type Model } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { setRuntimeProviderRule } from "@oh-my-pi/pi-catalog/compat/cascade";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import * as settingsStream from "@oh-my-pi/pi-coding-agent/session/settings-stream-fn";
-import { encodeRawPng } from "@oh-my-pi/pi-coding-agent/utils/png-encode";
-import { GrepTool } from "@oh-my-pi/pi-coding-agent/tools/grep";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils";
-import { seededRandom } from "@oh-my-pi/pi-utils/seeded-random";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+import {
+	type AssistantMessage,
+	createAssistantMessageEventStream,
+	type Message,
+	type Model,
+} from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { setRuntimeProviderRule } from "@swcstudio/continuum-catalog/compat/cascade";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import * as settingsStream from "@swcstudio/continuum-coding-agent/session/settings-stream-fn";
+import { encodeRawPng } from "@swcstudio/continuum-coding-agent/utils/png-encode";
+import { GrepTool } from "@swcstudio/continuum-coding-agent/tools/grep";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { getAgentDir, setAgentDir } from "@swcstudio/continuum-utils";
+import { seededRandom } from "@swcstudio/continuum-utils/seeded-random";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 import { rejectionOf } from "./helpers/rejection";

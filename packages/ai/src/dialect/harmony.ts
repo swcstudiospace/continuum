@@ -17,7 +17,7 @@ import type {
 	InbandScanEvent,
 	InbandScanner,
 } from "./types";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const START = "<|start|>";
 const END = "<|end|>";

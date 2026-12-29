@@ -22,33 +22,33 @@ let
   platform =
     {
       aarch64-darwin = {
-        addon = "pi_natives.darwin-arm64.node";
-        nativeLibrary = "libpi_natives.dylib";
+        addon = "continuum_natives.darwin-arm64.node";
+        nativeLibrary = "libcontinuum_natives.dylib";
       };
       aarch64-linux = {
-        addon = "pi_natives.linux-arm64.node";
-        nativeLibrary = "libpi_natives.so";
+        addon = "continuum_natives.linux-arm64.node";
+        nativeLibrary = "libcontinuum_natives.so";
       };
       x86_64-darwin = {
-        addon = "pi_natives.darwin-x64.node";
-        nativeLibrary = "libpi_natives.dylib";
+        addon = "continuum_natives.darwin-x64.node";
+        nativeLibrary = "libcontinuum_natives.dylib";
         # Mirrors _X64_RUSTC_FLAGS in crates/natives/BUILD.bazel.
         rustFlags = "-C target-cpu=x86-64-v2 -Z tune-cpu=generic";
       };
       x86_64-linux = {
-        addon = "pi_natives.linux-x64.node";
-        nativeLibrary = "libpi_natives.so";
+        addon = "continuum_natives.linux-x64.node";
+        nativeLibrary = "libcontinuum_natives.so";
         rustFlags = "-C target-cpu=x86-64-v2 -Z tune-cpu=generic";
       };
     }
-    .${stdenv.hostPlatform.system} or (throw "Unsupported OMP platform: ${stdenv.hostPlatform.system}");
+    .${stdenv.hostPlatform.system} or (throw "Unsupported CONTINUUM platform: ${stdenv.hostPlatform.system}");
   commonArgs = {
     pname = "omp-native";
     version = workspaceVersion;
     # Keep Rust inputs independent of Bun sources and packaging scripts.
     src = lib.cleanSourceWith {
       src = source;
-      name = "omp-rust-source";
+      name = "continuum-rust-source";
       filter =
         path: _type:
         let
@@ -66,7 +66,7 @@ let
     };
 
     cargoVendorDir = craneLib.vendorCargoDeps { cargoLockContents = lockText; };
-    cargoExtraArgs = "--locked -p omp-natives";
+    cargoExtraArgs = "--locked -p continuum-natives";
     nativeBuildInputs = [
       cmake
       ninja
@@ -103,9 +103,9 @@ let
   );
   # Vendored crates are built from real source in the dependency stage, since
   # registry crates depend on their real APIs (e.g. grep-printer -> grep-searcher). A
-  # vendored crate that depends on an OMP crate, directly or through another
+  # vendored crate that depends on an CONTINUUM crate, directly or through another
   # vendored crate, would compile against a dummy there, so it stays a dummy
-  # and builds with the OMP crates instead (none does today).
+  # and builds with the CONTINUUM crates instead (none does today).
   vendoredCrates =
     let
       vendorDir = source + "/crates/vendor";
@@ -156,7 +156,7 @@ let
       inherit (crate) dir;
       path = builtins.path {
         path = "${vendorDir}/${crate.dir}";
-        name = "omp-vendored-${crate.dir}";
+        name = "continuum-vendored-${crate.dir}";
       };
     }) (builtins.filter (crate: !builtins.elem crate.name dummyCrates) crates);
   versionEntry = version: name: "name = \"${name}\"\nversion = \"${version}\"";
@@ -181,7 +181,7 @@ let
     # build, or cargo rebuilds every dependency.
     src = lib.cleanSourceWith {
       inherit (commonArgs) src;
-      name = "omp-rust-source";
+      name = "continuum-rust-source";
       filter =
         path: _type:
         !builtins.elem (lib.removePrefix "${toString source}/" (toString path)) [
@@ -219,15 +219,15 @@ craneLib.buildPackage (
     # Only real sources compile the bridge; Swift must not invalidate the
     # dummy dependency artifacts. Darwin builds always state their choice:
     # build.rs fails instead of substituting a host Xcode/CLT compiler for
-    # this one, and OMP_APPLEFM_DISABLE keeps an opted-out build from probing
+    # this one, and CONTINUUM_APPLEFM_DISABLE keeps an opted-out build from probing
     # host toolchains at all.
     env =
       commonArgs.env
       // (
         if withAppleFm then
-          { OMP_APPLEFM_SWIFTC = lib.getExe' swiftPackages.swift "swiftc"; }
+          { CONTINUUM_APPLEFM_SWIFTC = lib.getExe' swiftPackages.swift "swiftc"; }
         else
-          lib.optionalAttrs stdenv.hostPlatform.isDarwin { OMP_APPLEFM_DISABLE = "1"; }
+          lib.optionalAttrs stdenv.hostPlatform.isDarwin { CONTINUUM_APPLEFM_DISABLE = "1"; }
       );
     passthru = {
       inherit platform dependencyArtifacts;

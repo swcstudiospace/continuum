@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The user's turn: a head-less user-toned card holding the prompt as
  * Markdown under its attached images (the terminal draws the images under
@@ -14,12 +14,12 @@
  *   padding row (`*` left, the emoji right).
  * - Synthetic (agent-attributed) input is muted and flat.
  *
- * Terminal look: `omp.user` (`src/ui/styles/messages/user.ts`).
+ * Terminal look: `continuum.user` (`src/ui/styles/messages/user.ts`).
  */
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import { For, type JSXNode, nativeSupports, type Reactive, read, Show } from "@oh-my-pi/pi-tui";
-import { formatBytes } from "@oh-my-pi/pi-utils";
-import type { RichTextAtom, RichTextPart, TspSpan } from "@oh-my-pi/pi-wire";
+import type { ImageContent } from "@swcstudio/continuum-ai";
+import { For, type JSXNode, nativeSupports, type Reactive, read, Show } from "@swcstudio/continuum-tui";
+import { formatBytes } from "@swcstudio/continuum-utils";
+import type { RichTextAtom, RichTextPart, TspSpan } from "@swcstudio/continuum-wire";
 import {
 	expandUnwrappedPastes,
 	type RichTextTermChip,
@@ -34,7 +34,7 @@ import { cardExpansion } from "../expansion";
 import { attachmentLinks } from "../image-links";
 import { ImageNode, type ImagePart } from "./image";
 import { turnHoldEntries } from "./turn-actions";
-import { type Returned, each as eachKernel, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each as eachKernel, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** A sent prompt as its bubble's controls act on it (Copy copies its images too). */
 export interface SentPrompt {
@@ -103,11 +103,11 @@ function timeOf(at: number, hour12: boolean | undefined): { short: string; full:
 function UserTools(props: { model: UserMessageModel }): JSXNode {
 	const { model } = props;
 	return (
-		<row key="tools" gap="xs" align="center" role="omp.user.tools">
+		<row key="tools" gap="xs" align="center" role="continuum.user.tools">
 			<icon
 				key="copy"
 				name="copy"
-				role="omp.user.tool"
+				role="continuum.user.tool"
 				title="Copy message"
 				aria="Copy message"
 				actions={{ click: "copy-message" }}
@@ -115,7 +115,7 @@ function UserTools(props: { model: UserMessageModel }): JSXNode {
 			<icon
 				key="edit"
 				name="edit"
-				role="omp.user.tool"
+				role="continuum.user.tool"
 				title="Edit & resend: rewind to before this message and put it in the composer"
 				aria="Edit & resend"
 				actions={{ click: "edit-turn" }}
@@ -123,7 +123,7 @@ function UserTools(props: { model: UserMessageModel }): JSXNode {
 			{model.timestamp !== undefined && [
 				<text key="dot" text="·" />,
 				<text
-					role="omp.user.time"
+					role="continuum.user.time"
 					spans={() => [
 						{
 							t: timeOf(model.timestamp!, read(model.hour12)).short,
@@ -173,7 +173,7 @@ export function SyntheticMessage(props: {
 	const richText = attachmentLinks(props.richText, props.imageLinks);
 	return (
 		<card
-			role="omp.user.synthetic"
+			role="continuum.user.synthetic"
 			tone="muted"
 			head={[{ t: syntheticSummary(richTextToPlainCopy(richText)), s: "dim" }]}
 			collapsible
@@ -272,7 +272,7 @@ export function UserMessage(props: { model: UserMessageModel }): JSXNode {
 	};
 	return (
 		<card
-			role={synthetic ? "omp.user.synthetic" : "omp.user"}
+			role={synthetic ? "continuum.user.synthetic" : "continuum.user"}
 			tone={synthetic ? "muted" : "user"}
 			actions={() =>
 				actions() && model.timestamp !== undefined
@@ -303,10 +303,10 @@ export function UserMessage(props: { model: UserMessageModel }): JSXNode {
 			</Show>
 			{pictures.length > 0 && (
 				<Show when={() => read(model.showImages) !== false}>
-					<row gap="sm" wrap align="start" role="omp.user.images">
+					<row gap="sm" wrap align="start" role="continuum.user.images">
 						{pictures.map(({ image, i, video }) =>
 							video ? (
-								<media key={`vid#${i + 1}`} role="omp.user.video" path={video} />
+								<media key={`vid#${i + 1}`} role="continuum.user.video" path={video} />
 							) : (
 								<ImageNode
 									image={image}
@@ -321,9 +321,9 @@ export function UserMessage(props: { model: UserMessageModel }): JSXNode {
 				</Show>
 			)}
 			{players.length > 0 && (
-				<row gap="sm" wrap align="start" role="omp.user.audios">
+				<row gap="sm" wrap align="start" role="continuum.user.audios">
 					{players.map(({ path, i }) => (
-						<media key={`aud#${i + 1}`} role="omp.user.audio" path={path} />
+						<media key={`aud#${i + 1}`} role="continuum.user.audio" path={path} />
 					))}
 				</row>
 			)}
@@ -333,13 +333,13 @@ export function UserMessage(props: { model: UserMessageModel }): JSXNode {
 				term={() => ({ chips: display.termChips, synthetic, keywords: keywords() })}
 			/>
 			<Show when={() => badges().length > 0}>
-				<row key="badges" gap="xs" justify="end" role="omp.user.badges">
+				<row key="badges" gap="xs" justify="end" role="continuum.user.badges">
 					<For each={badges}>
 						{badge =>
 							badge.steered ? (
 								<badge text="steered" tone="accent" title="Delivered into the response that was streaming" />
 							) : (
-								<badge text={badge.text} role="omp.reaction" />
+								<badge text={badge.text} role="continuum.reaction" />
 							)
 						}
 					</For>

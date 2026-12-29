@@ -1,10 +1,10 @@
 <p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
 
-# @oh-my-pi/snapcompact
+# @swcstudio/continuum-snapcompact
 
 Bitmap-frame context compression for vision-capable LLMs.
 
-Instead of asking an LLM to summarize discarded conversation history, snapcompact serializes it and renders the text into dense PNG frames of pixel-font glyphs that vision models read back directly. The whole pass is local and deterministic — no LLM call, no API key, no latency beyond rendering. Rasterization and PNG encoding happen in native code (`@oh-my-pi/pi-natives`).
+Instead of asking an LLM to summarize discarded conversation history, snapcompact serializes it and renders the text into dense PNG frames of pixel-font glyphs that vision models read back directly. The whole pass is local and deterministic — no LLM call, no API key, no latency beyond rendering. Rasterization and PNG encoding happen in native code (`@swcstudio/continuum-natives`).
 
 Built for [Continuum](https://github.com/swcstudiospace/continuum)'s compaction pipeline, but the rendering API works on arbitrary text.
 
@@ -32,12 +32,12 @@ A host that downscales images before the model reads them (catalog `image-max-ed
 
 ## Install
 
-Continuum does not publish to npm: `@oh-my-pi/snapcompact` on the npm registry is upstream Oh My Pi's. Use this package from a Continuum checkout (see the [install steps](https://github.com/swcstudiospace/continuum#readme), ending in `bun setup`), where a workspace package under `packages/` depends on it through the root catalog:
+Continuum does not publish to npm. Use this package from a Continuum checkout (see the [install steps](https://github.com/swcstudiospace/continuum#readme), ending in `bun setup`), where a workspace package under `packages/` depends on it through the root catalog:
 
 ```json
 {
 	"dependencies": {
-		"@oh-my-pi/snapcompact": "catalog:"
+		"@swcstudio/continuum-snapcompact": "catalog:"
 	}
 }
 ```
@@ -49,7 +49,7 @@ Ships TypeScript source directly (no build step); requires Bun ≥ 1.4.4.
 Render arbitrary text into LLM image blocks:
 
 ```ts
-import { renderMany, frames, resolveShape } from "@oh-my-pi/snapcompact";
+import { renderMany, frames, resolveShape } from "@swcstudio/continuum-snapcompact";
 
 const images = renderMany(longText, { model }); // ImageContent[], first page first
 const count = frames(longText, { model }); // frame count without rendering
@@ -59,7 +59,7 @@ const shape = resolveShape(model); // eval-optimal Shape for the reader
 Run a full compaction pass over prepared messages:
 
 ```ts
-import { compact } from "@oh-my-pi/snapcompact";
+import { compact } from "@swcstudio/continuum-snapcompact";
 
 const result = await compact(preparation, { model });
 // result.summary        — short "resume prior conversation" lead-in, reading guide, and FILES section

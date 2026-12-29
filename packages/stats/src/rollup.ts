@@ -8,7 +8,7 @@
  * thousand rows.
  *
  * Freshness is trigger-driven: any INSERT/UPDATE/DELETE on the raw tables — from
- * this process, a sync worker, or another omp process sharing the database —
+ * this process, a sync worker, or another continuum process sharing the database —
  * records the touched hour in `rollup_dirty`. {@link refreshRollups} recomputes
  * dirty hours newest-first in short immediate transactions.
  *
@@ -49,7 +49,7 @@ import type {
 	ToolUsageStats,
 	UsageAttributionTotals,
 } from "./types";
-import { BREAK, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -222,7 +222,7 @@ export function ensureRollupSchema(database: Database): void {
 	const fresh = readMeta(ROLLUP_VERSION_KEY) !== ROLLUP_VERSION;
 	const toolAgentFresh = fresh || readMeta(TOOL_AGENT_VERSION_KEY) !== TOOL_AGENT_VERSION;
 	// Steady state touches no schema: DDL on every open would contend with
-	// other omp processes writing the same database.
+	// other continuum processes writing the same database.
 	if (!fresh && !toolAgentFresh && readMeta(TRIGGER_VERSION_KEY) === TRIGGER_VERSION) return;
 	database
 		.transaction(() => {

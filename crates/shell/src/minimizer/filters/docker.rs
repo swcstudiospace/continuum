@@ -155,7 +155,7 @@ fn is_structured_kubectl_output(input: &str) -> bool {
 fn kubectl_output_formats(command: &str) -> impl Iterator<Item = &str> {
 	let mut tokens = command.split_whitespace();
 	std::iter::from_fn(move || {
-		omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 			let tok = tokens.next()?;
 			let val = if tok == "-o" || tok == "--output" {
 				// The value token is consumed here so it is never re-read as a
@@ -484,7 +484,7 @@ fn compose_action(command: &str) -> Option<&str> {
 		.split_whitespace()
 		.skip_while(|token| *token != "compose");
 	tokens.next()?;
-	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 		let tok = tokens.next()?;
 		if !tok.starts_with('-') {
 			return Some(std::ops::ControlFlow::Break(Some(tok)));
@@ -551,7 +551,7 @@ fn is_compose_up_command(ctx: &MinimizerCtx<'_>) -> bool {
 
 fn docker_listing_requests_table(command: &str) -> bool {
 	let mut tokens = command.split_whitespace();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match tokens.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match tokens.next() {
 		Some(token) => {
 			if matches!(token, "-q" | "--quiet") {
 				return Some(std::ops::ControlFlow::Break(false));

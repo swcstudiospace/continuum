@@ -17,7 +17,7 @@ import {
 	RECOVERY_KINDS,
 	toolIcon,
 } from "./meta";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 type Unit = "tokens" | "usd";
 

@@ -12,7 +12,15 @@ import {
 	publication,
 	requireCredential,
 } from "./uploader-runtime";
-import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	forInKeys,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 const IMGUR_UPLOAD_URL = "https://api.imgur.com/3/upload";
 const IMAGESHACK_UPLOAD_URL = "https://api.imageshack.com/v2/images";

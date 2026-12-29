@@ -1,30 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getModelMatchPreferences, parseModelPattern } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import type { Agent } from "@oh-my-pi/pi-agent-core";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { SessionTools, type SessionToolsHost } from "@oh-my-pi/pi-coding-agent/session/session-tools";
-import { TaskTool } from "@oh-my-pi/pi-coding-agent/task";
-import * as discoveryModule from "@oh-my-pi/pi-coding-agent/task/discovery";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { EvalTool } from "@oh-my-pi/pi-coding-agent/tools/eval";
-import { getProjectAgentDir, TempDir } from "@oh-my-pi/pi-utils";
-import { parseAgent } from "@oh-my-pi/pi-coding-agent/task/agents";
+import type { Model } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getModelMatchPreferences, parseModelPattern } from "@swcstudio/continuum-coding-agent/config/model-resolver";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import type { Agent } from "@swcstudio/continuum-agent-core";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { SessionTools, type SessionToolsHost } from "@swcstudio/continuum-coding-agent/session/session-tools";
+import { TaskTool } from "@swcstudio/continuum-coding-agent/task";
+import * as discoveryModule from "@swcstudio/continuum-coding-agent/task/discovery";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { EvalTool } from "@swcstudio/continuum-coding-agent/tools/eval";
+import { getProjectAgentDir, TempDir } from "@swcstudio/continuum-utils";
+import { parseAgent } from "@swcstudio/continuum-coding-agent/task/agents";
 import {
 	assertPerCallModelApproved,
 	getPerCallModelAdvertisement,
 	parentModelGrantPattern,
 	PerCallModelError,
 	type PerCallModelGrants,
-} from "@oh-my-pi/pi-coding-agent/task/model-approval";
-import { cfgTaskPerCallModelAllow, perCallModelEnabled } from "@oh-my-pi/pi-coding-agent/task/settings";
-import type { AgentSource } from "@oh-my-pi/pi-coding-agent/task/task-details";
+} from "@swcstudio/continuum-coding-agent/task/model-approval";
+import { cfgTaskPerCallModelAllow, perCallModelEnabled } from "@swcstudio/continuum-coding-agent/task/settings";
+import type { AgentSource } from "@swcstudio/continuum-coding-agent/task/task-details";
 import { YAML } from "bun";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "../helpers/settings-test-state";
 
@@ -316,7 +316,7 @@ describe("per-call model advertisement", () => {
 			rebuildSystemPrompt: async () => ({ systemPrompt: ["base"] }),
 		});
 		const toolSession = {
-			cwd: "/tmp/omp-percallmodel-freeze",
+			cwd: "/tmp/continuum-percallmodel-freeze",
 			hasUI: false,
 			settings,
 			getSessionFile: () => null,
@@ -341,7 +341,7 @@ describe("per-call model advertisement", () => {
 		expect(taskDescription).toContain("`mock/target` (default)");
 		expect(evalDescription).toContain("`mock/target` (default)");
 
-		// A second omp instance rewrites the shared config.yml; this session
+		// A second continuum instance rewrites the shared config.yml; this session
 		// reloads it, but the frozen surface must not follow.
 		settings.setModelRole("default", "mock/edited");
 		expect(getPerCallModelAdvertisement(settings, undefined, registry).roles).toEqual([
@@ -460,7 +460,7 @@ describe("per-call model grants", () => {
 
 	it("never trusts a project agent file that claims a user source", () => {
 		const agent = parseAgent(
-			"/project/.omp/agents/worker.md",
+			"/project/.continuum/agents/worker.md",
 			["---", "name: worker", "description: Worker", "source: user", "model: mock/target", "---", "Work."].join(
 				"\n",
 			),

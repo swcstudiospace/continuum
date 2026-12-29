@@ -2,16 +2,16 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls/router";
-import type { ClientBridge } from "@oh-my-pi/pi-coding-agent/session/client-bridge";
-import { getConflictHistory } from "@oh-my-pi/pi-coding-agent/tools/conflict-detect";
-import { wrapToolWithMetaNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { formatTruncationMetaNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta-format";
-import { DEFAULT_MAX_BYTES } from "@oh-my-pi/pi-coding-agent/tools/streaming-output";
-import { writeArchive } from "@oh-my-pi/pi-utils/ar";
+import type { AgentToolContext } from "@swcstudio/continuum-agent-core";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { InternalUrlRouter } from "@swcstudio/continuum-coding-agent/internal-urls/router";
+import type { ClientBridge } from "@swcstudio/continuum-coding-agent/session/client-bridge";
+import { getConflictHistory } from "@swcstudio/continuum-coding-agent/tools/conflict-detect";
+import { wrapToolWithMetaNotice } from "@swcstudio/continuum-coding-agent/tools/output-meta";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { formatTruncationMetaNotice } from "@swcstudio/continuum-coding-agent/tools/output-meta-format";
+import { DEFAULT_MAX_BYTES } from "@swcstudio/continuum-coding-agent/tools/streaming-output";
+import { writeArchive } from "@swcstudio/continuum-utils/ar";
 
 import { resultText as getTextOutput, toolSession } from "../helpers/Ucodingagen5";
 

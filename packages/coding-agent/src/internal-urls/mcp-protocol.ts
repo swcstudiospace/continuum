@@ -1,10 +1,10 @@
-import { untilAborted, withTimeout } from "@oh-my-pi/pi-utils";
+import { untilAborted, withTimeout } from "@swcstudio/continuum-utils";
 import { MCPManager, type MCPManagerApi } from "../mcp/manager";
 import { scopeMCPManager } from "../mcp/server-scope";
 import type { MCPElicitHandler, MCPResourceReadResult } from "../mcp/types";
 import mcpDoc from "../prompts/internal-urls/mcp.md" with { type: "text" };
 import type { InternalResource, InternalUrl, ProtocolHandler, ResolveContext, SchemeHost, SchemeSpec } from "./types";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export interface McpResourceReadOptions {
 	/** Match advertised resource URIs only, never URI templates. */
@@ -239,7 +239,7 @@ export class McpResourceNotFoundError extends Error {
  * URL forms:
  * - mcp:// (bare): lists connected servers' resources and URI templates
  * - mcp://<resource-uri> (e.g. mcp://test://notes, mcp://ibkr://portfolio/positions)
- * - A resource's native URI when its scheme has no OMP handler (e.g. ags://capabilities/current-host)
+ * - A resource's native URI when its scheme has no CONTINUUM handler (e.g. ags://capabilities/current-host)
  */
 export class McpProtocolHandler implements ProtocolHandler {
 	readonly scheme = "mcp";

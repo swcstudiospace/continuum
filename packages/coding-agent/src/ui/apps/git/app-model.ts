@@ -1,5 +1,5 @@
 /**
- * The `omp git` app: repository review in one screen. A header (the shown
+ * The `continuum git` app: repository review in one screen. A header (the shown
  * file, its `+a −d`, key hints or the latest status, the content kind, Stage
  * file, close), a toolbar (scope chip, change navigation, the view switch,
  * whitespace and wrap toggles), the diff pane, and the sidebar (the change
@@ -12,13 +12,13 @@
  * pane's hunk and line actions, and routes keys and the pointer to the pane
  * with the keyboard.
  */
-import { type Accessor, batch, type KeyEvent, type ScrollRequest, signal, untrack } from "@oh-my-pi/pi-tui";
-import type { MouseEvent } from "@oh-my-pi/pi-tui/driver/contract";
+import { type Accessor, batch, type KeyEvent, type ScrollRequest, signal, untrack } from "@swcstudio/continuum-tui";
+import type { MouseEvent } from "@swcstudio/continuum-tui/driver/contract";
 import { buildLineSelectionPatch, type HunkBlock, type WhitespaceMode } from "../../../cli/git-tui/model/diff-pane";
 import type { GitTuiHost } from "../../../cli/git-tui/model/git-tui";
 import type { SidebarAction } from "../../../cli/git-tui/model/sidebar";
 import type { ChangedFile, FileContents, GitTuiModel } from "../../../cli/git-tui/model/state";
-import { formatKey } from "@oh-my-pi/pi-tui/theme/keys";
+import { formatKey } from "@swcstudio/continuum-tui/theme/keys";
 import { DiffPaneModel, type HunkAction, type ViewMode } from "./diff-pane-model";
 import { buildDiffDocument } from "./document";
 import { SidebarModel } from "./sidebar-model";

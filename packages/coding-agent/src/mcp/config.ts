@@ -4,7 +4,7 @@
  * Uses the capability system to load MCP servers from multiple sources.
  */
 
-import { $env, $envExact, getMCPConfigPath, logger } from "@oh-my-pi/pi-utils";
+import { $env, $envExact, getMCPConfigPath, logger } from "@swcstudio/continuum-utils";
 import { mcpCapability } from "../capability/mcp";
 import type { EffectiveExtensionRoots, SourceMeta } from "../capability/types";
 import { isCommandConfigValue } from "../config/resolve-config-value";
@@ -17,7 +17,7 @@ import { cfgExaEnabled } from "../web/settings";
 import { readMCPConfigFile } from "./config-writer";
 import { builtinDropFor, type MCPDroppedServer, type MCPTransformContext } from "./transforms";
 import type { MCPConfigFile, MCPServerConfig } from "./types";
-import { type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Options for loading MCP configs */
 export interface LoadMCPConfigsOptions {

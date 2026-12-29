@@ -2,7 +2,7 @@
 // Type-Safe Key Identifiers
 // =============================================================================
 
-import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 type Letter =
 	| "a"

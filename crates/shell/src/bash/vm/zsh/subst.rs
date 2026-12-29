@@ -404,7 +404,7 @@ pub(super) fn call_math(
 /// else split at `IFS`.
 fn readoutput(ex: &mut Expander<'_, '_>, out: &[u8], qt: bool) -> X<Vec<Vec<u8>>> {
 	let mut end = out.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(end > 0 && at(out, end - 1) == b'\n') {
 			return Some(());
 		}
@@ -444,7 +444,7 @@ pub(super) fn parse_subst_string(s: &[u8]) -> Result<Vec<u8>, Option<Vec<u8>>> {
 	}
 	let mut out = Vec::with_capacity(v.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= v.len() {
 			return Some(());
 		}
@@ -518,7 +518,7 @@ pub fn prefork(
 	let asssub = flags & PREFORK_TYPESET != 0 && opt(ex, ZshOpt::Kshtypeset)?;
 	let shfileexp = opt(ex, ZshOpt::Shfileexpansion)?;
 	let mut node = 0;
-	omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
 		if node >= list.nodes.len() {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
@@ -548,7 +548,7 @@ pub fn prefork(
 	})?;
 	if shfileexp {
 		let mut node = 0;
-		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
 			if node >= list.nodes.len() {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -570,7 +570,7 @@ pub fn prefork(
 	let mut node = 0;
 	let mut keep = false;
 	let mut stop: Option<usize> = None;
-	omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
 		if node >= list.nodes.len() {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
@@ -597,7 +597,7 @@ pub fn prefork(
 			if !keep {
 				stop = Some(node + 1);
 			}
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(list
 					.nodes
 					.get_mut(node)
@@ -677,7 +677,7 @@ fn stringsubst(
 	// Process substitutions first.
 	let mut i = 0;
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if i >= list.node(n).len() {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
@@ -713,7 +713,7 @@ fn stringsubst(
 	}
 	let mut i = 0;
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if i >= list.node(n).len() {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
@@ -819,7 +819,7 @@ fn comsubst(
 	let (body, end, paren) = if c == STRING || c == QSTRING {
 		if at(&w, i + 1) == INPARMATH {
 			let mut depth = 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(depth > 0 && j < w.len()) {
 					return Some(());
 				}
@@ -856,7 +856,7 @@ fn comsubst(
 		text::skipparens(INPAR, OUTPAR, &w, &mut j);
 		(span(&w, i + 2, j.saturating_sub(1).max(i + 2)).to_vec(), j, true)
 	} else {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(j < w.len() && at(&w, j) != c) {
 				return Some(());
 			}
@@ -874,7 +874,7 @@ fn comsubst(
 	// `Nularg`s), so they are dropped here.
 	let mut b = Vec::with_capacity(body.len());
 	let mut k = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if k >= body.len() {
 			return Some(());
 		}
@@ -1001,7 +1001,7 @@ fn getoutputfile(ex: &mut Expander<'_, '_>, body: &[u8]) -> X<Vec<u8>> {
 	let prefix = params::getsparam(ex, b"TMPPREFIX")?.unwrap_or_else(|| BString::from("/tmp/zsh"));
 	let pid = u64::from(ex.k.shell_pid);
 	let mut name = None;
-	let _ = omp_continuum::try_each(0..64u64, |n| -> X<std::ops::ControlFlow<_>> {
+	let _ = continuum_kernel::try_each(0..64u64, |n| -> X<std::ops::ControlFlow<_>> {
 		let mut h = ((pid << 32) | n).wrapping_mul(0x9e37_79b9_7f4a_7c15);
 		let mut path = prefix.clone();
 		(0..6).for_each(|_| {
@@ -1109,7 +1109,7 @@ fn multsub(
 	if pf_flags & PREFORK_SPLIT != 0 {
 		let seps = params::seps(ex)?;
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= x.len() {
 				return Some(());
 			}
@@ -1125,7 +1125,7 @@ fn multsub(
 		let (mut inq, mut inp) = (false, 0i32);
 		let mut start = 0;
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= x.len() {
 				return Some(());
 			}
@@ -1155,7 +1155,7 @@ fn multsub(
 			if !inq && inp == 0 && seps.sep_at(&x, i) {
 				list.nodes.push(span(&x, start, i).to_vec());
 				let mut j = i + l;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(j < x.len() && seps.sep_at(&x, j)) {
 						return Some(());
 					}
@@ -1227,7 +1227,7 @@ pub fn filesub(ex: &mut Expander<'_, '_>, s: &mut Vec<u8>, assign: u32) -> X<()>
 		}
 	}
 	let mut from = 0;
-	omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
 		match tail(s, from)
 			.iter()
 			.position(|&c| c == b':')
@@ -1359,7 +1359,7 @@ pub fn filesubstr(ex: &mut Expander<'_, '_>, s: &mut Vec<u8>, assign: u32) -> X<
 		}
 	} else if at(s, 0) == EQUALS && opt(ex, ZshOpt::Equals)? && s.len() > 1 && at(s, 1) != INPAR {
 		let mut pp = 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if isend2(at(s, pp)) {
 				return Some(());
 			}
@@ -1674,7 +1674,7 @@ fn dopadding(
 	fn chars(x: &[u8], mb: bool) -> Vec<&[u8]> {
 		let mut v = Vec::new();
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= x.len() {
 				return Some(());
 			}
@@ -1786,7 +1786,7 @@ pub fn eltpcmp_coll(
 		return cmp0;
 	}
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < a.len() && i < b.len() && at(a, i) == at(b, i)) {
 			return Some(());
 		}
@@ -1808,7 +1808,7 @@ pub fn eltpcmp_coll(
 		}
 	}
 	if mul == 0 && (ca(ai).is_ascii_digit() || cb(bi).is_ascii_digit()) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(ai > 0 && ca(ai - 1).is_ascii_digit()) {
 				return Some(());
 			}
@@ -1822,21 +1822,21 @@ pub fn eltpcmp_coll(
 			1
 		};
 		if ca(ai).is_ascii_digit() && cb(bi).is_ascii_digit() {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if ca(ai) != b'0' {
 					return Some(());
 				}
 				ai += 1;
 				None
 			});
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if cb(bi) != b'0' {
 					return Some(());
 				}
 				bi += 1;
 				None
 			});
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(ca(ai).is_ascii_digit() && ca(ai) == cb(bi)) {
 					return Some(());
 				}
@@ -1847,7 +1847,7 @@ pub fn eltpcmp_coll(
 			if ca(ai).is_ascii_digit() || cb(bi).is_ascii_digit() {
 				let d = i32::from(ca(ai)) - i32::from(cb(bi));
 				let c = (mul * d).cmp(&0);
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(ca(ai).is_ascii_digit() && cb(bi).is_ascii_digit()) {
 						return Some(());
 					}
@@ -1986,7 +1986,7 @@ pub(super) fn do_getmatch(
 	let mut keep = true;
 	let mut out = Vec::with_capacity(vals.len());
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::try_each(vals.iter(), |v| -> X<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_each(vals.iter(), |v| -> X<std::ops::ControlFlow<_>> {
 			let mut caps = Captures::default();
 			let mut err: Option<Stop> = None;
 			let subject = v.clone();
@@ -2166,7 +2166,7 @@ fn paramsubst(
 			let mut escapes = false;
 			let mut tok_arg = false;
 			s += 1;
-			match omp_continuum::try_unfold(
+			match continuum_kernel::try_unfold(
 				|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 					let c = at(d, s);
 					if c == b')' || c == OUTPAR || c == 0 {
@@ -2353,7 +2353,7 @@ fn paramsubst(
 								)));
 							}
 							let mut k = s + text::charlen(d, s, mb);
-							if omp_continuum::unfold(|| {
+							if continuum_kernel::unfold(|| {
 								if k >= t {
 									return Some(std::ops::ControlFlow::Continue(()));
 								}
@@ -2383,7 +2383,7 @@ fn paramsubst(
 								)));
 							}
 							let mut k = s + text::charlen(d, s, mb);
-							if omp_continuum::unfold(|| {
+							if continuum_kernel::unfold(|| {
 								if k >= t {
 									return Some(std::ops::ControlFlow::Continue(()));
 								}
@@ -2434,75 +2434,79 @@ fn paramsubst(
 	let premul = premul.unwrap_or_else(|| b" ".to_vec());
 	let postmul = postmul.unwrap_or_else(|| b" ".to_vec());
 
-	match omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
-		let c = at(d, s);
-		if c == b'^' || c == HAT {
-			s += 1;
-			if matches!(at(d, s), b'^' | HAT) {
-				plan9 = false;
+	match continuum_kernel::try_unfold(
+		|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			let c = at(d, s);
+			if c == b'^' || c == HAT {
 				s += 1;
-			} else {
-				plan9 = true;
-			}
-		} else if c == b'=' || c == EQUALS {
-			s += 1;
-			if matches!(at(d, s), b'=' | EQUALS) {
-				spbreak = 0;
-				if nojoin < 2 {
-					nojoin = 0;
+				if matches!(at(d, s), b'^' | HAT) {
+					plan9 = false;
+					s += 1;
+				} else {
+					plan9 = true;
 				}
+			} else if c == b'=' || c == EQUALS {
 				s += 1;
-			} else {
-				spbreak = 2;
-				if nojoin < 2 {
-					nojoin = i32::from(ifs.as_ref().is_none_or(|i| i.is_empty()));
+				if matches!(at(d, s), b'=' | EQUALS) {
+					spbreak = 0;
+					if nojoin < 2 {
+						nojoin = 0;
+					}
+					s += 1;
+				} else {
+					spbreak = 2;
+					if nojoin < 2 {
+						nojoin = i32::from(ifs.as_ref().is_none_or(|i| i.is_empty()));
+					}
 				}
-			}
-		} else if (c == b'#' || c == POUND) && (inbrace || !opt(ex, ZshOpt::Posixidentifiers)?) && {
-			let cc = at(d, s + 1);
-			text::ident_end(d, s + 1, wide) != s + 1
-				|| matches!(cc, b'*' | STAR | b'@' | b'?' | QUEST | b'$' | STRING | QSTRING)
-				|| ((cc == b'#' || cc == POUND) && at(d, s + 2) == OUTBRACE)
-				|| is_dash(cc)
-				|| (cc == b':' && is_dash(at(d, s + 2)))
-				|| (isstring(cc) && matches!(at(d, s + 2), INBRACE | INPAR))
-		} {
-			getlen = 1 + whichlen;
-			s += 1;
-		} else if c == b'~' || c == TILDE {
-			s += 1;
-			if matches!(at(d, s), b'~' | TILDE) {
-				globsubst = 0;
+			} else if (c == b'#' || c == POUND)
+				&& (inbrace || !opt(ex, ZshOpt::Posixidentifiers)?)
+				&& {
+					let cc = at(d, s + 1);
+					text::ident_end(d, s + 1, wide) != s + 1
+						|| matches!(cc, b'*' | STAR | b'@' | b'?' | QUEST | b'$' | STRING | QSTRING)
+						|| ((cc == b'#' || cc == POUND) && at(d, s + 2) == OUTBRACE)
+						|| is_dash(cc)
+						|| (cc == b':' && is_dash(at(d, s + 2)))
+						|| (isstring(cc) && matches!(at(d, s + 2), INBRACE | INPAR))
+				} {
+				getlen = 1 + whichlen;
 				s += 1;
-			} else {
-				globsubst = 2;
-			}
-		} else if c == b'+' {
-			if text::ident_end(d, s + 1, wide) != s + 1
-				|| (aspar && isstring(at(d, s + 1)) && matches!(at(d, s + 2), INBRACE | INPAR))
-			{
-				chkset = true;
+			} else if c == b'~' || c == TILDE {
 				s += 1;
-			} else if !inbrace {
-				if let Some(c) = l.nodes.get_mut(n).and_then(|w| w.get_mut(aptr)) {
-					*c = b'$';
+				if matches!(at(d, s), b'~' | TILDE) {
+					globsubst = 0;
+					s += 1;
+				} else {
+					globsubst = 2;
 				}
-				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Some((
-					n,
-					aptr + 1,
-				))))));
+			} else if c == b'+' {
+				if text::ident_end(d, s + 1, wide) != s + 1
+					|| (aspar && isstring(at(d, s + 1)) && matches!(at(d, s + 2), INBRACE | INPAR))
+				{
+					chkset = true;
+					s += 1;
+				} else if !inbrace {
+					if let Some(c) = l.nodes.get_mut(n).and_then(|w| w.get_mut(aptr)) {
+						*c = b'$';
+					}
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Some((
+						n,
+						aptr + 1,
+					))))));
+				} else {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+						bad_subst(),
+					))));
+				}
+			} else if inbrace && is_null(c) && c != BNULL {
+				s += 1;
 			} else {
-				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
-					Err(bad_subst()),
-				)));
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
-		} else if inbrace && is_null(c) && c != BNULL {
-			s += 1;
-		} else {
-			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
-		}
-		Ok(std::ops::ControlFlow::Continue(()))
-	})? {
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
 		std::ops::ControlFlow::Continue(value) => value,
 		std::ops::ControlFlow::Break(value) => return value,
 	}
@@ -2548,7 +2552,7 @@ fn paramsubst(
 		if ps.val.first() == Some(&NULARG) {
 			ps.val.remove(0);
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(is_null(at(d, s))) {
 				return Some(());
 			}
@@ -2664,7 +2668,7 @@ fn paramsubst(
 	}
 	let _ = idbeg_pos;
 	// The parameter's value into val/aval, through further subscripts.
-	omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
 		if v.is_none() {
 			if !((inbrace || (!ksh && ps.vunset != 0)) && isbrack(at(src, sp))) {
 				return Ok(std::ops::ControlFlow::Break(()));
@@ -2767,7 +2771,7 @@ fn paramsubst(
 		idbeg = span(src, idbeg_pos.min(idend), idend).to_vec();
 	}
 	if inbrace {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(is_null(at(src, sp))) {
 				return Some(());
 			}
@@ -2783,7 +2787,7 @@ fn paramsubst(
 	let mut fstr_at = sp;
 	if inbrace {
 		let mut bct = 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if fstr_at >= src.len() {
 				return Some(());
 			}
@@ -2871,7 +2875,7 @@ fn paramsubst(
 			}
 			let mut body = tail(&sbody, k).to_vec();
 			let mut ptr = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(ptr < body.len() && at(&body, ptr) != b'/') {
 					return Some(());
 				}
@@ -3609,7 +3613,7 @@ fn finish_colon(
 				}
 				count -= 1;
 			}
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if count <= 0 {
 					return Some(());
 				}
@@ -3632,7 +3636,7 @@ fn finish_colon(
 			}
 			let mut b = 0;
 			let mut left = offset;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(b < v.len() && left > 0) {
 					return Some(());
 				}
@@ -3652,7 +3656,7 @@ fn finish_colon(
 					}
 				}
 				let mut e = b;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(e < v.len() && length > 0) {
 						return Some(());
 					}
@@ -4395,7 +4399,7 @@ fn simple_value(ex: &mut Expander<'_, '_>, word: &[u8]) -> X<Option<Vec<u8>>> {
 	let mut out = Vec::with_capacity(word.len() + 16);
 	let mut i = 0;
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if i >= word.len() {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
@@ -4407,7 +4411,7 @@ fn simple_value(ex: &mut Expander<'_, '_>, word: &[u8]) -> X<Option<Vec<u8>>> {
 				STRING => {
 					let start = i + 1;
 					let mut end = start;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(word
 							.get(end)
 							.is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_'))

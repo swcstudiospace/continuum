@@ -15,10 +15,10 @@
  * prompt, a chip docked on the top rule) and/or as a bar under the composer
  * (`bottomBar`, after a blank row when `bottomBarGap`).
  */
-import type { PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import type { BoxGlyphs, Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import type { PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import type { BoxGlyphs, Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Pre-styled status content a shape shows in its top chrome. */
 export interface ComposerStatusContent {

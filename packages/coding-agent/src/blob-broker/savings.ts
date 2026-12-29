@@ -1,8 +1,8 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getBlobsDir, isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { getBlobsDir, isEnoent, logger } from "@swcstudio/continuum-utils";
 import type { Settings } from "../config/settings";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** One request-level group of image references written to the provider wire. */
 export interface BlobBrokerSavingsRecord {
@@ -29,7 +29,7 @@ export interface BlobBrokerSavingsCounters {
 	readonly savedBytes: number;
 }
 
-/** Durable savings summary exposed by `omp images status`. */
+/** Durable savings summary exposed by `continuum images status`. */
 export interface BlobBrokerSavingsStatus extends BlobBrokerSavingsCounters {
 	readonly journalPath: string;
 	readonly byDestination: Readonly<Record<string, BlobBrokerSavingsCounters>>;

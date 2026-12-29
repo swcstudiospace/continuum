@@ -4,14 +4,22 @@ import {
 	readImageFromClipboard as nativeReadImageFromClipboard,
 	readMacFileUrlsFromClipboard as nativeReadMacFileUrlsFromClipboard,
 	readTextFromClipboard as nativeReadTextFromClipboard,
-} from "@oh-my-pi/pi-natives/clipboard";
-import { OMP_RICHTEXT_MIME } from "../atoms/clipboard";
-import { isSsh } from "@oh-my-pi/pi-tui/driver/mux/detect";
-import { activeTerminalDriver, writeTerminalSequence } from "@oh-my-pi/pi-tui/driver/session";
-import { isWsl } from "@oh-my-pi/pi-utils";
-import * as logger from "@oh-my-pi/pi-utils/logger";
-import { SUPPORTED_IMAGE_MIME_TYPES } from "@oh-my-pi/pi-utils/mime";
-import { type Break, type Returned, BREAK, each, firstAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-natives/clipboard";
+import { CONTINUUM_RICHTEXT_MIME } from "../atoms/clipboard";
+import { isSsh } from "@swcstudio/continuum-tui/driver/mux/detect";
+import { activeTerminalDriver, writeTerminalSequence } from "@swcstudio/continuum-tui/driver/session";
+import { isWsl } from "@swcstudio/continuum-utils";
+import * as logger from "@swcstudio/continuum-utils/logger";
+import { SUPPORTED_IMAGE_MIME_TYPES } from "@swcstudio/continuum-utils/mime";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	firstAsync,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 type SpawnCaptureOptions = { input?: string; timeoutMs?: number };
 
@@ -140,7 +148,7 @@ function copyThroughTerminal(
 			[
 				["text/plain", text],
 				["text/html", options?.html],
-				[OMP_RICHTEXT_MIME, options?.richText],
+				[CONTINUUM_RICHTEXT_MIME, options?.richText],
 			] as const,
 			([mime, data]) => {
 				if (data === undefined) return;

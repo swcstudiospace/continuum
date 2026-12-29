@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { withFileMutationQueue } from "@oh-my-pi/pi-coding-agent/extensibility/legacy-pi-coding-agent-shim";
+import { withFileMutationQueue } from "@swcstudio/continuum-coding-agent/extensibility/legacy-pi-coding-agent-shim";
 
 const SERIAL = ["start:op1", "end:op1", "start:op2", "end:op2"];
 
@@ -32,7 +32,7 @@ async function runBlockedPair(first: string, second: string, firstThrows = false
 describe("legacy shim withFileMutationQueue export", () => {
 	let tmpDir: string;
 	beforeEach(async () => {
-		tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-file-mutation-queue-"));
+		tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-file-mutation-queue-"));
 	});
 	afterEach(async () => {
 		await fs.rm(tmpDir, { recursive: true, force: true });

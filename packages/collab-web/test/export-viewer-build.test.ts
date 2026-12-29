@@ -2,13 +2,13 @@ import { afterAll, beforeAll, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { createContext, runInContext, runInNewContext } from "node:vm";
-import { HTMLElement, parseHTML } from "@oh-my-pi/pi-utils/dom";
-import { Marked } from "@oh-my-pi/pi-utils/marked";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
+import { HTMLElement, parseHTML } from "@swcstudio/continuum-utils/dom";
+import { Marked } from "@swcstudio/continuum-utils/marked";
+import { TempDir } from "@swcstudio/continuum-utils/temp";
 import { buildExportViewer, type ExportViewerMetadata } from "../scripts/build-export-viewer";
 import { assistant, message, TIMESTAMP } from "./helpers/Ucollabweb1";
 
-const temp = TempDir.createSync("omp-export-viewer-build-");
+const temp = TempDir.createSync("continuum-export-viewer-build-");
 const outDir = temp.path();
 const output = (name: string) => Bun.file(path.join(outDir, name));
 const contentAddressed = (digit: string) => `export-viewer-${digit.repeat(64)}.js`;
@@ -50,7 +50,7 @@ it.each(["Markdown", "Highlight", "initialization"])("reports %s failures as sta
 	const initError = new Error("<img src=x>");
 	let mutations = 0;
 	runInNewContext(source, {
-		ompMarkdown: failure === "Markdown" ? undefined : { Marked },
+		continuumMarkdown: failure === "Markdown" ? undefined : { Marked },
 		hljs: failure === "Highlight" ? undefined : hljs,
 		document: {
 			getElementById: (id: string) => (id === "viewer-status" ? status : null),
@@ -92,7 +92,7 @@ it("shares Markdown and highlighting with real tool cards without leaking math i
 	const context = createContext({
 		window,
 		document,
-		ompMarkdown: { Marked },
+		continuumMarkdown: { Marked },
 		hljs,
 		matchMedia,
 		URL,
@@ -107,7 +107,7 @@ it("shares Markdown and highlighting with real tool cards without leaking math i
 		navigator: window.navigator,
 		HTMLElement: class extends HTMLElement {
 			constructor() {
-				super("omp-tool-view", document);
+				super("continuum-tool-view", document);
 			}
 		},
 		customElements: { get: elements.get.bind(elements), define: elements.set.bind(elements) },
@@ -122,9 +122,9 @@ it("shares Markdown and highlighting with real tool cards without leaking math i
 	runInContext(source, context);
 	const status = document.getElementById("viewer-status");
 	expect(status, status?.textContent ?? "").toBeNull();
-	expect(document.getElementById("custom-theme")?.previousElementSibling?.getAttribute("data-omp-export-viewer")).toBe(
-		"",
-	);
+	expect(
+		document.getElementById("custom-theme")?.previousElementSibling?.getAttribute("data-continuum-export-viewer"),
+	).toBe("");
 	const transcript = document.querySelector(".assistant-message");
 	expect(transcript?.textContent).toContain("$x^2$");
 	expect(transcript?.querySelector("math")).toBeNull();
@@ -143,7 +143,7 @@ it("shares Markdown and highlighting with real tool cards without leaking math i
 	context.toolPayload = JSON.stringify(payload);
 	runInContext(
 		`
-		const tool = new (customElements.get("omp-tool-view"))();
+		const tool = new (customElements.get("continuum-tool-view"))();
 		tool.setAttribute("payload", toolPayload);
 		document.body.appendChild(tool);
 		tool.connectedCallback();
@@ -152,8 +152,8 @@ it("shares Markdown and highlighting with real tool cards without leaking math i
 	);
 	try {
 		flush();
-		expect(document.querySelector("omp-tool-view .tr-md math")).not.toBeNull();
-		expect(document.querySelector("omp-tool-view .shared-highlight")?.textContent).toBe(code);
+		expect(document.querySelector("continuum-tool-view .tr-md math")).not.toBeNull();
+		expect(document.querySelector("continuum-tool-view .shared-highlight")?.textContent).toBe(code);
 		expect(new Marked().parse(tex, { async: false })).toBe(`<p>${tex}</p>\n`);
 	} finally {
 		runInContext("tool.remove(); tool.disconnectedCallback();", context);

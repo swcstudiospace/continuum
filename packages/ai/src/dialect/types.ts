@@ -1,8 +1,8 @@
-import type { Dialect as CatalogDialect } from "@oh-my-pi/pi-catalog/identity";
+import type { Dialect as CatalogDialect } from "@swcstudio/continuum-catalog/identity";
 import type { Context, Message, ToolCall } from "../types";
 import type { MarkupOpener } from "./markup";
 
-export type { Dialect } from "@oh-my-pi/pi-catalog/identity";
+export type { Dialect } from "@swcstudio/continuum-catalog/identity";
 
 export type InbandScanEvent =
 	| { type: "text"; text: string }

@@ -25,7 +25,7 @@ import {
 } from "../ui";
 import { REQUEST_COST_COLUMN, RequestTable } from "../ui/RequestTable";
 import "./errors.css";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export interface ErrorsRouteProps {
 	active: boolean;

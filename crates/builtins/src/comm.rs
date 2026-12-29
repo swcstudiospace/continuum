@@ -12,7 +12,7 @@ use std::{
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use icu_collator::CollatorBorrowed;
-use omp_vfs::BlockingFs;
+use continuum_vfs::BlockingFs;
 use uucore::{display::Quotable, line_ending::LineEnding};
 
 use crate::{
@@ -124,15 +124,15 @@ fn files_identical(fs: &BlockingFs, path1: &Path, path2: &Path) -> io::Result<bo
 	let mut b = BufReader::new(fs.open(path2)?);
 	let mut ba = [0; 8192];
 	let mut bb = [0; 8192];
-	return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
-		let na = omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		let na = continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			match a.read(&mut ba) {
 				Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
 				r => return Ok(std::ops::ControlFlow::Break(r?)),
 			}
 			Ok(std::ops::ControlFlow::Continue(()))
 		})?;
-		let nb = omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		let nb = continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			match b.read(&mut bb) {
 				Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
 				r => return Ok(std::ops::ControlFlow::Break(r?)),
@@ -186,7 +186,7 @@ fn compare(
 		OrderChecker::new(FileNumber::Two, explicit),
 	);
 	let mut delayed_error = false;
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
 		if !(na != 0 || nb != 0) {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}

@@ -11,7 +11,7 @@
 
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
-use omp_xfs::{
+use continuum_xfs::{
 	Fs,
 	glob::{self, GlobOptions},
 	grep::{self, Engine, GrepOptions},
@@ -39,7 +39,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Args {
 		root:        PathBuf::new(),
 	};
 	let mut operands = Vec::new();
-	omp_continuum::unfold(|| match args.next() {
+	continuum_kernel::unfold(|| match args.next() {
 		Some(arg) => {
 			let mut value = || {
 				args
@@ -74,7 +74,7 @@ async fn bench(summary: &str, run: impl AsyncFn()) {
 		.and_then(|v| v.parse().ok())
 		.unwrap_or(10);
 	let mut times = Vec::with_capacity(runs.max(1));
-	omp_continuum::for_each_async(0..runs.max(1), async |_| {
+	continuum_kernel::for_each_async(0..runs.max(1), async |_| {
 		let start = Instant::now();
 		run().await;
 		times.push(start.elapsed().as_secs_f64() * 1e3);

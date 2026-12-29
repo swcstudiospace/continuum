@@ -146,7 +146,7 @@ fn fit(d: &[u8], mut remw: i64, cs: Charset, out: &mut Vec<u8>) -> i64 {
 		return remw - w;
 	}
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(remw > 0 && i < d.len()) {
 			return Some(());
 		}
@@ -168,7 +168,7 @@ impl CdState {
 	fn set_strs(&self, s: usize) -> Vec<usize> {
 		let mut v = Vec::new();
 		let mut p = self.sets[s].strs;
-		omp_continuum::unfold(|| match p {
+		continuum_kernel::unfold(|| match p {
 			Some(i) => {
 				v.push(i);
 				p = self.strs[i].next;
@@ -308,14 +308,14 @@ impl CdState {
 					self.strs[gs].kind = 2;
 					let mut gp = self.strs[str].other;
 					self.strs[gs].other = None;
-					omp_continuum::unfold(|| match gp {
+					continuum_kernel::unfold(|| match gp {
 						Some(g) => {
 							let gn = self.strs[g].other;
 							self.strs[g].other = None;
 							// Insert `g` before the first narrower-or-equal one.
 							let mut prev: Option<usize> = None;
 							let mut cur = Some(gs);
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if let Some(c) = cur
 									&& self.strs[c].width > self.strs[g].width
 								{
@@ -338,7 +338,7 @@ impl CdState {
 					});
 					let mut i = 0;
 					let mut p = Some(gs);
-					omp_continuum::unfold(|| match p {
+					continuum_kernel::unfold(|| match p {
 						Some(g) => {
 							if self.strs[g].width > wids[i] {
 								wids[i] = self.strs[g].width;
@@ -375,7 +375,7 @@ impl CdState {
 			let desc = |s: &Self, i: Option<usize>| s.strs[i.expect("set")].desc.clone();
 			let mut i = preplines;
 			let mut p = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if i <= 1 {
 					return Some(());
 				}
@@ -387,7 +387,7 @@ impl CdState {
 				}
 				let mut j = i as i64 - 2;
 				q += 1;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if j <= 0 {
 						return Some(());
 					}
@@ -518,7 +518,7 @@ impl CdState {
 	fn run_strs(&self, head: Option<usize>) -> Vec<usize> {
 		let mut v = Vec::new();
 		let mut p = head;
-		omp_continuum::unfold(|| match p {
+		continuum_kernel::unfold(|| match p {
 			Some(i) => {
 				v.push(i);
 				p = self.strs[i].run;
@@ -575,94 +575,95 @@ fn cd_init(
 	};
 	// zsh drops its old state before parsing (`cd_parsed = 0`).
 	save::<CdState>(ctx, MiscKey::ZshCompDescribe, None);
-	let early = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Option<_>>, Need> {
-		let Some(a) = args.first() else {
-			return Ok(std::ops::ControlFlow::Break(None));
-		};
-		let set = st.sets.len();
-		st.sets
-			.push(Cdset { opts: Vec::new(), strs: None, count: 0, desc: 0 });
-		let Some(ap) = get_user_var(ctx, failed, a)? else {
-			return warn(ctx, format!("invalid argument: {}", BStr::new(a)))
-				.map(|o| std::ops::ControlFlow::Break(Some(o)));
-		};
-		let mut prev: Option<usize> = None;
-		let first = st.strs.len();
-		IntoIterator::into_iter(&ap).for_each(|e| {
-			// The first unescaped colon.
-			let mut t = 0;
-			omp_continuum::unfold(|| {
-				if !(t < e.len() && e[t] != b':') {
-					return Some(());
-				}
-				if e[t] == b'\\' && t + 1 < e.len() {
-					t += 1;
-				}
-				t += 1;
-				None
-			});
-			let desc = (t < e.len()).then(|| rembslash(&e[t + 1..]));
-			let s = rembslash(&e[..t.min(e.len())]);
-			let i = st.strs.len();
-			st.strs.push(Cdstr {
-				next: None,
-				len: s.len(),
-				width: nicewidth(&s, cs),
-				mat: s.clone(),
-				str: s,
-				desc,
-				sortstr: BString::default(),
-				other: None,
-				kind: 0,
-				set,
-				run: None,
-			});
-			if let Some(p) = prev {
-				st.strs[p].next = Some(i);
-			} else {
-				st.sets[set].strs = Some(i);
-			}
-			prev = Some(i);
-		});
-		args = &args[1..];
-		if let Some(a) = args.first()
-			&& !a.starts_with(b"-")
-		{
+	let early =
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<Option<_>>, Need> {
+			let Some(a) = args.first() else {
+				return Ok(std::ops::ControlFlow::Break(None));
+			};
+			let set = st.sets.len();
+			st.sets
+				.push(Cdset { opts: Vec::new(), strs: None, count: 0, desc: 0 });
 			let Some(ap) = get_user_var(ctx, failed, a)? else {
 				return warn(ctx, format!("invalid argument: {}", BStr::new(a)))
 					.map(|o| std::ops::ControlFlow::Break(Some(o)));
 			};
-			(first..st.strs.len()).zip(ap).for_each(|(i, m)| {
-				st.strs[i].mat = m;
+			let mut prev: Option<usize> = None;
+			let first = st.strs.len();
+			IntoIterator::into_iter(&ap).for_each(|e| {
+				// The first unescaped colon.
+				let mut t = 0;
+				continuum_kernel::unfold(|| {
+					if !(t < e.len() && e[t] != b':') {
+						return Some(());
+					}
+					if e[t] == b'\\' && t + 1 < e.len() {
+						t += 1;
+					}
+					t += 1;
+					None
+				});
+				let desc = (t < e.len()).then(|| rembslash(&e[t + 1..]));
+				let s = rembslash(&e[..t.min(e.len())]);
+				let i = st.strs.len();
+				st.strs.push(Cdstr {
+					next: None,
+					len: s.len(),
+					width: nicewidth(&s, cs),
+					mat: s.clone(),
+					str: s,
+					desc,
+					sortstr: BString::default(),
+					other: None,
+					kind: 0,
+					set,
+					run: None,
+				});
+				if let Some(p) = prev {
+					st.strs[p].next = Some(i);
+				} else {
+					st.sets[set].strs = Some(i);
+				}
+				prev = Some(i);
 			});
 			args = &args[1..];
-		}
-		if !hide.is_empty() {
-			(first..st.strs.len()).for_each(|i| {
-				let s = &mut st.strs[i].str;
-				if hide.len() > 1 && s.starts_with(b"--") {
-					s.drain(..2);
-				} else if s.first().is_some_and(|&c| c == b'-' || c == b'+') {
-					s.drain(..1);
-				}
-			});
-		}
-		let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
-		let mut o = args[..end].to_vec();
-		if let Some(x) = opts {
-			o.extend_from_slice(x);
-		}
-		st.sets[set].opts = o;
-		args = &args[(end + 1).min(args.len())..];
-		Ok(std::ops::ControlFlow::Continue(()))
-	})?;
+			if let Some(a) = args.first()
+				&& !a.starts_with(b"-")
+			{
+				let Some(ap) = get_user_var(ctx, failed, a)? else {
+					return warn(ctx, format!("invalid argument: {}", BStr::new(a)))
+						.map(|o| std::ops::ControlFlow::Break(Some(o)));
+				};
+				(first..st.strs.len()).zip(ap).for_each(|(i, m)| {
+					st.strs[i].mat = m;
+				});
+				args = &args[1..];
+			}
+			if !hide.is_empty() {
+				(first..st.strs.len()).for_each(|i| {
+					let s = &mut st.strs[i].str;
+					if hide.len() > 1 && s.starts_with(b"--") {
+						s.drain(..2);
+					} else if s.first().is_some_and(|&c| c == b'-' || c == b'+') {
+						s.drain(..1);
+					}
+				});
+			}
+			let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+			let mut o = args[..end].to_vec();
+			if let Some(x) = opts {
+				o.extend_from_slice(x);
+			}
+			st.sets[set].opts = o;
+			args = &args[(end + 1).min(args.len())..];
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	if let Some(outcome) = early {
 		return Ok(outcome);
 	}
 	if disp && grp {
 		let coll = collator_in(&mut ctx.k.root, ctx.cx.store, ctx.vp);
 		let mut mg = columns;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			st.group(mg);
 			mg = st.maxg - 1;
 			st.calc(cs);
@@ -729,7 +730,7 @@ fn cd_get(ctx: &mut Ctx<'_, '_>, failed: &mut bool, mut st: CdState, params: &[B
 				let pad = st.premaxw - s.width + CM_SPACE;
 				buf.extend(std::iter::repeat_n(b' ', pad.max(0) as usize));
 				let mut remw = columns - st.premaxw - st.swidth - 3;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(remw < 0 && columns != 0) {
 						return Some(());
 					}

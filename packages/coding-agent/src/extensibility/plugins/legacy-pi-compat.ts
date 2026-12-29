@@ -17,7 +17,7 @@ import {
 	logger,
 	relativePathWithinNormalizedRoot,
 	stripWindowsExtendedLengthPathPrefix,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { registerPluginCacheInvalidator } from "../../discovery/helpers";
 import { assertBunCanImport } from "../module-path";
 import {
@@ -33,9 +33,9 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
-const USE_BUNDLED_PI_MODULES = isCompiledBinary() || Boolean(process.env.PI_BUNDLED);
+const USE_BUNDLED_PI_MODULES = isCompiledBinary() || Boolean(process.env.CONTINUUM_BUNDLED);
 
 // === Bundled host modules (issue #3423) ===
 //
@@ -46,14 +46,14 @@ const USE_BUNDLED_PI_MODULES = isCompiledBinary() || Boolean(process.env.PI_BUND
 // transitive imports inside runtime-loaded extensions.
 //
 // Compiled binaries and npm bundles retain lazy loaders for host packages and
-// serve requested surfaces through `omp-legacy-pi-bundled:<key>` synthetic modules.
+// serve requested surfaces through `continuum-legacy-pi-bundled:<key>` synthetic modules.
 // `scripts/legacy-pi-virtual-module.ts` derives literal dynamic-import edges
 // from current package exports inside a Bun build plugin: no generated source
 // or duplicate key list exists on disk. Deferring each host module evaluation
 // avoids cycles with an extension-loading command that is itself in the
 // retained package graph.
-const BUNDLED_VIRTUAL_SCHEME = "omp-legacy-pi-bundled:";
-const BUNDLED_VIRTUAL_NAMESPACE = "omp-legacy-pi-bundled";
+const BUNDLED_VIRTUAL_SCHEME = "continuum-legacy-pi-bundled:";
+const BUNDLED_VIRTUAL_NAMESPACE = "continuum-legacy-pi-bundled";
 const TYPEBOX_BUNDLED_MODULE_KEY = "typebox";
 
 type BundledModule = Readonly<Record<string, unknown>>;
@@ -663,9 +663,9 @@ function getExtensionParseCacheDb(): Database | null {
 		try {
 			if (fs.statSync(cachePath).size > EXTENSION_PARSE_CACHE_MAX_BYTES) {
 				// Remove the full WAL set, not just the main db. A leftover
-				// `-wal`/`-shm` pair still owned by a concurrent omp process is
+				// `-wal`/`-shm` pair still owned by a concurrent continuum process is
 				// adopted by this fresh connection; when that `-wal` has
-				// uncheckpointed frames (the normal case while another omp is
+				// uncheckpointed frames (the normal case while another continuum is
 				// writing its own cache entries), `journal_mode=WAL` fails with
 				// SQLITE_IOERR — disabling the parse cache for the whole process
 				// and forcing a reparse of every extension on startup. See #9549.
@@ -682,7 +682,7 @@ function getExtensionParseCacheDb(): Database | null {
 		// `PRAGMA journal_mode=WAL`, which takes an exclusive lock during WAL
 		// recovery). See #2421. WAL + synchronous=NORMAL avoids the per-entry
 		// journal create/delete + fsync churn that serialized this cache behind
-		// concurrent omp startups and blocked the event loop for ~20s (#9549).
+		// concurrent continuum startups and blocked the event loop for ~20s (#9549).
 		db.run(`PRAGMA busy_timeout = ${getDbBusyTimeoutMs()}`);
 		db.run("PRAGMA journal_mode=WAL");
 		db.run("PRAGMA synchronous=NORMAL");
@@ -859,11 +859,13 @@ let bundledModuleLoadersPromise: Promise<BundledModuleLoaders> | null = null;
 /** Load the build-supplied registry without evaluating unrelated host modules. */
 function ensureBundledModuleLoadersLoaded(): Promise<BundledModuleLoaders> {
 	if (!USE_BUNDLED_PI_MODULES) {
-		return Promise.reject(new Error("omp:legacy-pi-shim: bundled modules are only available in bundled mode"));
+		return Promise.reject(new Error("continuum:legacy-pi-shim: bundled modules are only available in bundled mode"));
 	}
 	if (!bundledModuleLoadersPromise) {
 		// This virtual module exists only in compiled/npm builds; source mode cannot import it statically.
-		bundledModuleLoadersPromise = import("omp-legacy-pi-modules").then(module => module.BUNDLED_PI_MODULE_LOADERS);
+		bundledModuleLoadersPromise = import("continuum-legacy-pi-modules").then(
+			module => module.BUNDLED_PI_MODULE_LOADERS,
+		);
 	}
 	return bundledModuleLoadersPromise;
 }
@@ -874,7 +876,7 @@ async function loadBundledModule(moduleKey: string): Promise<BundledModule> {
 	const loaders = await ensureBundledModuleLoadersLoaded();
 	const loader = loaders[moduleKey];
 	if (!loader) {
-		throw new Error(`omp:legacy-pi-shim: no bundled module registered for ${moduleKey}`);
+		throw new Error(`continuum:legacy-pi-shim: no bundled module registered for ${moduleKey}`);
 	}
 	const module = await loader();
 	loadedBundledModules[moduleKey] = module;
@@ -903,53 +905,80 @@ function resolveBundledVirtualSpecifier(specifier: string): BundledVirtualResolv
 		? specifier.slice(BUNDLED_VIRTUAL_SCHEME.length)
 		: specifier;
 	if (!registryKey) {
-		throw new Error("omp:legacy-pi-shim: bundled virtual specifier has no registry key");
+		throw new Error("continuum:legacy-pi-shim: bundled virtual specifier has no registry key");
 	}
 	return { path: registryKey, namespace: BUNDLED_VIRTUAL_NAMESPACE };
 }
 
 // Canonical scope for in-process pi packages. Plugins published against any of
 // the aliased scopes below (mariozechner's original publish, earendil-works'
-// fork, or the canonical @oh-my-pi scope itself) are remapped to this scope and
-// resolved against the bundled copy that ships inside the omp binary. This
+// fork, or the canonical @swcstudio scope itself) are remapped to this scope and
+// resolved against the bundled copy that ships inside the continuum binary. This
 // keeps plugins running against the exact runtime state of the host (single
 // module registry, single tool registry, etc.) regardless of which historical
 // scope name they happened to declare in their peerDependencies.
-const CANONICAL_PI_SCOPE = "@oh-my-pi";
+const CANONICAL_PI_SCOPE = "@swcstudio";
 
 // Scopes that have historically been used to publish (or alias) internal host
-// packages. `@oh-my-pi` is intentionally included so direct
+// packages. `@swcstudio` is intentionally included so direct
 // canonical imports still pass through the same host-bundled package resolution
 // path instead of pulling a duplicate copy from plugin node_modules.
-const PI_SCOPE_ALIASES = ["oh-my-pi", "mariozechner", "earendil-works"] as const;
+const PI_SCOPE_ALIASES = ["swcstudio", "oh-my-pi", "mariozechner", "earendil-works"] as const; // rename:keep
 
-// Internal host package basenames bundled inside the omp binary.
+// Internal host package basenames bundled inside the continuum binary.
 const PI_PACKAGE_NAMES = [
-	"pi-agent-core",
-	"pi-ai",
-	"pi-catalog",
-	"pi-coding-agent",
-	"pi-natives",
-	"pi-tui",
-	"pi-utils",
-	"omptype",
+	"continuum-agent-core",
+	"continuum-ai",
+	"continuum-catalog",
+	"continuum-coding-agent",
+	"continuum-natives",
+	"continuum-tui",
+	"continuum-utils",
+	"continuum-schema",
+	"continuum-kernel",
+	"continuum-stats",
+	// Names extensions written for omp/pi still import. rename:keep
+	"pi-agent-core", // rename:keep
+	"pi-ai", // rename:keep
+	"pi-catalog", // rename:keep
+	"pi-coding-agent", // rename:keep
+	"pi-natives", // rename:keep
+	"pi-tui", // rename:keep
+	"pi-utils", // rename:keep
+	"omptype", // rename:keep
+	"pi-continuum", // rename:keep
+	"omp-stats", // rename:keep
 ] as const;
 
+/** Old package basenames mapped to the host package that now provides them. */
+const LEGACY_PI_BASENAMES: Readonly<Record<string, string>> = {
+	"pi-agent-core": "continuum-agent-core", // rename:keep
+	"pi-ai": "continuum-ai", // rename:keep
+	"pi-catalog": "continuum-catalog", // rename:keep
+	"pi-coding-agent": "continuum-coding-agent", // rename:keep
+	"pi-natives": "continuum-natives", // rename:keep
+	"pi-tui": "continuum-tui", // rename:keep
+	"pi-utils": "continuum-utils", // rename:keep
+	omptype: "continuum-schema", // rename:keep
+	"pi-continuum": "continuum-kernel", // rename:keep
+	"omp-stats": "continuum-stats", // rename:keep
+};
+
 /**
- * Upstream pi-tui under a foreign scope: its component API is gone (`@oh-my-pi/pi-tui` is the
+ * Upstream pi-tui under a foreign scope: its component API is gone (`@swcstudio/continuum-tui` is the
  * reactive rewrite), so an extension importing it cannot load. {@link assertNoPiTuiImport} names
  * the replacement instead of aliasing the import onto a package with another API.
  */
 const PI_TUI_SPECIFIER = new RegExp(
-	`^@(?:${PI_SCOPE_ALIASES.filter(scope => scope !== "oh-my-pi").join("|")})/pi-tui(?:/.*)?$`,
+	`^@(?:${PI_SCOPE_ALIASES.filter(scope => scope !== "swcstudio" && scope !== "oh-my-pi").join("|")})/pi-tui(?:/.*)?$`, // rename:keep
 );
 
 /** Docs section describing the pi-tui → pi-tui migration. */
 export const PI_TUI_MIGRATION_DOC = "docs/extensions.md#migrating-from-pi-tui";
 
 /**
- * An extension module imports upstream pi-tui, or an `@oh-my-pi/pi-tui` subpath of the old API the
- * host package no longer provides, either way an API omp no longer has.
+ * An extension module imports upstream pi-tui, or an `@swcstudio/continuum-tui` subpath of the old API the
+ * host package no longer provides, either way an API continuum no longer has.
  */
 export class PiTuiImportError extends Error {
 	constructor(
@@ -958,9 +987,9 @@ export class PiTuiImportError extends Error {
 	) {
 		super(
 			`${importerPath} imports "${specifier}", which Continuum no longer provides: its component API was ` +
-				`replaced by the reactive @oh-my-pi/pi-tui. Return pi-tui nodes (JSX from "@oh-my-pi/pi-tui") or a { render(width): string[] } ` +
+				`replaced by the reactive @swcstudio/continuum-tui. Return pi-tui nodes (JSX from "@swcstudio/continuum-tui") or a { render(width): string[] } ` +
 				`rows object from renderers, ctx.ui.custom and ctx.ui.setWidget; replace ctx.ui.setEditorComponent ` +
-				`with the ctx.ui.composer hooks; import Theme types from "@oh-my-pi/pi-coding-agent". ` +
+				`with the ctx.ui.composer hooks; import Theme types from "@swcstudio/continuum-coding-agent". ` +
 				`See ${PI_TUI_MIGRATION_DOC}.`,
 		);
 		this.name = "PiTuiImportError";
@@ -972,11 +1001,11 @@ function assertNoPiTuiImport(specifier: string, importerPath: string): void {
 	if (PI_TUI_SPECIFIER.test(specifier)) throw new PiTuiImportError(specifier, importerPath);
 }
 
-const HOST_PI_TUI_SUBPATH_PREFIX = `${CANONICAL_PI_SCOPE}/pi-tui/`;
+const HOST_PI_TUI_SUBPATH_PREFIX = `${CANONICAL_PI_SCOPE}/continuum-tui/`;
 
 /**
  * Throw {@link PiTuiImportError} when the host failed to resolve `remappedSpecifier`, an
- * `@oh-my-pi/pi-tui` subpath. Falling through to the extension's own resolution would load an
+ * `@swcstudio/continuum-tui` subpath. Falling through to the extension's own resolution would load an
  * alternate (old-API) pi-tui copy or surface a raw resolver error naming an unrelated package.
  */
 function assertHostPiTuiSubpathResolved(remappedSpecifier: string, specifier: string, importerPath: string): void {
@@ -993,17 +1022,17 @@ const PI_PACKAGE_ALTERNATION = PI_PACKAGE_NAMES.join("|");
 // bundled copy. Entries ending in `/` rewrite the whole subtree; add new
 // `pkg/from -> pkg/to` pairs whenever an upstream-only subpath breaks resolution.
 const PI_SUBPATH_REMAPS: ReadonlyMap<string, string> = new Map<string, string>([
-	["pi-ai/utils/oauth", "pi-ai/oauth"],
-	["pi-ai/utils/oauth/", "pi-ai/oauth/"],
-	["pi-ai/compat", "pi-ai"],
+	["continuum-ai/utils/oauth", "continuum-ai/oauth"],
+	["continuum-ai/utils/oauth/", "continuum-ai/oauth/"],
+	["continuum-ai/compat", "continuum-ai"],
 	// Helpers the old pi-tui carried that are no part of the UI: they kept their exports and moved.
-	["pi-tui/thinking", "pi-coding-agent/thinking/levels"],
-	["pi-tui/fuzzy", "pi-coding-agent/utils/fuzzy"],
-	["pi-tui/lang-from-path", "pi-coding-agent/utils/lang-from-path"],
-	["pi-tui/ttyid", "pi-coding-agent/utils/ttyid"],
-	["pi-tui/vim", "pi-coding-agent/ui/composer/vim"],
-	["pi-tui/loop-sampler", "pi-tui/diag/loop-sampler"],
-	["pi-tui/loop-watchdog", "pi-tui/diag/loop-watchdog"],
+	["continuum-tui/thinking", "continuum-coding-agent/thinking/levels"],
+	["continuum-tui/fuzzy", "continuum-coding-agent/utils/fuzzy"],
+	["continuum-tui/lang-from-path", "continuum-coding-agent/utils/lang-from-path"],
+	["continuum-tui/ttyid", "continuum-coding-agent/utils/ttyid"],
+	["continuum-tui/vim", "continuum-coding-agent/ui/composer/vim"],
+	["continuum-tui/loop-sampler", "continuum-tui/diag/loop-sampler"],
+	["continuum-tui/loop-watchdog", "continuum-tui/diag/loop-watchdog"],
 ]);
 
 function remapLegacyPiSubpath(rest: string): string {
@@ -1056,28 +1085,28 @@ function clearLegacyPiResolutionCaches(): void {
 registerPluginCacheInvalidator(clearLegacyPiResolutionCaches);
 const PACKAGE_IMPORT_EXCLUDED = Symbol("packageImportExcluded");
 
-// Extensions importing TypeBox directly are redirected to omptype's TypeBox
-// facade, keeping legacy builders while producing callable omptype schemas at
+// Extensions importing TypeBox directly are redirected to continuum-schema's TypeBox
+// facade, keeping legacy builders while producing callable continuum-schema schemas at
 // the tool wire boundary. Submodules such as `@sinclair/typebox/compiler` are
 // intentionally not remapped: plugins relying on those TypeBox-only APIs must
 // vendor TypeBox directly.
 const TYPEBOX_SPECIFIER_FILTER = /^(?:@sinclair\/typebox|typebox)$/;
 
 // Compat-shim path resolution. In compiled-binary mode every bundled surface
-// is served through the `omp-legacy-pi-bundled:` virtual namespace (see the
+// is served through the `continuum-legacy-pi-bundled:` virtual namespace (see the
 // bundled-module block above) — bunfs paths are unreachable on Bun 1.3.14+, so the
 // pre-#3423 helpers that derived `/$bunfs/root/...` paths from
 // `import.meta.dir` are gone. Dev / source-link / installed-package modes
 // still need a real filesystem path for the source shims, which
 // `sourceShimPath` computes either from the npm prebuilt `dist/cli.js`
-// bundle (`PI_BUNDLED=true`) or directly from the monorepo source tree.
+// bundle (`CONTINUUM_BUNDLED=true`) or directly from the monorepo source tree.
 
 /**
  * Compute the package root for the npm prebuilt `dist/cli.js` bundle.
  *
- * `bundle-dist.ts` defines `process.env.PI_BUNDLED="true"`; after bundling,
+ * `bundle-dist.ts` defines `process.env.CONTINUUM_BUNDLED="true"`; after bundling,
  * `import.meta.dir` points at `<package>/dist`. Do not resolve the package via
- * bare `@oh-my-pi/pi-coding-agent` here: from a global install Bun can pick an
+ * bare `@swcstudio/continuum-coding-agent` here: from a global install Bun can pick an
  * older cache entry, recreating mixed-runtime plugin loading.
  */
 export function __computeBundledSelfPackageRoot(metaDir: string, pathImpl: typeof path = path): string {
@@ -1095,7 +1124,7 @@ export function __computeBundledSelfPackageRoot(metaDir: string, pathImpl: typeo
 }
 
 function resolveBundledSelfPackageRoot(): string | undefined {
-	if (!process.env.PI_BUNDLED) return undefined;
+	if (!process.env.CONTINUUM_BUNDLED) return undefined;
 	return __computeBundledSelfPackageRoot(import.meta.dir);
 }
 
@@ -1108,12 +1137,12 @@ function sourceShimPath(file: string): string {
 }
 
 /**
- * Resolve the coding-agent compatibility surface that composes omptype's
+ * Resolve the coding-agent compatibility surface that composes continuum-schema's
  * TypeBox facade with legacy `Type.Unsafe`, then drop the remap when that
  * entrypoint is missing.
  *
  * In compiled binaries and npm bundles the surface is served through the
- * `omp-legacy-pi-bundled:` virtual namespace (issue #3423). Dev and source SDK
+ * `continuum-legacy-pi-bundled:` virtual namespace (issue #3423). Dev and source SDK
  * imports use the shipped source module.
  *
  * Exported for tests; production callers use `TYPEBOX_SHIM_PATH`.
@@ -1136,11 +1165,11 @@ const TYPEBOX_SHIM_PATH = __resolveTypeBoxShimPath(USE_BUNDLED_PI_MODULES, sourc
 // export (see `packages/ai/CHANGELOG.md`), so the bare canonical specifier no
 // longer satisfies those imports. The override below redirects only the bare
 // pi-ai package root onto a sibling shim that re-exports the canonical surface
-// plus the borrowed `Type` runtime from the omptype TypeBox facade. Subpath
-// imports such as `@oh-my-pi/pi-ai/oauth` continue to resolve directly
+// plus the borrowed `Type` runtime from the continuum-schema TypeBox facade. Subpath
+// imports such as `@swcstudio/continuum-ai/oauth` continue to resolve directly
 // against the bundled pi-ai package.
 const LEGACY_PI_AI_SHIM_PATH = USE_BUNDLED_PI_MODULES
-	? bundledModuleVirtualSpecifier(`${CANONICAL_PI_SCOPE}/pi-ai`)
+	? bundledModuleVirtualSpecifier(`${CANONICAL_PI_SCOPE}/continuum-ai`)
 	: sourceShimPath("legacy-pi-ai-shim.ts");
 
 // The coding-agent's own `./src/index.ts` cannot be listed as an extra
@@ -1151,26 +1180,26 @@ const LEGACY_PI_AI_SHIM_PATH = USE_BUNDLED_PI_MODULES
 // source shim whose distinct file path avoids the #1474 collision
 // while still re-exporting the canonical package surface.
 const LEGACY_PI_CODING_AGENT_SHIM_PATH = USE_BUNDLED_PI_MODULES
-	? bundledModuleVirtualSpecifier(`${CANONICAL_PI_SCOPE}/pi-coding-agent`)
+	? bundledModuleVirtualSpecifier(`${CANONICAL_PI_SCOPE}/continuum-coding-agent`)
 	: sourceShimPath("legacy-pi-coding-agent-shim.ts");
 
 // Package-root overrides. Shim entries (`pi-ai`, `pi-coding-agent`)
 // always replace the canonical surface so legacy helpers stay reachable. The
-// other bundled host packages (`pi-agent-core`, `pi-natives`, `pi-tui`, `pi-utils`) are
+// other bundled host packages (`pi-agent-core`, `continuum-natives`, `pi-tui`, `pi-utils`) are
 // added in compiled binaries and npm bundles to route extensions onto the
 // in-process module instance — in dev / source-link / source SDK mode the
 // canonical specifier resolves cleanly through `Bun.resolveSync`; hardcoding a
 // source-tree path would miss installs where bundled packages live at
-// `node_modules/@oh-my-pi/pi-*`.
+// `node_modules/@swcstudio/continuum-*`.
 //
-// Bundled entries are `omp-legacy-pi-bundled:<key>` specifiers handed to the
+// Bundled entries are `continuum-legacy-pi-bundled:<key>` specifiers handed to the
 // synthetic onLoad in `installLegacyPiSpecifierShim()`. Filesystem-shaped
 // overrides are still validated against on-disk presence so a missing dev-mode
 // shim falls through to `getResolvedSpecifier`.
 
 /**
  * Drop overrides whose filesystem targets are missing so they can fall
- * through to the canonical-resolution path. Virtual `omp-legacy-pi-bundled:`
+ * through to the canonical-resolution path. Virtual `continuum-legacy-pi-bundled:`
  * entries always pass because live bundled module references are the source of
  * truth.
  *
@@ -1203,8 +1232,8 @@ export function __buildLegacyPiPackageRootOverrides(
 	bundledModuleKeys: Iterable<string> = [],
 ): Record<string, string> {
 	const candidates: Record<string, string> = {
-		[`${CANONICAL_PI_SCOPE}/pi-ai`]: LEGACY_PI_AI_SHIM_PATH,
-		[`${CANONICAL_PI_SCOPE}/pi-coding-agent`]: LEGACY_PI_CODING_AGENT_SHIM_PATH,
+		[`${CANONICAL_PI_SCOPE}/continuum-ai`]: LEGACY_PI_AI_SHIM_PATH,
+		[`${CANONICAL_PI_SCOPE}/continuum-coding-agent`]: LEGACY_PI_CODING_AGENT_SHIM_PATH,
 	};
 	if (useBundledModules) {
 		each(bundledModuleKeys, key => {
@@ -1246,7 +1275,7 @@ function remapLegacyPiSpecifier(specifier: string): string | null {
 	if (slashIdx === -1) {
 		return null;
 	}
-	const rest = specifier.slice(slashIdx + 1);
+	const rest = specifier.slice(slashIdx + 1).replace(/^[^/]+/, name => LEGACY_PI_BASENAMES[name] ?? name);
 	const remappedSubpath = remapLegacyPiSubpath(rest);
 	return `${CANONICAL_PI_SCOPE}/${remappedSubpath}`;
 }
@@ -1263,7 +1292,7 @@ function getResolvedSpecifier(specifier: string): string {
 }
 
 /**
- * Resolve a canonical `@oh-my-pi/*` specifier to a filesystem path, preferring
+ * Resolve a canonical `@swcstudio/continuum-*` specifier to a filesystem path, preferring
  * a bundled compat shim when one is registered for the package root.
  *
  * Falls back to `getResolvedSpecifier` (which may throw under compiled binary
@@ -1279,7 +1308,7 @@ function resolveCanonicalPiSpecifier(remappedSpecifier: string): string {
 }
 
 function toImportSpecifier(resolvedPath: string): string {
-	// Virtual `omp-legacy-pi-bundled:` specifiers are served by the synthetic
+	// Virtual `continuum-legacy-pi-bundled:` specifiers are served by the synthetic
 	// onLoad in `installLegacyPiSpecifierShim()`; wrapping them as `file://`
 	// would corrupt the scheme.
 	if (isBundledVirtualSpecifier(resolvedPath)) {
@@ -1289,7 +1318,7 @@ function toImportSpecifier(resolvedPath: string): string {
 }
 
 /**
- * Rewrite the extension-owned specifiers OMP must host-resolve — legacy
+ * Rewrite the extension-owned specifiers CONTINUUM must host-resolve — legacy
  * `@(scope)/pi-*`, bare TypeBox packages, package `imports` aliases like
  * `#src/*`, and extension-local bare dependencies — to absolute `file://` URLs
  * or compiled-mode virtual specifiers. Relative siblings and built-in modules
@@ -2352,7 +2381,7 @@ const commonJsFallbackModulePaths = new Map<string, string>();
 const extensionSynchronousSpecifierTargets = new Map<string, Map<string, string>>();
 const synchronousModuleSources = new Map<string, string>();
 const commonJsGraphModulePaths = new Set<string>();
-const COMMONJS_REQUIRE_GLOBAL = "__ompLegacyPiRequireGraphModule";
+const COMMONJS_REQUIRE_GLOBAL = "__continuumLegacyPiRequireGraphModule";
 const commonJsModuleDefinitions = new Map<string, { source: string; filename: string; dirname: string }>();
 const commonJsModuleCache = new Map<
 	string,
@@ -2488,7 +2517,7 @@ declare global {
 	 * is: a second instance of this module must continue the host's counts, or it
 	 * would reissue a tag the host already used and get the host's evaluated graph.
 	 */
-	var __ompLegacyPiLoadCounts: Map<string, number> | undefined;
+	var __continuumLegacyPiLoadCounts: Map<string, number> | undefined;
 }
 
 /**
@@ -2502,7 +2531,7 @@ declare global {
  * instead of storing another copy of every rewritten module on each launch.
  */
 function nextLegacyPiLoadTag(entryRealPath: string): string {
-	const counts = (globalThis.__ompLegacyPiLoadCounts ??= new Map<string, number>());
+	const counts = (globalThis.__continuumLegacyPiLoadCounts ??= new Map<string, number>());
 	const count = (counts.get(entryRealPath) ?? 0) + 1;
 	counts.set(entryRealPath, count);
 	// The fixed-width hash keeps the tag digits-only (the graph hooks match
@@ -2538,7 +2567,7 @@ interface ExtensionModuleGraph {
 
 /**
  * Walk the extension's import graph starting at `entryRealPath`, returning the
- * realpath of every reachable source module OMP must rewrite at load time.
+ * realpath of every reachable source module CONTINUUM must rewrite at load time.
  * Relative imports, package `imports` aliases, and ESM bare dependencies are
  * graph-owned recursively because compiled Bun cannot resolve runtime
  * `node_modules` from those modules. Graph-owned CommonJS modules also own
@@ -2789,7 +2818,7 @@ function prepareGraphCommonJsDefinition(modulePath: string, source: string, targ
 }
 
 /**
- * Linkedom's canvas bridge uses its bundled fallback because OMP does not ship
+ * Linkedom's canvas bridge uses its bundled fallback because CONTINUUM does not ship
  * native canvas.
  */
 async function prepareGraphCommonJsModule(modulePath: string, source: string): Promise<void> {
@@ -2820,7 +2849,7 @@ function registerGraphLoadHook(
 	const filter = new RegExp(`^(?:${alternation})(?:\\?mtime=\\d+)?$`);
 	const hookId = Bun.hash(`${entryRealPath}\0${kind}\0${paths.join("\0")}`).toString(36);
 	Bun.plugin({
-		name: `omp:legacy-pi-ext:${hookId}`,
+		name: `continuum:legacy-pi-ext:${hookId}`,
 		setup(build) {
 			build.onLoad({ filter, namespace: "file" }, onLoad);
 		},
@@ -3105,7 +3134,7 @@ function resolveLegacyPiSpecifier(args: { path: string; importer: string }): Leg
 		return undefined;
 	}
 	// The host's own imports never need the shim. In an npm bundle the bundled-module
-	// loaders live in this file and import external packages (`@oh-my-pi/pi-natives`) by
+	// loaders live in this file and import external packages (`@swcstudio/continuum-natives`) by
 	// their canonical name; answering with the virtual module would make that loader wait
 	// on itself, and the loop drains with the extension import still pending.
 	if (args.importer === import.meta.path) {
@@ -3121,7 +3150,7 @@ function resolveLegacyPiSpecifier(args: { path: string; importer: string }): Leg
 		const resolved = resolveRemappedLegacyPiSpecifier(remappedSpecifier, args);
 		// A canonical specifier that remaps to itself and already resolves to the
 		// same host file from its importer (host code, e.g. `/login` requiring
-		// `@oh-my-pi/pi-ai/index.js`) has nothing to rewrite: decline and let Bun
+		// `@swcstudio/continuum-ai/index.js`) has nothing to rewrite: decline and let Bun
 		// resolve it natively. Answering it anyway breaks `require()` on Bun
 		// 1.3.x, which reads the returned path back as `file:<path>` and, on
 		// source-link/dev installs, recurses into `NameTooLong reading
@@ -3151,7 +3180,7 @@ function resolveRemappedLegacyPiSpecifier(
 	remappedSpecifier: string,
 	args: { path: string; importer: string },
 ): LegacyPiResolveResult | undefined {
-	// Primary: resolve the canonical @oh-my-pi/* specifier from the host binary
+	// Primary: resolve the canonical @swcstudio/continuum-* specifier from the host binary
 	// location. Works in dev mode and in source-link installs.
 	try {
 		return toLegacyPiResolveResult(resolveCanonicalPiSpecifier(remappedSpecifier));
@@ -3159,7 +3188,7 @@ function resolveRemappedLegacyPiSpecifier(
 		// Fallback for compiled binary mode: the bundled packages live inside
 		// /$bunfs/root and aren't reachable by filesystem resolution. Prefer the
 		// canonical specifier against the importing file's directory when the
-		// plugin installed @oh-my-pi peer deps, then try the original legacy
+		// plugin installed @swcstudio peer deps, then try the original legacy
 		// specifier for plugins that still vendor only @mariozechner or
 		// @earendil-works peer deps.
 		const importerDir = path.dirname(args.importer);
@@ -3186,11 +3215,11 @@ export function installLegacyPiSpecifierShim(): void {
 	isLegacyPiSpecifierShimInstalled = true;
 
 	Bun.plugin({
-		name: "omp:legacy-pi-shim",
+		name: "continuum:legacy-pi-shim",
 		setup(build) {
 			build.onResolve({ filter: LEGACY_PI_SPECIFIER_FILTER, namespace: "file" }, resolveLegacyPiSpecifier);
 			build.onResolve({ filter: TYPEBOX_SPECIFIER_FILTER, namespace: "file" }, resolveTypeBoxSpecifier);
-			build.onResolve({ filter: /^omp-legacy-pi-bundled:.+$/, namespace: "file" }, args =>
+			build.onResolve({ filter: /^continuum-legacy-pi-bundled:.+$/, namespace: "file" }, args =>
 				resolveBundledVirtualSpecifier(args.path),
 			);
 			build.onResolve({ filter: /.*/, namespace: BUNDLED_VIRTUAL_NAMESPACE }, args =>

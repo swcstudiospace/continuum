@@ -100,7 +100,7 @@ pub fn is_read_metadata_line(line: &str) -> bool {
 
 /// Strip repeated numbered prefixes without copying the intermediate rows.
 fn strip_leading_hashline_prefixes(mut line: &str) -> String {
-	omp_continuum::unfold(|| match split_line_prefix(line) {
+	continuum_kernel::unfold(|| match split_line_prefix(line) {
 		Some(prefix) => {
 			line = prefix.body;
 			None

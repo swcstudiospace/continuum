@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { jsx } from "@oh-my-pi/pi-tui";
-import { getAgentDir, getMCPConfigPath, getProjectDir, setAgentDir, setProjectDir } from "@oh-my-pi/pi-utils";
+import { jsx } from "@swcstudio/continuum-tui";
+import { getAgentDir, getMCPConfigPath, getProjectDir, setAgentDir, setProjectDir } from "@swcstudio/continuum-utils";
 import { useModeHarness } from "./helpers/tcodingagen19";
 
 const ROWS = 32;

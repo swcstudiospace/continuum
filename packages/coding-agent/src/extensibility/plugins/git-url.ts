@@ -1,7 +1,7 @@
 /**
  * Parsed git URL information.
  */
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export type GitSource = {
 	/** Always "git" for git sources */
@@ -28,7 +28,7 @@ const KNOWN_HOSTS: Record<string, (pathname: string, hash: string) => { user: st
 };
 
 /**
- * Namespaced shorthand prefixes accepted by `omp plugin install`, mapped to
+ * Namespaced shorthand prefixes accepted by `continuum plugin install`, mapped to
  * their canonical host. `PluginManager.install` normalizes non-GitHub prefixes
  * before invoking bun because bun only treats `github:` as a hosted shorthand.
  */

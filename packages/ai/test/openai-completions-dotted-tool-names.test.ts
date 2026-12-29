@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { convertMessages } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import { isSurvivingAssistant } from "@oh-my-pi/pi-ai/providers/transform-messages";
-import type { AssistantMessage, Tool } from "@oh-my-pi/pi-ai/types";
+import { convertMessages } from "@swcstudio/continuum-ai/providers/openai-completions";
+import { isSurvivingAssistant } from "@swcstudio/continuum-ai/providers/transform-messages";
+import type { AssistantMessage, Tool } from "@swcstudio/continuum-ai/types";
 import { type TSchema, Type } from "@sinclair/typebox";
 import { assistantMessage, capturePayload, completionsModel, toolResult } from "./helpers/tai8";
 

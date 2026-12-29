@@ -2,7 +2,7 @@
 //! file contents, and change stamps.
 //!
 //! [`Fs::Native`] is the host filesystem with per-platform fast paths
-//! (`native/`); [`Fs::Provider`] adapts a [`omp_vfs::Fs`] provider
+//! (`native/`); [`Fs::Provider`] adapts a [`continuum_vfs::Fs`] provider
 //! (`provider.rs`), such as an in-memory tree or a `scheme://` URL namespace.
 //! Walkers, ignore loading, the listing cache, and the searches only ever talk
 //! to an [`Fs`], so no tool bypasses the layer with its own I/O.
@@ -217,8 +217,8 @@ pub enum Fs {
 	/// The host filesystem through direct syscalls.
 	Native,
 	/// A provider (or any facade path that is not plain host storage), read
-	/// through its [`omp_vfs::Fs`] methods.
-	Provider(omp_vfs::Fs),
+	/// through its [`continuum_vfs::Fs`] methods.
+	Provider(continuum_vfs::Fs),
 }
 
 impl Fs {
@@ -231,10 +231,11 @@ impl Fs {
 	/// [`Self::Native`] when `fs.is_native_local(root)`, else
 	/// [`Self::Provider`]. A walk or search reads below `root`: a host
 	/// layer bypasses `fs`, so `fs`'s sink hears of the read here
-	/// ([`omp_vfs::Fs::note_access`]); a provider layer reads through `fs`.
-	pub fn new(fs: &omp_vfs::Fs, root: &Path) -> Self {
+	/// ([`continuum_vfs::Fs::note_access`]); a provider layer reads through
+	/// `fs`.
+	pub fn new(fs: &continuum_vfs::Fs, root: &Path) -> Self {
 		if fs.is_native_local(root) {
-			fs.note_access(omp_vfs::FileAccess::Read, Some(root));
+			fs.note_access(continuum_vfs::FileAccess::Read, Some(root));
 			Self::Native
 		} else {
 			Self::Provider(fs.clone())
@@ -268,7 +269,7 @@ impl Fs {
 	/// Absolute spelling of the walk-relative `rel` (`/`-separated raw
 	/// names; empty for `root` itself) below `root`. Host paths join with
 	/// the platform separator; URL roots join segment by segment with
-	/// [`omp_vfs::child_path`], which percent-encodes raw names.
+	/// [`continuum_vfs::child_path`], which percent-encodes raw names.
 	pub fn join(&self, root: &Path, rel: &[u8]) -> PathBuf {
 		let mut path = PathBuf::new();
 		self.join_into(&mut path, root, rel);
@@ -283,11 +284,11 @@ impl Fs {
 		if rel.is_empty() {
 			return;
 		}
-		if omp_vfs::is_virtual_path(root) {
+		if continuum_vfs::is_virtual_path(root) {
 			rel.split(|&b| b == b'/')
 				.filter(|segment| !segment.is_empty())
 				.for_each(|segment| {
-					*out = omp_vfs::child_path(out, &os_name(segment));
+					*out = continuum_vfs::child_path(out, &os_name(segment));
 				});
 		} else {
 			out.push(os_name(rel));
@@ -344,7 +345,7 @@ pub struct File {
 #[derive(Debug)]
 enum FileRepr {
 	Native(native::Handle),
-	Provider(omp_vfs::File),
+	Provider(continuum_vfs::File),
 }
 
 impl File {
@@ -370,7 +371,7 @@ impl File {
 				}
 				let window = Fill::new(buf, self.size, limit);
 				let window = &window;
-				omp_continuum::drive((&mut *buf, file), |(buf, file)| async move {
+				continuum_kernel::drive((&mut *buf, file), |(buf, file)| async move {
 					let Some(end) = window.next(buf) else {
 						return std::ops::ControlFlow::Break(Ok(()));
 					};
@@ -453,7 +454,7 @@ fn fill(
 	mut read: impl FnMut(&mut Vec<u8>, usize) -> io::Result<usize>,
 ) -> io::Result<()> {
 	let window = Fill::new(buf, size, limit);
-	omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 		match window.next(buf) {
 			Some(end) => {
 				if !Fill::more(read(buf, end))? {
@@ -511,7 +512,7 @@ impl File {
 	/// # Errors
 	///
 	/// The handle's (or provider's) status query.
-	pub fn metadata(&self) -> io::Result<omp_vfs::Metadata> {
+	pub fn metadata(&self) -> io::Result<continuum_vfs::Metadata> {
 		match &self.repr {
 			FileRepr::Native(handle) => native::handle_metadata(handle),
 			FileRepr::Provider(file) => file.metadata(),
@@ -551,7 +552,7 @@ pub struct Session {
 
 enum Imp {
 	Native(native::Scratch),
-	Provider(omp_vfs::Fs),
+	Provider(continuum_vfs::Fs),
 }
 
 /// A directory from another kind of [`Fs`] than the session's.

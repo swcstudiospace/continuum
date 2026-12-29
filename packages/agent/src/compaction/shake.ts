@@ -34,16 +34,16 @@
  * Layering mirrors `pruning.ts`: no I/O here.
  */
 
-import { each, first, unfold } from "@oh-my-pi/pi-continuum";
-import type { AssistantMessage, Message, TextContent, ToolCall, ToolResultMessage } from "@oh-my-pi/pi-ai";
+import { each, first, unfold } from "@swcstudio/continuum-kernel";
+import type { AssistantMessage, Message, TextContent, ToolCall, ToolResultMessage } from "@swcstudio/continuum-ai";
 import {
 	compactShakeText,
 	DEFAULT_PROSE_MIN_TOKENS,
 	shakeBlockRanges,
 	shakeCompactFooter,
 	shakePlaceholder,
-} from "@oh-my-pi/pi-utils/shake-text";
-import { patchInputPaths } from "@oh-my-pi/pi-utils/edit-input-paths";
+} from "@swcstudio/continuum-utils/shake-text";
+import { patchInputPaths } from "@swcstudio/continuum-utils/edit-input-paths";
 import type { Tokenizer } from "../tokenizer";
 import type { AgentMessage } from "../types";
 import type { CustomMessageEntry, SessionEntry, SessionMessageEntry } from "./entries";

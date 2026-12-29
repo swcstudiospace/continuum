@@ -464,7 +464,7 @@ impl Lines {
 	fn line_col(&mut self, src: &[u8], lo: u32) -> (u32, u32) {
 		// A line starting at or before `lo` follows a newline before it.
 		let end = (lo as usize).min(src.len());
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.scanned >= end {
 				return Some(());
 			}
@@ -1120,7 +1120,7 @@ impl Lower {
 				// on a primary under an odd number of them.
 				let mut nots = 1;
 				let mut leaf = inner;
-				omp_continuum::unfold(|| match leaf.get() {
+				continuum_kernel::unfold(|| match leaf.get() {
 					st::Cond::Not(i) => {
 						nots += 1;
 						leaf = i;
@@ -1635,7 +1635,7 @@ fn func_name(name: &[u8], mode: ModeId) -> BString {
 	}
 	let mut out = Vec::with_capacity(name.len());
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match name.get(i) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match name.get(i) {
 		Some(&c) => {
 			i += 1;
 			match c {
@@ -1647,7 +1647,7 @@ fn func_name(name: &[u8], mode: ModeId) -> BString {
 				},
 				b'"' => {
 					if let std::ops::ControlFlow::Break(value) =
-						omp_continuum::unfold(|| match name.get(i) {
+						continuum_kernel::unfold(|| match name.get(i) {
 							Some(&d) => {
 								i += 1;
 								match d {
@@ -1677,7 +1677,7 @@ fn func_name(name: &[u8], mode: ModeId) -> BString {
 				b'$' if name.get(i) == Some(&b'\'') => {
 					let start = i + 1;
 					let mut end = start;
-					omp_continuum::unfold(|| match name.get(end) {
+					continuum_kernel::unfold(|| match name.get(end) {
 						Some(&d) => {
 							match d {
 								b'\'' => return Some(()),
@@ -1923,7 +1923,7 @@ pub fn ansi_c_with(raw: &[u8], code_point: &mut dyn FnMut(u32, &mut Vec<u8>)) ->
 		});
 		(value, count)
 	};
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= raw.len() {
 			return Some(());
 		}

@@ -2,10 +2,10 @@ import { describe, expect, it } from "bun:test";
 import {
 	buildGoogleGenerateContentParams,
 	type GoogleSharedStreamOptions,
-} from "@oh-my-pi/pi-ai/providers/google-shared";
-import { mapGoogleToolChoice } from "@oh-my-pi/pi-ai/stream";
-import type { Context, Model, ToolChoice } from "@oh-my-pi/pi-ai/types";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+} from "@swcstudio/continuum-ai/providers/google-shared";
+import { mapGoogleToolChoice } from "@swcstudio/continuum-ai/stream";
+import type { Context, Model, ToolChoice } from "@swcstudio/continuum-ai/types";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { geminiModel } from "./helpers/uai7";
 
 const named: { mode: "ANY"; allowedFunctionNames: [string] } = { mode: "ANY", allowedFunctionNames: ["search"] };

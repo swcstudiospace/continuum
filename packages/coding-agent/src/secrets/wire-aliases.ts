@@ -1,5 +1,5 @@
-import type { AssistantMessage, Context, Message } from "@oh-my-pi/pi-ai";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import type { AssistantMessage, Context, Message } from "@swcstudio/continuum-ai";
+import { isRecord } from "@swcstudio/continuum-utils";
 import {
 	formatWireReference,
 	formatWireXmlTag,
@@ -9,8 +9,8 @@ import {
 import type { JsonValue, SecretObfuscator } from "./obfuscator";
 import { PLACEHOLDER_RE, placeholderWithoutFriendlyName } from "./placeholder";
 import { mapJsonStrings } from "./placeholder-scan";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
-import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
+import { flatMapLazy } from "@swcstudio/continuum-kernel/generate";
 
 type TextTransform = (text: string, allowDeclarations: boolean) => string;
 

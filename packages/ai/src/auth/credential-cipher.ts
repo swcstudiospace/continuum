@@ -23,7 +23,13 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:cr
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { acquireFileLock, type FileLockHandle, getBaseConfigRoot, isBunTestRuntime, logger } from "@oh-my-pi/pi-utils";
+import {
+	acquireFileLock,
+	type FileLockHandle,
+	getBaseConfigRoot,
+	isBunTestRuntime,
+	logger,
+} from "@swcstudio/continuum-utils";
 
 /** The master key's vault entry, shared by every agent dir and profile on this machine. */
 const VAULT_ENTRY = { service: "sh.omp.agent", name: "credential-key" } as const;
@@ -89,7 +95,7 @@ let trusted: boolean | undefined;
 /**
  * Whether this process may reach the OS vault without a password dialog nobody
  * asked for. macOS grants a keychain item to the signer of the program that
- * stored it; an ad-hoc signed omp (every local build) has no signer, only a hash
+ * stored it; an ad-hoc signed continuum (every local build) has no signer, only a hash
  * that changes with each build, so each build would ask for the login password
  * again. Such builds leave the vault alone: they write credentials in plaintext
  * and read rows a signed build sealed as unopenable. Source runs execute signed
@@ -166,7 +172,7 @@ export async function loadCredentialCipher(options: { create?: boolean } = {}): 
  * base config root, which every profile and agent dir shares like the vault entry
  * does. Never a database lock: a vault call can wait on a keyring prompt for as
  * long as the user leaves it, and a write lock held that long blocks every other
- * omp (#21953).
+ * continuum (#21953).
  */
 async function createVaultKey(): Promise<string | null> {
 	const root = getBaseConfigRoot();
@@ -214,7 +220,7 @@ export async function credentialVaultAvailable(): Promise<boolean> {
 
 /**
  * The master key in the OS vault, base64, for moving it to another machine
- * (`omp auth key`); `null` when the vault holds none.
+ * (`continuum auth key`); `null` when the vault holds none.
  * @throws {Error} when the vault is unavailable, or in a test process.
  */
 export async function readCredentialMasterKey(): Promise<string | null> {

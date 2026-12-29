@@ -183,7 +183,7 @@ impl CountCache {
 fn utf8_len(units: &[u16]) -> usize {
 	let mut len = 0;
 	let mut index = 0;
-	omp_continuum::unfold(|| match units.get(index) {
+	continuum_kernel::unfold(|| match units.get(index) {
 		Some(&unit) => {
 			len += match unit {
 				0..0x80 => 1,

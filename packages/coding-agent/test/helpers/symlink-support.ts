@@ -11,7 +11,7 @@ import * as path from "node:path";
  * would leave the flag undefined and skip the test on every host.
  */
 function probeSymlinks(): boolean {
-	const dir = nodeFs.mkdtempSync(path.join(os.tmpdir(), "omp-symlink-probe-"));
+	const dir = nodeFs.mkdtempSync(path.join(os.tmpdir(), "continuum-symlink-probe-"));
 	try {
 		const target = path.join(dir, "target");
 		nodeFs.writeFileSync(target, "probe");

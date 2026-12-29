@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { disposeAllKernelSessions, executePython } from "@oh-my-pi/pi-coding-agent/eval/py/executor";
-import { getSafeProjectCwd, TempDir } from "@oh-my-pi/pi-utils";
+import { disposeAllKernelSessions, executePython } from "@swcstudio/continuum-coding-agent/eval/py/executor";
+import { getSafeProjectCwd, TempDir } from "@swcstudio/continuum-utils";
 
 // A session cwd removed mid-session (e.g. a merged worktree) must not make eval
 // unusable: kernels start from an existing directory and keep serving (#16376).
@@ -39,7 +39,7 @@ describe("eval with a deleted session cwd", () => {
 		fs.mkdirSync(cwd);
 		const workerClient = path.resolve(import.meta.dir, "../../src/subprocess/worker-client.ts");
 		const workerHost = path.resolve(import.meta.dir, "../../../utils/src/worker-host.ts");
-		// A compiled omp binary refuses to start in a deleted cwd ("The current
+		// A compiled continuum binary refuses to start in a deleted cwd ("The current
 		// working directory was deleted"), so the JS eval subprocess must not
 		// inherit one.
 		const script = [
@@ -48,7 +48,7 @@ describe("eval with a deleted session cwd", () => {
 			`import { resolveWorkerSpawnCmd } from ${JSON.stringify(workerClient)};`,
 			"declareWorkerHostEntry();",
 			"fs.rmSync(process.cwd(), { recursive: true });",
-			'const { cwd } = resolveWorkerSpawnCmd("__omp_worker_probe");',
+			'const { cwd } = resolveWorkerSpawnCmd("__continuum_worker_probe");',
 			"process.stdout.write(JSON.stringify({ isDirectory: cwd ? fs.statSync(cwd).isDirectory() : false }));",
 		].join("\n");
 		const proc = Bun.spawn([process.execPath, "--eval", script], { cwd, stdout: "pipe", stderr: "pipe" });

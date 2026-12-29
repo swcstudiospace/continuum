@@ -1,8 +1,16 @@
-import { compilePattern } from "@oh-my-pi/omptype/jsonschema/runtime";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { compilePattern } from "@swcstudio/continuum-schema/jsonschema/runtime";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { areJsonValuesEqual } from "./equality";
 import { epochNext, once } from "./stamps";
-import { type Break, type Returned, BREAK, first, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Hand-rolled JSON Schema meta-validator.

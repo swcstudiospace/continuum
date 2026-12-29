@@ -790,7 +790,7 @@ fn touch(state: &mut StoreState, path: &Location) {
 }
 
 fn evict(state: &mut StoreState) {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(state.histories.len() > state.max_paths || state.retained_bytes > state.max_total_bytes)
 		{
 			return Some(());
@@ -837,7 +837,7 @@ fn retire(state: &mut StoreState, path: &Location, history: &PathHistory) {
 			seen:      ranges,
 		});
 	});
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if state.retired_ranges <= MAX_RETIRED_RANGES {
 			return Some(());
 		}

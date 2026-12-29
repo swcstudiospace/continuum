@@ -1,14 +1,14 @@
 /**
  * Custom share script loader.
  *
- * Allows users to define a custom share handler at ~/.omp/agent/share.ts
+ * Allows users to define a custom share handler at ~/.continuum/agent/share.ts
  * that will be used instead of the default GitHub Gist sharing.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getAgentDir } from "@oh-my-pi/pi-utils";
+import { getAgentDir } from "@swcstudio/continuum-utils";
 import { assertBunCanImport } from "../extensibility/module-path";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export interface CustomShareResult {
 	/** URL to display/open (optional - script may handle everything itself) */

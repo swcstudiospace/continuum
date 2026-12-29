@@ -11,7 +11,7 @@
  * and arithmetic expansion are out of scope; callers fall through when they
  * cannot find the structure they need.
  */
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export function tokenizeShellSegments(command: string): string[][] {
 	const segments: string[][] = [];

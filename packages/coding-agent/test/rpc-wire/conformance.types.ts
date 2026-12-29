@@ -11,20 +11,23 @@
  *   and every wire value fits the server field.
  * - Open unions (messages, assistant events) are pinned by discriminator set.
  */
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { CompactionResult } from "@oh-my-pi/pi-agent-core/compaction";
-import type { AssistantMessageEvent, ImageContent, Model, Usage } from "@oh-my-pi/pi-ai";
-import type { AdvisorRuntimeStatus } from "@oh-my-pi/pi-coding-agent/advisor/config";
-import type { BashResult } from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
-import type { GoalModeState } from "@oh-my-pi/pi-coding-agent/goals/state";
-import type { RpcGoalResult } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-goal";
-import type { RpcLoopState } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-loop";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { CompactionResult } from "@swcstudio/continuum-agent-core/compaction";
+import type { AssistantMessageEvent, ImageContent, Model, Usage } from "@swcstudio/continuum-ai";
+import type { AdvisorRuntimeStatus } from "@swcstudio/continuum-coding-agent/advisor/config";
+import type { BashResult } from "@swcstudio/continuum-coding-agent/exec/bash-executor";
+import type { GoalModeState } from "@swcstudio/continuum-coding-agent/goals/state";
+import type { RpcGoalResult } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-goal";
+import type { RpcLoopState } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-loop";
 import type {
 	LoopConditionConfig,
 	LoopLimitRuntime,
-} from "@oh-my-pi/pi-coding-agent/modes/view-model/status-line/loop";
-import type { RpcMessagesPage } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-messages";
-import type { RpcModelPickerRole, RpcModelPickerRow } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-model-picker";
+} from "@swcstudio/continuum-coding-agent/modes/view-model/status-line/loop";
+import type { RpcMessagesPage } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-messages";
+import type {
+	RpcModelPickerRole,
+	RpcModelPickerRow,
+} from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-model-picker";
 import type {
 	RpcAbortAndRestoreQueueResult,
 	RpcAgentSessionEventFrame,
@@ -66,16 +69,16 @@ import type {
 	RpcSubagentMessagesResult,
 	RpcSubagentProgressFrame,
 	RpcSubagentSnapshot,
-} from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-types";
-import type * as Wire from "@oh-my-pi/pi-coding-agent/modes/rpc/wire/rpc-wire.generated";
-import type { RestoredQueuedMessage } from "@oh-my-pi/pi-coding-agent/session/agent-session-types";
-import type { SessionStats } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { BtwHistoryTurn } from "@oh-my-pi/pi-coding-agent/session/btw-history";
-import type { UsageLimitState } from "@oh-my-pi/pi-coding-agent/session/usage-limit";
-import type { ContextUsage } from "@oh-my-pi/pi-coding-agent/modes/view-model/status-line/types";
-import type { LogoutAccount } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/logout-account-selector";
-import type { Goal } from "@oh-my-pi/pi-coding-agent/tools/details/goal";
-import type { TodoItem, TodoPhase } from "@oh-my-pi/pi-coding-agent/tools/details/todo";
+} from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-types";
+import type * as Wire from "@swcstudio/continuum-coding-agent/modes/rpc/wire/rpc-wire.generated";
+import type { RestoredQueuedMessage } from "@swcstudio/continuum-coding-agent/session/agent-session-types";
+import type { SessionStats } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { BtwHistoryTurn } from "@swcstudio/continuum-coding-agent/session/btw-history";
+import type { UsageLimitState } from "@swcstudio/continuum-coding-agent/session/usage-limit";
+import type { ContextUsage } from "@swcstudio/continuum-coding-agent/modes/view-model/status-line/types";
+import type { LogoutAccount } from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/logout-account-selector";
+import type { Goal } from "@swcstudio/continuum-coding-agent/tools/details/goal";
+import type { TodoItem, TodoPhase } from "@swcstudio/continuum-coding-agent/tools/details/todo";
 
 type Assert<T extends true> = T;
 type Leaf = string | number | boolean | null;
@@ -304,7 +307,7 @@ export type State = Assert<
 		model: OutboundSubset<Model, Wire.ModelInfo>;
 		modelCost: OutboundSubset<Model["cost"], Wire.ModelCost>;
 		thinkingConfig: OutboundSubset<NonNullable<Model["thinking"]>, Wire.ThinkingConfig>;
-		// OMP uses the occupancy source internally; open RPC usage records do not declare it.
+		// CONTINUUM uses the occupancy source internally; open RPC usage records do not declare it.
 		usage: Outbound<Omit<Usage, "contextTokensSource">, Wire.Usage>;
 		image: Outbound<ImageContent, Wire.ImageContent>;
 	}>

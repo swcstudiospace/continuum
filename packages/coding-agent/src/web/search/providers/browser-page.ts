@@ -1,11 +1,11 @@
-import type { FetchImpl } from "@oh-my-pi/pi-ai";
-import type { ReaderHeader, ReaderResponse } from "@oh-my-pi/pi-natives";
-import { AbortError } from "@oh-my-pi/pi-utils/abortable";
+import type { FetchImpl } from "@swcstudio/continuum-ai";
+import type { ReaderHeader, ReaderResponse } from "@swcstudio/continuum-natives";
+import { AbortError } from "@swcstudio/continuum-utils/abortable";
 import { type BrowseHooks, browse, type LoadedHtmlPage } from "../../browse";
 import { HttpSession } from "../../http-session";
 import { buildBrowserNavigationHeaders } from "./browser-headers";
 import { SEARCH_HARD_TIMEOUT_MS } from "./utils";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 export type { LoadedHtmlPage } from "../../browse";
 

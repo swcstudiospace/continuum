@@ -12,7 +12,7 @@
  */
 
 /** Fields of a Whisper `generation_config.json` that define the decoder prompt. */
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface WhisperGenerationConfig {
 	decoder_start_token_id?: number | null;

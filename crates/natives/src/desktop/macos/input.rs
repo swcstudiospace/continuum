@@ -1094,7 +1094,7 @@ fn keys_after_focus(
 	{
 		return Err(error);
 	}
-	let held = omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<bool>> {
+	let held = continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<bool>> {
 		let Some(left) = remaining() else {
 			return Ok(std::ops::ControlFlow::Break(false));
 		};
@@ -1268,7 +1268,7 @@ fn await_key_destination(
 	conflict: Option<KeyboardConflict>,
 ) -> CoreResult<(libc::pid_t, ax::KeyFocus)> {
 	let deadline = Instant::now() + KEY_WINDOW_TIMEOUT;
-	omp_continuum::try_unfold(
+	continuum_kernel::try_unfold(
 		|| -> CoreResult<std::ops::ControlFlow<(libc::pid_t, ax::KeyFocus)>> {
 			let focus = ax::key_focus(pid);
 			let destination = focus.destination(pid, wid, skylight::window_parent);
@@ -1690,7 +1690,7 @@ fn activate_then_await(
 		return Ok(());
 	}
 	let deadline = Instant::now() + timeout;
-	omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		if !(reports_active() != Some(true) && Instant::now() < deadline) {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
@@ -2188,7 +2188,7 @@ fn activating_press(
 /// handles [`make_key_in_background`]'s events asynchronously.
 pub(super) fn await_key_window(pid: libc::pid_t, wid: u32) -> CoreResult<bool> {
 	let deadline = Instant::now() + KEY_WINDOW_TIMEOUT;
-	return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		if ax::focused_window_id(pid) == Some(wid) {
 			return Ok(std::ops::ControlFlow::Break(Ok(true)));
 		}
@@ -3338,7 +3338,7 @@ fn stroke_path(
 		post(Stroke::Down, last)?;
 		held = cursor::begin_drag((last.x, last.y));
 		let picked =
-			omp_continuum::try_each(&path[1..], |&at| -> CoreResult<std::ops::ControlFlow<()>> {
+			continuum_kernel::try_each(&path[1..], |&at| -> CoreResult<std::ops::ControlFlow<()>> {
 				control::wait(DRAG_STEP_GAP)?;
 				if picked_up() {
 					session = true;
@@ -3933,8 +3933,9 @@ fn step_slider_geometry(
 			now.map_or_else(|| "nothing".to_owned(), |now| now.to_string()),
 		))
 	};
-	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::try_each(0..MAX_SLIDER_STEPS, |_| -> CoreResult<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
+		0..MAX_SLIDER_STEPS,
+		|_| -> CoreResult<std::ops::ControlFlow<_>> {
 			if distance.abs() <= SLIDER_POSITION_TOLERANCE {
 				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
@@ -3971,7 +3972,8 @@ fn step_slider_geometry(
 			}
 			distance = next;
 			Ok(std::ops::ControlFlow::Continue(()))
-		})? {
+		},
+	)? {
 		return value;
 	}
 	Err(failure(value()))
@@ -5472,7 +5474,7 @@ fn uncover(
 	control::check()?;
 	let raise_error = ax::MacAx::new().raise(window).err();
 	let deadline = Instant::now() + UNCOVER_TIMEOUT;
-	return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		match covering()? {
 			None => return Ok(std::ops::ControlFlow::Break(Ok(()))),
 			Some(owner) if Instant::now() >= deadline => {

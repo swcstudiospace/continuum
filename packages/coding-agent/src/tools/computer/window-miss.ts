@@ -1,5 +1,5 @@
-import type { Application, DesktopWindow } from "@oh-my-pi/pi-natives";
-import { truncate } from "@oh-my-pi/pi-utils/format";
+import type { Application, DesktopWindow } from "@swcstudio/continuum-natives";
+import { truncate } from "@swcstudio/continuum-utils/format";
 
 const MAX_APPS = 12;
 const WINDOWS_PER_APP = 3;

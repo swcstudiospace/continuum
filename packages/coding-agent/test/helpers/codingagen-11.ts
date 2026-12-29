@@ -1,22 +1,22 @@
 import { afterAll, afterEach, beforeAll, beforeEach, vi } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { disposeAllVmContexts } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import { JsRuntime, type RuntimeHooks } from "@oh-my-pi/pi-coding-agent/eval/js/shared/runtime";
-import { disposeAllKernelSessions } from "@oh-my-pi/pi-coding-agent/eval/py/executor";
-import { disposePyToolBridge } from "@oh-my-pi/pi-coding-agent/eval/py/tool-bridge";
-import type { EvalDisplayOutput } from "@oh-my-pi/pi-coding-agent/eval/types";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { createRoot, resolveChildren, type UiNode } from "@oh-my-pi/pi-tui";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
-import { $which, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { disposeAllVmContexts } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import { JsRuntime, type RuntimeHooks } from "@swcstudio/continuum-coding-agent/eval/js/shared/runtime";
+import { disposeAllKernelSessions } from "@swcstudio/continuum-coding-agent/eval/py/executor";
+import { disposePyToolBridge } from "@swcstudio/continuum-coding-agent/eval/py/tool-bridge";
+import type { EvalDisplayOutput } from "@swcstudio/continuum-coding-agent/eval/types";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { createRoot, resolveChildren, type UiNode } from "@swcstudio/continuum-tui";
+import { paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
+import { $which, setAgentDir, TempDir } from "@swcstudio/continuum-utils";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "./settings-test-state";
 import { trackedFilesPrefix } from "./tracked-files";
 
-/** Real Python kernels only under PI_PYTHON_INTEGRATION=1, like the other real-kernel suites. */
-export const PYTHON_INTEGRATION = Bun.env.PI_PYTHON_INTEGRATION === "1";
+/** Real Python kernels only under CONTINUUM_PYTHON_INTEGRATION=1, like the other real-kernel suites. */
+export const PYTHON_INTEGRATION = Bun.env.CONTINUUM_PYTHON_INTEGRATION === "1";
 
 /** Runtime hooks recording every text chunk and display output. */
 export function collectHooks(callTool: RuntimeHooks["callTool"] = async () => undefined): {

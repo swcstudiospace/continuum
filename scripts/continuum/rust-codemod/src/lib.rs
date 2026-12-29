@@ -1,5 +1,5 @@
 //! Rewrites Rust loop statements onto iterator adapters and
-//! `omp_continuum::unfold` by splicing the original text, so comments and
+//! `continuum_kernel::unfold` by splicing the original text, so comments and
 //! formatting survive. Loops it cannot rewrite faithfully are reported.
 
 use std::{
@@ -342,11 +342,11 @@ impl Plan {
 	/// The kernel call that repeats `closure` until it stops.
 	fn repeat(&self, closure: &str) -> String {
 		if self.suspends {
-			format!("omp_continuum::unfold_async({closure}).await{}", self.try_mark())
+			format!("continuum_kernel::unfold_async({closure}).await{}", self.try_mark())
 		} else if self.question {
-			format!("omp_continuum::try_unfold({closure})?")
+			format!("continuum_kernel::try_unfold({closure})?")
 		} else {
-			format!("omp_continuum::unfold({closure})")
+			format!("continuum_kernel::unfold({closure})")
 		}
 	}
 }
@@ -802,7 +802,7 @@ impl<'ast> Rewriter<'_> {
 			if plan.suspends {
 				// The kernel takes any `IntoIterator`.
 				let items = if matches!(&*e.expr, syn::Expr::Range(_)) { iterator } else { source };
-				return format!("omp_continuum::for_each_async({items}, async |{pattern}| {body}).await{end}");
+				return format!("continuum_kernel::for_each_async({items}, async |{pattern}| {body}).await{end}");
 			}
 			return format!("{iterator}.for_each(|{pattern}| {body}){end}");
 		}
@@ -849,9 +849,9 @@ impl<'ast> Rewriter<'_> {
 		let body = self.body(&e.body, ctx, "", Some(&next));
 		let call = if plan.suspends {
 			let items = if matches!(&*e.expr, syn::Expr::Range(_)) { iterator } else { source };
-			format!("omp_continuum::each_async({items}, {head} {body}).await{}", plan.try_mark())
+			format!("continuum_kernel::each_async({items}, {head} {body}).await{}", plan.try_mark())
 		} else if plan.question {
-			format!("omp_continuum::try_each({iterator}, {head} {body})?")
+			format!("continuum_kernel::try_each({iterator}, {head} {body})?")
 		} else {
 			format!("{iterator}.try_for_each({head} {body})")
 		};
@@ -999,7 +999,7 @@ impl<'ast> Rewriter<'_> {
 		let body = self.body(&e.body, ctx, "", Some(&next));
 		let call = if plain {
 			self.kernel = true;
-			format!("omp_continuum::unfold(|| {body})")
+			format!("continuum_kernel::unfold(|| {body})")
 		} else {
 			plan.repeat(&format!("{head} {body}"))
 		};

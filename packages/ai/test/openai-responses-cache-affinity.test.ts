@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { streamAzureOpenAIResponses } from "@oh-my-pi/pi-ai/providers/azure-openai-responses";
+import { streamAzureOpenAIResponses } from "@swcstudio/continuum-ai/providers/azure-openai-responses";
 import {
 	buildParams,
 	type OpenAIResponsesOptions,
 	streamOpenAIResponses,
-} from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { stream as streamModel, streamSimple } from "@oh-my-pi/pi-ai/stream";
+} from "@swcstudio/continuum-ai/providers/openai-responses";
+import { stream as streamModel, streamSimple } from "@swcstudio/continuum-ai/stream";
 import type {
 	AssistantMessage,
 	Context,
@@ -14,9 +14,9 @@ import type {
 	ProviderSessionState,
 	SimpleStreamOptions,
 	ToolResultMessage,
-} from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+} from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { withEnv } from "./helpers";
 
 type Body = Record<string, unknown>;
@@ -294,7 +294,7 @@ describe("OpenAI Responses explicit prompt cache policy", () => {
 
 	it.each([
 		["the cacheRetention option", { cacheRetention: "none" as const }, {}],
-		["PI_CACHE_RETENTION", {}, { PI_CACHE_RETENTION: "none" }],
+		["CONTINUUM_CACHE_RETENTION", {}, { CONTINUUM_CACHE_RETENTION: "none" }],
 	])("treats retention none from %s as a disabled no-op before explicit validation", async (_name, options, env) => {
 		await withEnv(env, async () => {
 			const { body } = await capture({ ...options, ...explicit }, { model: gpt55Model, via: "simple" });
@@ -305,8 +305,8 @@ describe("OpenAI Responses explicit prompt cache policy", () => {
 		});
 	});
 
-	it.each(["short", "long"])("still rejects explicit policy when PI_CACHE_RETENTION=%s", async retention => {
-		await withEnv({ PI_CACHE_RETENTION: retention }, () => {
+	it.each(["short", "long"])("still rejects explicit policy when CONTINUUM_CACHE_RETENTION=%s", async retention => {
+		await withEnv({ CONTINUUM_CACHE_RETENTION: retention }, () => {
 			expect(() => streamSimple(gpt55Model, promptOnly, { apiKey: "test-key", ...explicit })).toThrow(UNSUPPORTED);
 		});
 	});

@@ -1,6 +1,6 @@
-import { classifyModel } from "@oh-my-pi/pi-catalog/compat/taxonomy";
-import { isAnthropicOAuthToken, toNumber } from "@oh-my-pi/pi-catalog/utils";
-import { slugify } from "@oh-my-pi/pi-utils";
+import { classifyModel } from "@swcstudio/continuum-catalog/compat/taxonomy";
+import { isAnthropicOAuthToken, toNumber } from "@swcstudio/continuum-catalog/utils";
+import { slugify } from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
 import {
 	type CredentialRankingContext,
@@ -29,7 +29,7 @@ import {
 	firstAsync,
 	iterateAsync,
 	returning,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_ATTEMPTS = 3;
 const BASE_RETRY_DELAY_MS = 500;
@@ -192,7 +192,7 @@ function getApiLimitDisplayName(scope: unknown): string | undefined {
  * binding limit active (an account pinned at a 100% Fable cap reports its 77%
  * shared weekly row as `is_active: false`), so it signals severity ranking,
  * not bucket existence. Filtering on it hid real utilization — a scoped row
- * at 5% with a live reset rendered as `not reported` in `omp usage`.
+ * at 5% with a live reset rendered as `not reported` in `continuum usage`.
  */
 function parseApiLimitEntries(raw: unknown): ParsedApiLimitEntry[] {
 	if (!Array.isArray(raw)) return [];

@@ -165,7 +165,7 @@ pub fn dowatch(ex: &mut Expander<'_, '_>) -> X<Vec<u8>> {
 	let wtab = st.wtab.take().unwrap_or_default();
 	let mut out = Vec::new();
 	let (mut u, mut w) = (0, 0);
-	omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
 		if !(u < utab.len() || w < wtab.len()) {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
@@ -327,8 +327,9 @@ fn watchlog(
 		watchlog2(ex, out, e, fmt, 0, true, None)?;
 		return Ok(());
 	}
-	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::try_each(IntoIterator::into_iter(watch), |v| -> X<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
+		IntoIterator::into_iter(watch),
+		|v| -> X<std::ops::ControlFlow<_>> {
 			let v = v.as_slice();
 			let mut bad = false;
 			let mut i = if matches!(v.first(), Some(b'@' | b'%')) {
@@ -343,7 +344,7 @@ fn watchlog(
 				}
 				end
 			};
-			omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
 				match v.get(i) {
 					Some(b'%') => {
 						let start = i + 1;
@@ -377,7 +378,8 @@ fn watchlog(
 				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
 			Ok(std::ops::ControlFlow::Continue(()))
-		})? {
+		},
+	)? {
 		return value;
 	}
 	Ok(())
@@ -434,7 +436,7 @@ fn watchlog2(
 	let u = e.u;
 	let seqs = ColourSeqs::default();
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			match fmt.get(i) {
 				Some(&c) => {
 					if c == b'\\' {
@@ -503,7 +505,7 @@ fn watchlog2(
 											let mut buf = Vec::new();
 											let mut k = i + 1;
 											let mut n = 79;
-											omp_continuum::unfold(|| {
+											continuum_kernel::unfold(|| {
 												if !(n > 0 && fmt.get(k).is_some_and(|&c| c != b'}')) {
 													return Some(());
 												}

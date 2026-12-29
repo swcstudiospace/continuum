@@ -219,7 +219,7 @@ fn script_on_path(
 	let search = env
 		.get(b"PATH")
 		.map_or_else(|| default_path(platform).as_bytes(), |v| v.as_bytes());
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(probe::candidates(search, name, &vp.cwd, platform, &[])),
 		|cand| -> Result<std::ops::ControlFlow<_>, WaitKey> {
 			if stat(k, cx, vp, &cand)?.is_some_and(|st| st.kind != StatKind::Dir) {
@@ -457,7 +457,7 @@ fn new_pwd(
 	}
 	let is_dir = |stat: Option<Stat>| stat.is_some_and(|stat| stat.kind == StatKind::Dir);
 	let mut at = 0;
-	if omp_continuum::try_each(
+	if continuum_kernel::try_each(
 		pwd.split(|&c| c == b'/'),
 		|part| -> Result<std::ops::ControlFlow<_>, WaitKey> {
 			if part == b".." && !is_dir(stat(k, cx, vp, &builtins::dir::logical(b"/", &pwd[..at]))?) {

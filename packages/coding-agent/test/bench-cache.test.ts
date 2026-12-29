@@ -11,13 +11,13 @@ import type {
 	Context,
 	Model,
 	SimpleStreamOptions,
-} from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-ai";
 import {
 	type BenchCommandArgs,
 	type BenchDependencies,
 	runBenchCommand,
-} from "@oh-my-pi/pi-coding-agent/cli/bench-cli";
-import type { BenchModelRegistry } from "@oh-my-pi/pi-coding-agent/cli/bench-runtime";
+} from "@swcstudio/continuum-coding-agent/cli/bench-cli";
+import type { BenchModelRegistry } from "@swcstudio/continuum-coding-agent/cli/bench-runtime";
 
 const model = {
 	provider: "openai",
@@ -104,7 +104,7 @@ async function bench(flags: BenchCommandArgs["flags"], hooks: StreamHooks = {}, 
 const coldWarm = (index: number): [number, number] => (index % 2 === 0 ? [0, 100] : [100, 0]);
 
 describe("bench cache mode", () => {
-	it("splits the cache breakpoint prefix from each variable suffix with native OMP messages", async () => {
+	it("splits the cache breakpoint prefix from each variable suffix with native CONTINUUM messages", async () => {
 		const { summary, stdout, calls } = await bench(
 			{ cache: true, json: true },
 			{
@@ -326,7 +326,7 @@ describe("bench cache mode", () => {
 			"line one  \n\n\n$& $' $` $$ line two\t\n",
 		],
 	])("default prefix-file reader %s", async (_name, content, cachePrefixBytes, expected) => {
-		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-bench-cache-prefix-"));
+		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-bench-cache-prefix-"));
 		const prefixPath = path.join(tempDir, "prefix.txt");
 		await Bun.write(prefixPath, content);
 		try {

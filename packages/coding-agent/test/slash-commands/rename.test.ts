@@ -1,22 +1,22 @@
 import { afterEach, describe, expect, it, type Mock, vi } from "bun:test";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { CommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/command-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { MemorySessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import { executeAcpBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/acp-builtins";
-import { executeBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-registry";
-import type { SlashCommandRuntime } from "@oh-my-pi/pi-coding-agent/slash-commands/types";
-import { DEFAULT_TINY_TITLE_LOCAL_MODEL_KEY } from "@oh-my-pi/pi-coding-agent/tiny/models";
-import { tinyTitleClient } from "@oh-my-pi/pi-coding-agent/tiny/title-client";
-import { cfgTitleIcons } from "@oh-my-pi/pi-coding-agent/utils/title-settings";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { CommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/command-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import type { SessionEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { MemorySessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
+import { executeAcpBuiltinSlashCommand } from "@swcstudio/continuum-coding-agent/slash-commands/acp-builtins";
+import { executeBuiltinSlashCommand } from "@swcstudio/continuum-coding-agent/slash-commands/builtin-registry";
+import type { SlashCommandRuntime } from "@swcstudio/continuum-coding-agent/slash-commands/types";
+import { DEFAULT_TINY_TITLE_LOCAL_MODEL_KEY } from "@swcstudio/continuum-coding-agent/tiny/models";
+import { tinyTitleClient } from "@swcstudio/continuum-coding-agent/tiny/title-client";
+import { cfgTitleIcons } from "@swcstudio/continuum-coding-agent/utils/title-settings";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { createInteractiveModeContext } from "../helpers/interactive-mode-context";
 
@@ -484,8 +484,8 @@ it.each(["TUI", "headless"] as const)(
 	"keeps a manual %s rename after an older automatic title completes",
 	async mode => {
 		const { session, sessionManager, execute } = createRuntime(mode);
-		const previousNoTitle = Bun.env.PI_NO_TITLE;
-		delete Bun.env.PI_NO_TITLE;
+		const previousNoTitle = Bun.env.CONTINUUM_NO_TITLE;
+		delete Bun.env.CONTINUUM_NO_TITLE;
 		const automatic = Promise.withResolvers<string | null>();
 		const manual = Promise.withResolvers<string | null>();
 		const applied = Promise.withResolvers<void>();
@@ -514,8 +514,8 @@ it.each(["TUI", "headless"] as const)(
 			manual.resolve(null);
 			await pending;
 			unsubscribe();
-			if (previousNoTitle === undefined) delete Bun.env.PI_NO_TITLE;
-			else Bun.env.PI_NO_TITLE = previousNoTitle;
+			if (previousNoTitle === undefined) delete Bun.env.CONTINUUM_NO_TITLE;
+			else Bun.env.CONTINUUM_NO_TITLE = previousNoTitle;
 		}
 	},
 );

@@ -1,5 +1,5 @@
 /**
- * Centralized optional Bun runtime layer for oh-my-pi.
+ * Centralized optional Bun runtime layer for continuum.
  * Every Bun API is exposed through this single module with portable fallbacks where possible.
  */
 import {
@@ -274,7 +274,7 @@ export {
 const runtimeVersion = bunVersion ?? detectRuntimeVersion();
 
 /**
- * Cohesive Bun-compatible namespace object used across oh-my-pi packages.
+ * Cohesive Bun-compatible namespace object used across continuum packages.
  * Host-only properties are lazy getters that throw `UnsupportedRuntimeError` when unavailable.
  */
 export const bun = {

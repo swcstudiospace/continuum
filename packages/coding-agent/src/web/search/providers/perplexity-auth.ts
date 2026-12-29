@@ -1,5 +1,5 @@
-import type { AuthStorage, OAuthAccess } from "@oh-my-pi/pi-ai";
-import { $env } from "@oh-my-pi/pi-utils";
+import type { AuthStorage, OAuthAccess } from "@swcstudio/continuum-ai";
+import { $env } from "@swcstudio/continuum-utils";
 
 export const PERPLEXITY_CHAT_BASE_URL = "https://api.perplexity.ai";
 export const PERPLEXITY_RESPONSES_BASE_URL = "https://api.perplexity.ai/v1";
@@ -49,7 +49,7 @@ async function getApiConfig(
 	// Skip the direct config in that case; the OAuth ask-endpoint method covers it.
 	if (authStorage.keys.source("perplexity")?.kind === "oauth") return undefined;
 	const apiKey = await authStorage.keys.get("perplexity", sessionId, options);
-	return apiKey ? { type: "api_key", apiKey, useResponses: $env.PI_PERPLEXITY_RESPONSES === "1" } : undefined;
+	return apiKey ? { type: "api_key", apiKey, useResponses: $env.CONTINUUM_PERPLEXITY_RESPONSES === "1" } : undefined;
 }
 
 /**

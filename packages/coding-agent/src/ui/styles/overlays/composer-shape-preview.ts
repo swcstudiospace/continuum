@@ -1,15 +1,15 @@
 /**
- * Terminal look of the composer-shape preview (`omp.preview.composer-shape`):
+ * Terminal look of the composer-shape preview (`continuum.preview.composer-shape`):
  * a blank row, a muted `Preview:`, then the shape's chrome around the prompt
  * (caret at its end) at the width given (at least 24 cells) — the status in
  * its top chrome as the shape attaches it — and the shape's bottom status
  * bar, after a blank row when the shape asks for one.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { sgrPair } from "@oh-my-pi/pi-tui/text/ansi";
-import { spaces, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { sgrPair } from "@swcstudio/continuum-tui/text/ansi";
+import { spaces, truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { PREVIEW_PROMPT, type ComposerShapePreviewLook } from "../../overlays/composer-shape-preview";
 import type { StatusChrome } from "../../status/status-line";
 import {
@@ -109,4 +109,4 @@ function paintPreview(node: UiNode, cx: PaintContext): Block {
 	return { rows: ["", cx.theme.style("muted", "Preview:"), ...rows] };
 }
 
-defineRolePainter("col", "omp.preview.composer-shape", paintPreview);
+defineRolePainter("col", "continuum.preview.composer-shape", paintPreview);

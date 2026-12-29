@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { anchoredRows, RESERVED_ROW } from "@oh-my-pi/pi-tui/driver/images/anchor";
-import { fitImage } from "@oh-my-pi/pi-tui/driver/images/fit";
-import { itermImage } from "@oh-my-pi/pi-tui/driver/images/iterm";
+import { anchoredRows, RESERVED_ROW } from "@swcstudio/continuum-tui/driver/images/anchor";
+import { fitImage } from "@swcstudio/continuum-tui/driver/images/fit";
+import { itermImage } from "@swcstudio/continuum-tui/driver/images/iterm";
 import {
 	KITTY_CHUNK_SIZE,
 	KITTY_PLACEHOLDER,
@@ -17,9 +17,9 @@ import {
 	kittyTransmitFile,
 	kittyTransmit,
 	kittyVirtualPlace,
-} from "@oh-my-pi/pi-tui/driver/images/kitty";
-import { sixelBackground } from "@oh-my-pi/pi-tui/driver/images/sixel";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+} from "@swcstudio/continuum-tui/driver/images/kitty";
+import { sixelBackground } from "@swcstudio/continuum-tui/driver/images/sixel";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
 
 const tmux = (payload: string) => `\x1bPtmux;${payload.replaceAll("\x1b", "\x1b\x1b")}\x1b\\`;
 
@@ -143,31 +143,36 @@ describe("kitty Unicode placeholders", () => {
 	it("is enabled only for terminals that render virtual placements, with env overrides", () => {
 		expect(kittyPlaceholdersSupported("kitty", {})).toBe(true);
 		expect(kittyPlaceholdersSupported("wezterm", {})).toBe(false);
-		expect(kittyPlaceholdersSupported("kitty", { PI_NO_KITTY_PLACEHOLDERS: "1" })).toBe(false);
-		expect(kittyPlaceholdersSupported("kitty", { PI_KITTY_PLACEHOLDERS: "off" })).toBe(false);
-		expect(kittyPlaceholdersSupported("wezterm", { PI_KITTY_PLACEHOLDERS: "1" })).toBe(true);
-		expect(kittyPlaceholdersSupported("rex", { PI_KITTY_PLACEHOLDERS: "0" })).toBe(false);
-		expect(kittyPlaceholdersSupported("kitty", { PI_NO_KITTY_PLACEHOLDERS: "1", PI_KITTY_PLACEHOLDERS: "1" })).toBe(
-			false,
-		);
+		expect(kittyPlaceholdersSupported("kitty", { CONTINUUM_NO_KITTY_PLACEHOLDERS: "1" })).toBe(false);
+		expect(kittyPlaceholdersSupported("kitty", { CONTINUUM_KITTY_PLACEHOLDERS: "off" })).toBe(false);
+		expect(kittyPlaceholdersSupported("wezterm", { CONTINUUM_KITTY_PLACEHOLDERS: "1" })).toBe(true);
+		expect(kittyPlaceholdersSupported("rex", { CONTINUUM_KITTY_PLACEHOLDERS: "0" })).toBe(false);
+		expect(
+			kittyPlaceholdersSupported("kitty", {
+				CONTINUUM_NO_KITTY_PLACEHOLDERS: "1",
+				CONTINUUM_KITTY_PLACEHOLDERS: "1",
+			}),
+		).toBe(false);
 	});
 
 	it("follows multiplexer rules: forced kitty uses placeholders, Herdr distrusts leaked identities", () => {
 		const tmuxEnv = { TMUX: "/tmp/tmux-1000/default,1,0" };
 		expect(kittyPlaceholdersSupported("base", tmuxEnv)).toBe(false);
 		expect(kittyPlaceholdersSupported("ghostty", tmuxEnv)).toBe(true);
-		expect(kittyPlaceholdersSupported("base", { ...tmuxEnv, PI_FORCE_IMAGE_PROTOCOL: "kitty" })).toBe(true);
+		expect(kittyPlaceholdersSupported("base", { ...tmuxEnv, CONTINUUM_FORCE_IMAGE_PROTOCOL: "kitty" })).toBe(true);
 		expect(
 			kittyPlaceholdersSupported("base", {
 				...tmuxEnv,
-				PI_FORCE_IMAGE_PROTOCOL: "kitty",
-				PI_KITTY_PLACEHOLDERS: "0",
+				CONTINUUM_FORCE_IMAGE_PROTOCOL: "kitty",
+				CONTINUUM_KITTY_PLACEHOLDERS: "0",
 			}),
 		).toBe(false);
 		expect(kittyPlaceholdersSupported("ghostty", { HERDR_ENV: "1" })).toBe(false);
 		expect(kittyPlaceholdersSupported("ghostty", { HERDR_PANE_ID: "p1", TMUX: tmuxEnv.TMUX })).toBe(false);
-		expect(kittyPlaceholdersSupported("ghostty", { HERDR_ENV: "1", PI_KITTY_PLACEHOLDERS: "1" })).toBe(true);
-		expect(kittyPlaceholdersSupported("ghostty", { HERDR_ENV: "1", PI_FORCE_IMAGE_PROTOCOL: "kitty" })).toBe(true);
+		expect(kittyPlaceholdersSupported("ghostty", { HERDR_ENV: "1", CONTINUUM_KITTY_PLACEHOLDERS: "1" })).toBe(true);
+		expect(kittyPlaceholdersSupported("ghostty", { HERDR_ENV: "1", CONTINUUM_FORCE_IMAGE_PROTOCOL: "kitty" })).toBe(
+			true,
+		);
 	});
 });
 

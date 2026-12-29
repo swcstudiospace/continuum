@@ -27,48 +27,48 @@ fn main() {
 	if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
 		// Without an explicit install name, ld64 records cargo's build-dir path,
 		// which varies per build (and per Nix sandbox).
-		println!("cargo:rustc-cdylib-link-arg=-Wl,-install_name,@rpath/libpi_natives.dylib");
+		println!("cargo:rustc-cdylib-link-arg=-Wl,-install_name,@rpath/libcontinuum_natives.dylib");
 		build_darwin_native_helper(
 			"src/desktop/macos/capture/helper.m",
-			"omp-capture-helper",
-			"OMP_CAPTURE_DARWIN_HELPER",
+			"continuum-capture-helper",
+			"CONTINUUM_CAPTURE_DARWIN_HELPER",
 			&["AppKit", "ScreenCaptureKit", "CoreGraphics", "CoreMedia", "CoreVideo"],
 			"14.0",
 		);
 		build_darwin_native_helper(
 			"src/desktop/macos/keymap-helper.m",
-			"omp-keymap-helper",
-			"OMP_KEYMAP_DARWIN_HELPER",
+			"continuum-keymap-helper",
+			"CONTINUUM_KEYMAP_DARWIN_HELPER",
 			&["Carbon"],
 			"12.0",
 		);
 		build_darwin_native_helper(
 			"src/desktop/presenter/helper.m",
-			"omp-presenter-helper",
-			"OMP_PRESENTER_DARWIN_HELPER",
+			"continuum-presenter-helper",
+			"CONTINUUM_PRESENTER_DARWIN_HELPER",
 			&["AppKit", "CoreGraphics"],
 			"12.0",
 		);
 		build_darwin_native_helper(
 			"src/desktop/cursor/helper.m",
-			"omp-agent-cursor",
-			"OMP_AGENT_CURSOR_DARWIN_HELPER",
+			"continuum-agent-cursor",
+			"CONTINUUM_AGENT_CURSOR_DARWIN_HELPER",
 			&["AppKit", "CoreGraphics"],
 			"12.0",
 		);
 		build_darwin_native_helper(
 			"src/desktop/system_audio/helper.m",
-			"omp-system-audio-helper",
-			"OMP_SYSTEM_AUDIO_HELPER",
+			"continuum-system-audio-helper",
+			"CONTINUUM_SYSTEM_AUDIO_HELPER",
 			&["Foundation", "ScreenCaptureKit", "CoreGraphics", "CoreMedia", "AudioToolbox"],
 			"13.0",
 		);
 		build_rust_helper(
 			"src/desktop/macos/release_helper.rs",
 			&["src/desktop/macos/release.rs", "src/desktop/macos/route.rs"],
-			"omp_input_release",
-			"omp-input-release",
-			"OMP_INPUT_RELEASE_HELPER",
+			"continuum_input_release",
+			"continuum-input-release",
+			"CONTINUUM_INPUT_RELEASE_HELPER",
 		);
 		build_applefm_bridge();
 	}
@@ -112,15 +112,15 @@ fn name_cursor_art_files() {
 			.join("../..");
 	[
 		(
-			"OMP_CURSOR_ART_RELAY_JSON",
+			"CONTINUUM_CURSOR_ART_RELAY_JSON",
 			"packages/browser-relay/extension/overlay/cursor-art.generated.json",
 		),
 		(
-			"OMP_CURSOR_ART_TRAIL_JSON",
+			"CONTINUUM_CURSOR_ART_TRAIL_JSON",
 			"packages/browser-relay/test/fixtures/cursor-trail.generated.json",
 		),
 		(
-			"OMP_CURSOR_ART_PALETTES_JSON",
+			"CONTINUUM_CURSOR_ART_PALETTES_JSON",
 			"packages/coding-agent/src/tools/cursor-palettes.generated.json",
 		),
 	]
@@ -134,9 +134,9 @@ fn name_cursor_art_files() {
 
 /// Builds the Apple Foundation Models bridge dylib through
 /// `src/applefm/build-bridge.sh` (shared with Bazel) and exposes it to the
-/// crate as `OMP_APPLEFM_BRIDGE` for embedding: `bridge.swift` when a Swift
-/// 6.4+ / macOS 27 SDK toolchain exists and the target is Apple silicon,
-/// otherwise an empty file (bridge not built). A set `OMP_APPLEFM_SWIFTC`
+/// crate as `CONTINUUM_APPLEFM_BRIDGE` for embedding: `bridge.swift` when a
+/// Swift 6.4+ / macOS 27 SDK toolchain exists and the target is Apple silicon,
+/// otherwise an empty file (bridge not built). A set `CONTINUUM_APPLEFM_SWIFTC`
 /// must be usable: it is never replaced by another toolchain or a stub.
 ///
 /// Cargo reruns this only when the sources, the toolchain selection inputs, or
@@ -150,9 +150,9 @@ fn build_applefm_bridge() {
 		.into_iter()
 		.for_each(|file| println!("cargo:rerun-if-changed={}", sources.join(file).display()));
 	[
-		"OMP_APPLEFM_SWIFTC",
-		"OMP_APPLEFM_DISABLE",
-		"OMP_APPLEFM_MODULE_CACHE",
+		"CONTINUUM_APPLEFM_SWIFTC",
+		"CONTINUUM_APPLEFM_DISABLE",
+		"CONTINUUM_APPLEFM_MODULE_CACHE",
 		"SDKROOT",
 		"DEVELOPER_DIR",
 	]
@@ -182,7 +182,7 @@ fn build_applefm_bridge() {
 	} else {
 		None
 	};
-	let library = out_dir.join("libomp_applefm.dylib");
+	let library = out_dir.join("libcontinuum_applefm.dylib");
 	let mut command = Command::new("/bin/sh");
 	command
 		.arg(&script)
@@ -201,7 +201,8 @@ fn build_applefm_bridge() {
 			.arg(&source_map)
 			.arg("-debug-prefix-map")
 			.arg(&source_map);
-	} else if architecture == "arm64" && env::var("OMP_APPLEFM_DISABLE").as_deref() != Ok("1") {
+	} else if architecture == "arm64" && env::var("CONTINUUM_APPLEFM_DISABLE").as_deref() != Ok("1")
+	{
 		println!(
 			"cargo:warning=no Swift 6.4+ toolchain with the macOS 27 SDK; Apple Foundation Models \
 			 support is stubbed out"
@@ -218,7 +219,7 @@ fn build_applefm_bridge() {
 		String::from_utf8_lossy(&result.stderr)
 	);
 
-	println!("cargo:rustc-env=OMP_APPLEFM_BRIDGE={}", library.display());
+	println!("cargo:rustc-env=CONTINUUM_APPLEFM_BRIDGE={}", library.display());
 }
 
 /// Returns `(swiftc, sdk)` for the first toolchain `build-bridge.sh detect`
@@ -249,16 +250,16 @@ fn build_oauth_callback_helper() {
 }
 
 fn build_oauth_callback_relay(target_os: &str) {
-	let mut name = String::from("omp-oauth-callback-relay");
+	let mut name = String::from("continuum-oauth-callback-relay");
 	if target_os == "windows" {
 		name.push_str(".exe");
 	}
 	build_rust_helper(
 		"src/oauth_callback/relay.rs",
 		&["src/oauth_callback/publication.rs"],
-		"omp_oauth_callback_relay",
+		"continuum_oauth_callback_relay",
 		&name,
-		"OMP_OAUTH_RELAY_BINARY",
+		"CONTINUUM_OAUTH_RELAY_BINARY",
 	);
 }
 
@@ -343,8 +344,8 @@ mod darwin_compiler;
 fn build_darwin_oauth_callback_helper() {
 	build_darwin_native_helper(
 		"src/oauth_callback/darwin-helper.m",
-		"omp-oauth-callback-darwin-helper",
-		"OMP_OAUTH_DARWIN_HELPER",
+		"continuum-oauth-callback-darwin-helper",
+		"CONTINUUM_OAUTH_DARWIN_HELPER",
 		&["AppKit"],
 		"12.0",
 	);

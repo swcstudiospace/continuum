@@ -1,6 +1,6 @@
-import { escapeXmlAttribute } from "@oh-my-pi/pi-utils";
-import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { escapeXmlAttribute } from "@swcstudio/continuum-utils";
+import { flatMapLazy } from "@swcstudio/continuum-kernel/generate";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const KINDS = "IMG|VID|AUD|ATT|MDL|SEC";
 const NUMBER = "[1-9][0-9]*";

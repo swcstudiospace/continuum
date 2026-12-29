@@ -1,6 +1,9 @@
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { clampThinkingLevelForModel, mapEffortToAnthropicAdaptiveEffort } from "@oh-my-pi/pi-catalog/model-thinking";
-import { prompt } from "@oh-my-pi/pi-utils";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import {
+	clampThinkingLevelForModel,
+	mapEffortToAnthropicAdaptiveEffort,
+} from "@swcstudio/continuum-catalog/model-thinking";
+import { prompt } from "@swcstudio/continuum-utils";
 import * as AIError from "../../error";
 import type { Context, DeveloperMessage, ImageContent, Model, ToolResultMessage, UserMessage } from "../../types";
 import { toolWireSchema } from "../../utils/schema/wire";
@@ -10,7 +13,7 @@ import continuationPrompt from "./prompts/continuation.md" with { type: "text" }
 import historicalToolDescriptionPrompt from "./prompts/historical-tool-description.md" with { type: "text" };
 import joinedContentPrompt from "./prompts/joined-content.md" with { type: "text" };
 import toolResultTruncatedPrompt from "./prompts/tool-result-truncated.md" with { type: "text" };
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 interface KiroToolUse {
 	name: string;
@@ -73,7 +76,7 @@ const HISTORICAL_IMAGE_PLACEHOLDER = "(image omitted from history)";
 /**
  * Per-result UTF-8 cap, marker included: the Kiro service's hard limit
  * (aws/amazon-q-developer-cli `chat/consts.rs`: "Actual service limit is
- * 800_000"). A safety net only; normal result size is OMP's tool-output policy.
+ * 800_000"). A safety net only; normal result size is CONTINUUM's tool-output policy.
  */
 const TOOL_RESULT_MAX_BYTES = 800_000;
 /** Size a tool result shrinks to when the request is over budget (kiro-cli's `max_message_length` fallback). */

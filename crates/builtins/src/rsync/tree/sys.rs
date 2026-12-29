@@ -13,7 +13,7 @@ use std::{
 	time::UNIX_EPOCH,
 };
 
-use omp_vfs::{FileTime, FileType, Metadata, Permissions};
+use continuum_vfs::{FileTime, FileType, Metadata, Permissions};
 
 use crate::rsync::time::{split_time, system_time};
 
@@ -61,7 +61,7 @@ fn dirfd(dir: Option<BorrowedFd<'_>>) -> RawFd {
 
 /// Runs `f` until it stops failing with `EINTR`.
 fn retry<T: Copy + PartialEq + From<i8>>(mut f: impl FnMut() -> T) -> io::Result<T> {
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		let ret = f();
 		if ret != T::from(-1) {
 			return Some(Ok(ret));
@@ -280,7 +280,7 @@ pub(crate) fn mkfifoat(dir: Option<BorrowedFd<'_>>, name: &CStr, mode: u32) -> i
 pub(crate) fn read_dir(fd: OwnedFd) -> io::Result<Vec<OsString>> {
 	let mut dir = rustix::fs::Dir::new(fd)?;
 	let mut names = Vec::new();
-	omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> { match dir.read() {
+	continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> { match dir.read() {
 		Some(entry) => {
 		let entry = entry?;
 		let name = entry.file_name().to_bytes();

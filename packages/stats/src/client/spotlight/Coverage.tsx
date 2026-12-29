@@ -3,7 +3,7 @@ import { formatCompact, formatInteger } from "../data/formatters";
 import type { SpotlightDashboardStats } from "../types";
 import { Badge, Card } from "../ui";
 import { foldTools, formatShare } from "./meta";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const SHAPED_COLOR = "var(--spot-applied)";
 const UNSHAPED_COLOR = "var(--spot-unshaped)";

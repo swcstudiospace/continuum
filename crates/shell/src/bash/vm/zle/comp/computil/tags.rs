@@ -226,15 +226,15 @@ pub fn comptry(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 		let mut num = 0usize;
 		let braceccl = ctx.zsh_option(ZshOpt::Braceccl)?;
 		let early =
-			omp_continuum::try_each(&args[1..], |arg| -> Result<std::ops::ControlFlow<_>, Need> {
+			continuum_kernel::try_each(&args[1..], |arg| -> Result<std::ops::ControlFlow<_>, Need> {
 				let s = arg.as_slice();
 				let mut i = 0;
-				let flow = omp_continuum::try_unfold(
+				let flow = continuum_kernel::try_unfold(
 					|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_>>, Need> {
 						if i >= s.len() {
 							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 						}
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(i < s.len() && matches!(s[i], b' ' | b'\t')) {
 								return Some(());
 							}
@@ -245,7 +245,7 @@ pub fn comptry(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 						// unquoted `:` is.
 						let mut word: Vec<u8> = Vec::new();
 						let mut colon: Option<usize> = None;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if i >= s.len() || matches!(s[i], b' ' | b'\t' | b'\n') {
 								return Some(());
 							}
@@ -269,7 +269,7 @@ pub fn comptry(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 						let rest = colon.map(|c| &word[c + 1..]);
 						let mut qq = metafy(name);
 						let mut j = 0;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if j >= qq.len() {
 								return Some(());
 							}
@@ -291,11 +291,11 @@ pub fn comptry(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 						if haswilds(&mut qq, &popts) || brace::hasbraces(&mut qq, braceccl) {
 							let mut blist = vec![qq];
 							let mut b = 0;
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if b >= blist.len() {
 									return Some(());
 								}
-								omp_continuum::unfold(|| {
+								continuum_kernel::unfold(|| {
 									if !(brace::hasbraces(&mut blist[b], braceccl)) {
 										return Some(());
 									}

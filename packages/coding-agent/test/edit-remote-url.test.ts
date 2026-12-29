@@ -1,20 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EditTool } from "@oh-my-pi/pi-coding-agent/edit";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EditTool } from "@swcstudio/continuum-coding-agent/edit";
 import {
 	InternalUrlRouter,
 	posixCksum,
 	RemoteEditConflictError,
 	RemoteEditMissingError,
-} from "@oh-my-pi/pi-coding-agent/internal-urls";
-import type { InternalResource, InternalUrl, ProtocolHandler } from "@oh-my-pi/pi-coding-agent/internal-urls/types";
-import { StreamingEditGuard, type StreamGuardsHost } from "@oh-my-pi/pi-coding-agent/session/stream-guards";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import type { EditMode } from "@oh-my-pi/pi-coding-agent/edit";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/internal-urls";
+import type {
+	InternalResource,
+	InternalUrl,
+	ProtocolHandler,
+} from "@swcstudio/continuum-coding-agent/internal-urls/types";
+import { StreamingEditGuard, type StreamGuardsHost } from "@swcstudio/continuum-coding-agent/session/stream-guards";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import type { EditMode } from "@swcstudio/continuum-coding-agent/edit";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const text = (result: AgentToolResult<unknown>): string =>
 	result.content.map(part => (part.type === "text" ? part.text : "")).join("\n");
@@ -175,7 +179,7 @@ describe("edit on a remote handler-written URL", () => {
 	});
 
 	function setup(shared?: Remote) {
-		const dir = TempDir.createSync("omp-edit-remote-");
+		const dir = TempDir.createSync("continuum-edit-remote-");
 		dirs.push(dir);
 		const remote: Remote = shared ?? { files: new Map(), io: [] };
 		if (!shared) registerRemote(remote);

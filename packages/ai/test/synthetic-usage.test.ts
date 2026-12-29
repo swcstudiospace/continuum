@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
 
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
-import type { UsageFetchParams } from "@oh-my-pi/pi-ai/usage";
-import { syntheticUsageProvider } from "@oh-my-pi/pi-ai/usage/synthetic";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
+import type { UsageFetchParams } from "@swcstudio/continuum-ai/usage";
+import { syntheticUsageProvider } from "@swcstudio/continuum-ai/usage/synthetic";
 
 const PLAN_FIXTURE = {
 	planWeeklyLimit: {

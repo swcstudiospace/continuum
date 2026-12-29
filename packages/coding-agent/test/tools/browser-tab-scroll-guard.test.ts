@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import * as os from "node:os";
-import { RunOutput } from "@oh-my-pi/pi-coding-agent/tools/browser/run-output";
-import { TernTab } from "@oh-my-pi/pi-coding-agent/tools/browser/tern/tern-tab";
-import { TernSocketClient } from "@oh-my-pi/pi-coding-agent/tools/browser/tern/wire";
-import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
+import { RunOutput } from "@swcstudio/continuum-coding-agent/tools/browser/run-output";
+import { TernTab } from "@swcstudio/continuum-coding-agent/tools/browser/tern/tern-tab";
+import { TernSocketClient } from "@swcstudio/continuum-coding-agent/tools/browser/tern/wire";
+import { isRecord } from "@swcstudio/continuum-utils/type-guards";
 import { type FakeDaemon, startFakeDaemon } from "./tern-fake-daemon";
 
 let daemon: FakeDaemon | undefined;

@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { $which } from "@oh-my-pi/pi-utils";
+import { $which } from "@swcstudio/continuum-utils";
 import { isSettingsInitialized, settings } from "../config/settings";
 
 import vaultDoc from "../prompts/internal-urls/vault.md" with { type: "text" };
@@ -21,7 +21,15 @@ import type {
 	SchemeSpec,
 } from "./types";
 import { cfgVaultEnabled } from "../tools/settings";
-import { type Returned, BREAK, each, first, forInKeys, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfoldAsync,
+} from "@swcstudio/continuum-kernel/unfold";
 
 const DARWIN_OBSIDIAN_BINARY = "/Applications/Obsidian.app/Contents/MacOS/obsidian";
 const DEFAULT_OBSIDIAN_TIMEOUT_MS = 30_000;

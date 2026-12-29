@@ -1,5 +1,5 @@
 import { scheduler } from "node:timers/promises";
-import { type Returned, each, first, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 // Google's structured metadata uses Go duration strings, including abbreviated durations like `30m`.
 const GOOGLE_RPC_RESET_DELAY_PATTERN =

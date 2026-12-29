@@ -3,7 +3,7 @@ import { holdsImage } from "../driver/images/anchor";
 import { KITTY_PLACEHOLDER } from "../driver/images/kitty";
 import { sgrParams, SgrState, stripEscapes, tokens } from "../text/ansi";
 import { pieces, visibleWidth } from "../text/width";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 interface TranscriptCell {
 	readonly start: number;

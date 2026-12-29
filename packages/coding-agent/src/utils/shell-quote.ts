@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Quote one argument for use in a POSIX shell command. */
 export function quotePosixArgument(value: string): string {

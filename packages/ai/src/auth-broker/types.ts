@@ -189,12 +189,12 @@ export const AUTH_BROKER_CAPABILITIES_HEADER = "OMP-Auth-Broker-Capabilities";
 export const AUTH_BROKER_CAPABILITY_CODEX_METER_BLOCK_SCOPES = "codex-meter-block-scopes";
 
 /**
- * Request header carrying the client's omp version on every broker request
+ * Request header carrying the client's continuum version on every broker request
  * except a usage report relayed for another client.
  */
 export const AUTH_BROKER_CLIENT_VERSION_HEADER = "x-omp-version";
 
-/** Response header carrying the broker's omp version on every response. */
+/** Response header carrying the broker's continuum version on every response. */
 export const AUTH_BROKER_VERSION_HEADER = "OMP-Auth-Broker-Version";
 
 /** Default port when none is configured. Loopback-only, no external exposure. */

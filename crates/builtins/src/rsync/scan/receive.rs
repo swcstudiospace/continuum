@@ -275,7 +275,7 @@ impl FlistReceiver {
 		let mut dir_cache: HashMap<Vec<u8>, Arc<[u8]>> = HashMap::new();
 		let mut counts = (0i32, 0i32, 0i32, 0i32, 0i64);
 		let mut good_dir: Option<Vec<u8>> = None;
-		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
+		match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 			ctx.check_cancel()?;
 			let Some(mut e) = self.dec.recv_entry(r, &mut self.ids)? else {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));

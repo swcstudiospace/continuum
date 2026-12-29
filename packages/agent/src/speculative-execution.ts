@@ -1,5 +1,5 @@
-import { eachAsync } from "@oh-my-pi/pi-continuum";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
+import { eachAsync } from "@swcstudio/continuum-kernel";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
 import type {
 	AgentToolCall,
 	SpeculativeAuthorization,

@@ -2,7 +2,7 @@ import { formatCompact, formatCost, formatInteger } from "../data/formatters";
 import type { SpotlightCutEconomics, SpotlightDashboardStats } from "../types";
 import { Card } from "../ui";
 import { foldTools, formatSignedCost, OTHER_TOOLS, toolIcon, toolsBySaving } from "./meta";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export interface EconomicsProps {
 	stats: SpotlightDashboardStats;

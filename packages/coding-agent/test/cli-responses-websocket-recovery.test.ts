@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { AgentEvent, AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { ptree, TempDir } from "@oh-my-pi/pi-utils";
+import type { AgentEvent, AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { ptree, TempDir } from "@swcstudio/continuum-utils";
 import {
 	type EndpointBehavior,
 	endpoint as startEndpoint,
@@ -44,7 +44,7 @@ async function withCli(
 	}) => Promise<void>,
 	options: { idle?: number; websockets?: boolean | "default"; modelPreference?: boolean } = {},
 ): Promise<void> {
-	using tempDir = TempDir.createSync("omp-responses-rpc-");
+	using tempDir = TempDir.createSync("continuum-responses-rpc-");
 	const home = tempDir.join("home");
 	const project = tempDir.join("project");
 	const agentDir = tempDir.join("agent");
@@ -95,7 +95,7 @@ async function withCli(
 		PATH: process.env.PATH ?? "/usr/bin:/bin",
 		HOME: home,
 		USERPROFILE: home,
-		PI_CODING_AGENT_DIR: agentDir,
+		CONTINUUM_CODING_AGENT_DIR: agentDir,
 		XDG_CONFIG_HOME: path.join(xdg, "config"),
 		XDG_CACHE_HOME: path.join(xdg, "cache"),
 		XDG_DATA_HOME: path.join(xdg, "data"),
@@ -107,8 +107,8 @@ async function withCli(
 		NO_COLOR: "1",
 		TERM: "dumb",
 		// Test runtime: keeps the child off the OS keychain.
-		PI_TEST_RUNTIME: "1",
-		...(process.env.PI_NATIVES_DIR ? { PI_NATIVES_DIR: process.env.PI_NATIVES_DIR } : {}),
+		CONTINUUM_TEST_RUNTIME: "1",
+		...(process.env.CONTINUUM_NATIVES_DIR ? { CONTINUUM_NATIVES_DIR: process.env.CONTINUUM_NATIVES_DIR } : {}),
 	};
 	const client = new RpcClient({
 		provider: "openai",

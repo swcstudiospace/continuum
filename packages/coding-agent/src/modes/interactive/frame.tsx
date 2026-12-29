@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The interactive app's screen before and after a session exists: the
  * {@link Shell}, the {@link Composer} in the `composer` slot (with the status
@@ -22,15 +22,15 @@ import {
 	signal,
 	type UiNode,
 	untrack,
-} from "@oh-my-pi/pi-tui";
-import type { ResizeScrollback, TerminalDriverOptions } from "@oh-my-pi/pi-tui/driver/index";
-import { setBlobFiles } from "@oh-my-pi/pi-tui/native/blobs";
-import { floats } from "@oh-my-pi/pi-tui/native/reconcile";
-import { DEFAULT_SPINNER_INTERVAL_MS, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import type { ScreenMode, SelectionMotion, TranscriptScroll } from "@oh-my-pi/pi-tui/term/backend";
-import { renderBlock } from "@oh-my-pi/pi-tui/term/render";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { getBlobsDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-tui";
+import type { ResizeScrollback, TerminalDriverOptions } from "@swcstudio/continuum-tui/driver/index";
+import { setBlobFiles } from "@swcstudio/continuum-tui/native/blobs";
+import { floats } from "@swcstudio/continuum-tui/native/reconcile";
+import { DEFAULT_SPINNER_INTERVAL_MS, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import type { ScreenMode, SelectionMotion, TranscriptScroll } from "@swcstudio/continuum-tui/term/backend";
+import { renderBlock } from "@swcstudio/continuum-tui/term/render";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { getBlobsDir } from "@swcstudio/continuum-utils";
 import { BlobStore, terminalBlobFiles } from "../../session/blob-store";
 import { takeHibernationWake } from "../../utils/hibernation-wake";
 import { setTerminalSymbolPreset } from "../../ui/theme/service";
@@ -178,7 +178,7 @@ export class AppFrame {
 	 */
 	readonly editorArea: Signal<UiNode | undefined> = signal(undefined);
 	/**
-	 * In Tern, whether a dialog is drawn in the dock (`omp.dock.dialog`, the card rising out of the composer,
+	 * In Tern, whether a dialog is drawn in the dock (`continuum.dock.dialog`, the card rising out of the composer,
 	 * which folds under it while it holds the keys): the dialog in {@link editorArea} unless it is a sheet
 	 * hoisted over the pane (a picker, an overlay), or a waiting tool approval.
 	 */
@@ -299,8 +299,8 @@ export class AppFrame {
 		setBlobFiles(terminalBlobFiles(new BlobStore(getBlobsDir())));
 		await this.shell.start({
 			theme: currentTheme,
-			// Tern draws omp's session (its composer, omp roles) for this role.
-			role: "omp.session",
+			// Tern draws continuum's session (its composer, continuum roles) for this role.
+			role: "continuum.session",
 			...(options.title ? { title: options.title } : {}),
 			version: this.welcome.version.peek(),
 			driver: { resizeScrollback: options.resizeScrollback, ...this.#terminal?.driver, ...options.driver },
@@ -324,7 +324,7 @@ export class AppFrame {
 			// Tern shows a woken pane's frozen transcript until the resumed one is drawn (main.ts releases it).
 			...(takeHibernationWake() ? { holdFirstFrame: true } : {}),
 		});
-		// Tern draws omp's icons with its own Nerd Font: a native surface uses those symbols whatever the
+		// Tern draws continuum's icons with its own Nerd Font: a native surface uses those symbols whatever the
 		// setting (startup re-applying it must not undo that), and a fallback to rows hands the setting back.
 		if (this.#followsNative) return;
 		this.#followsNative = true;
@@ -431,7 +431,7 @@ export class AppFrame {
 			model: (
 				<row
 					key="model"
-					role="omp.composer.model"
+					role="continuum.composer.model"
 					align="center"
 					gap="xs"
 					tone={facts.modelTone}
@@ -445,7 +445,7 @@ export class AppFrame {
 								key="effort"
 								level={level}
 								levels={effortLevels()}
-								role="omp.composer.model.effort"
+								role="continuum.composer.model.effort"
 								title={keyedTitle(`Thinking effort: ${level}`, "app.thinking.cycle")}
 								actions={{ click: "thinking.cycle" }}
 							/>
@@ -459,7 +459,7 @@ export class AppFrame {
 						return mark.blob ? (
 							<image
 								key="provider"
-								role="omp.composer.model.provider"
+								role="continuum.composer.model.provider"
 								blob={mark.blob}
 								alt={mark.provider}
 								w={PROVIDER_ICON_SIDE}
@@ -480,7 +480,7 @@ export class AppFrame {
 				return (
 					<row
 						key="effort"
-						role="omp.composer.effort"
+						role="continuum.composer.effort"
 						align="center"
 						gap="xs"
 						title={keyedTitle(`Thinking effort: ${level}`, "app.thinking.cycle")}
@@ -494,7 +494,7 @@ export class AppFrame {
 			rate: () => {
 				const value = this.#barLive()?.rate?.();
 				return value === undefined ? undefined : (
-					<rate key="rate" role="omp.composer.rate" value={value} unit="tok/s" title="Generation rate" />
+					<rate key="rate" role="continuum.composer.rate" value={value} unit="tok/s" title="Generation rate" />
 				);
 			},
 			extras: facts.extras,
@@ -507,7 +507,7 @@ export class AppFrame {
 				return (
 					<row
 						key="dictation"
-						role="omp.composer.dictation"
+						role="continuum.composer.dictation"
 						align="center"
 						gap="xs"
 						tone={state === "recording" ? "error" : busy ? "pending" : undefined}
@@ -530,7 +530,7 @@ export class AppFrame {
 										[
 											<meter
 												key="wave"
-												role="omp.composer.dictation.wave"
+												role="continuum.composer.dictation.wave"
 												value={() => this.dictationLevel()}
 												style="wave"
 												size="sm"
@@ -607,7 +607,7 @@ export class AppFrame {
 				// The intro repaints the card on the terminal clock: it settles once the intro is over.
 				holdSettle(this.welcome.live);
 				return (
-					<col role="omp.welcome.block">
+					<col role="continuum.welcome.block">
 						<spacer size="sm" />
 						<Welcome
 							version={this.welcome.version}
@@ -688,7 +688,7 @@ export class AppFrame {
 				{() => this.#approvalView()}
 				{() => this.#dialogView()}
 				{() => (this.shell.native() ? this.composer.node : (this.editorArea() ?? this.composer.node))}
-				{/* Tern draws omp's composer with its own bar: the terminal status bar is the terminal's. */}
+				{/* Tern draws continuum's composer with its own bar: the terminal status bar is the terminal's. */}
 				{() => (this.shell.native() ? undefined : this.#statusPanel())}
 			</col>
 		));
@@ -699,7 +699,7 @@ export class AppFrame {
 
 	/**
 	 * Tern's dialog over the composer, which stays: a sheet as it is (hoisted over the pane), anything else
-	 * in `omp.dock.dialog`, keyed for the composer column's layout transition so it fades in and out over its
+	 * in `continuum.dock.dialog`, keyed for the composer column's layout transition so it fades in and out over its
 	 * place. The terminal draws the dialog in the composer's place instead.
 	 */
 	#dialogView(): JSXNode {
@@ -707,7 +707,7 @@ export class AppFrame {
 		if (!dialog || !this.shell.native()) return undefined;
 		if (floats(dialog)) return dialog;
 		return (
-			<col key="dialog" role="omp.dock.dialog" motionKey="dialog">
+			<col key="dialog" role="continuum.dock.dialog" motionKey="dialog">
 				{dialog}
 			</col>
 		);
@@ -715,14 +715,14 @@ export class AppFrame {
 
 	/**
 	 * A waiting tool approval over the composer: in Tern it rises out of the composer as the other dialogs do
-	 * (`omp.dock.dialog`, the composer folded to its draft row under it); the terminal draws it as it is.
+	 * (`continuum.dock.dialog`, the composer folded to its draft row under it); the terminal draws it as it is.
 	 */
 	#approvalView(): JSXNode {
 		const approval = this.shell.dock.slot("approval");
 		if (!this.shell.native()) return approval.view();
 		if (!approval.occupied()) return undefined;
 		return (
-			<col key="approval" role="omp.dock.dialog" motionKey="dialog">
+			<col key="approval" role="continuum.dock.dialog" motionKey="dialog">
 				{approval.view()}
 			</col>
 		);

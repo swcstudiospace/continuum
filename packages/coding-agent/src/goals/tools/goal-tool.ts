@@ -1,13 +1,13 @@
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import type {
 	AgentTool,
 	AgentToolContext,
 	AgentToolResult,
 	AgentToolUpdateCallback,
 	ToolTier,
-} from "@oh-my-pi/pi-agent-core";
+} from "@swcstudio/continuum-agent-core";
 
-import { prompt } from "@oh-my-pi/pi-utils";
+import { prompt } from "@swcstudio/continuum-utils";
 
 import goalDescription from "../../prompts/tools/goal.md" with { type: "text" };
 

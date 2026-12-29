@@ -1,10 +1,10 @@
 /**
- * CLI handler for `omp grievances` — view, clean, and manually push reported tool issues.
+ * CLI handler for `continuum grievances` — view, clean, and manually push reported tool issues.
  */
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import { Settings } from "../config/settings";
 import { flushGrievances, openAutoQaDb } from "../tools/report-tool-issue";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 interface GrievanceRow {
 	id: number;
@@ -168,7 +168,7 @@ export async function cleanGrievances(options: CleanGrievancesOptions): Promise<
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// Manual push (`omp grievances push`)
+// Manual push (`continuum grievances push`)
 // ───────────────────────────────────────────────────────────────────────────
 
 /**
@@ -243,7 +243,7 @@ export async function pushGrievances(options: PushGrievancesOptions): Promise<vo
 		if (result.skipped) {
 			console.log(
 				chalk.yellow(
-					"Push skipped — no endpoint configured. Set `dev.autoqaPush.endpoint` or `PI_AUTO_QA_PUSH_URL`.",
+					"Push skipped — no endpoint configured. Set `dev.autoqaPush.endpoint` or `CONTINUUM_AUTO_QA_PUSH_URL`.",
 				),
 			);
 			return;

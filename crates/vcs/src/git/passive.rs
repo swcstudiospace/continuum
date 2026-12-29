@@ -1,11 +1,11 @@
 //! Keeps `git status` from running programs a repository names.
 //!
-//! omp polls status without being asked, in directories whose `.git` may have
-//! been prepared by someone else (an unpacked archive, a shared drive). Git
-//! honors the repository's config there, and status runs two kinds of command
-//! out of it: a `core.fsmonitor` hook, and the `filter.<driver>` commands that
-//! convert files whose stat data differs from the index, which is every file
-//! after unpacking. Submodules are walked under their own config.
+//! continuum polls status without being asked, in directories whose `.git` may
+//! have been prepared by someone else (an unpacked archive, a shared drive).
+//! Git honors the repository's config there, and status runs two kinds of
+//! command out of it: a `core.fsmonitor` hook, and the `filter.<driver>`
+//! commands that convert files whose stat data differs from the index, which is
+//! every file after unpacking. Submodules are walked under their own config.
 //!
 //! [`StatusGuard`] lists that config with git itself, so includes and
 //! precedence cannot be read differently, and overrides what the repository
@@ -199,7 +199,7 @@ impl CheckoutConfig {
 	fn parse(listing: &str) -> Self {
 		let mut config = Self::default();
 		let mut fields = listing.split('\0');
-		omp_continuum::unfold(|| match (fields.next(), fields.next()) {
+		continuum_kernel::unfold(|| match (fields.next(), fields.next()) {
 			(Some(scope), Some(entry)) => {
 				let from_repository = !matches!(scope, "system" | "global" | "command");
 				let (key, value) = entry
@@ -261,7 +261,7 @@ fn shared_overrides(configs: &[CheckoutConfig]) -> Option<Vec<String>> {
 		.filter(|(_, filter)| lfs_extension || filter.from_repository)
 		.map(|(key, _)| key)
 		.collect();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(overridden),
 		|key| -> Option<std::ops::ControlFlow<_>> {
 			let (driver, setting) = key;
@@ -486,7 +486,7 @@ mod tests {
 	}
 
 	/// Set on a re-executed copy of this test binary: the checkout to probe.
-	const CHILD_ROOT: &str = "OMP_PASSIVE_TEST_ROOT";
+	const CHILD_ROOT: &str = "CONTINUUM_PASSIVE_TEST_ROOT";
 
 	/// Run `test` again with `env` in place from the start; `set_var` would be
 	/// seen by every other thread of this process.

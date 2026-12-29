@@ -1,8 +1,8 @@
-import type { ImageContent, Model } from "@oh-my-pi/pi-ai";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
+import type { ImageContent, Model } from "@swcstudio/continuum-ai";
+import { isRecord } from "@swcstudio/continuum-utils";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
 import type { SessionEntry } from "./session-entries";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Session custom entry naming the images a request left out, written just before the reply it got. */
 export const IMAGE_EVICTIONS_CUSTOM_TYPE = "image-evictions";

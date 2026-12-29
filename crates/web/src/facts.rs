@@ -98,11 +98,11 @@ pub fn collect(nodes: &[Node], page_url: &Url) -> Facts {
 	// End indices of open `<a>` elements.
 	let mut links: Vec<usize> = Vec::new();
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= nodes.len() {
 			return Some(());
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if links.last().is_none_or(|&end| end > i) {
 				return Some(());
 			}

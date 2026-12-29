@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getBrowserRelayInstallRegistryFile, isEnoent } from "@oh-my-pi/pi-utils";
+import { getBrowserRelayInstallRegistryFile, isEnoent } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
 import { resolveRestartCmd } from "../../../subprocess/worker-client";
 import { writeFileAtomically } from "../../../utils/atomic-file";
@@ -8,7 +8,7 @@ import { quotePosixArgument, quotePosixArgv } from "../../../utils/shell-quote";
 import { tokenizeShellSegments } from "../../shell-tokenize";
 import { chromiumUserDataDirs } from "./chromium-profiles";
 import { NATIVE_HOST } from "./protocol";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const CHROME_REGISTRY_KEY = `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${NATIVE_HOST}`;
 
@@ -24,13 +24,13 @@ export interface RelayNativeHostOptions {
 }
 
 /**
- * Variables that relocate omp's config root, agent dir, natives and stores. Chrome starts the launcher with the
- * desktop session's environment, not the user's shell profile, so the launcher pins the installing omp's values:
+ * Variables that relocate continuum's config root, agent dir, natives and stores. Chrome starts the launcher with the
+ * desktop session's environment, not the user's shell profile, so the launcher pins the installing continuum's values:
  * otherwise the host unpacks a second addon and runs panel sessions against another agent dir.
  */
 const LAUNCHER_ENV = [
-	"PI_CONFIG_DIR",
-	"PI_NATIVES_DIR",
+	"CONTINUUM_CONFIG_DIR",
+	"CONTINUUM_NATIVES_DIR",
 	"XDG_CONFIG_HOME",
 	"XDG_DATA_HOME",
 	"XDG_STATE_HOME",
@@ -60,6 +60,9 @@ function parseLauncherEnv(script: string, platform: NodeJS.Platform): LauncherEn
 			values[name] = value.replace(/'([^']*)'|\\'/g, (_, quoted: string | undefined) => quoted ?? "'");
 		});
 	}
+	// Launchers written before the rename export the earlier spellings.
+	values.CONTINUUM_CONFIG_DIR ??= values.PI_CONFIG_DIR; // rename:keep
+	values.CONTINUUM_NATIVES_DIR ??= values.PI_NATIVES_DIR; // rename:keep
 	return pickLauncherEnv(values);
 }
 
@@ -71,7 +74,7 @@ function launcherPath(dir: string, platform: NodeJS.Platform): string {
 	return path.join(dir, platform === "win32" ? "native-host.cmd" : "native-host");
 }
 
-/** The launcher every native host manifest names, written by `omp browser-relay install`. */
+/** The launcher every native host manifest names, written by `continuum browser-relay install`. */
 export function relayNativeHostLauncher(): string {
 	return launcherPath(hostDir(), process.platform);
 }
@@ -92,7 +95,7 @@ function launcherText(platform: NodeJS.Platform, command: readonly string[], env
 		const value = env[name];
 		return value === undefined ? [] : [[name, value] as const];
 	});
-	// Chrome passes origin/window metadata to the launcher, not to the omp CLI.
+	// Chrome passes origin/window metadata to the launcher, not to the continuum CLI.
 	if (platform !== "win32") {
 		const exports = vars.map(([name, value]) => `export ${name}=${quotePosixArgument(value)}\n`).join("");
 		return `#!/bin/sh\n${exports}exec ${quotePosixArgv(argv)}\n`;
@@ -102,7 +105,7 @@ function launcherText(platform: NodeJS.Platform, command: readonly string[], env
 	return `@echo off\r\nsetlocal DisableDelayedExpansion\r\n${sets}${line}\r\nexit /b %errorlevel%\r\n`;
 }
 
-/** The omp command a launcher written by {@link launcherText} starts. */
+/** The continuum command a launcher written by {@link launcherText} starts. */
 function parseLauncherCommand(script: string, platform: NodeJS.Platform): string[] {
 	const line = script.split(/\r?\n/).find(text => text.includes("native-host")) ?? "";
 	const argv =
@@ -113,8 +116,8 @@ function parseLauncherCommand(script: string, platform: NodeJS.Platform): string
 }
 
 /**
- * Whether the launcher in `dir` starts another omp than `command` and that omp still exists. False without
- * a launcher, and for one whose program is gone, which any omp may repair.
+ * Whether the launcher in `dir` starts another continuum than `command` and that continuum still exists. False without
+ * a launcher, and for one whose program is gone, which any continuum may repair.
  */
 export async function relayLauncherHeldByAnother(
 	dir: string,
@@ -137,7 +140,7 @@ export async function relayLauncherHeldByAnother(
 
 /**
  * Write the launcher exporting `options.env`'s {@link LAUNCHER_ENV} values. With `keepEnv`, values already in the
- * launcher survive unless `options.env` sets them: a startup refresh may run from an omp without the user's profile.
+ * launcher survive unless `options.env` sets them: a startup refresh may run from an continuum without the user's profile.
  */
 async function writeLauncher(
 	file: string,
@@ -266,7 +269,7 @@ export async function registerRelayNativeHost(extensionIds: readonly string[]): 
 }
 
 /**
- * After an omp update or a new install folder: repoint an installed launcher and widen the manifests that already
+ * After an continuum update or a new install folder: repoint an installed launcher and widen the manifests that already
  * exist to `extensionIds`, without creating registrations for browsers that had none. Returns the manifests it could
  * not update; throws when the launcher cannot be written.
  */

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "bun:test";
-import * as compactionModule from "@oh-my-pi/pi-agent-core/compaction";
-import { createMockModel, type MockModelOptions, type MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { cfgCompaction } from "@oh-my-pi/pi-coding-agent/session/context-settings";
+import * as compactionModule from "@swcstudio/continuum-agent-core/compaction";
+import { createMockModel, type MockModelOptions, type MockResponse } from "@swcstudio/continuum-ai/providers/mock";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { cfgCompaction } from "@swcstudio/continuum-coding-agent/session/context-settings";
 import {
 	compactionResult,
 	inlineExtensionRunner,

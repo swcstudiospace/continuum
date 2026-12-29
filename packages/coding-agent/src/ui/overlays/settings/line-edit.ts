@@ -3,11 +3,11 @@
  * setting drafts): a key applied to `{ text, cursor }` (UTF-16 caret), by
  * the `tui.editor.*` bindings.
  */
-import type { KeyEvent } from "@oh-my-pi/pi-tui";
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
+import type { KeyEvent } from "@swcstudio/continuum-tui";
+import { segmentGraphemes } from "@swcstudio/continuum-utils/graphemes";
 import type { Keybinding } from "../../../config/keybindings/app-keybindings";
 import { getKeybindings } from "../../../config/keybindings/keybindings";
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A line and its caret. */
 export interface LineState {

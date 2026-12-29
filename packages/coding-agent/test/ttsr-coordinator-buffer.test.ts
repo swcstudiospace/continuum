@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, type Mock, setSystemTime, vi } from "bun:test";
-import type { AfterToolCallContext, Agent, AgentEvent, AgentMessage, AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, AssistantMessageEvent, ToolCall } from "@oh-my-pi/pi-ai";
-import type { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { Rule } from "@oh-my-pi/pi-coding-agent/capability/rule";
-import { TtsrManager } from "@oh-my-pi/pi-coding-agent/export/ttsr";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session-events";
-import { TtsrCoordinator, type TtsrCoordinatorHost } from "@oh-my-pi/pi-coding-agent/session/ttsr-coordinator";
-import type { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { TtsrTool } from "@oh-my-pi/pi-coding-agent/session/ttsr-outputs";
+import type { AfterToolCallContext, Agent, AgentEvent, AgentMessage, AgentTool } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, AssistantMessageEvent, ToolCall } from "@swcstudio/continuum-ai";
+import type { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { Rule } from "@swcstudio/continuum-coding-agent/capability/rule";
+import { TtsrManager } from "@swcstudio/continuum-coding-agent/export/ttsr";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session-events";
+import { TtsrCoordinator, type TtsrCoordinatorHost } from "@swcstudio/continuum-coding-agent/session/ttsr-coordinator";
+import type { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import type { TtsrTool } from "@swcstudio/continuum-coding-agent/session/ttsr-outputs";
 
 const CONDITION = "FORBIDDEN";
 

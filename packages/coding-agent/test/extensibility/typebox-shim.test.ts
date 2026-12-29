@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import type { Tool } from "@oh-my-pi/pi-ai/types";
-import { isValidJsonSchema, toolWireSchema } from "@oh-my-pi/pi-ai/utils/schema";
-import { validateToolArguments } from "@oh-my-pi/pi-ai/utils/validation";
-import { type TSchema, Type } from "@oh-my-pi/pi-coding-agent/extensibility/legacy-typebox";
+import type { Tool } from "@swcstudio/continuum-ai/types";
+import { isValidJsonSchema, toolWireSchema } from "@swcstudio/continuum-ai/utils/schema";
+import { validateToolArguments } from "@swcstudio/continuum-ai/utils/validation";
+import { type TSchema, Type } from "@swcstudio/continuum-coding-agent/extensibility/legacy-typebox";
 
 /** Legacy `__validator` contract: a `{ message }` object marks failure; anything else is the parsed value. */
 function accepts(schema: TSchema, value: unknown): boolean {
@@ -162,7 +162,7 @@ describe("pi.typebox compatibility shim", () => {
 		);
 	});
 
-	// Callable omptype schemas have no enumerable JSON Schema keywords; wire output uses their emitter.
+	// Callable continuum-schema schemas have no enumerable JSON Schema keywords; wire output uses their emitter.
 	it("toJsonSchema emits valid wire JSON Schema without Zod internals, including composition operators", () => {
 		const base = Type.Object({ a: Type.String(), b: Type.Number() });
 		const complex = Type.Object({
@@ -186,8 +186,8 @@ describe("pi.typebox compatibility shim", () => {
 		}
 	});
 
-	// Issue #8420: raw documents embedding (callable, uncloneable) omptype builders must be lowered to wire JSON.
-	describe("lowers embedded omptype schemas inside Type.Unsafe documents", () => {
+	// Issue #8420: raw documents embedding (callable, uncloneable) continuum-schema builders must be lowered to wire JSON.
+	describe("lowers embedded continuum-schema schemas inside Type.Unsafe documents", () => {
 		const agentObject = { type: "object", properties: { agent: { type: "string" } }, required: ["agent"] };
 		const anyOfFalse = [
 			{ type: "object", additionalProperties: true },
@@ -255,7 +255,7 @@ describe("pi.typebox compatibility shim", () => {
 				],
 			},
 			{
-				// The spread copies omptype internals; `anyOf` is recovered from the copied self-reference.
+				// The spread copies continuum-schema internals; `anyOf` is recovered from the copied self-reference.
 				name: "a builder spread into a new document",
 				build: () => Type.Unsafe({ ...Type.Unsafe({ anyOf: anyOfFalse }), description: "mission object or false" }),
 				wire: { anyOf: anyOfFalse, description: "mission object or false" },

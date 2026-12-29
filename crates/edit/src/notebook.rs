@@ -355,7 +355,7 @@ pub fn apply_notebook_editable_text(
 						.filter_map(|cell| Uuid::try_parse(cell.get("id")?.as_str()?).ok())
 						.collect::<HashSet<_>>()
 				});
-				let id = omp_continuum::unfold(|| {
+				let id = continuum_kernel::unfold(|| {
 					// A new identity is needed even after an unrelated cell was
 					// deleted in an earlier save.
 					let candidate = Uuid::new_v4();
@@ -421,7 +421,7 @@ fn js_number_to_string(number: &serde_json::Number) -> String {
 		- i32::try_from(leading_zeros).expect("short float mantissa")
 		+ explicit_exponent;
 	digits.drain(..leading_zeros);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(digits.len() > 1 && digits.ends_with('0')) {
 			return Some(());
 		}
@@ -650,12 +650,12 @@ mod tests {
 	#[test]
 	fn duplicate_or_missing_indices_create_fresh_cells() {
 		let mut original: Value = serde_json::from_str(MIXED_FIXTURE).unwrap();
-		original["cells"][0]["id"] = Value::from("omp-0");
+		original["cells"][0]["id"] = Value::from("continuum-0");
 		let text = "# %% [code] cell:0\na\n# %% [raw] cell:0\nb\n# %% [markdown]\nc";
 		let next = apply_notebook_editable_text(original, text, "mixed.ipynb").unwrap();
 		assert_eq!(next["cells"][0]["execution_count"], 7);
 		let cells = next["cells"].as_array().unwrap();
-		assert_eq!(cell_id(&cells[0]), "omp-0");
+		assert_eq!(cell_id(&cells[0]), "continuum-0");
 		assert_eq!(cells.iter().map(cell_id).collect::<HashSet<_>>().len(), 3);
 		for (cell, kind, source) in [(&cells[1], "raw", "b"), (&cells[2], "markdown", "c")] {
 			assert_eq!(cell["cell_type"], kind);

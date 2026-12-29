@@ -183,7 +183,7 @@ mod allocator {
 		/// when it expires defers the trim until that work ends.
 		fn run(&self, quiet: Duration, mut release: impl FnMut()) -> ! {
 			let mut activity = self.activity.lock();
-			match omp_continuum::unfold(|| -> Option<Infallible> {
+			match continuum_kernel::unfold(|| -> Option<Infallible> {
 				let Some(generation) = activity.pending() else {
 					self.idle.wait(&mut activity);
 					return None;

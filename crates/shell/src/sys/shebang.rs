@@ -110,7 +110,7 @@ pub fn exec_interpreter(head: &[u8]) -> Option<&BStr> {
 		next_terminator(&buf, word, last)?;
 		last
 	};
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(is_blank(buf[end - 1])) {
 			return Some(());
 		}
@@ -246,7 +246,7 @@ pub fn has_shebang(path: &Path) -> bool {
 pub fn read_head(path: &Path, buf: &mut [u8]) -> io::Result<usize> {
 	let mut f = fs::File::open(path)?;
 	let mut n = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if n >= buf.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}

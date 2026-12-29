@@ -2,19 +2,19 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import {
 	type AgentEvent,
 	type AgentTool,
 	type AgentToolContext,
 	TOOL_RESULT_ADDITIONAL_CONTEXT,
 	type ToolResultWithAdditionalContext,
-} from "@oh-my-pi/pi-agent-core";
-import { type BlockState, handleServerMessage } from "@oh-my-pi/pi-ai/providers/cursor";
-import { CursorExecOrder } from "@oh-my-pi/pi-ai/providers/cursor/exec-order";
-import { buildPiReadResult, piTruncation } from "@oh-my-pi/pi-ai/providers/cursor/exec-modern";
-import type { AssistantMessage, ToolResultMessage } from "@oh-my-pi/pi-ai/types";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
+} from "@swcstudio/continuum-agent-core";
+import { type BlockState, handleServerMessage } from "@swcstudio/continuum-ai/providers/cursor";
+import { CursorExecOrder } from "@swcstudio/continuum-ai/providers/cursor/exec-order";
+import { buildPiReadResult, piTruncation } from "@swcstudio/continuum-ai/providers/cursor/exec-modern";
+import type { AssistantMessage, ToolResultMessage } from "@swcstudio/continuum-ai/types";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
 import {
 	AgentClientMessageSchema,
 	AgentServerMessageSchema,
@@ -25,27 +25,33 @@ import {
 	ReadArgsSchema,
 	ShellArgsSchema,
 	WriteArgsSchema,
-} from "@oh-my-pi/pi-catalog/discovery/cursor-proto";
-import { create, fromBinary } from "@oh-my-pi/pi-catalog/discovery/protobuf";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { CursorExecHandlers } from "@oh-my-pi/pi-coding-agent/cursor";
+} from "@swcstudio/continuum-catalog/discovery/cursor-proto";
+import { create, fromBinary } from "@swcstudio/continuum-catalog/discovery/protobuf";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { CursorExecHandlers } from "@swcstudio/continuum-coding-agent/cursor";
 import {
 	bridgeToolMap,
 	createBridgeEditTool,
 	createBridgeGrepFactory,
 	cursorMcpPrefersReplaceEdit,
 	normalizeCursorReplaceArgs,
-} from "@oh-my-pi/pi-coding-agent/cursor-bridge-tools";
-import { EditTool } from "@oh-my-pi/pi-coding-agent/edit";
-import type { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { ExtensionToolWrapper } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { BUILTIN_TOOLS, GrepTool, ReadTool, type Tool, type ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { BashTool } from "@oh-my-pi/pi-coding-agent/tools/bash";
-import type { TodoPhase } from "@oh-my-pi/pi-coding-agent/tools/details/todo";
-import type { TruncationMeta } from "@oh-my-pi/pi-coding-agent/tools/output-meta-format";
-import { TodoTool } from "@oh-my-pi/pi-coding-agent/tools/todo";
-import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
-import { removeWithRetries, spillFileName, spillUrl, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/cursor-bridge-tools";
+import { EditTool } from "@swcstudio/continuum-coding-agent/edit";
+import type { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import { ExtensionToolWrapper } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import {
+	BUILTIN_TOOLS,
+	GrepTool,
+	ReadTool,
+	type Tool,
+	type ToolSession,
+} from "@swcstudio/continuum-coding-agent/tools";
+import { BashTool } from "@swcstudio/continuum-coding-agent/tools/bash";
+import type { TodoPhase } from "@swcstudio/continuum-coding-agent/tools/details/todo";
+import type { TruncationMeta } from "@swcstudio/continuum-coding-agent/tools/output-meta-format";
+import { TodoTool } from "@swcstudio/continuum-coding-agent/tools/todo";
+import { WriteTool } from "@swcstudio/continuum-coding-agent/tools/write";
+import { removeWithRetries, spillFileName, spillUrl, TempDir } from "@swcstudio/continuum-utils";
 import { AdviseTool } from "../src/advisor/advise-tool";
 import { initWorktreeFixture } from "./helpers/git-worktree";
 
@@ -1362,7 +1368,7 @@ describe("CursorExecHandlers passive tool context", () => {
 
 describe("CursorExecHandlers.write edit materialization worktree notice", () => {
 	it("attaches checkoutNotice on details and content when materializing an edit into a sibling worktree", async () => {
-		using temp = TempDir.createSync("omp-cursor-worktree-");
+		using temp = TempDir.createSync("continuum-cursor-worktree-");
 		const fixture = await initWorktreeFixture(temp, [{ name: "linked", branch: "preview" }]);
 		const h = bridge({
 			cwd: fixture.cwd,

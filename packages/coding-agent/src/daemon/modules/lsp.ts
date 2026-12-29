@@ -13,8 +13,8 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import { isRecord, logger } from "@swcstudio/continuum-utils";
 import { encodeMessageFrame, MessageFramer } from "../../jsonrpc/message-framing";
 import {
 	LSP_ACQUIRE_METHOD,
@@ -46,7 +46,7 @@ import type {
 	ModuleUnit,
 } from "../module";
 import { projectScope, scopeKey, type UnitPolicy, type UnitScope } from "../protocol";
-import { type Returned, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Grace after the last lease before an unused, initialized server is stopped. */
 const SERVER_LINGER_MS = 5 * 60 * 1_000;
@@ -781,7 +781,7 @@ class LspServerUnit implements ModuleUnit {
 			});
 			return;
 		}
-		// Client-side effects such as applyEdit must reach exactly one, most recently active omp.
+		// Client-side effects such as applyEdit must reach exactly one, most recently active continuum.
 		let focus: Session | undefined;
 		each(this.#sessions, session => {
 			if (!focus || session.lastActivity > focus.lastActivity) focus = session;

@@ -192,7 +192,7 @@ fn push_int(out: &mut Vec<u8>, n: f64, conv: u8, prec: Option<usize>, flags: Fla
 		if prec == 0 && magnitude == 0 {
 			digits.clear();
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(digits.len() < prec) {
 				return Some(());
 			}
@@ -232,7 +232,7 @@ pub(super) fn sprintf(out: &mut Vec<u8>, format: &[u8], args: &[Value], convfmt:
 	let missing = || format!("format error: not enough args for format {:?}", String::from_utf8_lossy(format));
 	let mut i = 0;
 	let mut scratch = Vec::new();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, String> {
 		if !(i < format.len()) {
 			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
@@ -253,7 +253,7 @@ pub(super) fn sprintf(out: &mut Vec<u8>, format: &[u8], args: &[Value], convfmt:
 			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let mut flags = Flags::default();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i < format.len()) {
 				return Some(());
 			}
@@ -277,7 +277,7 @@ pub(super) fn sprintf(out: &mut Vec<u8>, format: &[u8], args: &[Value], convfmt:
 			flags.width = width.unsigned_abs().min(1 << 20) as usize;
 			i += 1;
 		} else {
-			omp_continuum::unfold(|| match format.get(i).filter(|d| d.is_ascii_digit()) {
+			continuum_kernel::unfold(|| match format.get(i).filter(|d| d.is_ascii_digit()) {
 				Some(d) => {
 				flags.width = (flags.width * 10 + usize::from(d - b'0')).min(1 << 20);
 				i += 1;
@@ -295,7 +295,7 @@ pub(super) fn sprintf(out: &mut Vec<u8>, format: &[u8], args: &[Value], convfmt:
 				i += 1;
 			} else {
 				let mut p = 0usize;
-				omp_continuum::unfold(|| match format.get(i).filter(|d| d.is_ascii_digit()) {
+				continuum_kernel::unfold(|| match format.get(i).filter(|d| d.is_ascii_digit()) {
 					Some(d) => {
 					p = (p * 10 + usize::from(d - b'0')).min(1 << 20);
 					i += 1;
@@ -306,7 +306,7 @@ pub(super) fn sprintf(out: &mut Vec<u8>, format: &[u8], args: &[Value], convfmt:
 				prec = Some(p);
 			}
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(matches!(format.get(i), Some(b'h' | b'l' | b'L' | b'q' | b'j' | b'z' | b't'))) {
 				return Some(());
 			}

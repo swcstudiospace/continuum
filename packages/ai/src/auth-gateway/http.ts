@@ -6,8 +6,8 @@
  */
 import { timingSafeEqual as nodeTimingSafeEqual } from "node:crypto";
 import * as os from "node:os";
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { getInstallId } from "@oh-my-pi/pi-utils";
+import type { Effort } from "@swcstudio/continuum-catalog/effort";
+import { getInstallId } from "@swcstudio/continuum-utils";
 import { extractClaudeMetadataSessionId } from "../providers/anthropic-identity";
 import type { Api, Model, ServiceTier } from "../types";
 import type { ClientUsageIdentity } from "../usage";
@@ -20,7 +20,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const JSON_HEADERS = {
 	"Content-Type": "application/json",
@@ -272,7 +272,7 @@ const PASSTHROUGH_HEADER_NAMES: Record<string, true> = {
 	"openai-organization": true,
 	"openai-project": true,
 	"openai-beta": true,
-	// Codex / ChatGPT-OAuth backend headers (see @oh-my-pi/pi-catalog/wire/codex).
+	// Codex / ChatGPT-OAuth backend headers (see @swcstudio/continuum-catalog/wire/codex).
 	// `session-id` / `thread-id` (codex-rs since 2026-05) and the underscored
 	// `session_id` / `conversation_id` (older Codex clients) thread the upstream
 	// session so prompt caching and per-conversation rate limiting work;
@@ -312,7 +312,7 @@ export function captureRequestHeaders(headers: Headers): Record<string, string> 
 /**
  * Resolve the usage-attribution identity for an inbound gateway request.
  *
- * pi-native omp clients send `x-omp-install-id` / `x-omp-hostname` /
+ * pi-native continuum clients send `x-omp-install-id` / `x-omp-hostname` /
  * `x-omp-app` (see `providers/pi-native-client.ts`); any client may set them.
  * Requests without an install id fall back to the gateway host's identity
  * under the `gateway` app label, so unlabeled foreign-SDK traffic (llm-git,

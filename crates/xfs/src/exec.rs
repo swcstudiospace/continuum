@@ -94,7 +94,7 @@ where
 		tokio::spawn(async move {
 			let mut inputs = pin!(inputs);
 			let state = (inputs.as_mut(), &permits, &failed, &jobs, 0);
-			omp_continuum::drive(state, |(mut inputs, permits, failed, jobs, seq)| async move {
+			continuum_kernel::drive(state, |(mut inputs, permits, failed, jobs, seq)| async move {
 				// Take the slot before pulling the input, so a lazy producer
 				// (a walk) never runs further ahead than the window.
 				let Ok(permit) = Arc::clone(permits).acquire_owned().await else {
@@ -145,7 +145,7 @@ where
 				// `jobs`), and flume rechecks for a closed queue after a worker
 				// registers to wait, so the end is never missed.
 				let state = (state, &queue, &results, &work);
-				omp_continuum::drive(state, |(current, queue, results, work)| async move {
+				continuum_kernel::drive(state, |(current, queue, results, work)| async move {
 					let Ok(Job { seq, item, permit }) = queue.recv_async().await else {
 						return std::ops::ControlFlow::Break(());
 					};
@@ -309,7 +309,7 @@ where
 				Some(output)
 			},
 			Phase::Pooled { pool, ready } => {
-				omp_continuum::drive((pool, ready), |(pool, ready)| async move {
+				continuum_kernel::drive((pool, ready), |(pool, ready)| async move {
 					if let Some(output) = ready.next() {
 						return std::ops::ControlFlow::Break(Some(output));
 					}
@@ -366,7 +366,7 @@ where
 				async move {
 					let outputs = Vec::with_capacity(chunk.len());
 					let run = (chunk.into_iter(), state, outputs, &work);
-					omp_continuum::drive(run, |(mut items, state, mut outputs, work)| async move {
+					continuum_kernel::drive(run, |(mut items, state, mut outputs, work)| async move {
 						let Some(item) = items.next() else {
 							return std::ops::ControlFlow::Break((state, outputs));
 						};
@@ -402,7 +402,7 @@ impl<O: 'static> Ordered<O> {
 	/// Whether the next output has finished (or the run is over), so the
 	/// next poll yields without waiting.
 	pub fn ready(&mut self) -> bool {
-		omp_continuum::unfold(|| match self.arrived.try_recv() {
+		continuum_kernel::unfold(|| match self.arrived.try_recv() {
 			Ok(Done { seq, output, permit }) => {
 				self.stash(seq, output, permit);
 				None
@@ -430,7 +430,7 @@ impl<O: 'static> Stream for Ordered<O> {
 
 	fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<O>> {
 		let this = &mut *self;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if this.pending.front().is_some_and(Option::is_some) {
 				let (output, permit) = this.pending.pop_front().flatten().expect("checked above");
 				drop(permit);

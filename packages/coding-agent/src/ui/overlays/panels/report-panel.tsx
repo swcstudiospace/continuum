@@ -1,9 +1,16 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * A titled report (changelog, stats, diagnostics): a scrolling body and Close. Scroll keys move the body (natively
  * forwarded to its scroller); natively the surrounding sheet frames it and carries the title, so no role is sent.
  */
-import { type Accessor, type JSXNode, nativeRendering, type ScrollRequest, signal, untrack } from "@oh-my-pi/pi-tui";
+import {
+	type Accessor,
+	type JSXNode,
+	nativeRendering,
+	type ScrollRequest,
+	signal,
+	untrack,
+} from "@swcstudio/continuum-tui";
 import "../../styles/panels/report-panel";
 import type { ReportGeometry } from "../../styles/panels/report-panel";
 import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
@@ -44,7 +51,7 @@ export function ReportPanel(props: ReportPanelProps): JSXNode {
 	const geometry: ReportGeometry = { maxOffset: Number.POSITIVE_INFINITY };
 	return (
 		<col
-			role={() => (nativeRendering() ? undefined : "omp.report")}
+			role={() => (nativeRendering() ? undefined : "continuum.report")}
 			gap="md"
 			term={() => ({
 				title: props.title,
@@ -74,10 +81,10 @@ export function ReportPanel(props: ReportPanelProps): JSXNode {
 				if (act === "close") props.onClose();
 			}}
 		>
-			<col key="body" role="omp.report.body" scroll={request}>
+			<col key="body" role="continuum.report.body" scroll={request}>
 				{props.body}
 			</col>
-			<row key="actions" role="omp.actions" align="center" gap="sm">
+			<row key="actions" role="continuum.actions" align="center" gap="sm">
 				<spacer grow={1} />
 				<ActionButton
 					id="close"

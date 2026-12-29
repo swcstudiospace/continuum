@@ -1,8 +1,8 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { $which, $whichAll, isEnoent, type RuntimeInstallPhase, withFileLock } from "@oh-my-pi/pi-utils";
+import { $which, $whichAll, isEnoent, type RuntimeInstallPhase, withFileLock } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
-import { type Returned, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Python executables found on `PATH`, with Windows `WindowsApps` execution aliases last. That folder holds

@@ -142,7 +142,7 @@ mod registry {
 		}
 		let (mut name, mut data) = (vec![0_u16; 2048], vec![0_u16; 1024]);
 		let mut index = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let mut name_len = u32::try_from(name.len()).unwrap_or(u32::MAX);
 			// Reserve a NUL beyond the data: even REG_EXPAND_SZ may lack one.
 			let mut bytes = u32::try_from((data.len() - 1) * 2).unwrap_or(u32::MAX);
@@ -195,7 +195,7 @@ mod registry {
 	/// process's environment.
 	fn expand(text: &[u16]) -> Option<OsString> {
 		let mut expanded = vec![0_u16; text.len()];
-		return omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+		return continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 			let room = u32::try_from(expanded.len()).ok()?;
 			// SAFETY: a NUL-terminated source and a buffer of `room` units.
 			let needed =

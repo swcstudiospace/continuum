@@ -38,9 +38,9 @@ Programmatic API options use separate contracts, not CLI flags; see [Programmati
 
 That empty literal suppresses discovered `SYSTEM.md` and `SYSTEM_TEMPLATE.md`, but does not disable Continuum-generated instructions; only the programmatic `CreateAgentSessionOptions.systemPrompt` full-replacement option does that.
 
-Without an explicit custom source, discovery is project-first, then user-level. Within each scope a literal beats a template: project `SYSTEM.md` beats project `SYSTEM_TEMPLATE.md`, which beats user `SYSTEM.md`, which beats user `SYSTEM_TEMPLATE.md`. `SYSTEM.md` is the long-established override, so an existing literal keeps working until its author deliberately removes it in favor of a template. Both filenames resolve through the same capability providers, so ancestor walk-up (repo-root `.omp` from a nested cwd) and `.agent` / `.agents` directories apply to templates exactly as they do to literals.
+Without an explicit custom source, discovery is project-first, then user-level. Within each scope a literal beats a template: project `SYSTEM.md` beats project `SYSTEM_TEMPLATE.md`, which beats user `SYSTEM.md`, which beats user `SYSTEM_TEMPLATE.md`. `SYSTEM.md` is the long-established override, so an existing literal keeps working until its author deliberately removes it in favor of a template. Both filenames resolve through the same capability providers, so ancestor walk-up (repo-root `.continuum` from a nested cwd) and `.agent` / `.agents` directories apply to templates exactly as they do to literals.
 
-The native user path follows the active profile: with `continuum --profile work`, `~/.omp/agent` becomes `~/.omp/profiles/work/agent`. `PI_CONFIG_DIR` changes the native config-directory name. Both capability discovery (`SYSTEM.md`, `SYSTEM_TEMPLATE.md`) and the shared config-base lookup (`APPEND_SYSTEM.md`, `TITLE_SYSTEM.md`, which searches only `<cwd>/.omp/` and the agent directory) resolve the native user base through `getAgentDir()`, so in the default profile `PI_CODING_AGENT_DIR` relocates all four; named profiles ignore it. An explicit CLI flag or programmatic API option still wins over every discovered file. See [Configuration usage](./config-usage.md) for the shared config-directory contract.
+The native user path follows the active profile: with `continuum --profile work`, `~/.continuum/agent` becomes `~/.continuum/profiles/work/agent`. `CONTINUUM_CONFIG_DIR` changes the native config-directory name. Both capability discovery (`SYSTEM.md`, `SYSTEM_TEMPLATE.md`) and the shared config-base lookup (`APPEND_SYSTEM.md`, `TITLE_SYSTEM.md`, which searches only `<cwd>/.continuum/` and the agent directory) resolve the native user base through `getAgentDir()`, so in the default profile `CONTINUUM_CODING_AGENT_DIR` relocates all four; named profiles ignore it. An explicit CLI flag or programmatic API option still wins over every discovered file. See [Configuration usage](./config-usage.md) for the shared config-directory contract.
 
 `--system-prompt-template <path>` is a strict file path: a missing, unreadable, empty, or malformed template is an error, never a literal prompt. An empty discovered `SYSTEM_TEMPLATE.md` is skipped (the discovered literal, if any, already won discovery). A malformed discovered template warns and renders the bundled prompt. A same-scope literal always wins discovery, so a malformed template beside a literal is never rendered.
 
@@ -98,7 +98,7 @@ Which automatic inputs reach each kind of session. An input applies only when it
 | Task subagent    | Not inherited | Inherited                 | No                                            | Inherited | Inherited               | No            | `none`      |
 | Advisor/watchdog | Inherited     | Inherited                 | No                                            | No        | No                      | Yes           | None        |
 
-1. Task subagents drop every context file whose basename is `agents.md` (case-insensitive), whether inherited from the parent or discovered for an additional workspace root, including the user-level `~/.omp/agent/AGENTS.md`. Text pulled in through `@` imports is not filtered.
+1. Task subagents drop every context file whose basename is `agents.md` (case-insensitive), whether inherited from the parent or discovered for an additional workspace root, including the user-level `~/.continuum/agent/AGENTS.md`. Text pulled in through `@` imports is not filtered.
 2. Context discovery selects one user file and one project file per directory depth, and higher-priority providers win. Other tools' home-directory files are never read. A standalone `CLAUDE.md` is supported.
 3. A task agent's `tools:` list does not remove MCP tools or server instructions: the tools stay available top-level or as bash tool commands. Plan-mode tasks and children of restricted sessions run with `restrictToolNames`, which drops both.
 
@@ -151,7 +151,7 @@ Only the opt-in `SYSTEM_TEMPLATE.md` / `--system-prompt-template` / `systemPromp
 Create `APPEND_SYSTEM.md` without a `SYSTEM.md` or `SYSTEM_TEMPLATE.md`:
 
 ```text
-# ~/.omp/agent/APPEND_SYSTEM.md
+# ~/.continuum/agent/APPEND_SYSTEM.md
 Prefer Bun APIs over Node APIs in this project.
 When you change a public function, run `bun check` before yielding.
 ```
@@ -159,7 +159,7 @@ When you change a public function, run `bun check` before yielding.
 ### Supply a custom base prompt
 
 ```text
-# <cwd>/.omp/SYSTEM.md
+# <cwd>/.continuum/SYSTEM.md
 You are a code reviewer. Read changes, surface concrete issues, and never edit files.
 Cite paths with backticks.
 ```
@@ -168,7 +168,7 @@ Continuum still adds the generated context, skills, rules, and project/environme
 
 ### Migrate the bundled prompt
 
-1. Copy `packages/coding-agent/src/prompts/system/system-prompt.md` to `~/.omp/agent/SYSTEM_TEMPLATE.md` or `<cwd>/.omp/SYSTEM_TEMPLATE.md`.
+1. Copy `packages/coding-agent/src/prompts/system/system-prompt.md` to `~/.continuum/agent/SYSTEM_TEMPLATE.md` or `<cwd>/.continuum/SYSTEM_TEMPLATE.md`.
 2. Edit the prose while keeping the required template statements and live-data placeholders.
 3. NEVER copy a rendered `/dump` prompt: it freezes settings, tool catalogs, and mounted tool command data.
 4. Diff your template against the shipped source path when updating Continuum.
@@ -176,7 +176,7 @@ Continuum still adds the generated context, skills, rules, and project/environme
 
 ### Supply a template
 
-Create `<cwd>/.omp/SYSTEM_TEMPLATE.md` (or pass the same file to `--system-prompt-template`):
+Create `<cwd>/.continuum/SYSTEM_TEMPLATE.md` (or pass the same file to `--system-prompt-template`):
 
 ```jinja
 # Delegation
@@ -224,8 +224,8 @@ From a source checkout, run `bun scripts/migrate-prompt.ts path/to/SYSTEM_TEMPLA
 
 ```yaml
 systemPromptTemplates:
-  "openrouter/qwen": ~/.omp/agent/prompts/qwen-openrouter.md
-  "qwen": ~/.omp/agent/prompts/qwen.md
+  "openrouter/qwen": ~/.continuum/agent/prompts/qwen-openrouter.md
+  "qwen": ~/.continuum/agent/prompts/qwen.md
 ```
 
 #### Start from the bundled template
@@ -248,9 +248,9 @@ Base every per-model template on the bundled default instruction template. Refer
 
 ### Per-model instructions
 
-Each Markdown file in a `model-instructions/` folder adds its body to the prompt while a matching model is active, at a chosen place, without copying the whole prompt into a [per-model template](#per-model-templates). The folders are `~/.omp/agent/model-instructions/` (user) and `<cwd>/.omp/model-instructions/` (project); nothing is added until a file exists.
+Each Markdown file in a `model-instructions/` folder adds its body to the prompt while a matching model is active, at a chosen place, without copying the whole prompt into a [per-model template](#per-model-templates). The folders are `~/.continuum/agent/model-instructions/` (user) and `<cwd>/.continuum/model-instructions/` (project); nothing is added until a file exists.
 
-`~/.omp/agent/model-instructions/deepseek-flash.md`:
+`~/.continuum/agent/model-instructions/deepseek-flash.md`:
 
 ```markdown
 ---
@@ -260,7 +260,7 @@ at: general
 Issue every independent tool call in one message.
 ```
 
-`~/.omp/agent/model-instructions/qwen.md`:
+`~/.continuum/agent/model-instructions/qwen.md`:
 
 ```markdown
 ---
@@ -310,23 +310,23 @@ When a section is not rendered (for example Delegation without the `task` tool),
 The default template renders a personality block chosen by the `personality` setting (`default`, `friendly`, `pragmatic`, `none`). A user-level `PERSONALITY.md` replaces the selected preset's text:
 
 ```text
-# ~/.omp/agent/PERSONALITY.md
+# ~/.continuum/agent/PERSONALITY.md
 Follow ASD-STE100 Simplified Technical English for all responses.
 ```
 
-Only the agent directory is checked (`~/.omp/agent` by default; profile- and XDG-aware) — there is no project-level or other-config-base lookup. `personality: none` still omits the block entirely (subagents always run with `none`), as does print mode (`-p`, `--mode json`), and an empty or unreadable file falls back to the configured preset with a logged warning.
+Only the agent directory is checked (`~/.continuum/agent` by default; profile- and XDG-aware) — there is no project-level or other-config-base lookup. `personality: none` still omits the block entirely (subagents always run with `none`), as does print mode (`-p`, `--mode json`), and an empty or unreadable file falls back to the configured preset with a logged warning.
 
 ### Customize automatic session titles
 
 `SYSTEM.md` and `APPEND_SYSTEM.md` do not affect title-generation calls. Use `TITLE_SYSTEM.md`:
 
 ```text
-# ~/.omp/agent/TITLE_SYSTEM.md
+# ~/.continuum/agent/TITLE_SYSTEM.md
 Generate a session name using lowercase `<type>:<primary-objective>`.
 If the message has no concrete task, output exactly `none`.
 ```
 
-`TITLE_SYSTEM.md` is looked up in `<cwd>/.omp/` first, then `~/.omp/agent/`, with no ancestor walk; `.claude/` and `.codex/` directories are not searched. When absent, Continuum titles a new session from a fork of its first reply (the session's own model, on the cached prompt) with the bundled tiny-model title prompt as the fallback. The override is used for both initial automatic titles and replan-driven title refreshes, and turns the reply fork off: titles come from the tiny title model.
+`TITLE_SYSTEM.md` is looked up in `<cwd>/.continuum/` first, then `~/.continuum/agent/`, with no ancestor walk; `.claude/` and `.codex/` directories are not searched. When absent, Continuum titles a new session from a fork of its first reply (the session's own model, on the cached prompt) with the bundled tiny-model title prompt as the fallback. The override is used for both initial automatic titles and replan-driven title refreshes, and turns the reply fork off: titles come from the tiny title model.
 
 Generated title output has an enforced normalization contract even with a custom prompt. Continuum considers only the first trimmed line, strips surrounding quotes, `<title>...</title>` markers, and terminal punctuation, and treats `none` or `<title/>` as “no title yet.” A result longer than 80 characters or 12 words is rejected rather than truncated. Empty, deferred, or rejected output leaves the session unnamed, so a later eligible title attempt can name it.
 
@@ -360,5 +360,5 @@ The CLI flags and files do **not** set `systemPrompt`: they select the plain/tem
 | Use `{{cwd}}` or other internal variables in a plain user file             | Not supported; plain user content is inserted verbatim                                                                 |
 | Include live settings, tool inventory, or mounted tool command docs in a template          | Reference the corresponding fields, such as `{{eagerTasks}}`, `{{toolInventory}}`, and `{{toolCommandDocs}}`       |
 | Inherit selected default-template sections automatically                   | Not supported; a template must reference the data it needs                                                             |
-| Per-directory override                                                     | A supported project config base; native `.omp` and `.agent` / `.agents` custom prompts also support ancestor discovery |
+| Per-directory override                                                     | A supported project config base; native `.continuum` and `.agent` / `.agents` custom prompts also support ancestor discovery |
 | Global override                                                            | The active native agent directory, or another supported user config base                                               |

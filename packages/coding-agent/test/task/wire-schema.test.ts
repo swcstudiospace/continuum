@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { TaskTool, taskSchema } from "@oh-my-pi/pi-coding-agent/task";
-import { getTaskSchema } from "@oh-my-pi/pi-coding-agent/task/types";
-import { oneLineLabel } from "@oh-my-pi/pi-coding-agent/task/task-details";
+import { type } from "@swcstudio/continuum-schema";
+import { TaskTool, taskSchema } from "@swcstudio/continuum-coding-agent/task";
+import { getTaskSchema } from "@swcstudio/continuum-coding-agent/task/types";
+import { oneLineLabel } from "@swcstudio/continuum-coding-agent/task/task-details";
 import { mockDiscovery, taskSession } from "../helpers/Ucodingagen10";
 
 // Contract: the task tool's wire shape is flat `{ name?, agent?, task, isolated? }`

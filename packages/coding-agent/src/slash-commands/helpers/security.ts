@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { errorMessage, prompt } from "@oh-my-pi/pi-utils";
+import { errorMessage, prompt } from "@swcstudio/continuum-utils";
 import { parseInternalUrl } from "../../internal-urls/parse";
 import { SecurityProtocolHandler } from "../../internal-urls/security-protocol";
 import validationRequestPrompt from "../../prompts/security/validate-request.md" with { type: "text" };
@@ -17,7 +17,7 @@ import type { ParsedSlashCommand, SlashCommandResult, SlashCommandRuntime } from
 import { commandConsumed, parseSubcommand, usage } from "./parse";
 
 import { cfgSecurityEnabled } from "../../tools/settings";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const DISPOSITIONS: ReadonlySet<SecurityDispositionStatus> = new Set([
 	"open",

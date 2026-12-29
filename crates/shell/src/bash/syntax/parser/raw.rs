@@ -95,7 +95,7 @@ impl Parser<'_> {
 		// `${…}` operator state: whether single quotes quote (`#`, `%`, `/`…).
 		let mut dolbrace_quote = false;
 		let mut dolbrace_op = false;
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			let Some(ch) = self.peek() else {
 				let close_str: &'static str = match close {
 					b')' => ")",
@@ -285,7 +285,7 @@ impl Parser<'_> {
 		// bash `skiparith`: a `:` after a top-level `?` belongs to the
 		// conditional operator (`${s:j?1:0:j}`).
 		let mut skipcol = 0u32;
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			let Some(c) = self.peek() else {
 				return Err(unmatched_error(self.eof_span(), line, "}"));
 			};
@@ -443,7 +443,7 @@ impl Parser<'_> {
 		let saved = core::mem::replace(&mut self.lx, lx);
 		let saved_la = self.la.take();
 		let mark = self.t.open();
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<()>> {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<()>> {
 			let t = self.read_token()?;
 			match t.kind {
 				T::Newline => {},

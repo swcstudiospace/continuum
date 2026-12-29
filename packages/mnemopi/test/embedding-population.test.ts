@@ -1,11 +1,11 @@
 import type { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
 import "./setup";
-import { BeamMemory } from "@oh-my-pi/pi-mnemopi/core/beam";
-import { Mnemopi } from "@oh-my-pi/pi-mnemopi/core/memory";
-import { withMnemopiRuntimeOptions } from "@oh-my-pi/pi-mnemopi/core/runtime-options";
-import { withBeam } from "@oh-my-pi/pi-mnemopi/mcp";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { BeamMemory } from "@swcstudio/continuum-mnemopi/core/beam";
+import { Mnemopi } from "@swcstudio/continuum-mnemopi/core/memory";
+import { withMnemopiRuntimeOptions } from "@swcstudio/continuum-mnemopi/core/runtime-options";
+import { withBeam } from "@swcstudio/continuum-mnemopi/mcp";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { environment, owned } from "./helpers/Umnemopi1";
 
 const ALPHA = [1, 0, 0, 0];

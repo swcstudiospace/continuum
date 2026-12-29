@@ -103,7 +103,7 @@ impl<'s> ZshParser<'s> {
 		if self.failed {
 			return None;
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let cx = &mut self.cx;
 			cx.docs.clear();
 			cx.doc_nodes.clear();

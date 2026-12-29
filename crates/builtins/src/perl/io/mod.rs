@@ -34,7 +34,7 @@ use std::{
 	time::Instant,
 };
 
-use omp_vfs::{Metadata, OpenOptions};
+use continuum_vfs::{Metadata, OpenOptions};
 
 use crate::{host::{Host, StreamWriter}, openfile::{Fd, OpenFile}};
 
@@ -287,7 +287,7 @@ impl Handle {
 	}
 
 	/// Wrap a VFS file already opened with flags (for `sysopen` and File::Temp).
-	pub fn from_file(mut file: omp_vfs::File, mode: OpenMode, layers: Layers) -> Self {
+	pub fn from_file(mut file: continuum_vfs::File, mode: OpenMode, layers: Layers) -> Self {
 		let offset = if mode.append { file.seek(SeekFrom::End(0)).unwrap_or(0) } else { 0 };
 		let mut handle = Self::new(Resource::Owned(Device::File(file)), mode, layers, None, mode.write);
 		handle.set_position(offset);
@@ -614,7 +614,7 @@ impl Handle {
 		let mut slice = len.min(SYSREAD_SLICE);
 		if len != 0 { flush_prompt(self.prompt_output.as_ref()); }
 		let deadline = self.read_deadline.as_ref();
-		match omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		match continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			let filled = out.len();
 			let target = filled + slice;
 			out.try_reserve_exact(slice).map_err(|_| io::Error::from_raw_os_error(libc::ENOMEM))?;
@@ -702,7 +702,7 @@ impl Handle {
 			if self.mode.read || self.shared_input.is_some() || self.input.unread() != 0 { self.before_write()?; }
 			if self.layers.crlf() {
 				let mut rest = bytes.as_ref();
-				omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> { match memchr::memchr(b'\n', rest) {
+				continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> { match memchr::memchr(b'\n', rest) {
 					Some(nl) => {
 					self.emit(&rest[..nl])?;
 					self.emit(b"\r\n")?;

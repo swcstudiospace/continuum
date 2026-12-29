@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { BtwAsideStage, BtwSpanMessage } from "@oh-my-pi/pi-coding-agent/modes/controllers/btw-controller";
-import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { BtwAsideStage, BtwSpanMessage } from "@swcstudio/continuum-coding-agent/modes/controllers/btw-controller";
+import { InputController } from "@swcstudio/continuum-coding-agent/modes/controllers/input-controller";
 import { createInputContext, submitDraft } from "../../helpers/tcodingagen16";
 
 /**

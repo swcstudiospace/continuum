@@ -3,10 +3,10 @@ import { Database } from "bun:sqlite";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { FileLock } from "@oh-my-pi/pi-natives";
-import { aggregatePerfDir, perfDbPath } from "@oh-my-pi/pi-coding-agent/perf/aggregate";
-import type { PerfWindow } from "@oh-my-pi/pi-coding-agent/perf/protocol";
-import { walPath } from "@oh-my-pi/pi-coding-agent/perf/wal";
+import { FileLock } from "@swcstudio/continuum-natives";
+import { aggregatePerfDir, perfDbPath } from "@swcstudio/continuum-coding-agent/perf/aggregate";
+import type { PerfWindow } from "@swcstudio/continuum-coding-agent/perf/protocol";
+import { walPath } from "@swcstudio/continuum-coding-agent/perf/wal";
 
 const NOW = Date.UTC(2026, 11, 9, 12);
 const DAY_MS = 86_400_000;
@@ -28,7 +28,7 @@ function window(at: number, stacks: Record<string, number>): PerfWindow {
 let dir: string;
 
 beforeEach(async () => {
-	dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-perf-"));
+	dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-perf-"));
 });
 
 afterEach(async () => {

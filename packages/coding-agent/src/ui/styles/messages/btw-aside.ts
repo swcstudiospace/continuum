@@ -1,27 +1,27 @@
 /**
- * `omp.btw.aside` (`col`): a side answer (mid-turn `aside` or `/btw`) behind an accent/success rail: each part
+ * `continuum.btw.aside` (`col`): a side answer (mid-turn `aside` or `/btw`) behind an accent/success rail: each part
  * (head line, Markdown answers, steer block, hints) painted one rail in, with attached images and the answers'
  * figures placed below on full rows so terminal image protocols keep their exact escape sequences.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
 import { appendPictures } from "../panels/btw-pictures";
 import { propsOf, roleOf } from "../panels/common";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 function paintWithoutImages(child: UiNode, cx: PaintContext, width: number): readonly string[] {
-	if (roleOf(child) === "omp.user.images") return [];
-	if (roleOf(child) !== "omp.btw.aside.turn") return cx.paint(child, width).rows;
+	if (roleOf(child) === "continuum.user.images") return [];
+	if (roleOf(child) !== "continuum.btw.aside.turn") return cx.paint(child, width).rows;
 	const rows: string[] = [];
 	each(child.children(), part => {
-		if (roleOf(part) === "omp.user.images") return;
+		if (roleOf(part) === "continuum.user.images") return;
 		rows.push(...cx.paint(part, width).rows);
 	});
 	return rows;
 }
 
-defineRolePainter("col", "omp.btw.aside", (node, cx): Block => {
+defineRolePainter("col", "continuum.btw.aside", (node, cx): Block => {
 	const theme = cx.theme;
 	// The theme's rail glyph (`btw.rail`: `▎`, `|` in ASCII) and the space after it.
 	const glyph = `${theme.symbols.symbol("btw.rail")} `;

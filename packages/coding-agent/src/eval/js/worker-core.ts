@@ -1,5 +1,5 @@
 import { ToolError } from "../../tools/tool-errors";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { JsRuntime, type RuntimeHooks } from "./shared/runtime";
 import { trackRun } from "./shared/file-tracking";
 import {
@@ -12,7 +12,7 @@ import {
 	type WorkerInbound,
 	type WorkerOutbound,
 } from "./worker-protocol";
-import { each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 interface PendingTool {
 	resolve(value: unknown): void;
@@ -289,7 +289,9 @@ export class WorkerCore {
 			packageRoot: snapshot.packageRoot,
 			// Only here does the process directory belong to the cells; elsewhere it is the host's.
 			extraGlobals:
-				this.#options.mode === "isolated" && this.#options.chdir ? { __omp_process_cwd__: processCwd } : undefined,
+				this.#options.mode === "isolated" && this.#options.chdir
+					? { __continuum_process_cwd__: processCwd }
+					: undefined,
 		});
 		return this.#runtime;
 	}
@@ -400,7 +402,7 @@ export class WorkerCore {
 		try {
 			const runtime = this.#runtime;
 			if (!runtime) throw new ToolError("JavaScript kernel is not running");
-			const rawRegistry = runtime.getGlobal("__omp_tools__");
+			const rawRegistry = runtime.getGlobal("__continuum_tools__");
 			const tools = new Map<string, KernelToolSpec>();
 			if (rawRegistry instanceof Map) {
 				each(rawRegistry, ([name, value]) => {

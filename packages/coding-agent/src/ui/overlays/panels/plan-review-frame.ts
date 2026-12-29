@@ -5,11 +5,11 @@
  * model slider and the options, then the key hints, the note editor or the
  * note chooser. Also where clicks land (option, Contents and body rows).
  */
-import { markdownLook } from "@oh-my-pi/pi-tui/text/markdown/look";
-import { renderMarkdown } from "@oh-my-pi/pi-tui/text/markdown/render";
-import { padTo, replaceTabs, truncate, truncateMiddle, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { markdownLook } from "@swcstudio/continuum-tui/text/markdown/look";
+import { renderMarkdown } from "@swcstudio/continuum-tui/text/markdown/render";
+import { padTo, replaceTabs, truncate, truncateMiddle, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { sanitizeText } from "@swcstudio/continuum-utils";
 import { sanitizeDisplaySingleLine } from "../../../extensibility/inventory/display-text";
 import { sanitizeStatusText } from "../../../modes/view-model/chrome/shared";
 import { stripInlineMarkdown } from "../../../plan-mode/plan-toc";
@@ -24,7 +24,7 @@ import {
 	scrolledBody,
 	windowStart,
 } from "./review-frame";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** What a note is on. */
 export type AnnotationTarget =
@@ -77,7 +77,7 @@ const CHIP_TEXT = "\x1b[38;2;0;0;0m";
 
 // ─── Section text ───────────────────────────────────────────────────────────
 
-const kRendered = Symbol("omp.planReview.sectionRows");
+const kRendered = Symbol("continuum.planReview.sectionRows");
 
 interface ThemeWithRows {
 	[kRendered]?: Map<string, string[]>;

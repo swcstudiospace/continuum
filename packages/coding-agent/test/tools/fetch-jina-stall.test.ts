@@ -1,12 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-storage";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { fetchReadUrl } from "@oh-my-pi/pi-coding-agent/tools/fetch";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { SqliteAuthCredentialStore } from "@swcstudio/continuum-ai/auth-storage";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { fetchReadUrl } from "@swcstudio/continuum-coding-agent/tools/fetch";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { mockFetch } from "../helpers/fetch-mock";
 import { isolateEnv } from "../helpers/Ucodingagen6";
 
@@ -121,7 +121,7 @@ describe("read URL: Jina response validation", () => {
 	});
 
 	it("uses a stored Jina credential when the environment key is absent", async () => {
-		const tempDir = TempDir.createSync("omp-jina-reader-auth-");
+		const tempDir = TempDir.createSync("continuum-jina-reader-auth-");
 		try {
 			const dbPath = path.join(tempDir.path(), "agent.db");
 			const auth = await SqliteAuthCredentialStore.open(dbPath);

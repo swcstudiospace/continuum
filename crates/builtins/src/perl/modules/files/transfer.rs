@@ -2,7 +2,7 @@
 
 use std::{io::{self, BufRead, BufReader, Read, Write}, path::{Path, PathBuf}, rc::Rc};
 
-use omp_vfs::{File, Metadata, Permissions};
+use continuum_vfs::{File, Metadata, Permissions};
 
 use super::{export_tag, failure, handles::as_handle, one};
 use crate::perl::{
@@ -119,7 +119,7 @@ fn destination(interp: &mut Interp<'_>, from: &Item, mut to: Item) -> Item {
 	if let (Item::Path(src), Item::Path(dst)) = (from, &mut to)
 		&& let Some(name) = src.file_name() && interp.host().fs().metadata(&dst).is_ok_and(|m| m.is_dir())
 	{
-		*dst = omp_vfs::join_path(dst, Path::new(name));
+		*dst = continuum_vfs::join_path(dst, Path::new(name));
 	}
 	to
 }
@@ -163,7 +163,7 @@ fn transfer(interp: &mut Interp<'_>, from: Item, to: Item, buffer: Option<usize>
 	let mut to = to.writer(interp)?;
 	if let Some(buffer) = buffer {
 		let mut buf = vec![0u8; buffer];
-		match omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		match continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if interp.is_cancelled() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(io::ErrorKind::Interrupted.into())))); }
 			let n = from.read(&mut buf)?;
 			if n == 0 { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))); }
@@ -232,7 +232,7 @@ fn compare(interp: &mut Interp<'_>, args: Vec<Sv>, text: bool) -> PResult<Ret> {
 	let (from, to) = match open { Ok(readers) => readers, Err(err) => return compare_error(interp, err) };
 	let cap = if size > 0 { (size as usize).min(1024 * 1024) } else { 8192 };
 	let (mut from, mut to) = (BufReader::with_capacity(cap, from), BufReader::with_capacity(cap, to));
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if interp.is_cancelled() { return Some(Err(Flow::Cancelled)); }
 		let sizes = from.fill_buf().and_then(|a| to.fill_buf().map(|b| (a.len(), b.len())));
 		let (n, m) = match sizes { Ok(sizes) => sizes, Err(err) => return Some(compare_error(interp, err)) };
@@ -276,7 +276,7 @@ fn compare_text(interp: &mut Interp<'_>, from: Item, to: Item, callback: Option<
 	let open = TextSource::open(interp, from).and_then(|from| Ok((from, TextSource::open(interp, to)?)));
 	let (mut from, mut to) = match open { Ok(readers) => readers, Err(err) => return compare_error(interp, err) };
 	let sep = RecordSep::default();
-	omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<Ret>> {
+	continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<Ret>> {
 		if interp.is_cancelled() { return Err(Flow::Cancelled); }
 		let lines = from.next(&sep).and_then(|from| Ok((from, to.next(&sep)?)));
 		let different = match lines {

@@ -13,7 +13,7 @@
  * Google Generative AI unsupported schema fields.
  * Stripped during normalizeSchemaForGoogle.
  */
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 export const UNSUPPORTED_SCHEMA_FIELDS: Record<string, true> = {
 	$schema: true,
@@ -57,7 +57,7 @@ export const UNSUPPORTED_SCHEMA_FIELDS: Record<string, true> = {
 	// Google 400s on the unknown field name, so strip it from
 	// the wire schema. MCP transport/execution reads it from the raw tool schema.
 	"x-mcp-header": true,
-	// omp's tool-command annotation (`false`: not a local path; `"cwd"`: receives the shell cwd); read from the
+	// continuum's tool-command annotation (`false`: not a local path; `"cwd"`: receives the shell cwd); read from the
 	// tool's own schema, never meant for a provider.
 	"x-omp-path": true,
 	// JSON Schema annotation keywords: pure metadata the Google wire

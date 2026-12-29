@@ -1,10 +1,10 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { expect, test } from "bun:test";
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { renderBlock } from "@oh-my-pi/pi-tui/term/render";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { PLAIN_THEME } from "@oh-my-pi/pi-tui/theme/plain";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { renderBlock } from "@swcstudio/continuum-tui/term/render";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { PLAIN_THEME } from "@swcstudio/continuum-tui/theme/plain";
 
 const env = staticEnvironment(PLAIN_THEME);
 const rows = (tree: unknown, width: number) =>

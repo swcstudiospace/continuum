@@ -1,5 +1,5 @@
-import type { EditStore, SummaryResult } from "@oh-my-pi/pi-natives";
-import type { LRUCache } from "@oh-my-pi/pi-utils/lru";
+import type { EditStore, SummaryResult } from "@swcstudio/continuum-natives";
+import type { LRUCache } from "@swcstudio/continuum-utils/lru";
 import type { DiagnosticsLedger } from "../lsp/diagnostics-ledger";
 import type { ConflictHistory } from "./conflict-detect";
 import type { ToolSession } from "./index";

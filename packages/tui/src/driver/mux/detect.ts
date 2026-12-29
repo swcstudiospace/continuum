@@ -8,7 +8,7 @@
  * outer applications (Orca) rank last so a multiplexer running inside them wins.
  */
 
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export type Env = Readonly<Record<string, string | undefined>>;
 

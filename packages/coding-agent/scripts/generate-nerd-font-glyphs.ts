@@ -15,7 +15,7 @@
  * Usage: bun scripts/generate-nerd-font-glyphs.ts [--version 3.4.0]
  */
 import * as path from "node:path";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 const args = process.argv.slice(2);
 const versionFlag = args.indexOf("--version");

@@ -1,6 +1,6 @@
 import { type OutputMeta } from "../output-meta-format";
 import type { RenderResultOptions } from "./renderer";
-import { type ShellTrace } from "@oh-my-pi/pi-wire";
+import { type ShellTrace } from "@swcstudio/continuum-wire";
 import type { SpotlightDetails } from "./spotlight";
 import type { PublishedShellJob } from "../../exec/shell-job-controller";
 import { type ToolCommandRenderDispatch } from "./tool-commands";
@@ -39,7 +39,7 @@ export interface BashToolDetails {
 	/** True when the shell stopped delivering output before the command's output ended, so the output lacks its tail. */
 	outputIncomplete?: boolean;
 	/**
-	 * The embedded shell's live trace of the command (omp-shell `RunTrace`): every frame carries the
+	 * The embedded shell's live trace of the command (continuum-shell `RunTrace`): every frame carries the
 	 * latest snapshot and the final result the last one. Absent on the PTY and user-shell paths.
 	 */
 	trace?: ShellTrace;

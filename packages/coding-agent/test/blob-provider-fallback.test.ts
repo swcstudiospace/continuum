@@ -1,13 +1,13 @@
 import { describe, expect, it } from "bun:test";
-import type { StreamFn } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Context, Model } from "@oh-my-pi/pi-ai";
-import { reachesBudgetedHost } from "@oh-my-pi/pi-ai";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
+import type { StreamFn } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, Context, Model } from "@swcstudio/continuum-ai";
+import { reachesBudgetedHost } from "@swcstudio/continuum-ai";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { resolveInlineImageByteBudget } from "@oh-my-pi/pi-catalog/compat/request-size";
-import { ImageUrlService } from "@oh-my-pi/pi-coding-agent/blob-broker/service";
-import { wrapStreamFnWithBlobUrlFallback } from "@oh-my-pi/pi-coding-agent/blob-broker/stream-fallback";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { resolveInlineImageByteBudget } from "@swcstudio/continuum-catalog/compat/request-size";
+import { ImageUrlService } from "@swcstudio/continuum-coding-agent/blob-broker/service";
+import { wrapStreamFnWithBlobUrlFallback } from "@swcstudio/continuum-coding-agent/blob-broker/stream-fallback";
 
 const model: Model = buildModel({
 	id: "gpt-4.1",

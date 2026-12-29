@@ -12,7 +12,7 @@ import {
 	type AgentToolUpdateCallback,
 	isNonBlankContext,
 	joinAdditionalContext,
-} from "@oh-my-pi/pi-agent-core";
+} from "@swcstudio/continuum-agent-core";
 import type {
 	AssistantMessage,
 	CredentialDisabledEvent,
@@ -21,19 +21,19 @@ import type {
 	Model,
 	ProviderResponseMetadata,
 	TextContent,
-} from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-ai";
 import {
 	clearContextHistoryIndex,
 	getContextHistoryIndex,
 	markPerCallContextMessage,
 	setContextHistoryIndex,
-} from "@oh-my-pi/pi-ai/utils/block-symbols";
+} from "@swcstudio/continuum-ai/utils/block-symbols";
 import { canonicalKeyId, type KeyId } from "../../config/keybindings/key-id";
 import { KeybindingsManager } from "../../config/keybindings/keybindings";
 import { KEYBINDINGS, type Keybinding } from "../../config/keybindings/app-keybindings";
 import { appApproveKeys, appFollowUpKeys } from "../../config/keybindings/matchers";
-import { isProjectTrusted, isRecord, logger } from "@oh-my-pi/pi-utils";
-import { refreshShellConfigCache } from "@oh-my-pi/pi-utils/procmgr";
+import { isProjectTrusted, isRecord, logger } from "@swcstudio/continuum-utils";
+import { refreshShellConfigCache } from "@swcstudio/continuum-utils/procmgr";
 import { MAIN_AGENT_RULE_NAME } from "../../capability/rule";
 import type { ModelRegistry } from "../../config/model-registry";
 import { type Settings, withActiveSettings } from "../../config/settings";
@@ -157,7 +157,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Combined result from all before_agent_start handlers */
 interface BeforeAgentStartCombinedResult {
@@ -1791,7 +1791,7 @@ export class ExtensionRunner {
 		this.runtime.flagValues.set(name, value);
 	}
 
-	/** Chords omp keeps for itself, canonicalized so every modifier spelling matches. */
+	/** Chords continuum keeps for itself, canonicalized so every modifier spelling matches. */
 	static readonly #RESERVED_SHORTCUTS: ReadonlySet<string> = new Set(
 		[
 			"ctrl+c",

@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The alt+p model switcher: pick a model for this session (role models stay
  * as they are), with the thinking slider for the highlighted model; the
@@ -13,14 +13,14 @@
  * in the background when stale, each provider's models showing as they land;
  * a refresh error shows in the head.
  */
-import type { Model } from "@oh-my-pi/pi-ai";
-import { Effort, THINKING_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
-import { getSupportedEfforts, resolveServedEffortForModel } from "@oh-my-pi/pi-catalog/model-thinking";
-import { batch, computed, effect, type JSXNode, type KeyEvent, onCleanup, signal } from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { TspPickerLevel, TspPickerScope } from "@oh-my-pi/pi-wire";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
+import type { Model } from "@swcstudio/continuum-ai";
+import { Effort, THINKING_EFFORTS } from "@swcstudio/continuum-catalog/effort";
+import { getSupportedEfforts, resolveServedEffortForModel } from "@swcstudio/continuum-catalog/model-thinking";
+import { batch, computed, effect, type JSXNode, type KeyEvent, onCleanup, signal } from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { TspPickerLevel, TspPickerScope } from "@swcstudio/continuum-wire";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
 import { formatModelString } from "../../../config/model-resolver";
 import { MODEL_SPEED_TIERS, modelSpeedError } from "../../../config/service-tier";
 import {
@@ -59,8 +59,8 @@ import { ModelBrowserState } from "./model-browser-state";
 import { pickerAction } from "./select-sheet";
 import { formatKeyHint } from "../../keys/hints";
 import { bindingGlyph, keyGlyph, selectNavGlyphs } from "../../styles/panels/common";
-import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generate } from "@swcstudio/continuum-kernel/generate";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Catalog access the switcher needs: the browser's reads plus a refresh when stale. */
 export interface ModelPickerRegistry extends ModelBrowserRegistry {
@@ -598,7 +598,7 @@ export function ModelPicker(props: ModelPickerProps): JSXNode {
 		const shown = slider();
 		const theme = currentTheme();
 		return {
-			look: "omp.model-picker",
+			look: "continuum.model-picker",
 			browser,
 			heading: taskMode()
 				? "Switch Task Model"
@@ -702,7 +702,7 @@ export function ModelPicker(props: ModelPickerProps): JSXNode {
 				roleMode()
 					? null
 					: [
-							<text key="frontier-head" text="Frontier" role="omp.picker.title" />,
+							<text key="frontier-head" text="Frontier" role="continuum.picker.title" />,
 							<chart
 								key="frontier"
 								kind="scatter"

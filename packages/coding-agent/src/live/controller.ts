@@ -1,7 +1,7 @@
 import * as os from "node:os";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { logger, MAX_TIMER_DELAY_MS, prompt, toError, truncate } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { logger, MAX_TIMER_DELAY_MS, prompt, toError, truncate } from "@swcstudio/continuum-utils";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { AgentSession } from "../session/agent-session";
 import type { AgentSessionEvent } from "../session/agent-session-events";
@@ -57,7 +57,7 @@ import { VoiceTransport, type VoiceTransportOptions } from "./voice-transport";
 const HOST_AUDIO_ONLY =
 	"Grok Voice calls use this machine's microphone and speaker only; set live.model to GPT-Live for audio on a remote viewer.";
 import type { LivePhase } from "../modes/view-model/apps/live-visualizer";
-import { type Break, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Voice turns handed to the coding agent with each delegation: the newest ones within both caps. */
 const DELEGATION_CONTEXT_MAX_TURNS = 12;
@@ -1073,7 +1073,7 @@ export class LiveSessionController {
 		return this.#voiceModel && LIVE_VOICE_MODELS[this.#voiceModel].provider;
 	}
 
-	/** Whether the call runs on a voice model whose audio travels over omp's own socket, not WebRTC. */
+	/** Whether the call runs on a voice model whose audio travels over continuum's own socket, not WebRTC. */
 	get #socketAudio(): boolean {
 		return this.#voiceModel === STENCIL_VOICE_MODEL;
 	}
@@ -1337,7 +1337,7 @@ export class LiveSessionController {
 	}
 
 	/**
-	 * Starts the idle stop once the call connects. Only a call whose audio omp hosts or relays counts down: a
+	 * Starts the idle stop once the call connects. Only a call whose audio continuum hosts or relays counts down: a
 	 * caller-owned peer's playback is invisible here, so ending it could cut off a reply. A changed
 	 * `live.idleStopMinutes` restarts the countdown with the new value; `0` turns it off.
 	 */

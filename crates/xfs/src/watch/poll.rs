@@ -127,7 +127,7 @@ impl Scanner {
 				return std::ops::ControlFlow::Break(Err(missing_root(&root.path, &error)));
 			}
 			self.stack.push((root.path.clone(), 0));
-			omp_continuum::unfold(|| match self.stack.pop() {
+			continuum_kernel::unfold(|| match self.stack.pop() {
 				Some((path, depth)) => {
 					// A root is what it points at; below it, links are followed
 					// only on request.
@@ -237,10 +237,10 @@ impl Poll {
 		scanner.scan(false)?;
 		let (stop, stopped) = mpsc::channel();
 		let thread = thread::Builder::new()
-			.name("omp-watch".into())
+			.name("continuum-watch".into())
 			.spawn(move || {
 				// Anything but a timeout is the stop, or the watch being dropped.
-				let _ = omp_continuum::unfold(|| {
+				let _ = continuum_kernel::unfold(|| {
 					if !(matches!(stopped.recv_timeout(interval), Err(mpsc::RecvTimeoutError::Timeout)))
 					{
 						return Some(std::ops::ControlFlow::Continue(()));

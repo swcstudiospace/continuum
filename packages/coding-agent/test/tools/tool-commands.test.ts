@@ -1,13 +1,13 @@
 import { afterAll, describe, expect, it, vi } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolContext, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { withEvalBridgeToolCall } from "@oh-my-pi/pi-coding-agent/eval/tool-bridge-policy";
-import { createMCPToolName } from "@oh-my-pi/pi-coding-agent/mcp/tool-bridge";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { Tool } from "@oh-my-pi/pi-coding-agent/tools";
-import { ToolAbortError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentTool, AgentToolContext, AgentToolUpdateCallback } from "@swcstudio/continuum-agent-core";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { withEvalBridgeToolCall } from "@swcstudio/continuum-coding-agent/eval/tool-bridge-policy";
+import { createMCPToolName } from "@swcstudio/continuum-coding-agent/mcp/tool-bridge";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import type { Tool } from "@swcstudio/continuum-coding-agent/tools";
+import { ToolAbortError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
 import {
 	dispatchToolCommand,
 	isMountableAsToolCommand,
@@ -26,7 +26,7 @@ import {
 	toolCommandDispatches,
 	toolCommandEntries,
 	toolCommandHelp,
-} from "@oh-my-pi/pi-coding-agent/tools/tool-commands";
+} from "@swcstudio/continuum-coding-agent/tools/tool-commands";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 
 const querySchema = type({ q: "string" });

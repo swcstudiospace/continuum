@@ -1,12 +1,12 @@
 import * as os from "node:os";
 import * as path from "node:path";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
-import { Ellipsis } from "@oh-my-pi/pi-natives";
-import { expandWindowsLongPath, getWindowsShortPath } from "@oh-my-pi/pi-natives/path";
-import { flattenLine, pluralize, sanitizeText } from "@oh-my-pi/pi-utils";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core/thinking";
+import { Ellipsis } from "@swcstudio/continuum-natives";
+import { expandWindowsLongPath, getWindowsShortPath } from "@swcstudio/continuum-natives/path";
+import { flattenLine, pluralize, sanitizeText } from "@swcstudio/continuum-utils";
 import { stripInlineMarkdown } from "../plan-mode/plan-toc";
 import { replaceTabs, truncateToWidth } from "./text-width";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A thinking selector configured as a concrete level or automatic selection. */
 export type ConfiguredThinkingLevel = ThinkingLevel | "auto";

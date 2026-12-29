@@ -7,8 +7,8 @@
  * keeps itself attached: when the tunnel drops it takes a new one and tells
  * its owner, so nothing above it deals with processes, sockets or handshakes.
  */
-import { type } from "@oh-my-pi/omptype";
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import { isRecord, logger } from "@swcstudio/continuum-utils";
 import { createMCPJsonRpcError, MCPTransportError, type MCPTransportKind } from "./errors";
 import { mcpHostAccess } from "./host/access";
 import {
@@ -35,7 +35,7 @@ import {
 	type MCPRoot,
 	type MCPTransport,
 } from "./types";
-import { type Break, BREAK, each, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const LISTEN_METHOD = "subscriptions/listen";
 const CANCELLED_METHOD = "notifications/cancelled";

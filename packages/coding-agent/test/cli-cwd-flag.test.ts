@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import * as os from "node:os";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { applyStartupCwd } from "@oh-my-pi/pi-coding-agent/cli/startup-cwd";
-import * as utils from "@oh-my-pi/pi-utils";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { applyStartupCwd } from "@swcstudio/continuum-coding-agent/cli/startup-cwd";
+import * as utils from "@swcstudio/continuum-utils";
 
 const originalProjectDir = utils.getProjectDir();
 const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
@@ -30,7 +30,7 @@ describe("parseArgs — --cwd flag", () => {
 	});
 
 	it.each([false, true])("applies cwd and normalizes before session lookup (relative: %s)", async relative => {
-		const launch = TempDir.createSync("omp-cwd-");
+		const launch = TempDir.createSync("continuum-cwd-");
 		try {
 			const target = launch.join("repo");
 			fs.mkdirSync(target);
@@ -49,7 +49,7 @@ describe("parseArgs — --cwd flag", () => {
 	it.each([undefined, "EACCES"])(
 		"keeps the old cwd on failure and adds a hint only for permission errors (%s)",
 		async code => {
-			const launch = TempDir.createSync("omp-cwd-denied-");
+			const launch = TempDir.createSync("continuum-cwd-denied-");
 			const target = launch.join("blocked");
 			utils.setProjectDir(launch.path());
 			const chdir = vi.spyOn(process, "chdir").mockImplementation(() => {

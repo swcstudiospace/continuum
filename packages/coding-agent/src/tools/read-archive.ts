@@ -1,8 +1,13 @@
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import type { TextContent } from "@oh-my-pi/pi-ai";
-import { formatBytes, type ImageMetadata, parseImageMetadata, TempDir } from "@oh-my-pi/pi-utils";
-import { type ArchiveFormat, type ArchiveReader, formatArchiveEntryLines, openArchive } from "@oh-my-pi/pi-utils/ar";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import type { TextContent } from "@swcstudio/continuum-ai";
+import { formatBytes, type ImageMetadata, parseImageMetadata, TempDir } from "@swcstudio/continuum-utils";
+import {
+	type ArchiveFormat,
+	type ArchiveReader,
+	formatArchiveEntryLines,
+	openArchive,
+} from "@swcstudio/continuum-utils/ar";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
 import type { ToolSession } from "../sdk";
 import { convertBufferWithMarkit } from "../utils/markit";
 import type { ReadToolDetails } from "./details/read";
@@ -21,7 +26,7 @@ import { isMultiRange, parseSel, resolveTailSelector, selToOffsetLimit } from ".
 import { cfgReadRenderMarkdown } from "./settings";
 import { ToolError, throwIfAborted } from "./tool-errors";
 import { toolResult } from "./tool-result";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** An image member, materialized for the read tool's image loader. */
 export interface ArchiveImageReadOptions {
@@ -199,7 +204,7 @@ export async function readArchive(
 		const pdfDetails: ReadToolDetails = { ...details, resolvedPath: memberPath, fileSize: entry.size };
 		if (pdfImageRead) {
 			const { page } = pdfImageRead;
-			return loadScratchMember("omp-read-archive-pdf-", "member.pdf", pdfDetails, async absolutePdfPath => {
+			return loadScratchMember("continuum-read-archive-pdf-", "member.pdf", pdfDetails, async absolutePdfPath => {
 				throwIfAborted(signal);
 				return readPdfPage({ readPath, absolutePdfPath, page, pdfFileSize: entry.size, suffixResolution, signal });
 			});
@@ -223,7 +228,7 @@ export async function readArchive(
 		if (imageMetadata?.mimeType) {
 			const { mimeType } = imageMetadata;
 			const imageDetails = { ...details, resolvedPath: memberPath };
-			return loadScratchMember("omp-read-archive-image-", "member", imageDetails, imagePath =>
+			return loadScratchMember("continuum-read-archive-image-", "member", imageDetails, imagePath =>
 				readImage({ readPath, absolutePath: imagePath, mimeType, imageMetadata, fileSize: entry.size, signal }),
 			);
 		}

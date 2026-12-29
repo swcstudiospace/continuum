@@ -1,23 +1,23 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { disposeVmContextsByOwner } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import * as rewriteImports from "@oh-my-pi/pi-coding-agent/eval/js/shared/rewrite-imports";
-import * as toolBridge from "@oh-my-pi/pi-coding-agent/eval/js/tool-bridge";
-import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
-import { findFreeCdpPort } from "@oh-my-pi/pi-coding-agent/tools/browser/attach";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { disposeVmContextsByOwner } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import * as rewriteImports from "@swcstudio/continuum-coding-agent/eval/js/shared/rewrite-imports";
+import * as toolBridge from "@swcstudio/continuum-coding-agent/eval/js/tool-bridge";
+import { createBrowserPrelude } from "@swcstudio/continuum-coding-agent/tools/browser";
+import { findFreeCdpPort } from "@swcstudio/continuum-coding-agent/tools/browser/attach";
 import {
 	closeLaunchedBrowser,
 	ensureChromiumExecutable,
 	RENDERER_PRIORITY_ARGS,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
-import { DISCARDED_TABS_PROTOCOL_VERSION } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/protocol";
-import { type RelayServer, startRelayServer } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/server";
-import * as tabSupervisor from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import { getTab, releaseTab, runInTab } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import { EvalTool } from "@oh-my-pi/pi-coding-agent/tools/eval";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
-import { ToolAbortError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
-import { isRecord } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/browser/launch";
+import { DISCARDED_TABS_PROTOCOL_VERSION } from "@swcstudio/continuum-coding-agent/tools/browser/relay/protocol";
+import { type RelayServer, startRelayServer } from "@swcstudio/continuum-coding-agent/tools/browser/relay/server";
+import * as tabSupervisor from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import { getTab, releaseTab, runInTab } from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import { EvalTool } from "@swcstudio/continuum-coding-agent/tools/eval";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
+import { ToolAbortError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
+import { isRecord } from "@swcstudio/continuum-utils";
 import puppeteer, { type Browser, type Page } from "puppeteer-core";
 import { chromiumAvailable } from "./chromium-probe";
 
@@ -25,9 +25,9 @@ const CHROMIUM_AVAILABLE = await chromiumAvailable();
 const TAB_ID = 1;
 /** Chrome's refusal while another extension's frame is in the tab. */
 const FOREIGN_FRAME_REFUSAL = "Cannot access a chrome-extension:// URL of different extension";
-/** A call that stays in flight until something ends it; its evaluation names `ompHang`, so the test can tell it apart. */
+/** A call that stays in flight until something ends it; its evaluation names `continuumHang`, so the test can tell it apart. */
 const HANG: { code: string; timeout: number } = {
-	code: "await page.evaluate(() => new Promise(function ompHang() {}));",
+	code: "await page.evaluate(() => new Promise(function continuumHang() {}));",
 	timeout: 30,
 };
 
@@ -242,13 +242,13 @@ class ChromeBackedExtension {
 	}
 
 	/**
-	 * Resolves once the relay forwards the evaluation of {@link HANG}. omp itself also evaluates in the page between
+	 * Resolves once the relay forwards the evaluation of {@link HANG}. continuum itself also evaluates in the page between
 	 * and before calls (holding the page's `print()`), so any `Runtime.callFunctionOn` is not yet the call's code.
 	 */
 	hanging(): Promise<void> {
 		return this.nextSend(
 			"Runtime.callFunctionOn",
-			params => isRecord(params) && String(params.functionDeclaration).includes("ompHang"),
+			params => isRecord(params) && String(params.functionDeclaration).includes("continuumHang"),
 		);
 	}
 
@@ -300,7 +300,7 @@ class ChromeBackedExtension {
 	}
 }
 
-describe.skipIf(!CHROMIUM_AVAILABLE)("relay tabs Chrome detaches omp from", () => {
+describe.skipIf(!CHROMIUM_AVAILABLE)("relay tabs Chrome detaches continuum from", () => {
 	let chromium: Browser | undefined;
 	let site: Bun.Server<undefined> | undefined;
 	let relay: RelayServer | undefined;
@@ -397,7 +397,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tabs Chrome detaches omp from", () =
 	}
 
 	const readMark = { action: "run", code: "return await page.evaluate(() => window.mark);", timeout: 10 };
-	const emulate = { action: "run", code: 'await tab.emulate({ userAgent: "omp-detach-test" });', timeout: 10 };
+	const emulate = { action: "run", code: 'await tab.emulate({ userAgent: "continuum-detach-test" });', timeout: 10 };
 	const open = { action: "open", app: "relay", target: "case=", timeout: 20 };
 	function relayTest(name: string, run: () => Promise<void>) {
 		it(name, run, 60_000);
@@ -648,7 +648,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tabs Chrome detaches omp from", () =
 		});
 		try {
 			const evaluating = ext.hanging();
-			const code = `void __omp_call_tool__("probe", {}); ${HANG.code}`;
+			const code = `void __continuum_call_tool__("probe", {}); ${HANG.code}`;
 			const stalled = invoke({ action: "run", code, timeout: HANG.timeout }).catch((error: unknown) => error);
 			const signal = await started.promise;
 			await evaluating;
@@ -675,7 +675,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tabs Chrome detaches omp from", () =
 		expect(next.text).toContain("Chrome had detached Continuum from this tab since the last call");
 	});
 
-	relayTest("runs a call on the re-adopted tab when Chrome detached omp before its code started", async () => {
+	relayTest("runs a call on the re-adopted tab when Chrome detached continuum before its code started", async () => {
 		const ext = await openRelayTab();
 		// A user agent set by an earlier call is reapplied before each call's code starts.
 		await invoke(emulate);
@@ -701,7 +701,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tabs Chrome detaches omp from", () =
 			await compiled.promise;
 			return await wrapCode(code);
 		});
-		const probe = `OMP_DETACH_PROBE_${process.pid}`;
+		const probe = `CONTINUUM_DETACH_PROBE_${process.pid}`;
 		try {
 			const code = `process.env.${probe} = "ran"; return await page.evaluate(() => window.mark);`;
 			const next = invoke({ action: "run", code, timeout: 10 }).catch((error: unknown) => error);
@@ -765,7 +765,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tabs Chrome detaches omp from", () =
 	relayTest("keeps a tab that went to Chrome's PDF viewer, says so, and reattaches once it leaves", async () => {
 		const ext = await openRelayTab();
 		const pdfUrl = `${site!.url}statements/march.pdf`;
-		// A link opens the statement in the same tab: Chrome's viewer shows it, and Chrome keeps omp out.
+		// A link opens the statement in the same tab: Chrome's viewer shows it, and Chrome keeps continuum out.
 		ext.urlChanged(pdfUrl);
 		ext.refuseAttach = FOREIGN_FRAME_REFUSAL;
 		const failure = await detachRunning(ext, HANG, "target_closed", pdfUrl);
@@ -783,7 +783,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tabs Chrome detaches omp from", () =
 		);
 	});
 
-	relayTest("names the page a detach went to when omp gets back in at once", async () => {
+	relayTest("names the page a detach went to when continuum gets back in at once", async () => {
 		const ext = await openRelayTab();
 		const pdfUrl = `${site!.url}statements/april.pdf`;
 		const failure = await detachRunning(ext, HANG, "target_closed", pdfUrl);
@@ -807,7 +807,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tabs Chrome detaches omp from", () =
 			expect(refused).toContain("call tab.back() or tab.goto(url) on it");
 			expect(ext.navigations).toEqual([]);
 
-			// The navigation goes through Chrome's tab API; Chrome lets omp back in on the page it lands on.
+			// The navigation goes through Chrome's tab API; Chrome lets continuum back in on the page it lands on.
 			ext.navigate = async () => {
 				ext.refuseAttach = undefined;
 				return pageUrl;
@@ -837,7 +837,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tabs Chrome detaches omp from", () =
 		expect((await invoke(readMark)).value).toBe("kept");
 	});
 
-	relayTest("reports where a reused tab is now, not where omp first adopted it", async () => {
+	relayTest("reports where a reused tab is now, not where continuum first adopted it", async () => {
 		await openRelayTab();
 		const moved = `${site!.url}dashboard`;
 		await page!.goto(moved);
@@ -869,7 +869,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tabs Chrome detaches omp from", () =
 	);
 
 	it.each(["release", "release keeping the page"] as const)(
-		"lets go of a tab Chrome keeps omp out of (%s)",
+		"lets go of a tab Chrome keeps continuum out of (%s)",
 		async mode => {
 			await openRelayTab("", mode === "release");
 			const ext = extension!;

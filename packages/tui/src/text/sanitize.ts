@@ -3,10 +3,10 @@
  * carriage returns, tabs, line breaks and home-directory paths.
  */
 import * as os from "node:os";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { sanitizeText } from "@swcstudio/continuum-utils";
 import { tokens } from "./ansi";
 import { replaceTabs } from "./width";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** C0/C1 controls and DEL, except tab and line feed. */
 const CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;

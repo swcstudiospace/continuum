@@ -29,12 +29,12 @@ Most jobs do not need you to parse the file.
 Sessions live under the Continuum data directory, grouped by project:
 
 ```text
-~/.omp/agent/sessions/<project>/<timestamp>_<session-id>.jsonl
+~/.continuum/agent/sessions/<project>/<timestamp>_<session-id>.jsonl
 ```
 
 ```sh
-find ~/.omp/agent/sessions -name '*.jsonl'
-jq -c . ~/.omp/agent/sessions/<project>/<file>.jsonl | head
+find ~/.continuum/agent/sessions -name '*.jsonl'
+jq -c . ~/.continuum/agent/sessions/<project>/<file>.jsonl | head
 ```
 
 The `<project>` folder name is derived from the project path. Do not build it yourself; search for files instead. A profile or a custom configuration directory moves the root, and `--session-dir` puts sessions wherever you point it.
@@ -44,8 +44,8 @@ Three more locations belong to a session:
 | Path | Contents |
 | --- | --- |
 | The folder next to the file with the same name minus `.jsonl` | The session's artifacts: saved tool output, subagent sessions, and drafts. |
-| `~/.omp/agent/blobs/<sha256>` | Image data that was moved out of the JSONL. Shared by all sessions. |
-| `~/.omp/agent/archive/sessions/` | Old sessions that `continuum gc` compressed to `.jsonl.gz`. Decompress one to get the original JSONL. |
+| `~/.continuum/agent/blobs/<sha256>` | Image data that was moved out of the JSONL. Shared by all sessions. |
+| `~/.continuum/agent/archive/sessions/` | Old sessions that `continuum gc` compressed to `.jsonl.gz`. Decompress one to get the original JSONL. |
 
 **Reading a live session.** Continuum appends to the file while the session runs. You can read it at any time without a lock. Expect the last line to be incomplete now and then; skip it and read it again later.
 
@@ -57,7 +57,7 @@ Use `continuum session pack`. It collects the JSONL, the artifact folder, and ev
 
 ```sh
 # On the old machine
-continuum session pack ~/.omp/agent/sessions/<project>/<file>.jsonl /tmp/session.tar
+continuum session pack ~/.continuum/agent/sessions/<project>/<file>.jsonl /tmp/session.tar
 
 # On the new machine; prints the new session file path
 continuum session unpack /tmp/session.tar --cwd ~/src/project
@@ -265,7 +265,7 @@ Extensions store data in two entry types:
 What is saved is not always byte-for-byte what the model saw:
 
 - A string longer than 500,000 characters is cut and ends with `[Session persistence truncated large content]`. Signed and encrypted provider data is never cut.
-- Image data of 1,024 characters or more is moved to the blob store. The `data` field then holds `blob:sha256:` followed by 64 lowercase hexadecimal characters, which is the SHA-256 of the raw image bytes and the name of the file under `~/.omp/agent/blobs/`.
+- Image data of 1,024 characters or more is moved to the blob store. The `data` field then holds `blob:sha256:` followed by 64 lowercase hexadecimal characters, which is the SHA-256 of the raw image bytes and the name of the file under `~/.continuum/agent/blobs/`.
 
 Reject a blob reference that does not match that pattern. Never use its suffix as a path.
 

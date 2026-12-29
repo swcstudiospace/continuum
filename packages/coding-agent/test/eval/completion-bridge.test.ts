@@ -1,11 +1,11 @@
 import { afterAll, afterEach, describe, expect, it, type Mock, vi } from "bun:test";
 import * as path from "node:path";
-import type { Api, AssistantMessage, Model, RawSseEvent } from "@oh-my-pi/pi-ai";
-import * as ai from "@oh-my-pi/pi-ai";
-import { Effort } from "@oh-my-pi/pi-ai";
-import { cfgRetryFallbackChains, cfgRetryMaxRetries } from "@oh-my-pi/pi-coding-agent/session/settings";
-import { ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { Api, AssistantMessage, Model, RawSseEvent } from "@swcstudio/continuum-ai";
+import * as ai from "@swcstudio/continuum-ai";
+import { Effort } from "@swcstudio/continuum-ai";
+import { cfgRetryFallbackChains, cfgRetryMaxRetries } from "@swcstudio/continuum-coding-agent/session/settings";
+import { ToolError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
 import { cfgOffline } from "../../src/config/auxiliary-model-policy";
 import type { ModelRegistry } from "../../src/config/model-registry";
@@ -668,7 +668,7 @@ describe("runEvalCompletion", () => {
 	});
 
 	it("dumps captured provider frames to a .log when a completion fails", async () => {
-		using tempDir = TempDir.createSync("omp-eval-completion-dump-");
+		using tempDir = TempDir.createSync("continuum-eval-completion-dump-");
 		const session = makeSession();
 		// ToolSession narrows `sessionManager`; the dump only needs `getArtifactsDir`.
 		const scoped = session as { sessionManager?: { getArtifactsDir: () => string | null } };
@@ -949,7 +949,7 @@ describe("completion() through eval runtimes", () => {
 	});
 
 	function jsOptions() {
-		const tempDir = TempDir.createSync("omp-eval-completion-js-");
+		const tempDir = TempDir.createSync("continuum-eval-completion-js-");
 		tempDirs.push(tempDir);
 		return {
 			cwd: tempDir.path(),
@@ -1025,7 +1025,7 @@ describe("completion() through eval runtimes", () => {
 	});
 
 	it("exposes plain and structured completion() in the Python runtime", async () => {
-		using tempDir = TempDir.createSync("omp-eval-completion-py-");
+		using tempDir = TempDir.createSync("continuum-eval-completion-py-");
 		const result = await runPythonCompletionsInSubprocess(tempDir);
 		expect(result.exitCode).toBe(0);
 		expect(JSON.parse(result.output.trim())).toEqual({

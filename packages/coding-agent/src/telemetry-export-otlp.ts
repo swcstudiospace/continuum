@@ -20,8 +20,16 @@ import type {
 	CostEstimate,
 	CostEstimatorContext,
 	ToolStatus,
-} from "@oh-my-pi/pi-agent-core";
-import { $env, $flag, $otelEnv, logger, postmortem, untilAborted, withOmpOtelEnv } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-agent-core";
+import {
+	$env,
+	$flag,
+	$otelEnv,
+	logger,
+	postmortem,
+	untilAborted,
+	withContinuumOtelEnv,
+} from "@swcstudio/continuum-utils";
 import {
 	type Attributes,
 	type Counter,
@@ -44,10 +52,10 @@ import { MeterProvider, PeriodicExportingMetricReader } from "@opentelemetry/sdk
 import { BatchSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
 import type { TelemetryModelPricingResolver, TelemetrySignalConfig } from "./telemetry-export";
 import { withJudgmentAttributes } from "./telemetry-judgment";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /**
- * Periodic flush interval. A long-lived `omp` process (the ACP server is
+ * Periodic flush interval. A long-lived `continuum` process (the ACP server is
  * spawned once and reused across many turns) would otherwise hold finished
  * telemetry until a batch window elapses or the process exits.
  */
@@ -55,7 +63,7 @@ const FLUSH_INTERVAL_MS = 30_000;
 /** OTLP delivery is best-effort at process exit; a stalled collector must not hold the terminal open. */
 const SHUTDOWN_EXPORT_BUDGET_MS = 750;
 
-const SERVICE_NAME = "oh-my-pi";
+const SERVICE_NAME = "continuum";
 
 type OtelLogLevel = "none" | logger.LogLevel;
 
@@ -132,7 +140,7 @@ export function createTelemetryExportConfig(
 		(modelPricingResolver
 			? (context: CostEstimatorContext) => estimateProviderCost(context, modelPricingResolver)
 			: undefined);
-	const userId = config?.userId ?? ($env.OMP_OTEL_USER_ID || undefined);
+	const userId = config?.userId ?? ($env.CONTINUUM_OTEL_USER_ID || undefined);
 	const exportConfig: AgentTelemetryConfig = {
 		...config,
 		...(costEstimator ? { costEstimator } : {}),
@@ -151,7 +159,7 @@ export function createTelemetryExportConfig(
 			emitTelemetryWarningLog(warning);
 		},
 	};
-	return $flag("OMP_OTEL_JUDGMENT_ATTRIBUTES") ? withJudgmentAttributes(exportConfig) : exportConfig;
+	return $flag("CONTINUUM_OTEL_JUDGMENT_ATTRIBUTES") ? withJudgmentAttributes(exportConfig) : exportConfig;
 }
 
 /**
@@ -182,14 +190,14 @@ function spanAttributeValueLengthLimit(): number | undefined {
  *
  * The OpenTelemetry SDK reads its `OTEL_*` configuration (exporter endpoint,
  * headers, timeouts, compression, resource attributes) from
- * `process.env` at construction. OMP keeps the values from its own `.env` files
+ * `process.env` at construction. CONTINUUM keeps the values from its own `.env` files
  * out of the process environment, so everything that constructs SDK objects runs
- * in one synchronous {@link withOmpOtelEnv} window. Nothing here awaits, and the
+ * in one synchronous {@link withContinuumOtelEnv} window. Nothing here awaits, and the
  * SDK reads no `OTEL_*` setting at export time; `test/otel-env-window.test.ts`
  * guards the latter.
  */
 export async function registerProviders(signalConfig: TelemetrySignalConfig): Promise<void> {
-	withOmpOtelEnv(() => {
+	withContinuumOtelEnv(() => {
 		// `envDetector` parses OTEL_RESOURCE_ATTRIBUTES (percent-decoded, per spec) and
 		// OTEL_SERVICE_NAME; merged last so both take precedence over the fallback
 		// service.name — with OTEL_SERVICE_NAME still winning service.name inside the
@@ -217,7 +225,7 @@ export async function registerProviders(signalConfig: TelemetrySignalConfig): Pr
 				readers: [new PeriodicExportingMetricReader({ exporter })],
 			});
 			metrics.setGlobalMeterProvider(meterProvider);
-			metricRecorder = new AgentMetricRecorder(metrics.getMeter("@oh-my-pi/pi-coding-agent"));
+			metricRecorder = new AgentMetricRecorder(metrics.getMeter("@swcstudio/continuum-coding-agent"));
 		}
 
 		if (signalConfig.log) {
@@ -227,13 +235,13 @@ export async function registerProviders(signalConfig: TelemetrySignalConfig): Pr
 				processors: [new BatchLogRecordProcessor({ exporter })],
 			});
 			logs.setGlobalLoggerProvider(logProvider);
-			otelLogger = logProvider.getLogger("@oh-my-pi/pi-coding-agent");
+			otelLogger = logProvider.getLogger("@swcstudio/continuum-coding-agent");
 			unregisterLogSink = logger.registerLogSink(event => {
 				emitOtelLog(
 					event.level,
 					event.message,
 					logAttributesFromContext(event.context),
-					"omp.log",
+					"continuum.log",
 					event.timestamp,
 				);
 			});
@@ -279,35 +287,35 @@ class AgentMetricRecorder {
 			description: "Token usage reported by GenAI chat calls.",
 			unit: "{token}",
 		});
-		this.#chatCostUsd = meter.createCounter("omp.agent.chat.cost.estimated_usd", {
+		this.#chatCostUsd = meter.createCounter("continuum.agent.chat.cost.estimated_usd", {
 			description: "Estimated USD cost for completed chat calls.",
 			unit: "USD",
 		});
-		this.#runs = meter.createCounter("omp.agent.runs", {
+		this.#runs = meter.createCounter("continuum.agent.runs", {
 			description: "Completed agent runs.",
 			unit: "{run}",
 		});
-		this.#steps = meter.createCounter("omp.agent.steps", {
+		this.#steps = meter.createCounter("continuum.agent.steps", {
 			description: "Agent loop steps completed inside a run.",
 			unit: "{step}",
 		});
-		this.#chatCalls = meter.createCounter("omp.agent.chat.calls", {
+		this.#chatCalls = meter.createCounter("continuum.agent.chat.calls", {
 			description: "Chat calls completed inside agent runs.",
 			unit: "{call}",
 		});
-		this.#chatDurationMs = meter.createHistogram("omp.agent.chat.duration", {
+		this.#chatDurationMs = meter.createHistogram("continuum.agent.chat.duration", {
 			description: "Total chat latency observed in an agent run.",
 			unit: "ms",
 		});
-		this.#toolCalls = meter.createCounter("omp.agent.tool.calls", {
+		this.#toolCalls = meter.createCounter("continuum.agent.tool.calls", {
 			description: "Tool calls completed inside agent runs.",
 			unit: "{call}",
 		});
-		this.#toolDurationMs = meter.createHistogram("omp.agent.tool.duration", {
+		this.#toolDurationMs = meter.createHistogram("continuum.agent.tool.duration", {
 			description: "Total tool latency observed in an agent run.",
 			unit: "ms",
 		});
-		this.#errors = meter.createCounter("omp.agent.errors", {
+		this.#errors = meter.createCounter("continuum.agent.errors", {
 			description: "Errors observed in chat and tool execution.",
 			unit: "{error}",
 		});
@@ -319,8 +327,8 @@ class AgentMetricRecorder {
 			"gen_ai.provider.name": event.provider,
 			"gen_ai.request.model": event.model,
 			"gen_ai.response.service_tier": event.serviceTier,
-			"omp.gen_ai.agent.id": event.agent?.id,
-			"omp.gen_ai.agent.name": event.agent?.name,
+			"continuum.gen_ai.agent.id": event.agent?.id,
+			"continuum.gen_ai.agent.name": event.agent?.name,
 		});
 
 		this.#recordToken(event.usage.inputTokens, baseAttrs, "input");
@@ -337,11 +345,11 @@ class AgentMetricRecorder {
 
 	recordRun(summary: AgentRunSummary, coverage: AgentRunCoverage): void {
 		const runAttrs = metricAttributes({
-			"omp.agent.models_used.count": coverage.modelsUsed.length,
-			"omp.agent.providers_used.count": coverage.providersUsed.length,
-			"omp.agent.tools_available.count": coverage.toolsAvailable.length,
-			"omp.agent.tools_invoked.count": coverage.toolsInvoked.length,
-			"omp.agent.tools_unused.count": coverage.toolsUnused.length,
+			"continuum.agent.models_used.count": coverage.modelsUsed.length,
+			"continuum.agent.providers_used.count": coverage.providersUsed.length,
+			"continuum.agent.tools_available.count": coverage.toolsAvailable.length,
+			"continuum.agent.tools_invoked.count": coverage.toolsInvoked.length,
+			"continuum.agent.tools_unused.count": coverage.toolsUnused.length,
 		});
 
 		this.#runs.add(1, runAttrs);
@@ -359,7 +367,8 @@ class AgentMetricRecorder {
 			if (counters.totalLatencyMs > 0) this.#toolDurationMs.record(counters.totalLatencyMs, toolAttrs);
 			each(TOOL_STATUSES, status => {
 				const count = counters[status];
-				if (count > 0) this.#toolCalls.add(count, metricAttributes({ ...toolAttrs, "omp.tool.status": status }));
+				if (count > 0)
+					this.#toolCalls.add(count, metricAttributes({ ...toolAttrs, "continuum.tool.status": status }));
 			});
 		});
 		each(forInKeys(summary.errors.byType), errorType => {
@@ -394,33 +403,33 @@ function emitRunSummaryLog(summary: AgentRunSummary, coverage: AgentRunCoverage)
 		"info",
 		"agent run completed",
 		{
-			"omp.agent.step_count": summary.stepCount,
-			"omp.agent.chats.total": summary.chats.total,
-			"omp.agent.chats.total_latency_ms": summary.chats.totalLatencyMs,
-			"omp.agent.tools.total": summary.tools.total,
-			"omp.agent.tools.ok": summary.tools.ok,
-			"omp.agent.tools.error": summary.tools.error,
-			"omp.agent.tools.skipped": summary.tools.skipped,
-			"omp.agent.tools.blocked": summary.tools.blocked,
-			"omp.agent.tools.timeout": summary.tools.timeout,
-			"omp.agent.tools.aborted": summary.tools.aborted,
-			"omp.agent.tools.total_latency_ms": summary.tools.totalLatencyMs,
-			"omp.agent.usage.input_tokens": summary.usage.inputTokens,
-			"omp.agent.usage.output_tokens": summary.usage.outputTokens,
-			"omp.agent.usage.cached_input_tokens": summary.usage.cachedInputTokens,
-			"omp.agent.usage.cache_write_tokens": summary.usage.cacheWriteTokens,
-			"omp.agent.usage.reasoning_output_tokens": summary.usage.reasoningOutputTokens,
-			"omp.agent.usage.total_tokens": summary.usage.totalTokens,
-			"omp.agent.cost.estimated_usd": summary.cost.estimatedUsd,
-			"omp.agent.cost.unavailable_reasons": summary.cost.unavailableReasons.join(","),
-			"omp.agent.errors.total": summary.errors.total,
-			"omp.agent.coverage.tools_available": coverage.toolsAvailable.join(","),
-			"omp.agent.coverage.tools_invoked": coverage.toolsInvoked.join(","),
-			"omp.agent.coverage.tools_unused": coverage.toolsUnused.join(","),
-			"omp.agent.coverage.models_used": coverage.modelsUsed.join(","),
-			"omp.agent.coverage.providers_used": coverage.providersUsed.join(","),
+			"continuum.agent.step_count": summary.stepCount,
+			"continuum.agent.chats.total": summary.chats.total,
+			"continuum.agent.chats.total_latency_ms": summary.chats.totalLatencyMs,
+			"continuum.agent.tools.total": summary.tools.total,
+			"continuum.agent.tools.ok": summary.tools.ok,
+			"continuum.agent.tools.error": summary.tools.error,
+			"continuum.agent.tools.skipped": summary.tools.skipped,
+			"continuum.agent.tools.blocked": summary.tools.blocked,
+			"continuum.agent.tools.timeout": summary.tools.timeout,
+			"continuum.agent.tools.aborted": summary.tools.aborted,
+			"continuum.agent.tools.total_latency_ms": summary.tools.totalLatencyMs,
+			"continuum.agent.usage.input_tokens": summary.usage.inputTokens,
+			"continuum.agent.usage.output_tokens": summary.usage.outputTokens,
+			"continuum.agent.usage.cached_input_tokens": summary.usage.cachedInputTokens,
+			"continuum.agent.usage.cache_write_tokens": summary.usage.cacheWriteTokens,
+			"continuum.agent.usage.reasoning_output_tokens": summary.usage.reasoningOutputTokens,
+			"continuum.agent.usage.total_tokens": summary.usage.totalTokens,
+			"continuum.agent.cost.estimated_usd": summary.cost.estimatedUsd,
+			"continuum.agent.cost.unavailable_reasons": summary.cost.unavailableReasons.join(","),
+			"continuum.agent.errors.total": summary.errors.total,
+			"continuum.agent.coverage.tools_available": coverage.toolsAvailable.join(","),
+			"continuum.agent.coverage.tools_invoked": coverage.toolsInvoked.join(","),
+			"continuum.agent.coverage.tools_unused": coverage.toolsUnused.join(","),
+			"continuum.agent.coverage.models_used": coverage.modelsUsed.join(","),
+			"continuum.agent.coverage.providers_used": coverage.providersUsed.join(","),
 		},
-		"omp.agent.run.completed",
+		"continuum.agent.run.completed",
 	);
 }
 
@@ -429,7 +438,7 @@ function emitTelemetryWarningLog(warning: AgentTelemetryWarning): void {
 		code: warning.code,
 		error: warning.error,
 	});
-	emitOtelLog("warn", warning.message, attrs, "omp.telemetry.warning");
+	emitOtelLog("warn", warning.message, attrs, "continuum.telemetry.warning");
 }
 
 function emitOtelLog(

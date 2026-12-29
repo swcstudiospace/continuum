@@ -107,7 +107,7 @@ fn trailing_components(text: &[u8], n: usize) -> Option<&[u8]> {
 fn attempt(pattern: &[u8], text: &[u8]) -> Outcome {
 	let mut pi = 0;
 	let mut ti = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(pi < pattern.len()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -208,7 +208,7 @@ fn class(body: &[u8], byte: u8) -> ClassResult {
 	let mut prev: u8 = 0;
 	// The first member is consumed before the closing-bracket test, so a leading `]` is
 	// literal.
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		let c = at(i);
 		if c == 0 {
 			return Some(std::ops::ControlFlow::Break(ClassResult::Malformed));

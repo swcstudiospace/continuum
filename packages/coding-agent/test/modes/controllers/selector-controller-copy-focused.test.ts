@@ -1,11 +1,11 @@
 /** The `/copy` picker lists the transcript on screen: a focused subagent's branch, not the main session's. */
 import { afterEach, beforeEach, describe, expect, it, spyOn, vi } from "bun:test";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { SelectorController } from "@oh-my-pi/pi-coding-agent/modes/controllers/selector-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import type { SessionMessageEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import * as clipboard from "@oh-my-pi/pi-coding-agent/utils/clipboard";
-import { createRoot } from "@oh-my-pi/pi-tui";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { SelectorController } from "@swcstudio/continuum-coding-agent/modes/controllers/selector-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import type { SessionMessageEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import * as clipboard from "@swcstudio/continuum-coding-agent/utils/clipboard";
+import { createRoot } from "@swcstudio/continuum-tui";
 import * as copySelectorModule from "../../../src/ui/overlays/pickers/copy-selector";
 import { assistantMessage } from "../../helpers/ucodingagen14";
 

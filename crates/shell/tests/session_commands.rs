@@ -11,7 +11,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use omp_shell::{
+use continuum_shell::{
 	SessionCommandFuture, SessionCommandHandler, SessionCommandRequest, SessionCommandResult,
 	SessionCommands, Shell, ShellRunOptions, ShellRunResult, cancel::CancelToken,
 	reserved_command_names,
@@ -227,7 +227,7 @@ async fn session_commands_resolve_between_builtins_and_path() {
 	let bin = root.path().join("bin");
 	std::fs::create_dir(&bin).expect("mkdir bin");
 	let program = bin.join("probe");
-	omp_shell::testkit::program::write(&program, "#!/bin/sh\necho from-path\n", 0o755);
+	continuum_shell::testkit::program::write(&program, "#!/bin/sh\necho from-path\n", 0o755);
 	let on_path = "PATH=\"$PWD/bin:$PATH\"; probe";
 
 	let shell = Shell::new(None);
@@ -422,19 +422,19 @@ async fn term_cancels_like_an_extra() {
 #[tokio::test(flavor = "multi_thread")]
 async fn each_run_installs_its_own_commands() {
 	let shell = Shell::new(None);
-	let first = commands(&["omp_probe"], |_| Box::pin(async { Ok(ok("first")) }));
-	let second = commands(&["omp_probe"], |_| Box::pin(async { Ok(ok("second")) }));
-	let (_, output) = run(&shell, "omp_probe", Some(first), None, Some(10_000)).await;
+	let first = commands(&["continuum_probe"], |_| Box::pin(async { Ok(ok("first")) }));
+	let second = commands(&["continuum_probe"], |_| Box::pin(async { Ok(ok("second")) }));
+	let (_, output) = run(&shell, "continuum_probe", Some(first), None, Some(10_000)).await;
 	assert_eq!(output, "first");
-	let (_, output) = run(&shell, "omp_probe", Some(second.clone()), None, Some(10_000)).await;
+	let (_, output) = run(&shell, "continuum_probe", Some(second.clone()), None, Some(10_000)).await;
 	assert_eq!(output, "second");
 	let (result, output) =
-		run(&shell, "omp_other 2>&1; echo \"s=$?\"", Some(second), None, Some(10_000)).await;
-	assert!(output.contains("omp_other"), "{output}");
+		run(&shell, "continuum_other 2>&1; echo \"s=$?\"", Some(second), None, Some(10_000)).await;
+	assert!(output.contains("continuum_other"), "{output}");
 	assert!(output.contains("command not found"), "{output}");
 	assert!(output.ends_with("s=127\n"), "{output}");
 	assert_eq!(result.exit_code, Some(0));
-	let (result, _) = run(&shell, "omp_probe 2>/dev/null", None, None, Some(10_000)).await;
+	let (result, _) = run(&shell, "continuum_probe 2>/dev/null", None, None, Some(10_000)).await;
 	assert_eq!(result.exit_code, Some(127));
 }
 
@@ -448,15 +448,15 @@ async fn background_jobs_keep_their_runs_commands() {
 	let calls = Arc::new(AtomicUsize::new(0));
 	let counted = {
 		let calls = Arc::clone(&calls);
-		commands(&["omp_probe"], move |request| {
+		commands(&["continuum_probe"], move |request| {
 			calls.fetch_add(1, Ordering::AcqRel);
 			Box::pin(async move { Ok(ok(&format!("{}\n", request.argv.join(",")))) })
 		})
 	};
 	let (result, output) = run(
 		&shell,
-		"{ while [ ! -e go ]; do sleep 0.01; done; printf ready | omp_probe late - > late 2>&1; \
-		 echo \"status=$?\" >> late; } & printf done",
+		"{ while [ ! -e go ]; do sleep 0.01; done; printf ready | continuum_probe late - > late \
+		 2>&1; echo \"status=$?\" >> late; } & printf done",
 		Some(counted),
 		Some(root.path()),
 		Some(10_000),
@@ -466,8 +466,8 @@ async fn background_jobs_keep_their_runs_commands() {
 
 	let (result, output) = run(
 		&shell,
-		"omp_probe 2>/dev/null; echo \"fg=$?\"; touch go; while ! grep -q status late 2>/dev/null; \
-		 do sleep 0.01; done; cat late",
+		"continuum_probe 2>/dev/null; echo \"fg=$?\"; touch go; while ! grep -q status late \
+		 2>/dev/null; do sleep 0.01; done; cat late",
 		None,
 		Some(root.path()),
 		Some(10_000),

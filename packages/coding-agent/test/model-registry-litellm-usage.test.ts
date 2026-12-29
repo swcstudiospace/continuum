@@ -1,9 +1,9 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import { useRegistryFixture } from "./helpers/t-model-3";
 
 const AMBIENT_ENV = ["LITELLM_API_KEY", "LITELLM_BASE_URL"] as const;
@@ -34,7 +34,7 @@ describe("ModelRegistry LiteLLM usage registration", () => {
 		await storage.credentials.reload();
 		return storage;
 	};
-	const fx = useRegistryFixture("omp-litellm-usage-", () =>
+	const fx = useRegistryFixture("continuum-litellm-usage-", () =>
 		openAuth(new SqliteAuthCredentialStore(new Database(":memory:"))),
 	);
 	const ambient = new Map<string, string | undefined>();

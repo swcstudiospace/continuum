@@ -1,7 +1,7 @@
 /**
  * Diffs as styled terminal rows.
  *
- * omp's compact diff text numbers every line: `+12|added`, `-12|removed`,
+ * continuum's compact diff text numbers every line: `+12|added`, `-12|removed`,
  * ` 12|context` (legacy `+12 added` too), with blank or `…` rows between
  * regions and any other row (a `@@` header) drawn as a dim note. Rows get a
  * `-12│` gutter (a number repeated from the row above is blanked), removed
@@ -14,15 +14,15 @@
  * The TSP `diff` kind carries hunks instead: `parseCompactDiff` and
  * `parseUnifiedDiff` produce them and `renderDiffHunks` draws them.
  */
-import { diffWords } from "@oh-my-pi/pi-natives";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
-import type { TspDiffHunk } from "@oh-my-pi/pi-wire";
+import { diffWords } from "@swcstudio/continuum-natives";
+import { sanitizeText } from "@swcstudio/continuum-utils";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
+import type { TspDiffHunk } from "@swcstudio/continuum-wire";
 import { type Theme, themeCacheId } from "../theme/contract";
 import { highlightCode } from "./highlight";
 import { languageFromPath } from "./lang";
 import { replaceTabs, spaces, TAB_WIDTH, visibleWidth, widthEpoch, wrap } from "./width";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 type Marker = "+" | "-" | " ";
 
@@ -378,7 +378,7 @@ function renderParsedRows(
 	return out;
 }
 
-/** omp compact diff text as styled rows, one per diff line (unwrapped; see `wrapDiffRow`). */
+/** continuum compact diff text as styled rows, one per diff line (unwrapped; see `wrapDiffRow`). */
 export function renderDiff(text: string, options: DiffRenderOptions): string[] {
 	const { theme } = options;
 	const lines = sanitizeText(text).split("\n");
@@ -432,7 +432,7 @@ export function wrapDiffRow(row: string, width: number): readonly string[] {
 // ─── Hunks ──────────────────────────────────────────────────────────────────
 
 /**
- * Hunks of omp compact diff text. A blank or `…` row, or a jump in line
+ * Hunks of continuum compact diff text. A blank or `…` row, or a jump in line
  * numbers, starts a new hunk. Removed rows carry old numbers, added rows new
  * ones, context rows old ones; the other side follows from the running
  * offset. Runs without a change (far anchor lines) are dropped.
@@ -498,7 +498,7 @@ export function parseUnifiedDiff(text: string): TspDiffHunk[] {
 	return hunks;
 }
 
-/** Hunks as omp compact diff text (removed rows numbered old, added and context rows by their side), `…` between hunks. */
+/** Hunks as continuum compact diff text (removed rows numbered old, added and context rows by their side), `…` between hunks. */
 export function compactDiffText(hunks: readonly TspDiffHunk[]): string {
 	const out: string[] = [];
 	each(hunks, hunk => {

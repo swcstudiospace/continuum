@@ -678,7 +678,7 @@ pub fn opts<'a>(
 ) -> Result<Opts<'a>, i32> {
 	let mut flags = Vec::new();
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.get(i) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match args.get(i) {
 		Some(a) => {
 			if a.as_slice() == b"--" {
 				i += 1;
@@ -694,7 +694,7 @@ pub fn opts<'a>(
 			}
 			i += 1;
 			let mut j = 1;
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 				if j >= a.len() {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}

@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { AuthStorage } from "@oh-my-pi/pi-ai/auth-storage";
-import { LoginCancelledError, OAuthError, ProviderHttpError } from "@oh-my-pi/pi-ai/error";
-import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry";
-import type { OAuthController, OAuthCredentials } from "@oh-my-pi/pi-ai/registry/oauth/types";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
+import { AuthStorage } from "@swcstudio/continuum-ai/auth-storage";
+import { LoginCancelledError, OAuthError, ProviderHttpError } from "@swcstudio/continuum-ai/error";
+import { getProviderDefinition } from "@swcstudio/continuum-ai/registry";
+import type { OAuthController, OAuthCredentials } from "@swcstudio/continuum-ai/registry/oauth/types";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
 
 const SECURE = "Path=/; HttpOnly; Secure";
 const noBrowser = async (): Promise<string> => {
@@ -50,13 +50,13 @@ function withCookies(body: unknown, ...cookies: string[]): Response {
 	return new Response(JSON.stringify(body), { headers });
 }
 
-const savedNoBorrow = Bun.env.PI_AUTH_NO_BORROW;
+const savedNoBorrow = Bun.env.CONTINUUM_AUTH_NO_BORROW;
 beforeEach(() => {
-	Bun.env.PI_AUTH_NO_BORROW = "1";
+	Bun.env.CONTINUUM_AUTH_NO_BORROW = "1";
 });
 afterEach(() => {
-	if (savedNoBorrow === undefined) delete Bun.env.PI_AUTH_NO_BORROW;
-	else Bun.env.PI_AUTH_NO_BORROW = savedNoBorrow;
+	if (savedNoBorrow === undefined) delete Bun.env.CONTINUUM_AUTH_NO_BORROW;
+	else Bun.env.CONTINUUM_AUTH_NO_BORROW = savedNoBorrow;
 	vi.restoreAllMocks();
 });
 

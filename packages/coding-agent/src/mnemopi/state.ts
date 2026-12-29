@@ -1,13 +1,13 @@
 import { dirname } from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
 import type {
 	MemoryFacadeStats,
 	MnemopiOptions,
 	RecallResult,
 	RememberFacadeOptions,
 	RememberInput,
-} from "@oh-my-pi/pi-mnemopi";
-import { logger, prompt, toError, untilAborted, withLoopPhase } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-mnemopi";
+import { logger, prompt, toError, untilAborted, withLoopPhase } from "@swcstudio/continuum-utils";
 import {
 	composeRecallQuery,
 	prepareEmbeddableRetentionTranscript,
@@ -47,7 +47,7 @@ import {
 	firstAsync,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** A rendered recall block and where each tracked memory's text starts in it. */
 interface RecallBlock {

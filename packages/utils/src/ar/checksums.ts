@@ -5,7 +5,7 @@
 // stay in their modules.
 
 /** CRC-32 (IEEE 802.3, reflected). Chainable: pass the previous value as `seed`. */
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export function crc32(bytes: Uint8Array, seed = 0): number {
 	return Bun.hash.crc32(bytes, seed) >>> 0;

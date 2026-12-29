@@ -1,7 +1,7 @@
 import { quotePosixArgvAsciiSafe } from "../../utils/shell-quote";
 import { launchError, parseJson, runStep } from "./shared";
 import type { SupportedMultiplexerCapabilities, TerminalLaunchBackend, TerminalLaunchProvider } from "./types";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const capabilities = {
 	displayName: "CMUX",

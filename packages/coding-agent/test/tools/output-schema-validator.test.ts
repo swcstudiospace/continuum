@@ -6,7 +6,7 @@ import {
 	formatAllValidationIssues,
 	formatValidationIssueHeadline,
 	summarizeValidationFailure,
-} from "@oh-my-pi/pi-coding-agent/tools/output-schema-validator";
+} from "@swcstudio/continuum-coding-agent/tools/output-schema-validator";
 
 describe("buildOutputValidator", () => {
 	it("distinguishes absent, unconstrained, and reject-all schemas", () => {

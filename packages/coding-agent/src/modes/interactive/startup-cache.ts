@@ -1,6 +1,6 @@
 /**
  * Speculative state for the next launch's first frame, kept in one SQLite store
- * (`~/.omp/agent/cache/composer.db`): the resolved theme inputs and the
+ * (`~/.continuum/agent/cache/composer.db`): the resolved theme inputs and the
  * composer preferences the prepaint frame is built with before settings load
  * (kind `ui`), the background the terminal last reported (kind `terminal`), and
  * the status bar a fresh session will show (kind `status`, see
@@ -8,7 +8,7 @@
  *
  * Each row is one JSON payload keyed by project (the resolved cwd) and kind;
  * unless it is project-scoped, it is also written under the empty project, so
- * a folder that never ran omp still paints with the user's theme and composer.
+ * a folder that never ran continuum still paints with the user's theme and composer.
  *
  * ```text
  * entries (project TEXT, kind TEXT, value TEXT JSON, PRIMARY KEY (project, kind))
@@ -20,17 +20,17 @@
 import type { Database, Statement } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { ResizeScrollback } from "@oh-my-pi/pi-tui/driver/index";
-import type { ScreenMode } from "@oh-my-pi/pi-tui/term/backend";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { getComposerCacheDbPath } from "@oh-my-pi/pi-utils/dirs";
-import { isBunTestRuntime } from "@oh-my-pi/pi-utils/env";
-import * as logger from "@oh-my-pi/pi-utils/logger";
-import * as postmortem from "@oh-my-pi/pi-utils/postmortem";
-import { openSqliteDatabaseSync } from "@oh-my-pi/pi-utils/sqlite";
+import type { ResizeScrollback } from "@swcstudio/continuum-tui/driver/index";
+import type { ScreenMode } from "@swcstudio/continuum-tui/term/backend";
+import { isRecord } from "@swcstudio/continuum-utils";
+import { getComposerCacheDbPath } from "@swcstudio/continuum-utils/dirs";
+import { isBunTestRuntime } from "@swcstudio/continuum-utils/env";
+import * as logger from "@swcstudio/continuum-utils/logger";
+import * as postmortem from "@swcstudio/continuum-utils/postmortem";
+import { openSqliteDatabaseSync } from "@swcstudio/continuum-utils/sqlite";
 import type { ComposerThemePreferences } from "../view-model/prompt/composer-cache";
 import { parseStatusPrediction, type StatusPrediction } from "./status-prediction";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Bump whenever a payload format changes; older stores are cleared on open. */
 const FORMAT_VERSION = 3;

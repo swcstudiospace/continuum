@@ -947,7 +947,7 @@ impl<'e> Parser<'e> {
 				self.o.iconv_opt = Some(v.into());
 			}
 		}
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			match self.scan(argv, table::LONG_OPTIONS, false) {
 				Ok(()) => Some(std::ops::ControlFlow::Continue(())),
 				Err(Stop::Restart) => None,
@@ -998,7 +998,7 @@ impl<'e> Parser<'e> {
 		let posix = self.getenv("POSIXLY_CORRECT").is_some() || self.getenv("POSIX_ME_HARDER").is_some();
 		let mut rest = false;
 		let mut i = 0;
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, Stop> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, Stop> {
 			if i >= argv.len() {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -1043,7 +1043,7 @@ impl<'e> Parser<'e> {
 			}
 			// A bundle of short options.
 			let mut j = 1;
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, Stop> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, Stop> {
 				if j >= arg.len() {
 					return Ok(std::ops::ControlFlow::Break(()));
 				}
@@ -1601,7 +1601,7 @@ impl<'e> Parser<'e> {
 			self.o.make_backups = true;
 			let dir_bytes = os_bytes_lossy(&dir).into_owned();
 			let mut bytes: &[u8] = &dir_bytes;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(bytes.starts_with(b"./")) {
 					return Some(());
 				}
@@ -1733,7 +1733,7 @@ fn popt_int(v: &[u8]) -> Result<i32, &'static str> {
 	const BAD: &str = "invalid numeric value";
 	const RANGE: &str = "number too large or too small";
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < v.len() && matches!(v[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)) {
 			return Some(());
 		}
@@ -1791,7 +1791,7 @@ fn c_strtod(v: &[u8]) -> f64 {
 		i += 1;
 	}
 	let int_start = i;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(v.get(i).is_some_and(u8::is_ascii_digit)) {
 			return Some(());
 		}
@@ -1801,7 +1801,7 @@ fn c_strtod(v: &[u8]) -> f64 {
 	let mut end = i;
 	if v.get(i) == Some(&b'.') {
 		let mut k = i + 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(v.get(k).is_some_and(u8::is_ascii_digit)) {
 				return Some(());
 			}
@@ -1821,7 +1821,7 @@ fn c_strtod(v: &[u8]) -> f64 {
 			k += 1;
 		}
 		let exp_digits = k;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(v.get(k).is_some_and(u8::is_ascii_digit)) {
 				return Some(());
 			}
@@ -1855,7 +1855,7 @@ fn parse_size_arg(arg: &[u8], def_suf: u8, opt: &str, min: i64, max: i64, unlimi
 	let too_large = || fail("too large", Some(("max", max)));
 
 	let mut p = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(arg.get(p).is_some_and(u8::is_ascii_digit)) {
 			return Some(());
 		}
@@ -1864,7 +1864,7 @@ fn parse_size_arg(arg: &[u8], def_suf: u8, opt: &str, min: i64, max: i64, unlimi
 	});
 	if arg.get(p) == Some(&b'.') {
 		p += 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(arg.get(p).is_some_and(u8::is_ascii_digit)) {
 				return Some(());
 			}
@@ -1996,12 +1996,12 @@ fn parse_time_in(arg: &[u8], now: i64, tz: &jiff::tz::TimeZone) -> Option<i64> {
 		}
 		_ => 1,
 	};
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		if !arg.get(p).is_some_and(u8::is_ascii_digit) {
 			return Some(std::ops::ControlFlow::Break(None));
 		}
 		let mut n: i64 = 0;
-		omp_continuum::unfold(|| match arg.get(p).filter(|c| c.is_ascii_digit()) {
+		continuum_kernel::unfold(|| match arg.get(p).filter(|c| c.is_ascii_digit()) {
 			Some(d) => {
 			n = n.saturating_mul(10).saturating_add(i64::from(d - b'0'));
 			p += 1;
@@ -2064,7 +2064,7 @@ fn parse_time_in(arg: &[u8], now: i64, tz: &jiff::tz::TimeZone) -> Option<i64> {
 		year = today_year;
 		in_date = 1;
 	} else if year < 100 {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(year < today_year) {
 				return Some(());
 			}
@@ -2103,7 +2103,7 @@ fn parse_time_in(arg: &[u8], now: i64, tz: &jiff::tz::TimeZone) -> Option<i64> {
 	let mut old_mday = t.mday;
 	let mut val = mktime(&mut t, tz)?;
 	let mut guard = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(in_date != 0 && (val <= now || t.mday < old_mday)) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -2154,7 +2154,7 @@ fn parse_time_in(arg: &[u8], now: i64, tz: &jiff::tz::TimeZone) -> Option<i64> {
 		return value;
 	}
 	if step != 0 {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(val <= now) {
 				return Some(());
 			}
@@ -2172,10 +2172,10 @@ fn parse_time_in(arg: &[u8], now: i64, tz: &jiff::tz::TimeZone) -> Option<i64> {
 pub(crate) fn log_format_has(format: &[u8], esc: u8) -> bool {
 	const LOG_FMT_SIZE: usize = 32;
 	let mut p = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match format[p..].iter().position(|&c| c == b'%') {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match format[p..].iter().position(|&c| c == b'%') {
 		Some(off) => {
 		p += off + 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(format.get(p) == Some(&b'\'')) {
 				return Some(());
 			}
@@ -2187,7 +2187,7 @@ pub(crate) fn log_format_has(format: &[u8], esc: u8) -> bool {
 			p += 1;
 			width += 1;
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(format.get(p).is_some_and(u8::is_ascii_digit) && width < LOG_FMT_SIZE - 8) {
 				return Some(());
 			}
@@ -2195,7 +2195,7 @@ pub(crate) fn log_format_has(format: &[u8], esc: u8) -> bool {
 			width += 1;
 			None
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(format.get(p) == Some(&b'\'')) {
 				return Some(());
 			}
@@ -2250,7 +2250,7 @@ fn check_for_hostspec(s: &[u8]) -> Option<(Vec<u8>, &[u8])> {
 	let mut host_start = 0;
 	let mut host_len: Option<usize> = None;
 	let mut i = 0;
-	return omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 		let c = *s.get(i)?;
 		if c == b':' || c == b'/' {
 			if c == b'/' {
@@ -2274,7 +2274,7 @@ fn check_for_hostspec(s: &[u8]) -> Option<(Vec<u8>, &[u8])> {
 			}
 			host_start += 1;
 			let mut k = i;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(k < s.len() && s[k] != b']' && s[k] != b'/') {
 					return Some(());
 				}

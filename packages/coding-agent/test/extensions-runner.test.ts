@@ -5,30 +5,30 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, mock, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Type } from "@oh-my-pi/omptype/typebox";
-import type { AgentMessage, AgentTool, AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, ImageContent, TSchema } from "@oh-my-pi/pi-ai";
-import { streamAnthropic } from "@oh-my-pi/pi-ai/providers/anthropic";
-import type { MessageCreateParams } from "@oh-my-pi/pi-ai/providers/anthropic-wire";
+import { Type } from "@swcstudio/continuum-schema/typebox";
+import type { AgentMessage, AgentTool, AgentToolContext } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, ImageContent, TSchema } from "@swcstudio/continuum-ai";
+import { streamAnthropic } from "@swcstudio/continuum-ai/providers/anthropic";
+import type { MessageCreateParams } from "@swcstudio/continuum-ai/providers/anthropic-wire";
 import {
 	isPerCallContextMessage,
 	kCursorExecResolved,
 	kStreamingBlockIndex,
-} from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { requestBodyText } from "@oh-my-pi/pi-ai/utils/request-body";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { disposeVmContextsByOwner } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import { disposeKernelSessionsByOwner } from "@oh-my-pi/pi-coding-agent/eval/py/executor";
-import { ExtensionRuntime, loadExtensions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
+} from "@swcstudio/continuum-ai/utils/block-symbols";
+import { requestBodyText } from "@swcstudio/continuum-ai/utils/request-body";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { disposeVmContextsByOwner } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import { disposeKernelSessionsByOwner } from "@swcstudio/continuum-coding-agent/eval/py/executor";
+import { ExtensionRuntime, loadExtensions } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
 import {
 	EXTENSION_HANDLER_TIMEOUT_MS,
 	ExtensionRunner,
 	SESSION_SHUTDOWN_HANDLER_TIMEOUT_MS,
 	testSetExtensionHandlerTimeoutMs,
 	testSetSessionShutdownHandlerTimeoutMs,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
 import type {
 	ContextEvent,
 	Extension,
@@ -45,27 +45,27 @@ import type {
 	LoadExtensionsResult,
 	SessionStopEvent,
 	ToolResultEvent,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { ExtensionToolWrapper } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/wrapper";
-import type { MemoryRuntimeContext } from "@oh-my-pi/pi-coding-agent/memory-backend/types";
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { ExtensionToolWrapper } from "@swcstudio/continuum-coding-agent/extensibility/extensions/wrapper";
+import type { MemoryRuntimeContext } from "@swcstudio/continuum-coding-agent/memory-backend/types";
 import {
 	deobfuscateToolArguments,
 	obfuscateToolArguments,
 	obfuscateToolResult,
-} from "@oh-my-pi/pi-coding-agent/secrets/message-transform";
-import { SecretObfuscator } from "@oh-my-pi/pi-coding-agent/secrets/obfuscator";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { convertToLlm, wrapSteeringForModel } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { loadEntriesFromFile } from "@oh-my-pi/pi-coding-agent/session/session-loader";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { FileSessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import { createEvalCustomTools, describeEvalTools } from "@oh-my-pi/pi-coding-agent/task/eval-tools";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { releaseShellSessions } from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
-import { BashTool } from "@oh-my-pi/pi-coding-agent/tools/bash";
-import type { ToolCommandState } from "@oh-my-pi/pi-coding-agent/tools/tool-commands";
-import { EvalTool } from "@oh-my-pi/pi-coding-agent/tools/eval";
-import { getProjectAgentDir, logger, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/secrets/message-transform";
+import { SecretObfuscator } from "@swcstudio/continuum-coding-agent/secrets/obfuscator";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { convertToLlm, wrapSteeringForModel } from "@swcstudio/continuum-coding-agent/session/messages";
+import { loadEntriesFromFile } from "@swcstudio/continuum-coding-agent/session/session-loader";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { FileSessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
+import { createEvalCustomTools, describeEvalTools } from "@swcstudio/continuum-coding-agent/task/eval-tools";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { releaseShellSessions } from "@swcstudio/continuum-coding-agent/exec/bash-executor";
+import { BashTool } from "@swcstudio/continuum-coding-agent/tools/bash";
+import type { ToolCommandState } from "@swcstudio/continuum-coding-agent/tools/tool-commands";
+import { EvalTool } from "@swcstudio/continuum-coding-agent/tools/eval";
+import { getProjectAgentDir, logger, TempDir } from "@swcstudio/continuum-utils";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 
 /** Extension source: `body` runs inside the default export with `pi` in scope. */
@@ -513,7 +513,7 @@ describe("ExtensionRunner", () => {
 				"link-drive-letter.ts": ext(`pi.registerLinkScheme("C");`),
 			});
 			const loadError = (name: string) => loaded.errors.find(error => error.path.endsWith(name))?.error;
-			// Web and omp-internal schemes are reserved; a one-letter scheme would claim Windows paths like `C:/notes.md`.
+			// Web and continuum-internal schemes are reserved; a one-letter scheme would claim Windows paths like `C:/notes.md`.
 			expect(loadError("link-hijack.ts")).toContain("reserved");
 			expect(loadError("link-internal-hijack.ts")).toContain("reserved");
 			expect(loadError("link-drive-letter.ts")).toContain("two or more characters");
@@ -982,7 +982,7 @@ describe("ExtensionRunner", () => {
 		const runnerFor = async (body: string) => (await setup({ "rewrite.ts": ext(body) })).runner;
 
 		for (const language of ["js", "py"] as const) {
-			it.skipIf(language === "py" && Bun.env.PI_PYTHON_INTEGRATION !== "1")(
+			it.skipIf(language === "py" && Bun.env.CONTINUUM_PYTHON_INTEGRATION !== "1")(
 				`links both extension hooks to the invoking ${language} eval or kernel-defined tool, not the retained kernel`,
 				async () => {
 					const runner = await runnerFor(`

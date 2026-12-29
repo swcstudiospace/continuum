@@ -8,7 +8,7 @@
  */
 import * as os from "node:os";
 import * as path from "node:path";
-import { getProjectDir, isProjectTrusted, logger } from "@oh-my-pi/pi-utils";
+import { getProjectDir, isProjectTrusted, logger } from "@swcstudio/continuum-utils";
 
 import type { Settings } from "../config/settings";
 import { clearCache as clearFsCache, findRepoRoot, cacheStats as fsCacheStats, invalidate as invalidateFs } from "./fs";
@@ -25,7 +25,7 @@ import type {
 
 import { cfgDisabledExtensions } from "../extensibility/settings";
 import { cfgDisabledProviders } from "../config/model-settings";
-import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 // =============================================================================
 // Registry State
@@ -42,8 +42,11 @@ const providerMeta = new Map<string, { displayName: string; description: string 
 
 const emptyProviderSet: ReadonlySet<string> = new Set();
 
+/** Ids a provider was renamed from, as saved settings may still list them. */
+const RENAMED_PROVIDERS: Record<string, string> = { "omp-managed": "continuum-managed" }; // rename:keep
+
 function providerSet(ids: readonly string[]): ReadonlySet<string> {
-	return ids.length ? new Set(ids) : emptyProviderSet;
+	return ids.length ? new Set(ids.map(id => RENAMED_PROVIDERS[id] ?? id)) : emptyProviderSet;
 }
 
 /** Provider switches in effect while no settings instance is bound ({@link initializeWithSettings}). */

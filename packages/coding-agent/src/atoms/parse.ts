@@ -1,9 +1,9 @@
-import type { RichTextAtom, RichTextPart } from "@oh-my-pi/pi-wire";
+import type { RichTextAtom, RichTextPart } from "@swcstudio/continuum-wire";
 import { mentionedPrelude } from "../eval/mentionable-preludes";
 import { allowsSkillTokens, isLocalExecutionDraft, SKILL_TOKEN_RE } from "../extensibility/skill-tokens";
 import { MODEL_MENTION_RE, resolveModelMentionToken, trimTokenPunctuation } from "../session/model-mention-syntax";
 import { splitCardTitle } from "../utils/title-card";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 type SecretAtom = Extract<RichTextAtom, { type: "secret" }>;
 type ModelAtom = Extract<RichTextAtom, { type: "model" }>;
@@ -18,7 +18,7 @@ const SECRET_MENTION_SCAN = new RegExp(SECRET_MENTION_RE);
 export interface MentionChipHost {
 	/** Display name of local agent `id` (`agent://<id>`). */
 	readonly localAgentLabel?: (id: string) => string | undefined;
-	/** Session title of the live omp instance `pid` (`agent://<pid>[/<id>]`). */
+	/** Session title of the live continuum instance `pid` (`agent://<pid>[/<id>]`). */
 	readonly peerTitle?: (pid: number) => string | undefined;
 	/** Title of past session `id` (`session://<id>`). */
 	readonly sessionTitle?: (id: string) => string | undefined;

@@ -1,6 +1,6 @@
 import { spyOn } from "bun:test";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { startAuthBroker } from "@oh-my-pi/pi-ai/auth-broker";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import { startAuthBroker } from "@swcstudio/continuum-ai/auth-broker";
 
 export interface TestBroker extends AsyncDisposable {
 	store: SqliteAuthCredentialStore;

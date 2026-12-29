@@ -1,5 +1,5 @@
 import { ArchiveError } from "../error";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const TOP_VALUE = 1 << 24;
 const BIT_MODEL_TOTAL = 1 << 11;

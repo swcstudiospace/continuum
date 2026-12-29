@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
 import {
 	PRINT_MODE_ADVISOR_DRAIN_TIMEOUT_MS,
 	PRINT_MODE_ERROR_ADVISOR_DRAIN_TIMEOUT_MS,
 	type PrintModeOptions,
 	runPrintMode,
-} from "@oh-my-pi/pi-coding-agent/modes/print-mode";
-import type { PlanModeState } from "@oh-my-pi/pi-coding-agent/plan-mode/state";
-import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { TextOutputSink } from "@oh-my-pi/pi-coding-agent/session/turn-recovery";
-import { CREDENTIAL_DISABLED_NOTICE_SOURCE } from "@oh-my-pi/pi-coding-agent/session/credential-disabled-notice";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { PlanProposalHandler } from "@oh-my-pi/pi-coding-agent/tools/resolve";
+} from "@swcstudio/continuum-coding-agent/modes/print-mode";
+import type { PlanModeState } from "@swcstudio/continuum-coding-agent/plan-mode/state";
+import type { AgentSession, AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { TextOutputSink } from "@swcstudio/continuum-coding-agent/session/turn-recovery";
+import { CREDENTIAL_DISABLED_NOTICE_SOURCE } from "@swcstudio/continuum-coding-agent/session/credential-disabled-notice";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { PlanProposalHandler } from "@swcstudio/continuum-coding-agent/tools/resolve";
 import { assistantText, type CapturedStdio, captureStdio, fakePrintSession } from "./helpers/ucodingagen17";
 
 /** A session whose prompt blocks until `resolvePrompt`, then replies with `finalText`. */

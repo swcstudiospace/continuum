@@ -2,15 +2,22 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { findFreeCdpPort, gracefulKillTreeOnce, waitForCdp } from "@oh-my-pi/pi-coding-agent/tools/browser/attach";
-import { ensureChromiumExecutable, RENDERER_PRIORITY_ARGS } from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
+import {
+	findFreeCdpPort,
+	gracefulKillTreeOnce,
+	waitForCdp,
+} from "@swcstudio/continuum-coding-agent/tools/browser/attach";
+import {
+	ensureChromiumExecutable,
+	RENDERER_PRIORITY_ARGS,
+} from "@swcstudio/continuum-coding-agent/tools/browser/launch";
 import {
 	acquireBrowser,
 	type PuppeteerBrowserHandle,
 	releaseBrowser,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
-import { decodePng } from "@oh-my-pi/pi-coding-agent/tools/browser/screenshot";
-import { acquireTab, releaseTab, runInTab } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
+} from "@swcstudio/continuum-coding-agent/tools/browser/registry";
+import { decodePng } from "@swcstudio/continuum-coding-agent/tools/browser/screenshot";
+import { acquireTab, releaseTab, runInTab } from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
 import type { Page } from "puppeteer-core";
 import { chromiumAvailable } from "./chromium-probe";
 import { toolSession } from "../helpers/ucodingagen7";
@@ -50,7 +57,7 @@ afterEach(async () => {
 async function connectedBrowser(): Promise<PuppeteerBrowserHandle> {
 	const exe = await ensureChromiumExecutable();
 	if (!exe) throw new Error("Expected a Chromium executable");
-	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-screenshot-background-"));
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-screenshot-background-"));
 	const port = await findFreeCdpPort();
 	const child = Bun.spawn(
 		[
@@ -121,7 +128,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("browser screenshots of background tabs", (
 		expect(await visibility(userPage)).toBe("visible");
 	}, 45_000);
 
-	it("captures an OMP-owned tab without bringing it in front of another page", async () => {
+	it("captures an CONTINUUM-owned tab without bringing it in front of another page", async () => {
 		const handle = await acquireBrowser({ kind: "headless", headless: true }, { cwd: process.cwd() });
 		if (!("browser" in handle)) throw new Error("Expected a Puppeteer browser");
 		cleanups.push(async () => {

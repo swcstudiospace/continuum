@@ -1,6 +1,6 @@
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { errorMessage, prompt } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentTool, AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { errorMessage, prompt } from "@swcstudio/continuum-utils";
 import { sanitizeSkillName, writeManagedSkill } from "../autolearn/managed-skills";
 import { cfgAutolearnEnabled } from "../autolearn/settings";
 import { isNameClaimedByAuthoredSkill, type Skill } from "../extensibility/skills";

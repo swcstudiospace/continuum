@@ -5,7 +5,7 @@
  * `sofya` credential).
  * Docs: https://sofya.co/docs#search
  */
-import { type AuthStorage, withAuth } from "@oh-my-pi/pi-ai";
+import { type AuthStorage, withAuth } from "@swcstudio/continuum-ai";
 import type { StructuredQuery } from "../query";
 import { parseSearchQuery } from "../query";
 import type { SearchResponse, SearchSource } from "../types";
@@ -22,7 +22,7 @@ import {
 	siteHosts,
 	withHardTimeout,
 } from "./utils";
-import { BREAK, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, first } from "@swcstudio/continuum-kernel/unfold";
 
 const SOFYA_SEARCH_URL = "https://sofya.co/v1/search";
 const DEFAULT_NUM_RESULTS = 10;

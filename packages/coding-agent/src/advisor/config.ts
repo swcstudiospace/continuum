@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { isEnoent, logger, slugify } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import { isEnoent, logger, slugify } from "@swcstudio/continuum-utils";
 import { YAML } from "bun";
 import { createFileReader } from "../capability/fs";
 import { expandAtImports } from "../discovery/at-imports";
@@ -16,7 +16,7 @@ import {
 	type AdvisorSyncBacklog,
 	type WatchdogConfigDoc,
 } from "./advisor-config-types";
-import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, eachAsync, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export { ADVISOR_REVIEW_MODES, ADVISOR_SESSION_SCOPES, ADVISOR_SYNC_BACKLOG_MODES } from "./advisor-config-types";
 export type { AdvisorReviewMode, AdvisorSessionScope, AdvisorSyncBacklog } from "./advisor-config-types";

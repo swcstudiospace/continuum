@@ -2,57 +2,63 @@ import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { AgentBusyError, type AgentTool } from "@oh-my-pi/pi-agent-core";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
+import { type } from "@swcstudio/continuum-schema";
+import { AgentBusyError, type AgentTool } from "@swcstudio/continuum-agent-core";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core/thinking";
 import { Database } from "bun:sqlite";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import type { Message, Model } from "@oh-my-pi/pi-ai";
-import type { MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import type { ModelSpec } from "@oh-my-pi/pi-catalog/types";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { type ResolvedModelRoleValue, resolveModelRoleValue } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
-import type { ExtensionAskDialogResult, ExtensionUIContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { cfgExtensions } from "@oh-my-pi/pi-coding-agent/extensibility/settings";
-import { ExtensionRuntime, loadExtensions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import { buildSkillPromptMessage } from "@oh-my-pi/pi-coding-agent/extensibility/skills";
-import { resolveLocalUrlToPath } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import { disposeLocalMcpHost } from "@oh-my-pi/pi-coding-agent/mcp/host/local";
-import * as oauthFlowModule from "@oh-my-pi/pi-coding-agent/mcp/oauth-flow";
-import * as statsDashboard from "@oh-my-pi/pi-coding-agent/slash-commands/helpers/stats-dashboard";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import type { Message, Model } from "@swcstudio/continuum-ai";
+import type { MockResponse } from "@swcstudio/continuum-ai/providers/mock";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import type { ModelSpec } from "@swcstudio/continuum-catalog/types";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import {
+	type ResolvedModelRoleValue,
+	resolveModelRoleValue,
+} from "@swcstudio/continuum-coding-agent/config/model-resolver";
+import type {
+	ExtensionAskDialogResult,
+	ExtensionUIContext,
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import { cfgExtensions } from "@swcstudio/continuum-coding-agent/extensibility/settings";
+import { ExtensionRuntime, loadExtensions } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import { buildSkillPromptMessage } from "@swcstudio/continuum-coding-agent/extensibility/skills";
+import { resolveLocalUrlToPath } from "@swcstudio/continuum-coding-agent/internal-urls";
+import { disposeLocalMcpHost } from "@swcstudio/continuum-coding-agent/mcp/host/local";
+import * as oauthFlowModule from "@swcstudio/continuum-coding-agent/mcp/oauth-flow";
+import * as statsDashboard from "@swcstudio/continuum-coding-agent/slash-commands/helpers/stats-dashboard";
 import {
 	ACP_BOOTSTRAP_RACE_GUARD_MS,
 	AcpAgent,
 	createAcpExtensionUiContext,
-} from "@oh-my-pi/pi-coding-agent/modes/acp/acp-agent";
-import { createAcpConnection } from "@oh-my-pi/pi-coding-agent/modes/acp/acp-mode";
-import type { PlanModeState } from "@oh-my-pi/pi-coding-agent/plan-mode/state";
-import { sumSubagentTreeCost } from "@oh-my-pi/pi-coding-agent/modes/agent-hub-runtime";
-import type { AgentTreeSpend } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/agent-hub-projection";
-import { type AgentRef, AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { registerPersistedSubagents } from "@oh-my-pi/pi-coding-agent/registry/persisted-agents";
+} from "@swcstudio/continuum-coding-agent/modes/acp/acp-agent";
+import { createAcpConnection } from "@swcstudio/continuum-coding-agent/modes/acp/acp-mode";
+import type { PlanModeState } from "@swcstudio/continuum-coding-agent/plan-mode/state";
+import { sumSubagentTreeCost } from "@swcstudio/continuum-coding-agent/modes/agent-hub-runtime";
+import type { AgentTreeSpend } from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/agent-hub-projection";
+import { type AgentRef, AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { registerPersistedSubagents } from "@swcstudio/continuum-coding-agent/registry/persisted-agents";
 import type {
 	AgentSession,
 	AgentSessionEvent,
 	UsageFallbackConfirmation,
-} from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AgentSession as LiveAgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+} from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AgentSession as LiveAgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
 import {
 	type CustomMessage,
 	type HookMessage,
 	SILENT_ABORT_MARKER,
 	USER_INTERRUPT_LABEL,
-} from "@oh-my-pi/pi-coding-agent/session/messages";
-import type { ClientBridge } from "@oh-my-pi/pi-coding-agent/session/client-bridge";
-import { closeSessionIndex } from "@oh-my-pi/pi-coding-agent/session/session-index";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TaskTool } from "@oh-my-pi/pi-coding-agent/task";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import type { ConfiguredThinkingLevel } from "@oh-my-pi/pi-coding-agent/utils/render-utils";
-import { getConfigRootDir, setAgentDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/messages";
+import type { ClientBridge } from "@swcstudio/continuum-coding-agent/session/client-bridge";
+import { closeSessionIndex } from "@swcstudio/continuum-coding-agent/session/session-index";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TaskTool } from "@swcstudio/continuum-coding-agent/task";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import type { ConfiguredThinkingLevel } from "@swcstudio/continuum-coding-agent/utils/render-utils";
+import { getConfigRootDir, setAgentDir } from "@swcstudio/continuum-utils";
 import type {
 	AgentSideConnection,
 	ClientCapabilities,
@@ -62,7 +68,7 @@ import type {
 	RequestPermissionRequest,
 	SessionNotification,
 	Validator,
-} from "@oh-my-pi/pi-utils/acp";
+} from "@swcstudio/continuum-utils/acp";
 import {
 	ClientSideConnection,
 	ndJsonStream,
@@ -72,12 +78,16 @@ import {
 	zNewSessionResponse,
 	zPromptResponse,
 	zSessionNotification,
-} from "@oh-my-pi/pi-utils/acp";
+} from "@swcstudio/continuum-utils/acp";
 import { TOOL_NAME as DELAYED_MCP_TOOL_NAME } from "./fixtures/delayed-tool-mcp";
 import { createTestSession, disposeTestSessions, harnessDir } from "./helpers/t-agent-session-7";
 
-import { cfgMcpAcpServers, cfgMcpStartupTimeoutMs } from "@oh-my-pi/pi-coding-agent/mcp/settings";
-import { cfgPlanAutosave, cfgPlanAutosaveDir, cfgPlanEnabled } from "@oh-my-pi/pi-coding-agent/plan-mode/settings";
+import { cfgMcpAcpServers, cfgMcpStartupTimeoutMs } from "@swcstudio/continuum-coding-agent/mcp/settings";
+import {
+	cfgPlanAutosave,
+	cfgPlanAutosaveDir,
+	cfgPlanEnabled,
+} from "@swcstudio/continuum-coding-agent/plan-mode/settings";
 
 /** Validates an ACP wire payload against the in-house protocol schemas. */
 function expectAcpStructure(schema: Validator<unknown>, value: unknown): void {
@@ -519,6 +529,8 @@ interface AgentHarness {
 	agent: AcpAgent;
 	updates: SessionNotification[];
 	extNotifications: Array<{ method: string; params: Record<string, unknown> }>;
+	/** The same notifications under their upstream method names. */
+	legacyExtNotifications: Array<{ method: string; params: Record<string, unknown> }>;
 	abortController: AbortController;
 	sessions: FakeAgentSession[];
 	setToolUIContextSpies: SetToolUIContextSpy[];
@@ -561,7 +573,7 @@ function getChunkMessageId(update: SessionUpdate): string | undefined {
 
 const cleanupRoots: string[] = [];
 const harnesses: AgentHarness[] = [];
-const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
+const originalAgentDir = process.env.CONTINUUM_CODING_AGENT_DIR;
 const fallbackAgentDir = path.join(getConfigRootDir(), "agent");
 
 afterEach(async () => {
@@ -577,7 +589,7 @@ afterEach(async () => {
 		setAgentDir(originalAgentDir);
 	} else {
 		setAgentDir(fallbackAgentDir);
-		delete process.env.PI_CODING_AGENT_DIR;
+		delete process.env.CONTINUUM_CODING_AGENT_DIR;
 	}
 	resetSettingsForTest();
 	// Renames index titles in the process-wide `<agentDir>/history.db`; Windows cannot delete it while open.
@@ -586,7 +598,7 @@ afterEach(async () => {
 });
 
 async function createHarness(options: HarnessOptions = {}): Promise<AgentHarness> {
-	const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), "omp-acp-test-"));
+	const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), "continuum-acp-test-"));
 	cleanupRoots.push(root);
 	const agentDir = path.join(root, "agent");
 	const cwdA = path.join(root, "cwd-a");
@@ -597,6 +609,7 @@ async function createHarness(options: HarnessOptions = {}): Promise<AgentHarness
 
 	const updates: SessionNotification[] = [];
 	const extNotifications: AgentHarness["extNotifications"] = [];
+	const legacyExtNotifications: AgentHarness["legacyExtNotifications"] = [];
 	const abortController = new AbortController();
 	const sessions: FakeAgentSession[] = [];
 	const setToolUIContextSpies: SetToolUIContextSpy[] = [];
@@ -609,7 +622,7 @@ async function createHarness(options: HarnessOptions = {}): Promise<AgentHarness
 			updates.push(notification);
 		},
 		extNotification: async (method: string, params: Record<string, unknown>) => {
-			extNotifications.push({ method, params });
+			(method.startsWith("_omp/") ? legacyExtNotifications : extNotifications).push({ method, params }); // rename:keep
 		},
 		requestPermissionWithCancel: (request: RequestPermissionRequest) => {
 			options.permissionHandler?.(request);
@@ -653,6 +666,7 @@ async function createHarness(options: HarnessOptions = {}): Promise<AgentHarness
 		agent,
 		updates,
 		extNotifications,
+		legacyExtNotifications,
 		abortController,
 		sessions,
 		setToolUIContextSpies,
@@ -1272,7 +1286,9 @@ describe("ACP agent", () => {
 		expect(text).toMatch(/Plan approved/);
 		expect(text).not.toContain(harness.cwdA);
 		expect(text).not.toContain("autosaved to");
-		expect(await Bun.file(path.join(harness.cwdA, ".omp", "plans", "WORDS_COUNTER_PLAN.md")).text()).toBe(PLAN_TEXT);
+		expect(await Bun.file(path.join(harness.cwdA, ".continuum", "plans", "WORDS_COUNTER_PLAN.md")).text()).toBe(
+			PLAN_TEXT,
+		);
 		expect(session.planModeState).toBeUndefined();
 	});
 
@@ -1356,12 +1372,15 @@ describe("ACP agent", () => {
 		await Promise.resolve();
 
 		expect(harness.extNotifications).toEqual([
-			{ method: "_omp/compaction/start", params: { sessionId, reason: "threshold", action: "context-full" } },
+			{ method: "_continuum/compaction/start", params: { sessionId, reason: "threshold", action: "context-full" } },
 			{
-				method: "_omp/compaction/end",
+				method: "_continuum/compaction/end",
 				params: expect.objectContaining({ sessionId, action: "context-full", aborted: false, willRetry: true }),
 			},
 		]);
+		expect(harness.legacyExtNotifications).toEqual(
+			harness.extNotifications.map(n => ({ ...n, method: n.method.replace("_continuum/", "_omp/") })), // rename:keep
+		);
 	});
 
 	it("buffers retry starts until the client knows the session and strips local error diagnostics", async () => {
@@ -1373,7 +1392,7 @@ describe("ACP agent", () => {
 			attempt: 1,
 			maxAttempts: 2,
 			delayMs: 500,
-			errorMessage: `${errorMessage}\nraw-http-request=/tmp/omp-test-request.json`,
+			errorMessage: `${errorMessage}\nraw-http-request=/tmp/continuum-test-request.json`,
 		});
 		expect(harness.extNotifications).toEqual([]);
 
@@ -1386,9 +1405,12 @@ describe("ACP agent", () => {
 		});
 
 		expect(harness.extNotifications).toEqual([
-			{ method: "_omp/retry/start", params: { sessionId, attempt: 1, maxAttempts: 2, delayMs: 500, errorMessage } },
 			{
-				method: "_omp/retry/end",
+				method: "_continuum/retry/start",
+				params: { sessionId, attempt: 1, maxAttempts: 2, delayMs: 500, errorMessage },
+			},
+			{
+				method: "_continuum/retry/end",
 				params: { sessionId, attempt: 1, success: false, finalError: `${errorMessage}\n\n${contextFit}` },
 			},
 		]);
@@ -1509,12 +1531,14 @@ describe("ACP agent", () => {
 		expect(result.textToSpeech.speeds.map(speed => speed.value)).toEqual([0.8, 0.9, 1, 1.1, 1.2, 1.3]);
 	});
 
-	it("accepts OMP extension methods and rejects unknown unprefixed methods", async () => {
+	it("accepts CONTINUUM extension methods and rejects unknown unprefixed methods", async () => {
 		const harness = await createHarness();
-		const result = await harness.agent.extMethod("_omp/sessions/listAll", { limit: 2 });
+		const result = await harness.agent.extMethod("_continuum/sessions/listAll", { limit: 2 });
 		expect(Array.isArray(result.sessions)).toBe(true);
 		expect(typeof result.total).toBe("number");
-		await expect(harness.agent.extMethod("omp/sessions/listAll", { limit: 2 })).rejects.toThrow(
+		const legacy = await harness.agent.extMethod("_omp/sessions/listAll", { limit: 2 }); // rename:keep
+		expect(legacy.total).toBe(result.total);
+		await expect(harness.agent.extMethod("continuum/sessions/listAll", { limit: 2 })).rejects.toThrow(
 			"Unknown ACP ext method",
 		);
 	});
@@ -1523,18 +1547,18 @@ describe("ACP agent", () => {
 		const harness = await createHarness();
 		const other = path.join(harness.cwdA, "other");
 		const target = path.join(harness.cwdB, "fleet");
-		await Bun.write(path.join(other, "package.json"), JSON.stringify({ omp: { extensions: ["./wrong.ts"] } }));
+		await Bun.write(path.join(other, "package.json"), JSON.stringify({ continuum: { extensions: ["./wrong.ts"] } }));
 		await Bun.write(path.join(other, "wrong.ts"), "export default function wrong() {}\n");
-		await Bun.write(path.join(target, "package.json"), JSON.stringify({ omp: { extensions: ["./hello.ts"] } }));
+		await Bun.write(path.join(target, "package.json"), JSON.stringify({ continuum: { extensions: ["./hello.ts"] } }));
 		await Bun.write(path.join(target, "hello.ts"), "export default function hello() {}\n");
-		await Bun.write(path.join(harness.cwdA, ".omp", "config.yml"), "extensions:\n  - ./other\n");
+		await Bun.write(path.join(harness.cwdA, ".continuum", "config.yml"), "extensions:\n  - ./other\n");
 		await Bun.write(
-			path.join(harness.cwdB, ".omp", "config.yml"),
+			path.join(harness.cwdB, ".continuum", "config.yml"),
 			"extensions:\n  - ./fleet\ndisabledExtensions:\n  - extension-module:hello\n",
 		);
 		cfgExtensions.set(Settings.instance, [other]);
 
-		const result = await harness.agent.extMethod("_omp/extensions", { cwd: harness.cwdB });
+		const result = await harness.agent.extMethod("_continuum/extensions", { cwd: harness.cwdB });
 		const ids = (result.extensions as Array<{ id: string }>).map(extension => extension.id);
 		expect(result.extensions).toContainEqual(
 			expect.objectContaining({
@@ -2179,7 +2203,7 @@ describe("ACP agent", () => {
 
 	it("refreshes task agent descriptions on ACP /reload keep", async () => {
 		const harness = await createHarness();
-		const agentFile = path.join(harness.cwdA, ".omp", "agents", "acp-reload-agent.md");
+		const agentFile = path.join(harness.cwdA, ".continuum", "agents", "acp-reload-agent.md");
 		const agentDefinition = (version: string) =>
 			`---\nname: acp-reload-agent\ndescription: ${version}\n---\nACP reload agent.\n`;
 		await Bun.write(agentFile, agentDefinition("VERSION_ONE"));
@@ -4013,16 +4037,16 @@ describe("ACP agent MCP server configuration (late-connecting servers)", () => {
 	it("loads on-disk servers named in mcp.acpServers alongside the host's, host winning on a name clash (#16783)", async () => {
 		const harness = await createHarness();
 		cfgMcpStartupTimeoutMs.set(Settings.instance, 5_000);
-		cfgMcpAcpServers.set(Settings.instance, ["delayed", "omp_acp_disk_16783"]);
+		cfgMcpAcpServers.set(Settings.instance, ["delayed", "continuum_acp_disk_16783"]);
 		const fixture = { type: "stdio", command: process.execPath, args: [FIXTURE_PATH] };
 		await Bun.write(
 			path.join(harness.cwdA, ".mcp.json"),
 			JSON.stringify({
 				mcpServers: {
 					// The host's `delayed` must win: this on-disk entry would never connect.
-					delayed: { type: "stdio", command: "/nonexistent/omp-fixture-binary" },
-					omp_acp_disk_16783: fixture,
-					omp_acp_unlisted_16783: fixture,
+					delayed: { type: "stdio", command: "/nonexistent/continuum-fixture-binary" },
+					continuum_acp_disk_16783: fixture,
+					continuum_acp_unlisted_16783: fixture,
 				},
 			}),
 		);
@@ -4030,8 +4054,8 @@ describe("ACP agent MCP server configuration (late-connecting servers)", () => {
 		try {
 			await harness.agent.newSession({ cwd: harness.cwdA, mcpServers: [delayedServer] });
 			expect(namesOf(refreshSpy.mock.calls[0]?.[0]).sort()).toEqual([
+				`mcp__continuum_acp_disk_16783_${DELAYED_MCP_TOOL_NAME}`,
 				`mcp__delayed_${DELAYED_MCP_TOOL_NAME}`,
-				`mcp__omp_acp_disk_16783_${DELAYED_MCP_TOOL_NAME}`,
 			]);
 		} finally {
 			refreshSpy.mockRestore();
@@ -4083,7 +4107,7 @@ describe("ACP agent MCP server configuration (late-connecting servers)", () => {
 		const harness = await createHarness();
 		const created = await harness.agent.newSession({
 			cwd: harness.cwdA,
-			mcpServers: [{ name: "broken", command: "/nonexistent/omp-fixture-binary", args: [], env: [] }],
+			mcpServers: [{ name: "broken", command: "/nonexistent/continuum-fixture-binary", args: [], env: [] }],
 		});
 		expectAcpStructure(zNewSessionResponse, created);
 		// The failure chunk is deferred behind the bootstrap guard, never sent to a session the client does not know yet.

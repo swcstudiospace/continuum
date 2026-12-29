@@ -1,6 +1,6 @@
-import type { AuthStorage } from "@oh-my-pi/pi-ai";
-import { untilAborted } from "@oh-my-pi/pi-utils";
-import { parseHTML } from "@oh-my-pi/pi-utils/dom";
+import type { AuthStorage } from "@swcstudio/continuum-ai";
+import { untilAborted } from "@swcstudio/continuum-utils";
+import { parseHTML } from "@swcstudio/continuum-utils/dom";
 import type { Page } from "puppeteer-core";
 import type { SearchResponse } from "../types";
 import { SearchProviderError } from "../../../web/search/types";
@@ -17,7 +17,7 @@ import {
 	uniqueResultSources,
 	withHardTimeout,
 } from "./utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const MOJEEK_ORIGIN = "https://www.mojeek.de";
 const MOJEEK_HOME_URL = `${MOJEEK_ORIGIN}/?arc=none&lang=en&lb=en&theme=dark`;

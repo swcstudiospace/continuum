@@ -2,20 +2,20 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { spyOn } from "bun:test";
-import { DapClient } from "@oh-my-pi/pi-coding-agent/dap/client";
+import { DapClient } from "@swcstudio/continuum-coding-agent/dap/client";
 import type {
 	DapCapabilities,
 	DapClientState,
 	DapEventMessage,
 	DapResolvedAdapter,
 	DapThread,
-} from "@oh-my-pi/pi-coding-agent/dap/types";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/dap/types";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 
 const tempDirs: string[] = [];
 
 /** A fresh temp directory (real path), removed by `cleanupTempDirs`. */
-export async function tempDir(prefix = "omp-t38-"): Promise<string> {
+export async function tempDir(prefix = "continuum-t38-"): Promise<string> {
 	const dir = await fs.realpath(await fs.mkdtemp(path.resolve(os.tmpdir(), prefix)));
 	tempDirs.push(dir);
 	return dir;

@@ -2,21 +2,21 @@
  * The autoresearch dashboard in the terminal: text dashboards painted from
  * the runtime (the `term` facts of the widget and sheet nodes).
  *
- * - `omp.widget.autoresearch` (row, card or text): the collapsed line
+ * - `continuum.widget.autoresearch` (row, card or text): the collapsed line
  *   (`autoresearch 5 runs 2 kept … | ⌃X expand`), the running line, or the
  *   expanded dashboard (a ruled title, the summary lines, a fixed-column run
  *   table of the latest eight runs), laid out for `term.columns` (default:
  *   the width) and word-wrapped to the width.
- * - `omp.app.autoresearch` (col): the sheet: the ruled title, every run of
+ * - `continuum.app.autoresearch` (col): the sheet: the ruled title, every run of
  *   the segment (plus the running benchmark) in a viewport `term.viewport`
  *   rows tall scrolled to `term.offset` with a scrollbar while it overflows,
  *   and the key-hint rule.
  */
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { spinnerIndex } from "@oh-my-pi/pi-tui/term/painters/spinner";
-import { padTo, replaceTabs, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { PLAIN_THEME } from "@oh-my-pi/pi-tui/theme/plain";
+import { type Block, defineRolePainter, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { spinnerIndex } from "@swcstudio/continuum-tui/term/painters/spinner";
+import { padTo, replaceTabs, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { PLAIN_THEME } from "@swcstudio/continuum-tui/theme/plain";
 import { keyLabel } from "../../../keys/hints";
 import { keyLabels } from "../../panels/common";
 import { currentResults, formatElapsed } from "../../../../autoresearch/results-data";
@@ -29,7 +29,7 @@ import {
 	segmentSummary,
 	statusCounts,
 } from "../../../apps/autoresearch/model";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Terminal facts of the widget and sheet nodes. */
 export type AutoresearchTerm = {
@@ -313,7 +313,7 @@ function widgetPainter(node: { props(): unknown }, cx: PaintContext): Block {
 }
 
 each(["row", "card", "text"] as const, kind => {
-	defineRolePainter(kind, "omp.widget.autoresearch", widgetPainter);
+	defineRolePainter(kind, "continuum.widget.autoresearch", widgetPainter);
 });
 
 // ─── Sheet ──────────────────────────────────────────────────────────────────
@@ -328,7 +328,7 @@ function scrollbar(theme: Theme, height: number, total: number, offset: number):
 	);
 }
 
-defineRolePainter("col", "omp.app.autoresearch", (node, cx): Block => {
+defineRolePainter("col", "continuum.app.autoresearch", (node, cx): Block => {
 	const facts = (node.props() as { term?: AutoresearchTerm }).term;
 	if (!facts) return { rows: [] };
 	const runtime = facts.runtime;

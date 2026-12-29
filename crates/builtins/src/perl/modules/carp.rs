@@ -115,7 +115,7 @@ fn message(i: &mut Interp<'_>, args: &[Sv], long: bool) -> PResult<Value> {
 			let name = frame.sub.as_deref().unwrap_or("__ANON__");
 			let mut args = String::new();
 			if let Some(values) = &frame.args {
-				let _ = omp_continuum::try_each(values.iter().enumerate(), |(index, value)| -> PResult<std::ops::ControlFlow<_>> {
+				let _ = continuum_kernel::try_each(values.iter().enumerate(), |(index, value)| -> PResult<std::ops::ControlFlow<_>> {
 					if index != 0 { args.push_str(", "); }
 					if max_nums != 0 && index >= max_nums { args.push_str("..."); return Ok(std::ops::ControlFlow::Break(())); }
 					args.push_str(&format_arg(i, value, max_len)?);
@@ -140,7 +140,7 @@ fn trusted(i: &mut Interp<'_>, class: &str, caller: &str) -> bool {
 fn trust_reaches(i: &mut Interp<'_>, class: &str, caller: &str) -> bool {
 	let mut work = vec![class.to_owned()];
 	let mut checked = HashSet::new();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match work.pop() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match work.pop() {
 		Some(name) => {
 		if name == caller { return Some(std::ops::ControlFlow::Break(true)); }
 		if !checked.insert(name.clone()) { return None; }

@@ -2,8 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { VERSION } from "@oh-my-pi/pi-utils";
-import { parseHTML } from "@oh-my-pi/pi-utils/dom";
+import { VERSION } from "@swcstudio/continuum-utils";
+import { parseHTML } from "@swcstudio/continuum-utils/dom";
 import type { BunPlugin } from "bun";
 import { getTemplate } from "../src/export/html/index";
 import viewerAsset from "../src/export/html/viewer.generated.json" with { type: "json" };
@@ -11,15 +11,15 @@ import viewerAsset from "../src/export/html/viewer.generated.json" with { type: 
 const bundleDistUrl = new URL("../scripts/bundle-dist.ts", import.meta.url).href;
 const probePath = path.resolve(import.meta.dir, "fixtures", "html-export-template-probe.ts");
 const packageDir = path.resolve(import.meta.dir, "..");
-const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "omp-html-template-"));
+const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-html-template-"));
 const unrelatedCwd = path.join(tempRoot, "unrelated-cwd");
 const bundleDir = path.join(tempRoot, "bundle");
 const compiledPath = path.join(tempRoot, "compiled-template-probe");
 let bundlePath: string;
 const dependencyStubs: Record<string, string> = {
-	"@oh-my-pi/omp-stats/trace":
+	"@swcstudio/continuum-stats/trace":
 		'export const buildSessionTraceFromSnapshots = () => { throw new Error("Trace assembly is outside the template probe"); };',
-	"@oh-my-pi/pi-utils": `export const CLI_NAME = "continuum"; export const VERSION = ${JSON.stringify(VERSION)}; export const isEnoent = err => err?.code === "ENOENT"; export const isCompiledBinary = () => false;`,
+	"@swcstudio/continuum-utils": `export const CLI_NAME = "continuum"; export const VERSION = ${JSON.stringify(VERSION)}; export const isEnoent = err => err?.code === "ENOENT"; export const isCompiledBinary = () => false;`,
 	"../../ui/theme/service":
 		"export const getResolvedThemeColors = async () => ({}); export const getThemeExportColors = async () => ({});",
 	"../../session/sub-sessions": "export const collectSubSessions = async () => ({});",
@@ -68,7 +68,7 @@ async function bundleProbe(outdir: string, define?: Record<string, string>): Pro
 	return bundle.outputs.find(output => output.kind === "entry-point")!.path;
 }
 
-const bundledDefine = { "process.env.PI_BUNDLED": '"true"' };
+const bundledDefine = { "process.env.CONTINUUM_BUNDLED": '"true"' };
 
 beforeAll(async () => {
 	await fs.mkdir(unrelatedCwd);

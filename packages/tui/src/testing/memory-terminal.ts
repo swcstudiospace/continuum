@@ -12,7 +12,7 @@
  * ```
  */
 import type { TerminalDriverOptions } from "../driver";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 type Listener = (...args: never[]) => void;
 

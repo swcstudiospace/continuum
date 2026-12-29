@@ -5,9 +5,9 @@ import type {
 	AgentToolResult,
 	AgentToolUpdateCallback,
 	ToolApprovalDecision,
-} from "@oh-my-pi/pi-agent-core";
+} from "@swcstudio/continuum-agent-core";
 
-import { formatBytes, prompt, untilAborted } from "@oh-my-pi/pi-utils";
+import { formatBytes, prompt, untilAborted } from "@swcstudio/continuum-utils";
 import githubDescription from "../prompts/tools/github.md" with { type: "text" };
 import { github } from "../utils/github";
 import type { ToolSession } from ".";
@@ -33,7 +33,7 @@ import { type GithubInput, githubSchema } from "./gh-types";
 import { executeRepoView } from "./gh-view";
 
 import { ToolError } from "./tool-errors";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export { formatRepoRef, parsePositiveDecimalInt, resolveDefaultRepoMemoized } from "./gh-common";
 export {

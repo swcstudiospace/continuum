@@ -1,10 +1,10 @@
-import { fetchWithRetry } from "@oh-my-pi/pi-utils";
+import { fetchWithRetry } from "@swcstudio/continuum-utils";
 import { inheritReferenceInput } from "../identity/reference";
 import type { ModelManagerOptions } from "../model-manager";
 import type { Api, FetchImpl, ModelSpec } from "../types";
 import { discoveryFetch } from "../utils";
 import { createBundledReferenceMap, createReferenceResolver } from "./bundled-references";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export interface OllamaCloudModelManagerConfig {
 	apiKey?: string;

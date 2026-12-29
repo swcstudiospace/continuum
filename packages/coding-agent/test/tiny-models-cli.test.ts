@@ -1,7 +1,7 @@
 import { afterEach, expect, it, spyOn, vi } from "bun:test";
-import { resolveModels, runTinyModelsCommand } from "@oh-my-pi/pi-coding-agent/cli/tiny-models-cli";
-import { TINY_LOCAL_MODELS } from "@oh-my-pi/pi-coding-agent/tiny/models";
-import { tinyTitleClient } from "@oh-my-pi/pi-coding-agent/tiny/title-client";
+import { resolveModels, runTinyModelsCommand } from "@swcstudio/continuum-coding-agent/cli/tiny-models-cli";
+import { TINY_LOCAL_MODELS } from "@swcstudio/continuum-coding-agent/tiny/models";
+import { tinyTitleClient } from "@swcstudio/continuum-coding-agent/tiny/title-client";
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -22,8 +22,8 @@ const failure = "Error: runtime install failed\n    at worker";
 const cudaDiagnostic = [
 	"Error: Failed to load ONNX Runtime CUDA execution provider",
 	"ONNX Runtime CUDA diagnostics:",
-	"  PI_TINY_DEVICE=cuda requested CUDAExecutionProvider",
-	"  side runtime: /home/user/.omp/cache/tiny-title-runtime/transformers-test/node_modules",
+	"  CONTINUUM_TINY_DEVICE=cuda requested CUDAExecutionProvider",
+	"  side runtime: /home/user/.continuum/cache/tiny-title-runtime/transformers-test/node_modules",
 	"  cause: libcudnn.so.9: cannot open shared object file",
 ].join("\n");
 
@@ -56,7 +56,7 @@ it.each([
 	else {
 		for (const text of [
 			"Failed to download LFM2.5 350M:",
-			"PI_TINY_DEVICE=cuda",
+			"CONTINUUM_TINY_DEVICE=cuda",
 			"libcudnn.so.9",
 			"tiny-title-runtime",
 		]) {

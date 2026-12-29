@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
-import { type SSHHost, sshCapability } from "@oh-my-pi/pi-coding-agent/capability/ssh";
-import { loadCapability } from "@oh-my-pi/pi-coding-agent/discovery";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { type SSHHost, sshCapability } from "@swcstudio/continuum-coding-agent/capability/ssh";
+import { loadCapability } from "@swcstudio/continuum-coding-agent/discovery";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { writeFiles } from "../helpers/tcodingagen30-discovery-context";
 
 describe("ssh-config discovery", () => {
@@ -11,8 +11,8 @@ describe("ssh-config discovery", () => {
 	let cwd: TempDir;
 
 	beforeEach(() => {
-		home = TempDir.createSync("omp-ssh-config-home-");
-		cwd = TempDir.createSync("omp-ssh-config-cwd-");
+		home = TempDir.createSync("continuum-ssh-config-home-");
+		cwd = TempDir.createSync("continuum-ssh-config-cwd-");
 		vi.spyOn(os, "homedir").mockReturnValue(home.path());
 	});
 

@@ -114,7 +114,7 @@ fn callback(i: &mut Interp<'_>, a: &[Sv], op: &str) -> PResult<Cv> {
 }
 fn predicate(i: &mut Interp<'_>, a: &[Sv], mode: Predicate, op: &str) -> PResult<Ret> {
 	let cv = callback(i, a, op)?;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(a.iter().skip(1), |sv| -> PResult<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(a.iter().skip(1), |sv| -> PResult<std::ops::ControlFlow<_>> {
 		if i.is_cancelled() { return Ok(std::ops::ControlFlow::Break(Err(Flow::Cancelled))); }
 		let check = i.with_topic(sv.clone(), |i| i.call_sub(&cv, vec![], Cx::Scalar))?.scalar();
 		let yes = i.truthy(&check)?;
@@ -158,7 +158,7 @@ fn fold(i: &mut Interp<'_>, a: &[Sv], reductions: bool, cx: Cx) -> PResult<Ret> 
 	let keep_all = reductions && cx == Cx::List;
 	let mut out = if keep_all { vec![value(first)] } else { Vec::new() };
 	let globs = pair_globs(i);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(a.iter().skip(2), |next| -> PResult<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(a.iter().skip(2), |next| -> PResult<std::ops::ControlFlow<_>> {
 		if i.is_cancelled() { return Ok(std::ops::ControlFlow::Break(Err(Flow::Cancelled))); }
 		let v = with_ab(i, &globs, accumulator.clone(), next.clone(), |i| i.call_sub(&cv, vec![], Cx::Scalar))?.scalar();
 		if keep_all { out.push(v.clone()); }
@@ -338,7 +338,7 @@ fn pair_call(i: &mut Interp<'_>, a: &[Sv], cx: Cx, op: PairCall, name: &str) -> 
 	let mut out = Vec::new();
 	let mut count = 0_usize;
 	let globs = pair_globs(i);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(a.chunks(2), |p| -> PResult<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(a.chunks(2), |p| -> PResult<std::ops::ControlFlow<_>> {
 		if i.is_cancelled() { return Ok(std::ops::ControlFlow::Break(Err(Flow::Cancelled))); }
 		let first = p[0].clone();
 		let second = p.get(1).cloned().unwrap_or_else(|| new_sv(Value::Undef));

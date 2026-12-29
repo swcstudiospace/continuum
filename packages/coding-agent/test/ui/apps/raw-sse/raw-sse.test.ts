@@ -1,9 +1,9 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { ResolvedTheme } from "@oh-my-pi/pi-tui/theme/theme";
-import { CORPUS_NOW } from "@oh-my-pi/pi-tui/testing/corpus";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { ResolvedTheme } from "@swcstudio/continuum-tui/theme/theme";
+import { CORPUS_NOW } from "@swcstudio/continuum-tui/testing/corpus";
 import { RawSseDebugBuffer } from "../../../../src/debug/raw-sse-buffer";
 import { RawSseViewer, RawSseViewerModel } from "../../../../src/ui/apps/raw-sse";
 import { paintAppRows } from "../harness";

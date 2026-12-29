@@ -1,5 +1,5 @@
 import * as AIError from "../../error";
-import { type Break, type Returned, BREAK, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const DEVICE_FLOW_CANCEL_MESSAGE = "Login cancelled";
 const DEVICE_FLOW_TIMEOUT_MESSAGE = "Device flow timed out";

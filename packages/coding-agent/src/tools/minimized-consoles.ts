@@ -1,4 +1,4 @@
-import { type Accessor, signal } from "@oh-my-pi/pi-tui/reactive";
+import { type Accessor, signal } from "@swcstudio/continuum-tui/reactive";
 
 /** A minimized interactive console as its line shows it. */
 export interface ConsoleLine {

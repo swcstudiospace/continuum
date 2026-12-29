@@ -31,7 +31,7 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
 }
 
 async function fixture() {
-	const root = await mkdtemp(join(tmpdir(), "pi-natives-symlink-"));
+	const root = await mkdtemp(join(tmpdir(), "continuum-natives-symlink-"));
 	roots.push(root);
 	const repo = join(root, "repo");
 	const outside = join(root, "outside");

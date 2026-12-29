@@ -6,12 +6,12 @@
  * `github` tool point at their full text.
  */
 import * as path from "node:path";
-import { flattenLine, logger, spillUrl } from "@oh-my-pi/pi-utils";
+import { flattenLine, logger, spillUrl } from "@swcstudio/continuum-utils";
 import { contextLocalProtocolOptions } from "../../internal-urls/context";
 import { resolveLocalRoot } from "../../internal-urls/local-root";
 import type { ToolSession } from "../../tools";
 import { SNIPPET_CHARS, type SearchResultDetails } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 type SearchToolResult = { content: Array<{ type: "text"; text: string }>; details: SearchResultDetails };
 

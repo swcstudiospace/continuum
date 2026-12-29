@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Reads of `proc://` (background jobs and services): `proc://` lists every
  * job, service and agent; `proc://<id>` shows one job (its row and log) or
@@ -8,14 +8,14 @@
  * Terminal look: `proc-read` (`src/ui/styles/tools/proc-read.ts`), fed by {@link ProcReadTerm}.
  */
 
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import { formatDuration, splitUrlScheme } from "@oh-my-pi/pi-utils";
-import { type TspSpan, type TspTone, toolIntentLabel } from "@oh-my-pi/pi-wire";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
+import { formatDuration, splitUrlScheme } from "@swcstudio/continuum-utils";
+import { type TspSpan, type TspTone, toolIntentLabel } from "@swcstudio/continuum-wire";
 import { ErrorText } from "./agent-common";
 import type { ToolPresenter, ToolResult, ToolView } from "./contract";
 import { type ReadArgs, registerReadScheme } from "./read";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** A background job as proc reads report it. */
 export interface ProcJob {
@@ -227,7 +227,7 @@ function resultView(result: ToolResult<{ proc?: ProcReadDetails }>, now: number,
 				<list>
 					<JobItem job={details.job} />
 				</list>,
-				log.trim().length > 0 && <ansi text={log} role="omp.tool.proc.log" />,
+				log.trim().length > 0 && <ansi text={log} role="continuum.tool.proc.log" />,
 			],
 			term,
 		};
@@ -243,7 +243,7 @@ function resultView(result: ToolResult<{ proc?: ProcReadDetails }>, now: number,
 		};
 		return {
 			label: head(id, daemonText),
-			body: <ansi text={output} follow={daemon.exitedAt === undefined} role="omp.tool.proc.log" />,
+			body: <ansi text={output} follow={daemon.exitedAt === undefined} role="continuum.tool.proc.log" />,
 			term,
 		};
 	}
@@ -258,7 +258,7 @@ function resultView(result: ToolResult<{ proc?: ProcReadDetails }>, now: number,
 				text,
 			} satisfies ProcReadTerm,
 			body: text.trim() ? (
-				<text spans={[{ s: "toolOutput", t: text }]} wrap="word" role="omp.tool.proc.preview" />
+				<text spans={[{ s: "toolOutput", t: text }]} wrap="word" role="continuum.tool.proc.preview" />
 			) : undefined,
 		};
 	}
@@ -284,7 +284,7 @@ function resultView(result: ToolResult<{ proc?: ProcReadDetails }>, now: number,
 	return {
 		label: head(id, counts.join(" · ")),
 		body: (
-			<list empty="No background jobs or services." role="omp.tool.proc.table">
+			<list empty="No background jobs or services." role="continuum.tool.proc.table">
 				{jobs.map(job => (
 					<JobItem job={job} />
 				))}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { escapeXmlAttribute } from "@oh-my-pi/pi-utils";
-import { flattenRichText, type RichText, type RichTextAtom } from "@oh-my-pi/pi-wire";
+import { escapeXmlAttribute } from "@swcstudio/continuum-utils";
+import { flattenRichText, type RichText, type RichTextAtom } from "@swcstudio/continuum-wire";
 import {
 	buildWireReferenceResolver,
 	collectSecretIdsFromRichText,
@@ -118,7 +118,7 @@ describe("structured RichText clipboard", () => {
 		{ type: "mention", url: "agent://a", category: "chat", label: "x", agent: "b" },
 	])("rejects malformed nested payload %j in both flavors", invalid => {
 		const part = { type: "paste", n: 1, content: ["sibling", [invalid]] };
-		const html = `<span data-omp-atom="${escapeXmlAttribute(JSON.stringify(part))}">fallback</span>`;
+		const html = `<span data-continuum-atom="${escapeXmlAttribute(JSON.stringify(part))}">fallback</span>`;
 		const valid = encodeRichTextClipboard(named).html;
 		expect(decodeRichTextJson(JSON.stringify({ v: 1, parts: [named, part] }))).toBeUndefined();
 		expect(decodeRichTextFromHtml(valid + html)).toBeUndefined();

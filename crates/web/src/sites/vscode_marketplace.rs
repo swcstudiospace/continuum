@@ -150,7 +150,7 @@ fn format_rating(average: Option<f64>, count: Option<f64>) -> Option<String> {
 	let average = average.map(|average| {
 		let mut formatted = format!("{average:.2}");
 		if formatted.contains('.') {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(formatted.ends_with('0')) {
 					return Some(());
 				}

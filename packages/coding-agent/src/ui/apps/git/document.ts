@@ -9,12 +9,12 @@
  * demotes changed blocks that only move whitespace around, or only touch
  * import statements (ts/js, rust, go), to context.
  */
-import { diffWords, type PatchHunk, structuredPatchHunks } from "@oh-my-pi/pi-natives";
-import { replaceTabs, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { diffWords, type PatchHunk, structuredPatchHunks } from "@swcstudio/continuum-natives";
+import { replaceTabs, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { sanitizeText } from "@swcstudio/continuum-utils";
 import type { DiffBuildOptions, DiffDocument, HunkBlock } from "../../../cli/git-tui/model/diff-pane";
 import { DIFF_CONTEXT_LINES } from "../../../cli/git-tui/model/state";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** One aligned row of a {@link DiffDocument}. */
 export type DiffRow = DiffDocument["rows"][number];

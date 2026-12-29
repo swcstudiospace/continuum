@@ -4,17 +4,17 @@
  * the work added to its own transcript.
  */
 import { afterEach, expect, it, vi } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { hindsightBackend } from "@oh-my-pi/pi-coding-agent/hindsight/backend";
-import { mnemopiBackend } from "@oh-my-pi/pi-coding-agent/mnemopi/backend";
-import { getMnemopiSessionState } from "@oh-my-pi/pi-coding-agent/mnemopi/state";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import * as sdk from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { hindsightBackend } from "@swcstudio/continuum-coding-agent/hindsight/backend";
+import { mnemopiBackend } from "@swcstudio/continuum-coding-agent/mnemopi/backend";
+import { getMnemopiSessionState } from "@swcstudio/continuum-coding-agent/mnemopi/state";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import * as sdk from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { mockSessionStream, openMockSession, runTanJob } from "../helpers/Ucodingagen10";
 
 const MEMORY = "The deploy host is alpha-7.";
@@ -43,7 +43,7 @@ async function runTan(parent: AgentSession, work: string, onClone: () => Promise
 }
 
 it("sends the parent's recalled system prompt unchanged from a /tan clone", async () => {
-	using dir = TempDir.createSync("omp-tan-memory-recall-");
+	using dir = TempDir.createSync("continuum-tan-memory-recall-");
 	const auth = await AuthStorage.create(dir.join("auth.db"));
 	auth.keys.setRuntime("muse-code", "test-key");
 	const systemPrompts: string[][] = [];
@@ -94,7 +94,7 @@ it("sends the parent's recalled system prompt unchanged from a /tan clone", asyn
 });
 
 it("retains only new /tan turns in a separate Hindsight document", async () => {
-	using dir = TempDir.createSync("omp-tan-hindsight-retain-");
+	using dir = TempDir.createSync("continuum-tan-hindsight-retain-");
 	const auth = await AuthStorage.create(dir.join("auth.db"));
 	auth.keys.setRuntime("muse-code", "test-key");
 	const apiUrl = "http://hindsight.test";

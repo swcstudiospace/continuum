@@ -10,6 +10,6 @@ await describeCachingE2E({
 	title: "openai-responses prompt caching",
 	wire: "responses",
 	// The ChatGPT-subscription Codex backend 4xxs older or higher-tier ids.
-	model: Bun.env.OMP_E2E_OPENAI_RESPONSES_MODEL ?? "gpt-5.3-codex",
+	model: Bun.env.CONTINUUM_E2E_OPENAI_RESPONSES_MODEL ?? "gpt-5.3-codex",
 	promptCacheKey: true,
 });

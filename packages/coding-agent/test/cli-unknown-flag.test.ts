@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { parseArgs, reportUnrecognizedFlags } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { applyExtensionFlags } from "@oh-my-pi/pi-coding-agent/cli/extension-flags";
+import { parseArgs, reportUnrecognizedFlags } from "@swcstudio/continuum-coding-agent/cli/args";
+import { applyExtensionFlags } from "@swcstudio/continuum-coding-agent/cli/extension-flags";
 
 describe("parseArgs — unrecognized flag tracking (#2459)", () => {
 	it.each([

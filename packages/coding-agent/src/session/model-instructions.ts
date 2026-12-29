@@ -2,12 +2,12 @@
  * Per-model prompt instructions: `model-instructions/*.md` files select models by glob in their
  * frontmatter and place their body at a named anchor of the system prompt.
  */
-import { logger, parseFrontmatter, prompt } from "@oh-my-pi/pi-utils";
+import { logger, parseFrontmatter, prompt } from "@swcstudio/continuum-utils";
 import { loadCapability } from "../capability";
 import { type ModelInstructionFile, modelInstructionCapability } from "../capability/model-instruction";
 import systemPromptTemplate from "../prompts/system/system-prompt.md" with { type: "text" };
 import { compileModelGlob, type ModelGlobTarget } from "../utils/model-patterns";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** An instruction resolved for the active model. */
 export interface ModelInstruction {

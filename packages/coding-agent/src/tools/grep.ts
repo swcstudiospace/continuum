@@ -3,8 +3,13 @@ import { earlierCalls, OBSERVED_BY } from "./earlier-calls";
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
+import { type } from "@swcstudio/continuum-schema";
+import type {
+	AgentTool,
+	AgentToolContext,
+	AgentToolResult,
+	AgentToolUpdateCallback,
+} from "@swcstudio/continuum-agent-core";
 import {
 	type EditStore,
 	type GrepMatch,
@@ -12,15 +17,15 @@ import {
 	type GrepResult,
 	grep,
 	notebookToEditableText,
-} from "@oh-my-pi/pi-natives";
-import { prompt, sanitizeText, untilAborted } from "@oh-my-pi/pi-utils";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
+} from "@swcstudio/continuum-natives";
+import { prompt, sanitizeText, untilAborted } from "@swcstudio/continuum-utils";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
 import {
 	type ArchiveReader,
 	type ExtractedArchiveFile,
 	openArchive,
 	parseArchivePathCandidates,
-} from "@oh-my-pi/pi-utils/ar";
+} from "@swcstudio/continuum-utils/ar";
 import { normalizeToLF } from "../edit/normalize";
 import { getEditStore, recordUnseenSnapshot } from "../edit/store";
 import { sessionResolveContext } from "../internal-urls/context";
@@ -58,7 +63,7 @@ import {
 import { RACY_STAMP_WINDOW_MS } from "./racy-stamp";
 import { searchApprovalDetails } from "./search-approval-targets";
 import { exclusionAwareApprovalCacheTargets, exclusionsForRoot, isExclusionEntry } from "./search-exclusions";
-import { splitPathAndSel } from "@oh-my-pi/pi-utils";
+import { splitPathAndSel } from "@swcstudio/continuum-utils";
 import { type LineRange, parseLineRanges, selectorLineRanges } from "./line-ranges";
 import { isReadableUrlPath } from "./details/read";
 import { toPathList } from "../utils/render-utils";
@@ -78,7 +83,7 @@ import {
 	iterateAsync,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const searchSchema = type({
 	pattern: type("string"),
@@ -377,7 +382,7 @@ async function resolveArchiveSearchPaths(
 			}
 
 			if (!tempDir) {
-				tempDir = await mkdtemp(path.join(tmpdir(), "omp-search-archive-"));
+				tempDir = await mkdtemp(path.join(tmpdir(), "continuum-search-archive-"));
 			}
 			// Per-entry filename keeps the scratch path unique even when two selectors
 			// resolve to members with the same basename.
@@ -878,7 +883,7 @@ export class GrepTool implements AgentTool<typeof searchSchema, GrepToolDetails>
 					result.matches.map(match => match.path).filter(matchPath => matchPath.toLowerCase().endsWith(".ipynb")),
 				);
 				if (notebookPaths.size > 0) {
-					const scratch = await mkdtemp(path.join(tmpdir(), "omp-grep-ipynb-"));
+					const scratch = await mkdtemp(path.join(tmpdir(), "continuum-grep-ipynb-"));
 					try {
 						const projectedMatches = new Map<string, GrepMatch[]>();
 						await eachAsync(notebookPaths, async notebookPath => {

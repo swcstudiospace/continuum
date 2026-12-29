@@ -1,12 +1,12 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The selector sheet (thinking level, queue mode, theme, accounts, plugins, …): a `picker` keyed
  * {@link PICKER_KEY} in a column. It owns the selection: `select` moves it (previewed through `onHighlight`),
  * `activate` or the `confirm` action picks, `close`/`cancel` cancels; other keypaths' events are not its own.
  */
-import { type JSXNode, read, type Reactive, type Signal, signal } from "@oh-my-pi/pi-tui";
-import type { PickerTerm } from "@oh-my-pi/pi-tui/term/painters/picker";
-import type { TspPickerAction, TspPickerColumn, TspPickerItem, TspPickerProps } from "@oh-my-pi/pi-wire";
+import { type JSXNode, read, type Reactive, type Signal, signal } from "@swcstudio/continuum-tui";
+import type { PickerTerm } from "@swcstudio/continuum-tui/term/painters/picker";
+import type { TspPickerAction, TspPickerColumn, TspPickerItem, TspPickerProps } from "@swcstudio/continuum-wire";
 import { cancelKbd, confirmKbd } from "../../keys/hints";
 
 /** Key of the picker child; its events arrive at this keypath. */
@@ -53,7 +53,7 @@ export interface SelectSheetProps {
 	readonly confirmLabel?: string;
 	/** The action bar (default: confirm and close); acts besides confirm/close/cancel go to `onAction`. */
 	readonly actions?: Reactive<readonly TspPickerAction[]>;
-	/** The search text (omp's filter); absent: no search field. */
+	/** The search text (continuum's filter); absent: no search field. */
 	readonly query?: Reactive<string>;
 	/** The search caret (UTF-16 offset). */
 	readonly cursor?: Reactive<number>;

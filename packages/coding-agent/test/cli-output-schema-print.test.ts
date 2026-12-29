@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const cliEntry = path.resolve(import.meta.dir, "../src/cli.ts");
 const SCHEMA = JSON.stringify({ type: "object", properties: { answer: { type: "string" } }, required: ["answer"] });
@@ -74,7 +74,7 @@ async function runCli(
 		// Non-reasoning, so the CLI sends no thinking-effort probes before the run.
 		models: [{ id: "loopback-model", reasoning: false }],
 	};
-	await Bun.write(path.join(home, ".omp", "agent", "models.yml"), JSON.stringify({ providers: { loopback } }));
+	await Bun.write(path.join(home, ".continuum", "agent", "models.yml"), JSON.stringify({ providers: { loopback } }));
 	const proc = Bun.spawn(
 		[
 			process.execPath,
@@ -92,9 +92,9 @@ async function runCli(
 				HOME: home,
 				USERPROFILE: home,
 				TMPDIR: Bun.env.TMPDIR,
-				OMP_DAEMON_DIR: temp.join("daemon"),
+				CONTINUUM_DAEMON_DIR: temp.join("daemon"),
 				NO_COLOR: "1",
-				PI_TEST_RUNTIME: "1",
+				CONTINUUM_TEST_RUNTIME: "1",
 			},
 			stdin: launch.stdin === undefined ? "ignore" : new Blob([launch.stdin]),
 			stdout: "pipe",
@@ -109,9 +109,9 @@ async function runCli(
 	return { exitCode, stdout, stderr };
 }
 
-describe("omp --output-schema", () => {
+describe("continuum --output-schema", () => {
 	test("exits 4 with the notice on stderr and nothing on stdout when --resume finds no session", async () => {
-		using temp = TempDir.createSync("omp-output-schema-resume-");
+		using temp = TempDir.createSync("continuum-output-schema-resume-");
 		const { exitCode, stdout, stderr } = await runCli(temp, [
 			"-p",
 			"--output-schema",
@@ -126,7 +126,7 @@ describe("omp --output-schema", () => {
 	});
 
 	test("prints only the schema-validated JSON for a piped launch with a schema path relative to --cwd", async () => {
-		using temp = TempDir.createSync("omp-output-schema-e2e-");
+		using temp = TempDir.createSync("continuum-output-schema-e2e-");
 		await Bun.write(temp.join("work", "schema.json"), SCHEMA);
 		const { server, requests } = yieldingProvider({ answer: "42" });
 		try {
@@ -145,7 +145,7 @@ describe("omp --output-schema", () => {
 	}, 60_000);
 
 	test("refuses --mode acp with exit status 2", async () => {
-		using temp = TempDir.createSync("omp-output-schema-e2e-acp-");
+		using temp = TempDir.createSync("continuum-output-schema-e2e-acp-");
 		const result = await runCli(temp, ["--mode", "acp", "--output-schema", SCHEMA]);
 		expect(result.exitCode).toBe(2);
 		expect(result.stderr).toContain("--output-schema requires a headless run");
@@ -153,7 +153,7 @@ describe("omp --output-schema", () => {
 	}, 60_000);
 
 	test("rejects a bad schema with a fork argument before the fork writes a session", async () => {
-		using temp = TempDir.createSync("omp-output-schema-e2e-fork-");
+		using temp = TempDir.createSync("continuum-output-schema-e2e-fork-");
 		const sessions = temp.join("sessions");
 		const source = path.join(sessions, "src.jsonl");
 		const header = {
@@ -198,7 +198,7 @@ export default function (pi) {
 	}
 
 	test("an extension owning --output-schema takes the run out of schema mode", async () => {
-		using temp = TempDir.createSync("omp-output-schema-e2e-owned-schema-");
+		using temp = TempDir.createSync("continuum-output-schema-e2e-owned-schema-");
 		const { seen, extension } = await writeFlagOwner(temp, "output-schema");
 		const { server, requests } = textProvider("plain text");
 		try {
@@ -216,7 +216,7 @@ export default function (pi) {
 	}, 60_000);
 
 	test("an extension owning only --output-schema-mode leaves the built-in schema in its default strict mode", async () => {
-		using temp = TempDir.createSync("omp-output-schema-e2e-owned-mode-");
+		using temp = TempDir.createSync("continuum-output-schema-e2e-owned-mode-");
 		const { seen, extension } = await writeFlagOwner(temp, "output-schema-mode");
 		const { server } = yieldingProvider({ other: true });
 		try {
@@ -235,7 +235,7 @@ export default function (pi) {
 	}, 60_000);
 
 	test("rejects the built-in --output-schema-mode when an extension owns --output-schema", async () => {
-		using temp = TempDir.createSync("omp-output-schema-e2e-owned-schema-mode-");
+		using temp = TempDir.createSync("continuum-output-schema-e2e-owned-schema-mode-");
 		const { extension } = await writeFlagOwner(temp, "output-schema");
 		const result = await runCli(
 			temp,

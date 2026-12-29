@@ -77,7 +77,7 @@ pub fn apply(
 	let zsh = unit.mode.dialect() == Dialect::Zsh;
 	let multios =
 		zsh && state::zsh_option(&mut k.root, cx.store, vp, ZshOpt::Multios).unwrap_or(true);
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Halt> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Halt> {
 		// Read without creating the progress: an empty list needs none.
 		let done = scratch(vp).io.as_ref().map_or(0, |io| io.redir.done);
 		// Past the list: the zsh duplicates of a several-word target.
@@ -163,7 +163,7 @@ pub fn apply(
 			// A `{var}` fd outlives its command (unless `varredir_close`).
 			let saved = &mut io(vp).saved;
 			let mut i = before;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if i >= saved.len() {
 					return Some(());
 				}
@@ -1308,7 +1308,7 @@ impl File for Tee {
 			.iter()
 			.zip(&mut self.done)
 			.for_each(|(t, done)| {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if *done >= buf.len() {
 						return Some(());
 					}
@@ -1370,7 +1370,7 @@ struct Cat {
 impl File for Cat {
 	fn poll_read(&mut self, cx: &mut Context<'_>, buf: &mut [u8]) -> Poll<std::io::Result<usize>> {
 		if let std::ops::ControlFlow::Break(value) =
-			omp_continuum::unfold(|| match self.sources.get(self.at) {
+			continuum_kernel::unfold(|| match self.sources.get(self.at) {
 				Some(src) => {
 					match src.poll_read(cx, buf) {
 						Poll::Ready(Ok(0)) => self.at += 1,

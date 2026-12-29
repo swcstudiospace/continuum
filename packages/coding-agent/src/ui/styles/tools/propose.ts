@@ -1,11 +1,11 @@
 /** `propose`: the status head, then the body's text rows. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { wrap } from "@oh-my-pi/pi-tui/text/width";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import { wrap } from "@swcstudio/continuum-tui/text/width";
 import { nodeText, splitLabel, stillMark } from "./agent-common";
 import { defineToolLook, toolProps } from "./look";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 function paintPropose(node: UiNode, cx: PaintContext): Block {
 	const props = toolProps(node);

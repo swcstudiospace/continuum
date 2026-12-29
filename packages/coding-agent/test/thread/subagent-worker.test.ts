@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { logger, TempDir } from "@oh-my-pi/pi-utils";
+import { logger, TempDir } from "@swcstudio/continuum-utils";
 import { RpcClosedError } from "../../src/thread/rpc";
 import type { ThreadService } from "../../src/thread/services";
 import { THREAD_SERVICES } from "../../src/thread/services/index";
@@ -129,9 +129,9 @@ describe("SubagentWorker", () => {
 		]);
 	});
 
-	it("routes the worker realm's global fetch through PI_PROXY", async () => {
+	it("routes the worker realm's global fetch through CONTINUUM_PROXY", async () => {
 		using proxy = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: request => new Response(`via ${request.url}`) });
-		const saved = ["PI_PROXY", "NO_PROXY", "no_proxy"].map(name => [name, Bun.env[name]] as const);
+		const saved = ["CONTINUUM_PROXY", "NO_PROXY", "no_proxy"].map(name => [name, Bun.env[name]] as const);
 		cleanups.push(() => {
 			for (const [name, value] of saved) {
 				if (value === undefined) delete Bun.env[name];
@@ -139,7 +139,7 @@ describe("SubagentWorker", () => {
 			}
 		});
 		// The worker reads the process environment when its entry evaluates.
-		Bun.env.PI_PROXY = `http://127.0.0.1:${proxy.port}`;
+		Bun.env.CONTINUUM_PROXY = `http://127.0.0.1:${proxy.port}`;
 		delete Bun.env.NO_PROXY;
 		delete Bun.env.no_proxy;
 		const probed = Promise.withResolvers<logger.LogEvent>();

@@ -1,7 +1,7 @@
 import * as path from "node:path";
 // Deep import: the pi-utils barrel loads the host native addon, which is
 // absent on cross-compiling release runners.
-import { CLI_NAME, USER_AGENT, VERSION } from "@oh-my-pi/pi-utils/dirs";
+import { CLI_NAME, USER_AGENT, VERSION } from "@swcstudio/continuum-utils/dirs";
 import { embeddedAddonFiles, type NativeEmbedTarget } from "../../natives/scripts/embed-native";
 import { author } from "../package.json" with { type: "json" };
 import { buildDocsIndexPayload } from "./generate-docs-index";
@@ -41,9 +41,9 @@ export interface CodingAgentCompileOptions {
 }
 
 /** Continuum's Windows executable identity, stamped over Bun's. */
-const OMP_WINDOWS_BRANDING: WindowsBranding = {
+const CONTINUUM_WINDOWS_BRANDING: WindowsBranding = {
 	name: CLI_NAME,
-	icon: path.join(import.meta.dir, "..", "assets", "omp.ico"),
+	icon: path.join(import.meta.dir, "..", "assets", "continuum.ico"),
 	title: CLI_NAME,
 	publisher: author.name,
 	version: VERSION,
@@ -54,7 +54,7 @@ const OMP_WINDOWS_BRANDING: WindowsBranding = {
 /**
  * Compile the coding-agent executable with its legacy Pi compatibility module
  * graph supplied by an in-memory build plugin rather than generated files.
- * Windows executables get omp's icon and version resources in place of Bun's.
+ * Windows executables get continuum's icon and version resources in place of Bun's.
  */
 export async function compileCodingAgent(options: CodingAgentCompileOptions): Promise<void> {
 	const previousCodesignSetting = Bun.env.BUN_NO_CODESIGN_MACHO_BINARY;
@@ -71,11 +71,11 @@ export async function compileCodingAgent(options: CodingAgentCompileOptions): Pr
 				...(await embeddedRelayExtensionFiles()),
 			},
 			define: {
-				"process.env.PI_COMPILED": JSON.stringify("true"),
-				"process.env.PI_DOCS_EMBED": JSON.stringify((await buildDocsIndexPayload()).payload),
+				"process.env.CONTINUUM_COMPILED": JSON.stringify("true"),
+				"process.env.CONTINUUM_DOCS_EMBED": JSON.stringify((await buildDocsIndexPayload()).payload),
 			},
 			// Precompiled bytecode skips parsing the ~20 MB bundle at boot:
-			// `omp --version` 256 ms -> 30 ms on M4 Max (+52 MB binary).
+			// `continuum --version` 256 ms -> 30 ms on M4 Max (+52 MB binary).
 			// Keep import.meta.resolve in bundled dependencies valid under bytecode.
 			format: "esm",
 			bytecode: true,
@@ -111,7 +111,7 @@ export async function compileCodingAgent(options: CodingAgentCompileOptions): Pr
 			throw new Error(`Coding-agent binary bundle failed:\n${output.logs.map(log => log.message).join("\n")}`);
 		}
 		if (options.target ? options.target.startsWith("bun-windows") : process.platform === "win32") {
-			await brandWindowsExecutable(output.outputs[0].path, OMP_WINDOWS_BRANDING);
+			await brandWindowsExecutable(output.outputs[0].path, CONTINUUM_WINDOWS_BRANDING);
 		}
 	} finally {
 		if (previousCodesignSetting === undefined) {

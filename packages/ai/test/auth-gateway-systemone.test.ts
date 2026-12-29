@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { type ImageContent, type JudgmentRequest, NativeJudge } from "@oh-my-pi/pi-ai";
-import { buildGatewayApiKeyResolver } from "@oh-my-pi/pi-ai/auth-gateway/dispatch";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import type { ModelSpec } from "@oh-my-pi/pi-catalog/types";
+import { type ImageContent, type JudgmentRequest, NativeJudge } from "@swcstudio/continuum-ai";
+import { buildGatewayApiKeyResolver } from "@swcstudio/continuum-ai/auth-gateway/dispatch";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import type { ModelSpec } from "@swcstudio/continuum-catalog/types";
 import { type Gateway, GW_TOKEN, startGateway, type UpstreamCall } from "./helpers/tai7";
 
 const REQUEST = {

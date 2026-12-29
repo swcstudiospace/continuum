@@ -10,7 +10,7 @@
  */
 import { tokens } from "../ansi";
 import { visibleWidth } from "../width";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** OSC 8 `id` of extension link markers. */
 export const EXTENSION_LINK_ID = "pi-extension-link";

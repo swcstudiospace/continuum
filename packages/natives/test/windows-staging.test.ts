@@ -1,5 +1,5 @@
 /**
- * On Windows `bun install -g` cannot overwrite the addon a running `omp` holds open, keeps the old binary
+ * On Windows `bun install -g` cannot overwrite the addon a running `continuum` holds open, keeps the old binary
  * next to the new ESM wrapper, and the next launch throws `<sym> is not a function`. So the loader stages
  * `nativeDir/<addon>` into the per-version cache and probes the staged copy first, on Windows node_modules
  * installs only.
@@ -18,31 +18,31 @@ import {
 import packageJson from "../package.json" with { type: "json" };
 import { useTempDirs } from "./helpers/tnatives1";
 
-const winNodeModulesNativeDir = "C:\\Users\\Admin\\node_modules\\@oh-my-pi\\pi-natives\\native";
+const winNodeModulesNativeDir = "C:\\Users\\Admin\\node_modules\\@swcstudio\\continuum-natives\\native";
 const tempDir = useTempDirs();
 
 describe("windows native addon staging", () => {
 	it.each([
 		["a Windows node_modules install", "win32", false, winNodeModulesNativeDir, true],
 		// Rebuilds would be shadowed by a stale cache copy.
-		["Windows workspace dev", "win32", false, "C:\\Users\\Admin\\dev\\oh-my-pi\\packages\\natives\\native", false],
+		["Windows workspace dev", "win32", false, "C:\\Users\\Admin\\dev\\continuum\\packages\\natives\\native", false],
 		// The embedded-addon extractor already populates versionedDir.
 		["a Windows compiled binary", "win32", true, winNodeModulesNativeDir, false],
 		// bun's atomic rename works elsewhere.
-		["linux", "linux", false, "/home/u/proj/node_modules/@oh-my-pi/pi-natives/native", false],
-		["darwin", "darwin", false, "/home/u/proj/node_modules/@oh-my-pi/pi-natives/native", false],
+		["linux", "linux", false, "/home/u/proj/node_modules/@swcstudio/continuum-natives/native", false],
+		["darwin", "darwin", false, "/home/u/proj/node_modules/@swcstudio/continuum-natives/native", false],
 	] as const)("staging for %s: %p", (_label, platform, isCompiledBinary, nativeDir, stage) => {
 		expect(shouldStageNodeModulesAddon({ platform, isCompiledBinary, nativeDir })).toBe(stage);
 	});
 
 	it("probes staged candidates first, then the leaf package, then core nativeDir, never user data", () => {
-		const versionedDir = "C:\\Users\\Admin\\.omp\\natives\\15.0.1";
-		const userDataDir = "C:\\Users\\Admin\\AppData\\Local\\omp";
-		const leafPackageDir = "C:\\Users\\Admin\\node_modules\\@oh-my-pi\\pi-natives-win32-x64";
+		const versionedDir = "C:\\Users\\Admin\\.continuum\\natives\\15.0.1";
+		const userDataDir = "C:\\Users\\Admin\\AppData\\Local\\continuum";
+		const leafPackageDir = "C:\\Users\\Admin\\node_modules\\@swcstudio\\continuum-natives-win32-x64";
 		const execDir = "C:\\Users\\Admin\\node_modules\\.bin";
 		const resolve = (leaf?: string) =>
 			resolveLoaderCandidates({
-				addonFilename: "pi_natives.win32-x64.node",
+				addonFilename: "continuum_natives.win32-x64.node",
 				isCompiledBinary: false,
 				stageFromNodeModules: true,
 				leafPackageDir: leaf,
@@ -51,7 +51,7 @@ describe("windows native addon staging", () => {
 				versionedDir,
 				userDataDir,
 			});
-		const addon = (dir: string) => path.join(dir, "pi_natives.win32-x64.node");
+		const addon = (dir: string) => path.join(dir, "continuum_natives.win32-x64.node");
 
 		// User data is reserved for compiled binaries; npm installs never hold the addon there.
 		expect(resolve()).toEqual([versionedDir, winNodeModulesNativeDir, execDir].map(addon));
@@ -61,12 +61,12 @@ describe("windows native addon staging", () => {
 	});
 
 	it("classifies only Windows node_modules paths case-insensitively", () => {
-		const leafPackageDir = "/tmp/node_modules/@oh-my-pi/pi-natives-darwin-arm64";
-		const uppercaseNativeDir = "/tmp/NODE_MODULES/@oh-my-pi/pi-natives/native";
+		const leafPackageDir = "/tmp/node_modules/@swcstudio/continuum-natives-darwin-arm64";
+		const uppercaseNativeDir = "/tmp/NODE_MODULES/@swcstudio/continuum-natives/native";
 		const context = (platform: string, nativeDir: string) =>
 			initLoaderContext({ platform, isCompiledBinary: false, nativeDir, leafPackageDir });
-		const workspace = context("linux", "/tmp/oh-my-pi/packages/natives/native");
-		const installed = context("linux", "/tmp/node_modules/@oh-my-pi/pi-natives/native");
+		const workspace = context("linux", "/tmp/continuum/packages/natives/native");
+		const installed = context("linux", "/tmp/node_modules/@swcstudio/continuum-natives/native");
 		const uppercaseWorkspace = context("linux", uppercaseNativeDir);
 		const uppercaseWindowsInstall = context("win32", uppercaseNativeDir);
 		const leafCandidate = path.join(leafPackageDir, installed.addonFilename);
@@ -88,7 +88,7 @@ describe("windows native addon staging", () => {
 	});
 
 	it("removes only older version directories after the current native version loads", async () => {
-		const nativesDir = tempDir("omp-natives-cache-");
+		const nativesDir = tempDir("continuum-natives-cache-");
 		const futureVersion = `${Number.parseInt(packageJson.version, 10) + 1}.0.0`;
 		const [staleVersion, freshVersion] = ["15.10.11", "15.10.12"];
 		for (const dir of [staleVersion, freshVersion, packageJson.version, futureVersion, "not-a-version"]) {
@@ -112,7 +112,7 @@ describe("windows native addon staging", () => {
 	});
 
 	it("keeps an in-use older release and skips probing it again within the grace period", async () => {
-		const nativesDir = tempDir("omp-natives-cache-");
+		const nativesDir = tempDir("continuum-natives-cache-");
 		const versionDir = path.join(nativesDir, "19.4.1");
 		await fs.mkdir(versionDir);
 		await fs.utimes(versionDir, 0, 0);
@@ -133,8 +133,8 @@ describe("windows native addon staging", () => {
 	});
 
 	it.skipIf(process.platform === "win32")("reports the process mapping a cache file until it exits", async () => {
-		const versionDir = path.join(tempDir("omp-natives-cache-"), "19.4.1");
-		const addon = path.join(versionDir, "embedded-a", `pi_natives.${process.platform}-${process.arch}.node`);
+		const versionDir = path.join(tempDir("continuum-natives-cache-"), "19.4.1");
+		const addon = path.join(versionDir, "embedded-a", `continuum_natives.${process.platform}-${process.arch}.node`);
 		await Bun.write(addon, "native addon");
 		const holder = Bun.spawn(
 			[

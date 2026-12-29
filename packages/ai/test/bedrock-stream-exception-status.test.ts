@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
-import { isContextOverflow, retriable } from "@oh-my-pi/pi-ai/error";
-import { bedrockStreamExceptionStatus, streamBedrock } from "@oh-my-pi/pi-ai/providers/amazon-bedrock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { isContextOverflow, retriable } from "@swcstudio/continuum-ai/error";
+import { bedrockStreamExceptionStatus, streamBedrock } from "@swcstudio/continuum-ai/providers/amazon-bedrock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import {
 	bedrockStreamExceptionFrame,
 	bedrockTestModel,

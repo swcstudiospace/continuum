@@ -5,11 +5,11 @@
  * so a Nerd Font session shows an emoji chip in the draft and on its card.
  */
 import { afterEach, expect, it } from "bun:test";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { presetSymbols } from "@oh-my-pi/pi-tui/theme/symbols";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { InputController } from "@swcstudio/continuum-coding-agent/modes/controllers/input-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { presetSymbols } from "@swcstudio/continuum-tui/theme/symbols";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { Composer } from "../src/ui/composer/composer";
 
 const ONE_PX_PNG = Buffer.from(
@@ -24,7 +24,7 @@ afterEach(() => {
 it("labels a pasted image with the composer's chip glyph, and its card with the same token", async () => {
 	resetSettingsForTest();
 	await Settings.init({ inMemory: true, overrides: { "images.noAutoResize": true } });
-	using dir = TempDir.createSync("omp-image-chip-");
+	using dir = TempDir.createSync("continuum-image-chip-");
 	const nerd = presetSymbols("nerd");
 	const composer = new Composer({ symbol: key => nerd[key] ?? "" });
 	const ctx = {

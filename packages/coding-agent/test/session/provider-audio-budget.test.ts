@@ -8,13 +8,13 @@ import type {
 	ToolResultMessage,
 	UserMessage,
 	VideoReadMediaWireOutput,
-} from "@oh-my-pi/pi-ai";
-import { emptyUsage } from "@oh-my-pi/pi-ai/images/shared";
-import { buildTransformedCodexRequestBody } from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
-import { buildResponsesInput } from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { resolveDecodedAudioBudget } from "@oh-my-pi/pi-catalog/compat/request-size";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { clampProviderContextAudio } from "@oh-my-pi/pi-coding-agent/session/provider-audio-budget";
+} from "@swcstudio/continuum-ai";
+import { emptyUsage } from "@swcstudio/continuum-ai/images/shared";
+import { buildTransformedCodexRequestBody } from "@swcstudio/continuum-ai/providers/openai-codex-responses";
+import { buildResponsesInput } from "@swcstudio/continuum-ai/providers/openai-shared";
+import { resolveDecodedAudioBudget } from "@swcstudio/continuum-catalog/compat/request-size";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { clampProviderContextAudio } from "@swcstudio/continuum-coding-agent/session/provider-audio-budget";
 
 const CODEX_ASTRA = getBundledModel("openai-codex", "gpt-6.3-astra");
 const OPENAI_ASTRA = getBundledModel("openai", "gpt-6.3-astra");

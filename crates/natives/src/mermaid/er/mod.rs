@@ -260,7 +260,7 @@ fn connected_components(diagram: &ErDiagram) -> Vec<Vec<bool>> {
 		}
 		let mut component = vec![false; entity_count];
 		let mut stack = vec![start];
-		omp_continuum::unfold(|| match stack.pop() {
+		continuum_kernel::unfold(|| match stack.pop() {
 			Some(entity) => {
 				if visited[entity] {
 					return None;

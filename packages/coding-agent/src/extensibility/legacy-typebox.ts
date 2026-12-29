@@ -1,18 +1,18 @@
-import { type } from "@oh-my-pi/omptype";
-import { IR_BRAND } from "@oh-my-pi/omptype/ir";
+import { type } from "@swcstudio/continuum-schema";
+import { IR_BRAND } from "@swcstudio/continuum-schema/ir";
 import {
 	type AnySchema,
 	type ObjectOpts,
-	Type as OmpType,
-	type TypeBuilder as OmpTypeBuilder,
+	Type as ContinuumType,
+	type TypeBuilder as ContinuumTypeBuilder,
 	type TUnsafe,
-} from "@oh-my-pi/omptype/typebox";
-import { upgradeJsonSchemaTo202012, validateJsonSchemaValue } from "@oh-my-pi/pi-ai/utils/schema";
-import { BREAK, each, first, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-schema/typebox";
+import { upgradeJsonSchemaTo202012, validateJsonSchemaValue } from "@swcstudio/continuum-ai/utils/schema";
+import { BREAK, each, first, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
-export * from "@oh-my-pi/omptype/typebox";
+export * from "@swcstudio/continuum-schema/typebox";
 
-const VALIDATION_FAILURE = Symbol("omp.typebox.validationFailure");
+const VALIDATION_FAILURE = Symbol("continuum.typebox.validationFailure");
 
 interface ValidationFailure {
 	message: string;
@@ -44,20 +44,20 @@ function isRuntimeSchema(value: unknown): value is AnySchema {
 
 /**
  * Deep-copy a legacy `Type.Unsafe` document into a plain, structured-cloneable
- * JSON Schema, lowering any embedded omptype schema to its wire JSON. Legacy
+ * JSON Schema, lowering any embedded continuum-schema schema to its wire JSON. Legacy
  * Pi extensions were written against real TypeBox, whose `Type.*` builders
- * return plain JSON-Schema objects; omptype's builders return callable schema
+ * return plain JSON-Schema objects; continuum-schema's builders return callable schema
  * values instead, which breaks two idioms extensions use inside raw documents:
  *
  *  - Direct embedding — `Type.Unsafe({ anyOf: [Type.Array(...), Other] })`.
  *    The nested schema is a function; `structuredClone` throws
- *    `DataCloneError: The object can not be cloned.` (issue #8420) and omptype
+ *    `DataCloneError: The object can not be cloned.` (issue #8420) and continuum-schema
  *    would drop its `toJsonSchema()` override during composition anyway.
  *  - Spreading — `Type.Unsafe({ ...Schema, description })`. Spreading a
- *    callable copies omptype's internal fields (`ir`, `run`, `$`, …) instead
+ *    callable copies continuum-schema's internal fields (`ir`, `run`, `$`, …) instead
  *    of JSON keywords. The copied `run` is a self-reference to the original
  *    schema, so its `toJsonSchema()` recovers the real wire document; the
- *    caller's own additions (everything not an omptype internal) are overlaid.
+ *    caller's own additions (everything not an continuum-schema internal) are overlaid.
  */
 function lowerEmbeddedSchemas(value: unknown): unknown {
 	if (isRuntimeSchema(value)) return value.toJsonSchema();
@@ -93,7 +93,7 @@ function defineHidden(target: object, key: PropertyKey, value: unknown): void {
 function unsafe<T = unknown>(jsonSchema: Record<string, unknown> = {}): LegacyUnsafeSchema<T> {
 	// `document` is the verbatim wire schema; keep it isolated from the validator.
 	// `lowerEmbeddedSchemas` returns a fresh plain-JSON copy (lowering any nested
-	// omptype builder to its wire form), so it doubles as the detaching clone.
+	// continuum-schema builder to its wire form), so it doubles as the detaching clone.
 	// `upgradeJsonSchemaTo202012` returns its input untouched when no upgrade is
 	// needed, and `validateJsonSchemaValue` then annotates that object with JIT
 	// epoch metadata and normalized keywords — which would leak into emission if
@@ -153,7 +153,7 @@ const object = ((properties: Record<string, unknown>, opts?: ObjectOpts) => {
 		}
 	});
 	if (!hasRawProperty) {
-		return OmpType.Object(properties as Record<string, AnySchema>, normalizedOpts);
+		return ContinuumType.Object(properties as Record<string, AnySchema>, normalizedOpts);
 	}
 
 	const normalizedProperties: Record<string, AnySchema> = {};
@@ -162,21 +162,21 @@ const object = ((properties: Record<string, unknown>, opts?: ObjectOpts) => {
 		normalizedProperties[key] = isRuntimeSchema(property) ? property : unsafe(property as Record<string, unknown>);
 	});
 	if (additionalProperties !== undefined && typeof additionalProperties !== "boolean") {
-		// omptype index signatures validate every string key, including declared
+		// continuum-schema index signatures validate every string key, including declared
 		// properties. JSON Schema `additionalProperties` validates only undeclared
 		// keys, so preserve the whole document on this legacy raw-property path.
 		const { additionalProperties: _, ...objectOpts } = opts ?? {};
-		const document = OmpType.Object(normalizedProperties, objectOpts).toJsonSchema();
+		const document = ContinuumType.Object(normalizedProperties, objectOpts).toJsonSchema();
 		document.additionalProperties = isRuntimeSchema(additionalProperties)
 			? additionalProperties.toJsonSchema()
 			: lowerEmbeddedSchemas(additionalProperties);
 		return unsafe(document);
 	}
-	return OmpType.Object(normalizedProperties, normalizedOpts);
-}) as typeof OmpType.Object;
+	return ContinuumType.Object(normalizedProperties, normalizedOpts);
+}) as typeof ContinuumType.Object;
 
-export const Type = { ...OmpType, Object: object, Unsafe: unsafe } as unknown as OmpTypeBuilder;
-export type TypeBuilder = OmpTypeBuilder;
+export const Type = { ...ContinuumType, Object: object, Unsafe: unsafe } as unknown as ContinuumTypeBuilder;
+export type TypeBuilder = ContinuumTypeBuilder;
 
-const legacyTypeBox: { Type: OmpTypeBuilder } = { Type };
+const legacyTypeBox: { Type: ContinuumTypeBuilder } = { Type };
 export default legacyTypeBox;

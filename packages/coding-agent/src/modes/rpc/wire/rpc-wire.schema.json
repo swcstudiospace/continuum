@@ -3859,7 +3859,7 @@
 				"entries",
 				"leafId"
 			],
-			"description": "OMP-native session entries in append order."
+			"description": "CONTINUUM-native session entries in append order."
 		},
 		"SessionTree": {
 			"type": "object",

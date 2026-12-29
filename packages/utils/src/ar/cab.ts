@@ -18,7 +18,7 @@ import {
 import { assertArchivePathBytes, normalizeArchiveEntryPath } from "./paths";
 import type { ByteSource } from "./source";
 import type { ArchiveIndexEntry, FormatReader, MemberSource } from "./types";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const CAB_SIGNATURE = "MSCF";
 const FIXED_HEADER_SIZE = 36;

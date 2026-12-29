@@ -173,7 +173,7 @@ fn patcompile(
 	let strp = (c.globflags & !GF_MULTIBYTE == 0).then(|| {
 		let e = usize::from(c.at(0) == NULARG);
 		let mut s = e;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if c.at(s) == 0 || is_tok(c.at(s)) || file && c.at(s) == b'/' {
 				return Some(());
 			}
@@ -211,7 +211,7 @@ fn patcompile(
 			// A string compare does it; only the first string counts.
 			c.flags |= PatFlags::PURES;
 			let mut s: Box<[u8]> = Box::default();
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if pscan == 0 {
 					return Some(());
 				}
@@ -226,7 +226,7 @@ fn patcompile(
 		} else if pflags & P_HSTART != 0 && globflags == 0 {
 			// The longest literal string in something expensive.
 			let mut lng: &[u8] = &[];
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if pscan == 0 {
 					return Some(());
 				}
@@ -341,7 +341,7 @@ fn exact_of(code: &[Upat], p: usize) -> &[u8] {
 /// the index after the digits.
 fn zstrtol(p: &[u8], mut i: usize) -> (i64, usize) {
 	let at = |k: usize| p.get(k).copied().unwrap_or(0);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(matches!(at(i), b' ' | b'\t' | b'\n')) {
 			return Some(());
 		}
@@ -354,7 +354,7 @@ fn zstrtol(p: &[u8], mut i: usize) -> (i64, usize) {
 	}
 	let mut calc: u64 = 0;
 	let mut trunc = false;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(at(i).is_ascii_digit()) {
 			return Some(());
 		}
@@ -480,7 +480,7 @@ impl Compiler<'_> {
 	/// to `val`.
 	fn tail(&mut self, p: usize, val: usize) {
 		let mut scan = p;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let t = self.next(scan);
 			if t == 0 {
 				return Some(());
@@ -542,7 +542,7 @@ impl Compiler<'_> {
 		}
 		*flagp |= flags & (P_HSTART | P_PURESTR);
 
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			let c = self.ahead(0);
 			let c1 = self.ahead(1);
 			let tilde_ch = self.special[ZPC_TILDE];
@@ -629,7 +629,7 @@ impl Compiler<'_> {
 		let ender = self.node(ender_op);
 		self.tail(starter, ender);
 		let mut ptr = starter;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ptr == 0 {
 				return Some(());
 			}
@@ -671,7 +671,7 @@ impl Compiler<'_> {
 		let mut flags = 0u8;
 		*flagp = P_PURESTR;
 
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			let c = self.ahead(0);
 			let c1 = self.ahead(1);
 			if self.seg_special(c)
@@ -758,14 +758,14 @@ impl Compiler<'_> {
 		let mut ptr = start;
 		*assertp = 0;
 		*ignore = true;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(self.at(ptr) != 0 && self.at(ptr) != OUTPAR) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			let ch = self.at(ptr);
 			if ch == b'q' {
 				// Glob qualifiers, ignored in pattern code.
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(self.at(ptr) != 0 && self.at(ptr) != OUTPAR) {
 						return Some(());
 					}
@@ -822,7 +822,7 @@ impl Compiler<'_> {
 		let mut flags = 0u8;
 		let str0 = self.parse;
 		let mut patprev = self.parse;
-		let mut kshchar: i32 = omp_continuum::unfold(|| {
+		let mut kshchar: i32 = continuum_kernel::unfold(|| {
 			// A string must not introduce a ksh-like group.
 			let c = self.ahead(0);
 			let kshchar = if c != 0 && self.ahead(1) == INPAR {
@@ -1106,7 +1106,7 @@ impl Compiler<'_> {
 			self.parse += 1;
 			items.push(SetItem::Char(u32::from(b']')));
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.ahead(0) != 0 && self.ahead(0) != OUTBRACK) {
 				return Some(());
 			}
@@ -1218,7 +1218,7 @@ impl Compiler<'_> {
 fn untok_unmeta(s: &[u8]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}

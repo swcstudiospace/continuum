@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import * as path from "node:path";
-import { type RpcAgentProcess, RpcClient } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-client";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { type RpcAgentProcess, RpcClient } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-client";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 /** A client over the scripted RPC agent; `defaultOn` lists the modes the fixture's settings turn on. */
 function clientFor(directory: string, defaultOn: string[] = []): RpcClient {
@@ -13,12 +13,12 @@ function clientFor(directory: string, defaultOn: string[] = []): RpcClient {
 			defaultOn.join(","),
 		],
 		cwd: directory,
-		env: { PI_CODING_AGENT_DIR: directory, PI_NO_TITLE: "1" },
+		env: { CONTINUUM_CODING_AGENT_DIR: directory, CONTINUUM_NO_TITLE: "1" },
 	});
 }
 
 it("get_state reports an advisor that settings turn on by default, and follows /advisor off", async () => {
-	using dir = TempDir.createSync("omp-rpc-advisor-state-");
+	using dir = TempDir.createSync("continuum-rpc-advisor-state-");
 	const client = clientFor(dir.path(), ["advisor"]);
 	try {
 		await client.start();
@@ -36,7 +36,7 @@ it("get_state reports an advisor that settings turn on by default, and follows /
 }, 30_000);
 
 it("get_state keeps an advisor without a live runtime in the roster, without a model", async () => {
-	using dir = TempDir.createSync("omp-rpc-advisor-state-no-model-");
+	using dir = TempDir.createSync("continuum-rpc-advisor-state-no-model-");
 	const client = clientFor(dir.path(), ["advisor-no-model"]);
 	try {
 		await client.start();
@@ -84,7 +84,7 @@ it("reads a host that predates the advisor fields as no advisor", async () => {
 });
 
 it("get_state reports no advisor when settings leave it off", async () => {
-	using dir = TempDir.createSync("omp-rpc-advisor-state-off-");
+	using dir = TempDir.createSync("continuum-rpc-advisor-state-off-");
 	const client = clientFor(dir.path());
 	try {
 		await client.start();

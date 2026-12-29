@@ -5,11 +5,11 @@
  * while `tool_execution_start` under the minted id mounts a second one and loses the stream preview.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
-import type { AssistantMessage, ToolCall } from "@oh-my-pi/pi-ai";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
-import type { InteractiveModeContext, PendingTool } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { isSettled } from "@oh-my-pi/pi-tui";
+import type { AssistantMessage, ToolCall } from "@swcstudio/continuum-ai";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EventController } from "@swcstudio/continuum-coding-agent/modes/controllers/event-controller";
+import type { InteractiveModeContext, PendingTool } from "@swcstudio/continuum-coding-agent/modes/types";
+import { isSettled } from "@swcstudio/continuum-tui";
 import { initTheme } from "../../../src/ui/theme/service";
 import { createInteractiveModeContext } from "../../helpers/interactive-mode-context";
 import {

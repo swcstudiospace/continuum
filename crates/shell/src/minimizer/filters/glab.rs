@@ -17,7 +17,7 @@ fn rewrite_spans<'a>(
 	output.push_str(&input[..start]);
 	output.push_str(replacement);
 	let mut remaining = &input[end..];
-	omp_continuum::unfold(|| match next(remaining) {
+	continuum_kernel::unfold(|| match next(remaining) {
 		Some((start, end)) => {
 			output.push_str(&remaining[..start]);
 			output.push_str(replacement);
@@ -245,7 +245,7 @@ fn filter_release_list(input: &str) -> Option<String> {
 	// Skip "Showing N releases..." preamble and blank lines until header.
 	// Parse the total count from the preamble line if present.
 	let mut total: Option<usize> = None;
-	omp_continuum::unfold(|| match lines.peek() {
+	continuum_kernel::unfold(|| match lines.peek() {
 		Some(line) => {
 			let trimmed = line.trim();
 			if trimmed.starts_with("Name\t") || trimmed.starts_with("NAME\t") {

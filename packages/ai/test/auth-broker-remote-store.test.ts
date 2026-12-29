@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
 import {
 	type AuthBrokerClient,
 	type DiscoverAuthStorageOptions,
@@ -13,9 +13,9 @@ import {
 	RemoteAuthCredentialStore,
 	type RemoteAuthCredentialStoreOptions,
 	type SnapshotResponse,
-} from "@oh-my-pi/pi-ai/auth-broker";
-import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry";
-import { decodeKiroCredential } from "@oh-my-pi/pi-catalog/wire/kiro";
+} from "@swcstudio/continuum-ai/auth-broker";
+import { getProviderDefinition } from "@swcstudio/continuum-ai/registry";
+import { decodeKiroCredential } from "@swcstudio/continuum-catalog/wire/kiro";
 import { removeWithRetries } from "../../utils/src/temp";
 import { withEnv } from "./helpers";
 import {
@@ -247,7 +247,7 @@ describe("RemoteAuthCredentialStore SSE integration", () => {
 		expect(reported.installId.length).toBeGreaterThan(0);
 		expect(reported.hostname).toBe(os.hostname());
 		// The default identity carries the app label so broker-direct installs stay attributable.
-		expect(reported.providers.every(p => p.app === "omp")).toBe(true);
+		expect(reported.providers.every(p => p.app === "continuum")).toBe(true);
 		const anthropic = reported.providers.find(p => p.provider === "anthropic")!;
 		const { requests, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } = anthropic;
 		expect([requests, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens]).toEqual([2, 300, 150, 30, 15]);
@@ -276,11 +276,11 @@ describe("RemoteAuthCredentialStore SSE integration", () => {
 	});
 
 	test("a process that quits before the flush interval still reports its observed usage", async () => {
-		// Mirrors `omp -p`: one turn, then postmortem.quit() well inside the default 10s flush interval.
+		// Mirrors `continuum -p`: one turn, then postmortem.quit() well inside the default 10s flush interval.
 		const entry = { ...OBSERVED_ENTRY, at: Date.now(), inputTokens: 12, outputTokens: 4, costUsd: 0.01 };
-		const identity = { installId: "print-mode-install", hostname: "print-mode-host", app: "omp" };
+		const identity = { installId: "print-mode-install", hostname: "print-mode-host", app: "continuum" };
 		const script = `
-			import { postmortem } from "@oh-my-pi/pi-utils";
+			import { postmortem } from "@swcstudio/continuum-utils";
 			import { AuthBrokerClient, RemoteAuthCredentialStore } from ${JSON.stringify(AUTH_BROKER_MODULE)};
 			const client = new AuthBrokerClient({ url: ${JSON.stringify(fx.handle.url)}, token: ${JSON.stringify(BROKER_TOKEN)} });
 			const remote = new RemoteAuthCredentialStore({ client, streamSnapshots: false });
@@ -296,7 +296,7 @@ describe("RemoteAuthCredentialStore SSE integration", () => {
 		const [exitCode, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
 		expect(exitCode, stderr).toBe(0);
 		const reported = fx.storage.usage.clientSummary(0).clients.find(c => c.installId === identity.installId);
-		const expected = { ...entry, app: "omp", at: undefined, model: undefined };
+		const expected = { ...entry, app: "continuum", at: undefined, model: undefined };
 		expect(reported?.providers).toEqual([expected]);
 	});
 
@@ -412,9 +412,9 @@ describe("RemoteAuthCredentialStore SSE integration", () => {
 		): Promise<void> {
 			await withEnv(
 				{
-					OMP_AUTH_BROKER_URL: fx.handle.url,
-					OMP_AUTH_BROKER_TOKEN: BROKER_TOKEN,
-					OMP_AUTH_BROKER_ACCOUNT_POOL_FILE: poolPath,
+					CONTINUUM_AUTH_BROKER_URL: fx.handle.url,
+					CONTINUUM_AUTH_BROKER_TOKEN: BROKER_TOKEN,
+					CONTINUUM_AUTH_BROKER_ACCOUNT_POOL_FILE: poolPath,
 				},
 				async () => {
 					const discovered = await discoverAuthStorage({

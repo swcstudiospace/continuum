@@ -3,15 +3,15 @@ import * as nodeFs from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { BuildAnswer, BuildPatch, Fetch } from "@oh-my-pi/pi-coding-agent/cli/build-service";
-import * as buildService from "@oh-my-pi/pi-coding-agent/cli/build-service";
-import * as pluginCli from "@oh-my-pi/pi-coding-agent/cli/plugin-cli";
-import * as updateCli from "@oh-my-pi/pi-coding-agent/cli/update-cli";
-import Update from "@oh-my-pi/pi-coding-agent/commands/update";
-import { cfgUpdateChannel } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { $which, ptree, removeWithRetries, setAgentDir, setProjectDir } from "@oh-my-pi/pi-utils";
-import type { CliConfig } from "@oh-my-pi/pi-utils/cli";
+import type { BuildAnswer, BuildPatch, Fetch } from "@swcstudio/continuum-coding-agent/cli/build-service";
+import * as buildService from "@swcstudio/continuum-coding-agent/cli/build-service";
+import * as pluginCli from "@swcstudio/continuum-coding-agent/cli/plugin-cli";
+import * as updateCli from "@swcstudio/continuum-coding-agent/cli/update-cli";
+import Update from "@swcstudio/continuum-coding-agent/commands/update";
+import { cfgUpdateChannel } from "@swcstudio/continuum-coding-agent/modes/settings";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { $which, ptree, removeWithRetries, setAgentDir, setProjectDir } from "@swcstudio/continuum-utils";
+import type { CliConfig } from "@swcstudio/continuum-utils/cli";
 import { asGlobalFetch } from "./helpers/fetch-mock";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "./helpers/settings-test-state";
 
@@ -66,7 +66,7 @@ afterEach(async () => {
 });
 
 async function makeTempDir(): Promise<string> {
-	const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "omp-update-test-")));
+	const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "continuum-update-test-")));
 	tempDirs.push(dir);
 	return dir;
 }
@@ -106,7 +106,7 @@ function releaseInfo(version: string, packages: updateCli.ReleaseInfo["packages"
 }
 
 /** A shell script standing in for a release binary that reports `version`. */
-const exeFor = (version: string) => `#!/bin/sh\necho omp/${version}\n`;
+const exeFor = (version: string) => `#!/bin/sh\necho continuum/${version}\n`;
 
 /** Update temp, backup, and patch files left behind in `dir`. */
 async function residue(dir: string): Promise<string[]> {
@@ -152,8 +152,8 @@ describe("update command plugin dispatch", () => {
 describe("parseReportedVersion", () => {
 	// Regression: dropping `-canary.1` made a correct canary look like a stale launcher needing repair.
 	it.each([
-		["omp/18.0.6-canary.1", "18.0.6-canary.1"],
-		["omp/18.0.5", "18.0.5"],
+		["continuum/18.0.6-canary.1", "18.0.6-canary.1"],
+		["continuum/18.0.5", "18.0.5"],
 		["not a version", undefined],
 		["node/18.0.5", undefined],
 		["codex/18.0.5", undefined],
@@ -168,35 +168,35 @@ describe("update-cli install target detection", () => {
 	const winBunBin = "C:/Users/test/.bun/bin";
 
 	it.each<[string, string, string | undefined, updateCli.UpdateMethodResolutionOptions, NodeJS.Platform?]>([
-		["nix", "/nix/store/0123456789-omp-17.2.15/bin/omp", "/nix/store/9876543210-bun-1.3.14/bin", {}],
-		["bun", `${bunBin}/omp`, bunBin, {}],
-		["npm", "/Users/test/.npm-global/bin/omp", undefined, { npmBinDir: "/Users/test/.npm-global/bin" }],
-		["npm", "C:\\Users\\test\\AppData\\Roaming\\npm\\omp.cmd", undefined, {}],
+		["nix", "/nix/store/0123456789-continuum-17.2.15/bin/continuum", "/nix/store/9876543210-bun-1.3.14/bin", {}],
+		["bun", `${bunBin}/continuum`, bunBin, {}],
+		["npm", "/Users/test/.npm-global/bin/continuum", undefined, { npmBinDir: "/Users/test/.npm-global/bin" }],
+		["npm", "C:\\Users\\test\\AppData\\Roaming\\npm\\continuum.cmd", undefined, {}],
 		// Regression: a plain file in a bin dir overlapping the installer's is the standalone binary
 		// (directory containment alone sent it to `npm install -g`, which failed with EEXIST).
-		["binary", `${localBin}/omp`, undefined, { npmBinDir: localBin, ompIsRegularFile: true }, "linux"],
-		["binary", `${localBin}/omp`, localBin, { ompIsRegularFile: true }, "linux"],
-		["npm", `${localBin}/omp`, undefined, { npmBinDir: localBin, ompIsRegularFile: false }],
+		["binary", `${localBin}/continuum`, undefined, { npmBinDir: localBin, continuumIsRegularFile: true }, "linux"],
+		["binary", `${localBin}/continuum`, localBin, { continuumIsRegularFile: true }, "linux"],
+		["npm", `${localBin}/continuum`, undefined, { npmBinDir: localBin, continuumIsRegularFile: false }],
 		// Windows bun launchers are regular-file .exe shims marked by bun's `.bunx` sidecar. Without it the .exe
 		// is a standalone binary that took over; `bun install -g` would hit EBUSY on it and pin the old version.
-		["bun", `${winBunBin}/omp.exe`, winBunBin, { ompIsRegularFile: true, bunShimMarker: true }, "win32"],
-		["binary", `${winBunBin}/omp.exe`, winBunBin, { ompIsRegularFile: true }, "win32"],
-		["binary", "/Users/test/.local/bin/omp", bunBin, {}],
-		["binary", "/Users/test/.local/bin/omp", undefined, {}],
-	])("resolves %s for %s (bun bin %s, %j, %s)", async (expected, ompPath, bunBinDir, options, platform) => {
+		["bun", `${winBunBin}/continuum.exe`, winBunBin, { continuumIsRegularFile: true, bunShimMarker: true }, "win32"],
+		["binary", `${winBunBin}/continuum.exe`, winBunBin, { continuumIsRegularFile: true }, "win32"],
+		["binary", "/Users/test/.local/bin/continuum", bunBin, {}],
+		["binary", "/Users/test/.local/bin/continuum", undefined, {}],
+	])("resolves %s for %s (bun bin %s, %j, %s)", async (expected, continuumPath, bunBinDir, options, platform) => {
 		const method = await withPlatform(platform ?? process.platform, () =>
-			updateCli.resolveUpdateMethodForTest(ompPath, bunBinDir, options),
+			updateCli.resolveUpdateMethodForTest(continuumPath, bunBinDir, options),
 		);
 		expect<string>(method).toBe(expected);
 	});
 
-	it("uses Homebrew update when prioritized omp resolves into the Homebrew formula", async () => {
+	it("uses Homebrew update when prioritized continuum resolves into the Homebrew formula", async () => {
 		const dir = await makeTempDir();
-		const prefix = path.join(dir, "opt", "omp");
-		await Bun.write(path.join(prefix, "bin", "omp"), "binary");
-		await linkAlias(path.join(dir, "bin", "omp"), path.join(prefix, "bin", "omp"));
+		const prefix = path.join(dir, "opt", "continuum");
+		await Bun.write(path.join(prefix, "bin", "continuum"), "binary");
+		await linkAlias(path.join(dir, "bin", "continuum"), path.join(prefix, "bin", "continuum"));
 
-		const method = updateCli.resolveUpdateMethodForTest(path.join(dir, "bin", "omp"), bunBin, {
+		const method = updateCli.resolveUpdateMethodForTest(path.join(dir, "bin", "continuum"), bunBin, {
 			homebrewPrefix: prefix,
 		});
 		expect(method).toBe("brew");
@@ -204,15 +204,15 @@ describe("update-cli install target detection", () => {
 
 	// `bun pm bin -g` and `$which` can name one directory through different strings
 	// (e.g. Scoop's ~/.bun junction); containment must compare real paths.
-	it("classifies omp as bun-managed when either it or the bun bin dir is reached through a symlink", async () => {
+	it("classifies continuum as bun-managed when either it or the bun bin dir is reached through a symlink", async () => {
 		const dir = await makeTempDir();
 		const realBinDir = path.join(dir, "real", "bin");
 		const linkedBinDir = path.join(dir, "link-bin");
-		await Bun.write(path.join(realBinDir, "omp"), "#!/bin/sh\n");
+		await Bun.write(path.join(realBinDir, "continuum"), "#!/bin/sh\n");
 		await fs.symlink(realBinDir, linkedBinDir, "dir");
 
-		expect(updateCli.resolveUpdateMethodForTest(path.join(linkedBinDir, "omp"), realBinDir)).toBe("bun");
-		expect(updateCli.resolveUpdateMethodForTest(path.join(realBinDir, "omp"), linkedBinDir)).toBe("bun");
+		expect(updateCli.resolveUpdateMethodForTest(path.join(linkedBinDir, "continuum"), realBinDir)).toBe("bun");
+		expect(updateCli.resolveUpdateMethodForTest(path.join(realBinDir, "continuum"), linkedBinDir)).toBe("bun");
 	});
 
 	const npmLayout = npmGlobalLayout(".npm-global");
@@ -221,13 +221,19 @@ describe("update-cli install target detection", () => {
 	// shared-install launcher must also resolve to the real binary (writing beside it hits EACCES, replacing it
 	// shadows the shared copy). Only a package-manager launcher is replaced in place, keeping the PATH entry live.
 	it.each([
-		["a foreign npm-bin alias", path.join(npmLayout.binDir, "omp"), ".local/bin/omp", true, false],
-		["a Bun-bin alias into ~/.bun/custom", ".bun/bin/omp", ".bun/custom/omp", true, true],
-		["a foreign launcher on a binary-only release", "usr/local/bin/omp", "opt/omp/bin/omp", false, false],
+		["a foreign npm-bin alias", path.join(npmLayout.binDir, "continuum"), ".local/bin/continuum", true, false],
+		["a Bun-bin alias into ~/.bun/custom", ".bun/bin/continuum", ".bun/custom/continuum", true, true],
+		[
+			"a foreign launcher on a binary-only release",
+			"usr/local/bin/continuum",
+			"opt/continuum/bin/continuum",
+			false,
+			false,
+		],
 		[
 			"a package-manager launcher on a binary-only release",
-			path.join(npmLayout.binDir, "omp"),
-			path.join(npmLayout.nodeModulesDir, "@oh-my-pi", "pi-coding-agent", "omp"),
+			path.join(npmLayout.binDir, "continuum"),
+			path.join(npmLayout.nodeModulesDir, "@swcstudio", "continuum-coding-agent", "continuum"),
 			false,
 			false,
 		],
@@ -260,9 +266,9 @@ describe("update-cli install target detection", () => {
 		async (manager, bin, modules) => {
 			const dir = await makeTempDir();
 			const [binDir, nodeModulesDir] = [path.join(dir, bin), path.join(dir, modules)];
-			const packagePath = path.join(nodeModulesDir, "@oh-my-pi", "pi-coding-agent");
+			const packagePath = path.join(nodeModulesDir, "@swcstudio", "continuum-coding-agent");
 			const checkoutCli = path.join(dir, "checkout", "dist", "cli.js");
-			const aliasPath = path.join(binDir, "omp");
+			const aliasPath = path.join(binDir, "continuum");
 			await Bun.write(checkoutCli, "linked checkout");
 			await fs.mkdir(path.dirname(packagePath), { recursive: true });
 			await fs.symlink(path.join(dir, "checkout"), packagePath, "junction");
@@ -296,9 +302,9 @@ describe("update-cli install target detection", () => {
 		await setup(foreignPath);
 		const original = await Bun.file(foreignPath).bytes();
 		await fs.chmod(foreignPath, 0o755);
-		await fs.symlink("foreign", path.join(dir, "omp"));
+		await fs.symlink("foreign", path.join(dir, "continuum"));
 		const fetchImpl = vi.fn(async () => new Response());
-		const resolved = updateCli.resolveUpdateTargetFromPath(path.join(dir, "omp"), undefined, {
+		const resolved = updateCli.resolveUpdateTargetFromPath(path.join(dir, "continuum"), undefined, {
 			allowPackageManagers: true,
 		});
 		if (resolved.method !== "binary") throw new Error("Expected binary update target");
@@ -315,12 +321,12 @@ describe("update-cli install target detection", () => {
 
 describe("update-cli package manager commands", () => {
 	it("targets the Homebrew tap formula and the mise tool with release-age overrides", () => {
-		expect(updateCli.buildHomebrewUpdateArgs(false).join(" ")).toBe("upgrade can1357/tap/omp");
-		expect(updateCli.buildHomebrewUpdateArgs(true).join(" ")).toBe("reinstall can1357/tap/omp");
-		expect(updateCli.buildMiseUpgradeArgs("oh-my-pi").join(" ")).toBe("upgrade oh-my-pi --bump --before 0s");
-		expect(updateCli.buildMiseUpgradeArgs("oh-my-pi", false).join(" ")).toBe("upgrade oh-my-pi --bump");
-		expect(updateCli.buildMiseForceInstallArgs("oh-my-pi", "15.10.5").join(" ")).toBe(
-			"install --force oh-my-pi@15.10.5",
+		expect(updateCli.buildHomebrewUpdateArgs(false).join(" ")).toBe("upgrade swcstudiospace/tap/continuum");
+		expect(updateCli.buildHomebrewUpdateArgs(true).join(" ")).toBe("reinstall swcstudiospace/tap/continuum");
+		expect(updateCli.buildMiseUpgradeArgs("continuum").join(" ")).toBe("upgrade continuum --bump --before 0s");
+		expect(updateCli.buildMiseUpgradeArgs("continuum", false).join(" ")).toBe("upgrade continuum --bump");
+		expect(updateCli.buildMiseForceInstallArgs("continuum", "15.10.5").join(" ")).toBe(
+			"install --force continuum@15.10.5",
 		);
 		const miseEnv = updateCli.buildMiseUpdateEnv({ PATH: "/bin", MISE_MINIMUM_RELEASE_AGE: "24h" });
 		expect(miseEnv).toEqual({ PATH: "/bin", MISE_MINIMUM_RELEASE_AGE: "0s" });
@@ -335,36 +341,36 @@ describe("update-cli package manager commands", () => {
 
 	const registry = "--registry=https://registry.npmjs.org/";
 	it("builds pinned bun and npm install argv", () => {
-		const renamed = { pkg: "@new/omp", natives: "@new/natives" };
-		const official = { pkg: "@oh-my-pi/pi-coding-agent", natives: "@oh-my-pi/pi-natives" };
+		const renamed = { pkg: "@new/continuum", natives: "@new/natives" };
+		const official = { pkg: "@swcstudio/continuum-coding-agent", natives: "@swcstudio/continuum-natives" };
 		// Bun pins the official registry and skips its manifest cache, since a lagging mirror or stale snapshot would
-		// reject the version omp just read from registry.npmjs.org (#1686), and pins the natives core and platform
+		// reject the version continuum just read from registry.npmjs.org (#1686), and pins the natives core and platform
 		// leaf to the release, since a stale leaf aborts the next launch in validateLoadedBindings (#1824).
 		expect(updateCli.buildBunInstallArgs("15.7.6", "linux-x64").join(" ")).toBe(
-			`install -g --no-cache --minimum-release-age=0 ${registry} @oh-my-pi/pi-coding-agent@15.7.6 @oh-my-pi/pi-natives@15.7.6 @oh-my-pi/pi-natives-linux-x64@15.7.6`,
+			`install -g --no-cache --minimum-release-age=0 ${registry} @swcstudio/continuum-coding-agent@15.7.6 @swcstudio/continuum-natives@15.7.6 @swcstudio/continuum-natives-linux-x64@15.7.6`,
 		);
 		// An unsupported tag gets no leaf, so an EBADPLATFORM swap cannot mask a `no matching version` error.
 		expect(updateCli.buildBunInstallArgs("15.9.0", "linux-arm").join(" ")).toBe(
-			`install -g --no-cache --minimum-release-age=0 ${registry} @oh-my-pi/pi-coding-agent@15.9.0 @oh-my-pi/pi-natives@15.9.0`,
+			`install -g --no-cache --minimum-release-age=0 ${registry} @swcstudio/continuum-coding-agent@15.9.0 @swcstudio/continuum-natives@15.9.0`,
 		);
 		const legacyBun = updateCli.buildBunInstallArgs("16.3.15", "linux-x64", official, {
 			supportsReleaseAgeOverride: false,
 		});
 		expect(legacyBun.join(" ")).toBe(
-			`install -g --no-cache ${registry} @oh-my-pi/pi-coding-agent@16.3.15 @oh-my-pi/pi-natives@16.3.15 @oh-my-pi/pi-natives-linux-x64@16.3.15`,
+			`install -g --no-cache ${registry} @swcstudio/continuum-coding-agent@16.3.15 @swcstudio/continuum-natives@16.3.15 @swcstudio/continuum-natives-linux-x64@16.3.15`,
 		);
 		expect(updateCli.buildBunInstallArgs("17.0.0", "linux-x64", renamed).join(" ")).toBe(
-			`install -g --no-cache --minimum-release-age=0 ${registry} @new/omp@17.0.0 @new/natives@17.0.0 @new/natives-linux-x64@17.0.0`,
+			`install -g --no-cache --minimum-release-age=0 ${registry} @new/continuum@17.0.0 @new/natives@17.0.0 @new/natives-linux-x64@17.0.0`,
 		);
 		expect(updateCli.buildNpmInstallArgs("16.3.15", "win32-x64").join(" ")).toBe(
-			`install -g ${registry} @oh-my-pi/pi-coding-agent@16.3.15 @oh-my-pi/pi-natives@16.3.15 @oh-my-pi/pi-natives-win32-x64@16.3.15`,
+			`install -g ${registry} @swcstudio/continuum-coding-agent@16.3.15 @swcstudio/continuum-natives@16.3.15 @swcstudio/continuum-natives-win32-x64@16.3.15`,
 		);
 		// Only rename migrations force npm, so the old package's bin can be clobbered.
 		expect(updateCli.buildNpmInstallArgs("17.0.0", "linux-x64", renamed, { force: true }).join(" ")).toBe(
-			`install -g --force ${registry} @new/omp@17.0.0 @new/natives@17.0.0 @new/natives-linux-x64@17.0.0`,
+			`install -g --force ${registry} @new/continuum@17.0.0 @new/natives@17.0.0 @new/natives-linux-x64@17.0.0`,
 		);
 		for (const tag of ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64"]) {
-			expect(updateCli.buildBunInstallArgs("15.9.0", tag)).toContain(`@oh-my-pi/pi-natives-${tag}@15.9.0`);
+			expect(updateCli.buildBunInstallArgs("15.9.0", tag)).toContain(`@swcstudio/continuum-natives-${tag}@15.9.0`);
 		}
 	});
 
@@ -400,8 +406,8 @@ describe("update-cli package manager commands", () => {
 			assets: [
 				{
 					name: "omp-linux-x64",
-					url: `https://example.invalid/${tag}/omp`,
-					browser_download_url: `https://example.invalid/${tag}/omp`,
+					url: `https://example.invalid/${tag}/continuum`,
+					browser_download_url: `https://example.invalid/${tag}/continuum`,
 				},
 			],
 		});
@@ -414,17 +420,19 @@ describe("update-cli package manager commands", () => {
 		);
 		await Bun.write(
 			path.join(root, "mise.toml"),
-			`[tools]\n"github:can1357/oh-my-pi" = { version = "1", minimum_release_age = "30d", api_url = "${server.url}" }\n`,
+			`[tools]\n"github:swcstudiospace/continuum" = { version = "1", minimum_release_age = "30d", api_url = "${server.url}" }\n`,
 		);
 		const env = { ...process.env, ...sandboxEnv(root) };
 		for (const dir of ["CACHE", "CONFIG", "DATA", "STATE"])
 			env[`MISE_${dir}_DIR`] = path.join(root, dir.toLowerCase());
 		const run = (args: string[]) => spawnText([miseBinary!, "-C", root, ...args, "--dry-run"], env, root);
-		const wouldInstall = "Would install github:can1357/oh-my-pi@2.0.0";
-		const blocked = await run(["upgrade", "github:can1357/oh-my-pi", "--bump"]);
+		const wouldInstall = "Would install github:swcstudiospace/continuum@2.0.0";
+		const blocked = await run(["upgrade", "github:swcstudiospace/continuum", "--bump"]);
 		expect(blocked.exitCode).toBe(0);
 		expect(blocked.out).not.toContain(wouldInstall);
-		expect((await run(updateCli.buildMiseUpgradeArgs("github:can1357/oh-my-pi"))).out).toContain(wouldInstall);
+		expect((await run(updateCli.buildMiseUpgradeArgs("github:swcstudiospace/continuum"))).out).toContain(
+			wouldInstall,
+		);
 	});
 
 	it.skipIf(!npmBinary || !npmSupportsReleaseAge)(
@@ -433,14 +441,14 @@ describe("update-cli package manager commands", () => {
 			const root = await makeTempDir();
 			const [old, now] = ["2020-01-01T00:00:00.000Z", new Date().toISOString()];
 			const version = (v: string) => ({
-				name: "omp-age-gate-probe",
+				name: "continuum-age-gate-probe",
 				version: v,
 				dist: { tarball: "http://127.0.0.1/x.tgz" },
 			});
 			using server = serveJson(pathname =>
-				pathname.endsWith("/omp-age-gate-probe")
+				pathname.endsWith("/continuum-age-gate-probe")
 					? {
-							name: "omp-age-gate-probe",
+							name: "continuum-age-gate-probe",
 							"dist-tags": { latest: "2.0.0" },
 							versions: { "1.0.0": version("1.0.0"), "2.0.0": version("2.0.0") },
 							time: { created: old, modified: now, "1.0.0": old, "2.0.0": now },
@@ -468,14 +476,14 @@ describe("update-cli package manager commands", () => {
 				"-g",
 				"--dry-run",
 				`--registry=${server.url}`,
-				"omp-age-gate-probe@2.0.0",
+				"continuum-age-gate-probe@2.0.0",
 			];
 			const gated = await spawnText(argv, env, root);
 			expect(gated.exitCode).not.toBe(0);
 			expect(gated.out).toMatch(/notarget|No matching version/i);
 			const allowed = await spawnText(argv, { ...env, ...updateCli.buildNpmUpdateEnv({}) }, root);
 			expect(allowed.exitCode).toBe(0);
-			expect(allowed.out).toMatch(/add(ed)?\s+\S*omp-age-gate-probe\b[^\n]*2\.0\.0/);
+			expect(allowed.out).toMatch(/add(ed)?\s+\S*continuum-age-gate-probe\b[^\n]*2\.0\.0/);
 		},
 	);
 });
@@ -494,7 +502,7 @@ describe("update-cli Homebrew keg reclamation", () => {
 		return JSON.stringify({
 			formulae: [
 				{
-					full_name: "can1357/tap/omp",
+					full_name: "swcstudiospace/tap/continuum",
 					linked_keg: linkedKeg,
 					installed: versions.map(version => ({ version })),
 				},
@@ -505,10 +513,10 @@ describe("update-cli Homebrew keg reclamation", () => {
 	/** A disposable formula rack and a brew command that removes its non-linked kegs on cleanup. */
 	async function fixture() {
 		const root = await makeTempDir();
-		const rack = path.join(root, "Cellar", "omp");
+		const rack = path.join(root, "Cellar", "continuum");
 		const brew = path.join(root, "brew");
 		for (const version of versions) {
-			const image = path.join(rack, version, "bin", "omp");
+			const image = path.join(rack, version, "bin", "continuum");
 			await fs.mkdir(path.dirname(image), { recursive: true });
 			await Bun.write(image, "fixture");
 		}
@@ -528,12 +536,12 @@ case "$1" in
       /bin/cat "$root/info.json"
     fi ;;
   config) /bin/cat "$root/config" ;;
-  --cellar) printf '%s\\n' "$root/Cellar/omp" ;;
+  --cellar) printf '%s\\n' "$root/Cellar/continuum" ;;
   cleanup)
-    [ "$2" = "can1357/tap/omp" ] || exit 2
+    [ "$2" = "swcstudiospace/tap/continuum" ] || exit 2
     [ ! -e "$root/cleanup-fails" ] || exit 1
-    for keg in "$root/Cellar/omp/"*; do
-      [ "$keg" = "$root/Cellar/omp/${linked}" ] || /bin/rm -rf "$keg"
+    for keg in "$root/Cellar/continuum/"*; do
+      [ "$keg" = "$root/Cellar/continuum/${linked}" ] || /bin/rm -rf "$keg"
     done ;;
   *) exit 2 ;;
 esac
@@ -553,7 +561,7 @@ esac
 		"retains every old keg while one old executable is live, then reclaims them after it exits",
 		async () => {
 			const { rack, brew } = await fixture();
-			const image = path.join(rack, versions[0], "bin", "omp");
+			const image = path.join(rack, versions[0], "bin", "continuum");
 			await fs.copyFile(process.execPath, image);
 			await fs.chmod(image, 0o755);
 			const live = Bun.spawn([image, "-e", "console.log('ready'); await Bun.stdin.text()"], {
@@ -639,10 +647,10 @@ esac
 		"retains older kegs when an executable is missing or the rack has unlisted versions",
 		async () => {
 			const { rack, brew } = await fixture();
-			await fs.unlink(path.join(rack, versions[0], "bin", "omp"));
+			await fs.unlink(path.join(rack, versions[0], "bin", "continuum"));
 			await cleanup(brew);
 			expect((await fs.readdir(rack)).sort()).toEqual(allKegs);
-			await Bun.write(path.join(rack, versions[0], "bin", "omp"), "fixture");
+			await Bun.write(path.join(rack, versions[0], "bin", "continuum"), "fixture");
 			await fs.mkdir(path.join(rack, "unlisted"));
 			await cleanup(brew);
 			expect((await fs.readdir(rack)).sort()).toEqual([...allKegs, "unlisted"]);
@@ -660,32 +668,32 @@ esac
 describe("update-cli npm rename contract", () => {
 	it.each([
 		[
-			{ omp: { rename: { package: "@new/omp", natives: "@new/natives" } } },
-			{ pkg: "@new/omp", natives: "@new/natives" },
+			{ continuum: { rename: { package: "@new/continuum", natives: "@new/natives" } } },
+			{ pkg: "@new/continuum", natives: "@new/natives" },
 		],
-		[{ omp: { rename: { package: "@new/omp" } } }, { pkg: "@new/omp", natives: undefined }],
-		[{ omp: { rename: { package: "" } } }, undefined],
-		[{ omp: { rename: "@new/omp" } }, undefined],
-		[{ omp: {} }, undefined],
+		[{ continuum: { rename: { package: "@new/continuum" } } }, { pkg: "@new/continuum", natives: undefined }],
+		[{ continuum: { rename: { package: "" } } }, undefined],
+		[{ continuum: { rename: "@new/continuum" } }, undefined],
+		[{ continuum: {} }, undefined],
 		[undefined, undefined],
-	])("resolves the omp.rename pointer in %j", (manifest, expected) => {
+	])("resolves the continuum.rename pointer in %j", (manifest, expected) => {
 		expect(updateCli.resolveReleaseRename(manifest)).toEqual(expected);
 	});
 
-	const oldPackages = ["@oh-my-pi/pi-coding-agent", "@oh-my-pi/pi-natives"];
+	const oldPackages = ["@swcstudio/continuum-coding-agent", "@swcstudio/continuum-natives"];
 	it.each([
-		["@new/natives", "darwin-arm64", [...oldPackages, "@oh-my-pi/pi-natives-darwin-arm64"]],
+		["@new/natives", "darwin-arm64", [...oldPackages, "@swcstudio/continuum-natives-darwin-arm64"]],
 		["@new/natives", "linux-arm", oldPackages],
 		// Agent-only rename: cleanup must not strip the addon the new install pinned.
-		["@oh-my-pi/pi-natives", "darwin-arm64", oldPackages.slice(0, 1)],
-		["@oh-my-pi/pi-natives", "linux-arm", oldPackages.slice(0, 1)],
+		["@swcstudio/continuum-natives", "darwin-arm64", oldPackages.slice(0, 1)],
+		["@swcstudio/continuum-natives", "linux-arm", oldPackages.slice(0, 1)],
 	])("cleans up old packages when natives move to %s on %s", (natives, tag, expected) => {
-		expect(updateCli.buildRenameCleanupPackages({ pkg: "@new/omp", natives }, tag)).toEqual(expected);
+		expect(updateCli.buildRenameCleanupPackages({ pkg: "@new/continuum", natives }, tag)).toEqual(expected);
 	});
 });
 
 describe("migrateRenamedInstall transaction", () => {
-	const release = releaseInfo("999.1.0", { pkg: "@new/omp", natives: "@new/natives" });
+	const release = releaseInfo("999.1.0", { pkg: "@new/continuum", natives: "@new/natives" });
 	const restored = "install removeOld verify install verify";
 
 	/** Steps returning scripted exit codes / verification results in order, recording each call. */
@@ -702,7 +710,9 @@ describe("migrateRenamedInstall transaction", () => {
 			},
 			async verify() {
 				calls.push("verify");
-				return verify.shift() ? { ok: true, actual: "999.1.0", path: "/bin/omp" } : { ok: false, path: "/bin/omp" };
+				return verify.shift()
+					? { ok: true, actual: "999.1.0", path: "/bin/continuum" }
+					: { ok: false, path: "/bin/continuum" };
 			},
 		};
 		return { steps, calls };
@@ -741,8 +751,11 @@ describe("migrateRenamedInstall transaction", () => {
 });
 
 describe("update-cli manager update recovery", () => {
-	const release = releaseInfo("18.0.1", { pkg: "@oh-my-pi/pi-coding-agent", natives: "@oh-my-pi/pi-natives" });
-	const launcherPath = "C:/Users/test/AppData/Roaming/npm/omp.cmd";
+	const release = releaseInfo("18.0.1", {
+		pkg: "@swcstudio/continuum-coding-agent",
+		natives: "@swcstudio/continuum-natives",
+	});
+	const launcherPath = "C:/Users/test/AppData/Roaming/npm/continuum.cmd";
 	const repair = `repair:${launcherPath}`;
 	const failed = new Error("npm install failed with exit code 1");
 	const reports = (actual?: string) => ({ ok: false, path: launcherPath, actual });
@@ -771,7 +784,7 @@ describe("update-cli manager update recovery", () => {
 	}
 
 	it.each<[string, InstallResult, string]>([
-		// npm can leave no `omp` at all when a locked file breaks its own rollback.
+		// npm can leave no `continuum` at all when a locked file breaks its own rollback.
 		["takes the launcher over when the failed install left nothing on PATH", failed, `install verify ${repair}`],
 		// bun aborts mid-install on a locked file, leaving a launcher that cannot run.
 		["takes the launcher over when it can no longer report a version", reports(), `install ${repair}`],
@@ -807,7 +820,7 @@ describe("update-cli bun cache pruning", () => {
 		return { name, version: token.split("@@")[0], files };
 	}
 
-	const utils = "@oh-my-pi/pi-utils";
+	const utils = "@swcstudio/continuum-utils";
 	const [older, newer] = ["1.0.99999999999999999999", "1.0.100000000000000000000"];
 	it.each<[string, string[], string[] | undefined, [number, number], string[]]>([
 		[
@@ -840,8 +853,8 @@ describe("update-cli bun cache pruning", () => {
 });
 
 describe("update-cli binary download and patches", () => {
-	const installed = "installed omp 18.8.8";
-	const next = "omp 18.8.9, rebuilt from the patch";
+	const installed = "installed continuum 18.8.8";
+	const next = "continuum 18.8.9, rebuilt from the patch";
 	const patchBytes = "HDIFFSF20 patch from 18.8.8 to 18.8.9";
 	const patchUrl = "https://r2.test/patches/18.8.8-18.8.9";
 
@@ -861,7 +874,7 @@ describe("update-cli binary download and patches", () => {
 	/** Install `build` over a file holding `installed`, recording every URL fetched. */
 	async function install(build: BuildAnswer, applyPatch: updateCli.BinaryPatchApplier, patchBody = patchBytes) {
 		const dir = await makeTempDir();
-		const targetPath = path.join(dir, "omp");
+		const targetPath = path.join(dir, "continuum");
 		await Bun.write(targetPath, installed);
 		const requested: string[] = [];
 		const fetchImpl: Fetch = async input => {
@@ -951,12 +964,18 @@ describe("update-cli binary replacement", () => {
 	}
 
 	it.each<[string, string | undefined, boolean, RegExp, string]>([
-		["restores the previous binary when verification fails", "old", false, /restored previous omp binary/, "old"],
+		[
+			"restores the previous binary when verification fails",
+			"old",
+			false,
+			/restored previous continuum binary/,
+			"old",
+		],
 		["keeps the replacement once it reports the expected version", "old", true, /^true$/, "new binary"],
 		// Repairing a launcher a failed manager reinstall deleted must land, not abort on ENOENT.
 		["installs at a vacated launcher path", undefined, true, /^true$/, "new binary"],
 	])("%s", async (_, old, ok, outcome, finalContent) => {
-		const targetPath = path.join(await makeTempDir(), "omp");
+		const targetPath = path.join(await makeTempDir(), "continuum");
 		const { tempPath, backupPath, result } = await swap(targetPath, old, ok);
 
 		expect(await result.then(r => String(r.ok), String)).toMatch(outcome);
@@ -972,7 +991,7 @@ describe("update-cli binary replacement", () => {
 			if (String(p).endsWith(".4242.bak")) throw Object.assign(new Error(`EPERM: unlink '${p}'`), { code: "EPERM" });
 			return realUnlink(p);
 		});
-		const targetPath = path.join(await makeTempDir(), "omp.exe");
+		const targetPath = path.join(await makeTempDir(), "continuum.exe");
 
 		const { tempPath, backupPath, result } = await swap(targetPath, "old", true, ".1700000000000.4242");
 
@@ -984,7 +1003,7 @@ describe("update-cli binary replacement", () => {
 
 	it("sweeps backups and orphaned temps while sparing in-progress temps and unrelated files", async () => {
 		const dir = await makeTempDir();
-		const targetPath = path.join(dir, "omp.exe");
+		const targetPath = path.join(dir, "continuum.exe");
 		const stale = new Date(Date.now() - 60 * 60 * 1000);
 		// Backups go regardless of age; temps and patches only once older than the download window.
 		const reclaimed = [".bak", ".1700000000000.4242.bak", ".1800000000000.99.bak"];
@@ -1000,7 +1019,7 @@ describe("update-cli binary replacement", () => {
 
 		await updateCli.sweepStaleUpdateArtifacts(targetPath);
 
-		const expected = [...kept, ...staleKept].map(suffix => `omp.exe${suffix}`).concat("notes.bak");
+		const expected = [...kept, ...staleKept].map(suffix => `continuum.exe${suffix}`).concat("notes.bak");
 		expect((await fs.readdir(dir)).sort()).toEqual(expected.sort());
 	});
 
@@ -1008,7 +1027,7 @@ describe("update-cli binary replacement", () => {
 	// until its image exits. `process.execPath` is a real Mach-O whose copy can be held live (copies of Apple
 	// trust-cache binaries are SIGKILLed when run from a new path).
 	it.skipIf(process.platform !== "darwin")("retains a backup a live process runs until it exits", async () => {
-		const targetPath = path.join(await makeTempDir(), "omp");
+		const targetPath = path.join(await makeTempDir(), "continuum");
 		await fs.copyFile(process.execPath, targetPath);
 		const live = Bun.spawn([targetPath, "-e", "await Bun.sleep(30000)"], { stdout: "ignore", stderr: "ignore" });
 		try {
@@ -1046,11 +1065,11 @@ describe("update-cli binary replacement", () => {
 
 describe("update-cli binary-only release gating", () => {
 	it.each([
-		[{ omp: { dist: "binary" } }, "binary"],
-		[{ omp: { dist: "npm" } }, "npm"],
-		[{ omp: { dist: "cargo" } }, "binary"],
+		[{ continuum: { dist: "binary" } }, "binary"],
+		[{ continuum: { dist: "npm" } }, "npm"],
+		[{ continuum: { dist: "cargo" } }, "binary"],
 		[{ version: "1.2.3" }, undefined],
-		[{ omp: {} }, undefined],
+		[{ continuum: {} }, undefined],
 		[undefined, undefined],
 	])("resolves dist of %j as %p", (manifest, expected) => {
 		expect<string | undefined>(updateCli.resolveReleaseDist(manifest)).toBe(expected);
@@ -1071,13 +1090,13 @@ describe("update-cli binary-only release gating", () => {
 describe("update-cli script-shim takeover", () => {
 	const version = "18.0.0";
 	const shims: Record<string, string> = {
-		omp: "#!/bin/sh\nnode omp.js\n",
-		"omp.cmd": "@node omp.js %*\n",
-		"omp.ps1": "node omp.js @args\n",
+		continuum: "#!/bin/sh\nnode continuum.js\n",
+		"continuum.cmd": "@node continuum.js %*\n",
+		"continuum.ps1": "node continuum.js @args\n",
 	};
 
 	/**
-	 * Windows cannot launch the `#!/bin/sh` fake as `omp.exe`, so there the verifier reads the echoed
+	 * Windows cannot launch the `#!/bin/sh` fake as `continuum.exe`, so there the verifier reads the echoed
 	 * version; POSIX runs it for real, by explicit path ($which cached the shim path before it moved).
 	 */
 	const verifyBinary =
@@ -1089,40 +1108,40 @@ describe("update-cli script-shim takeover", () => {
 				}
 			: undefined;
 
-	/** Writes the npm shims (optionally with `omp.ps1` locked), then takes them over with a binary reporting `reports`. */
+	/** Writes the npm shims (optionally with `continuum.ps1` locked), then takes them over with a binary reporting `reports`. */
 	async function takeOver(reports: string, lockPs1: boolean) {
 		const dir = await makeTempDir();
 		for (const name in shims) await Bun.write(path.join(dir, name), shims[name]);
 		if (lockPs1) {
 			const realRename = nodeFs.promises.rename;
 			spyOn(nodeFs.promises, "rename").mockImplementation(async (from, to) => {
-				if (path.basename(String(from)) === "omp.ps1")
+				if (path.basename(String(from)) === "continuum.ps1")
 					throw Object.assign(new Error("EPERM: locked"), { code: "EPERM" });
 				return await realRename(from, to);
 			});
 		}
 		const exe = exeFor(reports);
 		const build = buildAnswer(version, exe);
-		const result = updateCli.updateViaShimTakeover(path.join(dir, "omp.cmd"), build, {
+		const result = updateCli.updateViaShimTakeover(path.join(dir, "continuum.cmd"), build, {
 			fetchImpl: serveDownload(build, exe),
 			verifyBinary,
 		});
 		return { dir, exe, result };
 	}
 
-	// PowerShell resolves .ps1 before .exe, so an immovable omp.ps1 must be rewritten to exec the new binary.
+	// PowerShell resolves .ps1 before .exe, so an immovable continuum.ps1 must be rewritten to exec the new binary.
 	it.each([
 		[false, []],
-		[true, ["omp.ps1"]],
-	])("installs omp.exe beside the shims and retires them (ps1 locked: %p)", async (lockPs1, remaining) => {
+		[true, ["continuum.ps1"]],
+	])("installs continuum.exe beside the shims and retires them (ps1 locked: %p)", async (lockPs1, remaining) => {
 		const { dir, exe, result } = await takeOver(version, lockPs1);
 		await result;
 
-		expect(await Bun.file(path.join(dir, "omp.exe")).text()).toBe(exe);
+		expect(await Bun.file(path.join(dir, "continuum.exe")).text()).toBe(exe);
 		for (const name in shims) expect(await Bun.file(path.join(dir, name)).exists()).toBe(remaining.includes(name));
 		expect(await residue(dir)).toEqual([]);
 		for (const forwarder of remaining) {
-			expect(await Bun.file(path.join(dir, forwarder)).text()).toContain('& "$PSScriptRoot\\omp.exe" @args');
+			expect(await Bun.file(path.join(dir, forwarder)).text()).toContain('& "$PSScriptRoot\\continuum.exe" @args');
 		}
 	});
 
@@ -1130,17 +1149,17 @@ describe("update-cli script-shim takeover", () => {
 		const { dir, result } = await takeOver("17.2.12", lockPs1);
 
 		await expect(result).rejects.toThrow(
-			/still reports 17\.2\.12 \(expected 18\.0\.0\); restored previous omp launcher/,
+			/still reports 17\.2\.12 \(expected 18\.0\.0\); restored previous continuum launcher/,
 		);
-		expect(await Bun.file(path.join(dir, "omp.exe")).exists()).toBe(false);
+		expect(await Bun.file(path.join(dir, "continuum.exe")).exists()).toBe(false);
 		for (const name in shims) expect(await Bun.file(path.join(dir, name)).text()).toBe(shims[name]);
 		expect(await residue(dir)).toEqual([]);
 	});
 
 	it("drops bun's launcher metadata when the standalone binary takes the .exe over", async () => {
-		// A leftover `omp.bunx` would keep routing updates through `bun install -g`, which cannot overwrite the `.exe`.
+		// A leftover `continuum.bunx` would keep routing updates through `bun install -g`, which cannot overwrite the `.exe`.
 		const dir = await makeTempDir();
-		const [targetPath, marker] = [path.join(dir, "omp.exe"), path.join(dir, "omp.bunx")];
+		const [targetPath, marker] = [path.join(dir, "continuum.exe"), path.join(dir, "continuum.bunx")];
 		await Bun.write(targetPath, "bun shim");
 		await Bun.write(marker, "bun launcher metadata");
 		const build = buildAnswer(version, exeFor(version));
@@ -1156,7 +1175,7 @@ describe("update-cli script-shim takeover", () => {
 
 	it.skipIf(process.platform === "win32")("reports the physical binary path verified after an update", async () => {
 		const dir = await makeTempDir();
-		const targetPath = path.join(dir, "omp");
+		const targetPath = path.join(dir, "continuum");
 		await Bun.write(targetPath, "old binary");
 		const build = buildAnswer(version, exeFor(version));
 
@@ -1166,20 +1185,23 @@ describe("update-cli script-shim takeover", () => {
 		expect(messages.some(message => message.includes(targetPath) && message.includes(version))).toBe(true);
 	});
 
-	// A Windows shim takeover retires the launcher PATH first resolved (`omp.cmd`) for one later on PATH
-	// (`omp.exe`); verification must follow it, not a cached path.
+	// A Windows shim takeover retires the launcher PATH first resolved (`continuum.cmd`) for one later on PATH
+	// (`continuum.exe`); verification must follow it, not a cached path.
 	it.skipIf(process.platform === "win32")("verifyInstalledVersion re-resolves PATH after a move", async () => {
 		const [first, second] = [await makeTempDir(), await makeTempDir()];
-		await Bun.write(path.join(first, "omp"), exeFor("1.0.0"));
-		await Bun.write(path.join(second, "omp"), exeFor("2.0.0"));
-		await Promise.all([fs.chmod(path.join(first, "omp"), 0o755), fs.chmod(path.join(second, "omp"), 0o755)]);
+		await Bun.write(path.join(first, "continuum"), exeFor("1.0.0"));
+		await Bun.write(path.join(second, "continuum"), exeFor("2.0.0"));
+		await Promise.all([
+			fs.chmod(path.join(first, "continuum"), 0o755),
+			fs.chmod(path.join(second, "continuum"), 0o755),
+		]);
 		const originalPath = process.env.PATH;
 		process.env.PATH = [first, second, originalPath].join(path.delimiter);
 		try {
 			expect((await updateCli.verifyInstalledVersion("2.0.0")).actual).toBe("1.0.0");
-			await fs.rm(path.join(first, "omp"));
+			await fs.rm(path.join(first, "continuum"));
 			const verified = await updateCli.verifyInstalledVersion("2.0.0");
-			expect(verified).toEqual({ ok: true, actual: "2.0.0", path: path.join(second, "omp") });
+			expect(verified).toEqual({ ok: true, actual: "2.0.0", path: path.join(second, "continuum") });
 		} finally {
 			process.env.PATH = originalPath;
 		}
@@ -1187,7 +1209,7 @@ describe("update-cli script-shim takeover", () => {
 });
 
 describe("update-cli mise shim on PATH", () => {
-	const envKeys = ["PATH", "PI_BUILD_URL", "MISE_DATA_DIR", "MISE_INSTALLS_DIR"] as const;
+	const envKeys = ["PATH", "CONTINUUM_BUILD_URL", "MISE_DATA_DIR", "MISE_INSTALLS_DIR"] as const;
 	let savedEnv: Record<string, string | undefined> = {};
 	let settingsState: SettingsTestState | undefined;
 
@@ -1214,53 +1236,53 @@ describe("update-cli mise shim on PATH", () => {
 	}
 
 	/**
-	 * A mise shim for `omp` first on PATH and, unless `brewOmp` is false, a Homebrew
-	 * `omp` after it. `installed` is the one file mise has installed, relative to its
+	 * A mise shim for `continuum` first on PATH and, unless `brewContinuum` is false, a Homebrew
+	 * `continuum` after it. `installed` is the one file mise has installed, relative to its
 	 * installs directory. The fake mise behaves as real mise does: only when the
-	 * installed omp is `active` does `which omp --plugin` name its tool, the shim run
+	 * installed continuum is `active` does `which continuum --plugin` name its tool, the shim run
 	 * it and `upgrade` replace it. Otherwise `which` fails, `upgrade` reports
-	 * everything up to date and changes nothing, and the shim runs the next `omp` on
+	 * everything up to date and changes nothing, and the shim runs the next `continuum` on
 	 * PATH, if any.
 	 *
-	 * `appOmp` puts an `omp` that the app Tern maintains on PATH in place of the
+	 * `appContinuum` puts an `continuum` that the app Tern maintains on PATH in place of the
 	 * Homebrew one. `shim: false` leaves the mise shim off PATH.
 	 */
 	async function updateThroughShim(
 		installed: string,
-		{ brewOmp = true, active = false, appOmp = false, shim = true } = {},
+		{ brewContinuum = true, active = false, appContinuum = false, shim = true } = {},
 	) {
 		const root = await makeTempDir();
 		const installedFile = path.join(root, "mise-data", "installs", installed);
-		await writeScript(installedFile, "echo omp/1.0.0");
+		await writeScript(installedFile, "echo continuum/1.0.0");
 		const activeFlag = active ? "1" : "";
 		const shims = path.join(root, "mise-data", "shims");
 		const brewBin = path.join(root, "brew", "bin");
-		const keg = path.join(root, "brew", "Cellar", "omp", "1.0.0");
-		const kegOmp = path.join(keg, "bin", "omp");
+		const keg = path.join(root, "brew", "Cellar", "continuum", "1.0.0");
+		const kegContinuum = path.join(keg, "bin", "continuum");
 		const miseCalls = path.join(root, "mise-calls");
 		const brewCalls = path.join(root, "brew-calls");
-		await writeScript(kegOmp, "echo omp/1.0.0");
+		await writeScript(kegContinuum, "echo continuum/1.0.0");
 		await writeScript(
 			path.join(root, "mise"),
-			`if [ "\${0##*/}" = omp ]; then
+			`if [ "\${0##*/}" = continuum ]; then
 	[ -n "${activeFlag}" ] && exec "${installedFile}" "$@"
 	IFS=:
 	for dir in $PATH; do
-		[ "$dir" != "${shims}" ] && [ -x "$dir/omp" ] && exec "$dir/omp" "$@"
+		[ "$dir" != "${shims}" ] && [ -x "$dir/continuum" ] && exec "$dir/continuum" "$@"
 	done
-	echo 'mise ERROR No version is set for shim: omp' >&2
+	echo 'mise ERROR No version is set for shim: continuum' >&2
 	exit 1
 fi
 echo "$*" >> "${miseCalls}"
 case "$*" in
-	"which omp --plugin")
-		[ -n "${activeFlag}" ] && echo github:can1357/oh-my-pi && exit 0
-		echo 'mise ERROR omp is a mise bin however it is not currently active. Use \`mise use\` to activate it in this directory.' >&2
+	"which continuum --plugin")
+		[ -n "${activeFlag}" ] && echo github:swcstudiospace/continuum && exit 0
+		echo 'mise ERROR continuum is a mise bin however it is not currently active. Use \`mise use\` to activate it in this directory.' >&2
 		exit 1 ;;
 	"upgrade --help") echo --before ;;
-	"upgrade github:can1357/oh-my-pi --bump --before 0s")
+	"upgrade github:swcstudiospace/continuum --bump --before 0s")
 		if [ -n "${activeFlag}" ]; then
-			printf '#!/bin/sh\\necho omp/999.0.0\\n' > "${installedFile}"
+			printf '#!/bin/sh\\necho continuum/999.0.0\\n' > "${installedFile}"
 		else
 			echo 'mise All tools are up to date'
 		fi ;;
@@ -1271,34 +1293,34 @@ esac`,
 			path.join(brewBin, "brew"),
 			`echo "$*" >> "${brewCalls}"
 case "$*" in
-	"--prefix can1357/tap/omp") echo "${root}/brew/opt/omp" ;;
+	"--prefix swcstudiospace/tap/continuum") echo "${root}/brew/opt/continuum" ;;
 	update) ;;
-	"cleanup can1357/tap/omp") ;;
-	"upgrade can1357/tap/omp") printf '#!/bin/sh\\necho omp/999.0.0\\n' > "${kegOmp}" ;;
+	"cleanup swcstudiospace/tap/continuum") ;;
+	"upgrade swcstudiospace/tap/continuum") printf '#!/bin/sh\\necho continuum/999.0.0\\n' > "${kegContinuum}" ;;
 	*) exit 1 ;;
 esac`,
 		);
 		await fs.mkdir(shims, { recursive: true });
 		await fs.mkdir(path.join(root, "brew", "opt"), { recursive: true });
-		await fs.symlink(path.join(root, "mise"), path.join(shims, "omp"));
-		await fs.symlink(keg, path.join(root, "brew", "opt", "omp"));
-		if (brewOmp) await fs.symlink(kegOmp, path.join(brewBin, "omp"));
-		const appPath = path.join(root, "app", "bin", "omp");
-		if (appOmp) {
-			await writeScript(appPath, "echo omp/1.0.0");
+		await fs.symlink(path.join(root, "mise"), path.join(shims, "continuum"));
+		await fs.symlink(keg, path.join(root, "brew", "opt", "continuum"));
+		if (brewContinuum) await fs.symlink(kegContinuum, path.join(brewBin, "continuum"));
+		const appPath = path.join(root, "app", "bin", "continuum");
+		if (appContinuum) {
+			await writeScript(appPath, "echo continuum/1.0.0");
 			await Bun.write(path.join(root, "app", "manager.json"), JSON.stringify({ manager: "tern", name: "Tern" }));
 		}
 		process.env.MISE_DATA_DIR = path.join(root, "mise-data");
 		delete process.env.MISE_INSTALLS_DIR;
-		process.env.PI_BUILD_URL = "https://build.test";
+		process.env.CONTINUUM_BUILD_URL = "https://build.test";
 		// `root` holds mise; nothing from the host joins target resolution.
-		const ompBin = appOmp ? path.dirname(appPath) : brewBin;
-		process.env.PATH = [...(shim ? [shims] : []), ompBin, root].join(path.delimiter);
+		const continuumBin = appContinuum ? path.dirname(appPath) : brewBin;
+		process.env.PATH = [...(shim ? [shims] : []), continuumBin, root].join(path.delimiter);
 		spyOn(console, "error").mockImplementation(() => {});
 		spyOn(cfgUpdateChannel, "get").mockReturnValue("stable");
 		spyOn(globalThis, "fetch").mockImplementation(asGlobalFetch(() => Response.json({ version: "999.0.0" })));
-		if (appOmp) {
-			// A downloadable build, so a binary update that reaches the app's omp really
+		if (appContinuum) {
+			// A downloadable build, so a binary update that reaches the app's continuum really
 			// replaces it. The build check is stubbed: its manifest must be signed.
 			const build = buildAnswer("999.0.0", exeFor("999.0.0"));
 			spyOn(buildService, "fetchBuild").mockResolvedValue(build);
@@ -1316,50 +1338,50 @@ esac`,
 			mise: await calls(miseCalls),
 			brew: await calls(brewCalls),
 			output: logSpy.mock.calls.map(args => args.join(" ")).join("\n"),
-			miseIntact: (await Bun.file(path.join(shims, "omp")).text()) === miseBinary,
+			miseIntact: (await Bun.file(path.join(shims, "continuum")).text()) === miseBinary,
 			appPath,
-			appScript: appOmp ? await Bun.file(appPath).text() : undefined,
+			appScript: appContinuum ? await Bun.file(appPath).text() : undefined,
 		};
 	}
 
 	it.skipIf(process.platform === "win32")(
-		"updates through Homebrew when mise has no omp and its leftover shim forwards there (#23828)",
+		"updates through Homebrew when mise has no continuum and its leftover shim forwards there (#23828)",
 		async () => {
 			const run = await updateThroughShim("node/1.0.0/bin/node");
 
 			expect(run.outcome).toEqual({ kind: "installed", version: "999.0.0" });
-			expect(run.brew).toContain("upgrade can1357/tap/omp");
+			expect(run.brew).toContain("upgrade swcstudiospace/tap/continuum");
 			expect(run.mise.filter(call => /^(upgrade|install) (?!--help)/.test(call))).toEqual([]);
 			expect(run.output).not.toContain("could not verify");
 		},
 	);
 
 	it.skipIf(process.platform === "win32")(
-		"updates through Homebrew when the mise omp is installed but inactive",
+		"updates through Homebrew when the mise continuum is installed but inactive",
 		async () => {
-			const run = await updateThroughShim("oh-my-pi/1.0.0/bin/omp");
+			const run = await updateThroughShim("continuum/1.0.0/bin/continuum");
 
 			expect(run.outcome).toEqual({ kind: "installed", version: "999.0.0" });
-			expect(run.brew).toContain("upgrade can1357/tap/omp");
+			expect(run.brew).toContain("upgrade swcstudiospace/tap/continuum");
 			expect(run.mise.filter(call => /^(upgrade|install) (?!--help)/.test(call))).toEqual([]);
 		},
 	);
 
-	it.skipIf(process.platform === "win32")("stays on mise when the mise omp is active", async () => {
-		const run = await updateThroughShim("oh-my-pi/1.0.0/bin/omp", { active: true });
+	it.skipIf(process.platform === "win32")("stays on mise when the mise continuum is active", async () => {
+		const run = await updateThroughShim("continuum/1.0.0/bin/continuum", { active: true });
 
 		expect(run.outcome).toEqual({ kind: "installed", version: "999.0.0" });
-		expect(run.mise).toContain("upgrade github:can1357/oh-my-pi --bump --before 0s");
-		expect(run.brew).not.toContain("upgrade can1357/tap/omp");
+		expect(run.mise).toContain("upgrade github:swcstudiospace/continuum --bump --before 0s");
+		expect(run.brew).not.toContain("upgrade swcstudiospace/tap/continuum");
 	});
 
 	it.skipIf(process.platform === "win32")(
-		"stays on mise, without overwriting it, when no other omp is behind the shim",
+		"stays on mise, without overwriting it, when no other continuum is behind the shim",
 		async () => {
-			const run = await updateThroughShim("oh-my-pi/1.0.0/bin/omp", { brewOmp: false });
+			const run = await updateThroughShim("continuum/1.0.0/bin/continuum", { brewContinuum: false });
 
-			expect(run.mise).toContain("upgrade github:can1357/oh-my-pi --bump --before 0s");
-			expect(run.brew).not.toContain("upgrade can1357/tap/omp");
+			expect(run.mise).toContain("upgrade github:swcstudiospace/continuum --bump --before 0s");
+			expect(run.brew).not.toContain("upgrade swcstudiospace/tap/continuum");
 			expect(run.miseIntact).toBe(true);
 		},
 	);
@@ -1367,12 +1389,12 @@ esac`,
 	it.skipIf(process.platform === "win32").each([
 		["behind a leftover mise shim", true],
 		["found directly on PATH", false],
-	])("leaves an omp that Tern maintains alone when it is %s", async (_where, shim) => {
-		const run = await updateThroughShim("node/1.0.0/bin/node", { appOmp: true, shim });
+	])("leaves an continuum that Tern maintains alone when it is %s", async (_where, shim) => {
+		const run = await updateThroughShim("node/1.0.0/bin/node", { appContinuum: true, shim });
 
 		expect(run.outcome).toEqual({ kind: "unsupported", reason: expect.stringContaining(run.appPath) });
 		expect(run.outcome).toEqual({ kind: "unsupported", reason: expect.stringContaining("Tern") });
-		expect(run.appScript).toBe("#!/bin/sh\necho omp/1.0.0\n");
+		expect(run.appScript).toBe("#!/bin/sh\necho continuum/1.0.0\n");
 		expect(run.mise.filter(call => /^(upgrade|install) (?!--help)/.test(call))).toEqual([]);
 	});
 });
@@ -1388,7 +1410,7 @@ describe("update-cli concurrent binary updates", () => {
 
 	async function prepare(): Promise<{ dir: string; targetPath: string }> {
 		const dir = await makeTempDir();
-		const targetPath = path.join(dir, "omp");
+		const targetPath = path.join(dir, "continuum");
 		await Bun.write(targetPath, "old binary");
 		return { dir, targetPath };
 	}

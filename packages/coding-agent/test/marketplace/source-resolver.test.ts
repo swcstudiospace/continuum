@@ -2,9 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { MarketplacePluginEntry } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/marketplace";
-import { resolvePluginSource, validatePluginSource } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/marketplace";
-import { removeSyncWithRetries } from "@oh-my-pi/pi-utils";
+import type { MarketplacePluginEntry } from "@swcstudio/continuum-coding-agent/extensibility/plugins/marketplace";
+import {
+	resolvePluginSource,
+	validatePluginSource,
+} from "@swcstudio/continuum-coding-agent/extensibility/plugins/marketplace";
+import { removeSyncWithRetries } from "@swcstudio/continuum-utils";
 
 const FIXTURE_DIR = path.resolve(import.meta.dir, "fixtures/valid-marketplace");
 const HELLO_DIR = path.resolve(FIXTURE_DIR, "plugins/hello-plugin");
@@ -18,7 +21,7 @@ describe("resolvePluginSource / validatePluginSource", () => {
 	let root: string;
 
 	beforeEach(() => {
-		tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-src-res-test-"));
+		tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-src-res-test-"));
 		root = path.join(tmpDir, "marketplace");
 	});
 

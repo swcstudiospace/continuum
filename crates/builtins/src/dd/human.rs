@@ -60,7 +60,7 @@ fn integer_scaled(mut amt: u64, mut tenths: u64, mut rounding: u64, base: u64) -
 	let mut fraction = None;
 
 	if base <= amt {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let r10 = (amt % base) * 10 + tenths;
 			let r2 = (r10 % base) * 2 + (rounding >> 1);
 			amt /= base;
@@ -116,7 +116,7 @@ fn float_scaled(mut value: f64, base: u64, base_1024: bool) -> (String, u32) {
 	let base = base as f64;
 	let mut scale = 1.0;
 	let mut exponent = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		scale *= base;
 		exponent += 1;
 		if !(scale * base <= value && exponent < EXPONENT_MAX) {

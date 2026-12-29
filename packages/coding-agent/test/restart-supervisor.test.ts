@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import * as path from "node:path";
-import { Process, ProcessStatus, PtySession } from "@oh-my-pi/pi-natives";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Process, ProcessStatus, PtySession } from "@swcstudio/continuum-natives";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { SessionManager } from "../src/session/session-manager";
 
 const answer = "Saved answer for the restart regression";
-const resumePrefix = ["omp-wrapper", "--"];
+const resumePrefix = ["continuum-wrapper", "--"];
 
 /** Decoded argv of the newest OSC 7577 report in `text`. */
 function lastReportArgv(text: string): string[] | undefined {
@@ -45,7 +45,7 @@ async function createJournal(cwd: string): Promise<string> {
 }
 
 test("two terminal restarts reopen the journal, keep the --resume-prefix launch flag, and retain no previous runtime", async () => {
-	using dir = TempDir.createSync("omp-supervised-restart-");
+	using dir = TempDir.createSync("continuum-supervised-restart-");
 	const cwd = dir.path();
 	const file = await createJournal(cwd);
 	const args = [
@@ -73,10 +73,10 @@ test("two terminal restarts reopen the journal, keep the --resume-prefix launch 
 				cwd,
 				env: {
 					TERM: "xterm-256color",
-					PI_CODING_AGENT_DIR: path.join(cwd, "agent"),
+					CONTINUUM_CODING_AGENT_DIR: path.join(cwd, "agent"),
 					OSC7577_TOKEN: "supervised-restart-token-0123",
-					// The CI runner sets this to 1, which makes omp treat its terminal as headless and report nothing.
-					PI_TEST_RUNTIME: "",
+					// The CI runner sets this to 1, which makes continuum treat its terminal as headless and report nothing.
+					CONTINUUM_TEST_RUNTIME: "",
 				},
 				cols: 100,
 				rows: 40,

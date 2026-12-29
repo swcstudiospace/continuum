@@ -1,35 +1,41 @@
-import { first } from "@oh-my-pi/pi-continuum";
-import type { Api, AssistantMessage, ImageContent, Model } from "@oh-my-pi/pi-ai";
-import { renderDemotedThinking } from "@oh-my-pi/pi-ai/dialect/demotion";
-import { ollamaChatDropsOwnThinking } from "@oh-my-pi/pi-ai/providers/ollama";
+import { first } from "@swcstudio/continuum-kernel";
+import type { Api, AssistantMessage, ImageContent, Model } from "@swcstudio/continuum-ai";
+import { renderDemotedThinking } from "@swcstudio/continuum-ai/dialect/demotion";
+import { ollamaChatDropsOwnThinking } from "@swcstudio/continuum-ai/providers/ollama";
 import {
 	completionsDropsOwnThinking,
 	getReasoningOpaqueReplay,
 	isLiteLLMThinkingSignature,
-} from "@oh-my-pi/pi-ai/providers/openai-completions";
+} from "@swcstudio/continuum-ai/providers/openai-completions";
 import {
 	getNativeResponsesHistoryItems,
 	getReplayableNativeResponsesHistoryItems,
 	replaysNativeResponsesTurn,
-} from "@oh-my-pi/pi-ai/providers/openai-shared";
+} from "@swcstudio/continuum-ai/providers/openai-shared";
 import {
 	dropsForeignReasoningPayload,
 	isSameModelTurn,
 	shouldDropTruncatedThinkingOnlyAssistant,
-} from "@oh-my-pi/pi-ai/providers/transform-messages";
+} from "@swcstudio/continuum-ai/providers/transform-messages";
 import {
 	base64Length,
 	inlineMediaBudget,
 	sendsAudioInputOnWire,
 	sendsVideoInputOnWire,
-} from "@oh-my-pi/pi-ai/providers/vision-guard";
-import { parseReasoningDetailsSignature, replaysSignedReasoningText } from "@oh-my-pi/pi-ai/utils/reasoning-source";
-import { resolveThinkingReplayTokens, type ThinkingReplayTokens } from "@oh-my-pi/pi-catalog/compat/thinking-replay";
-import type { ModelTokenizer } from "@oh-my-pi/pi-catalog/types";
-import * as natives from "@oh-my-pi/pi-natives";
-import { isRecord, materializeString, stringifyJson } from "@oh-my-pi/pi-utils";
-import { LRUCache } from "@oh-my-pi/pi-utils/lru";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+} from "@swcstudio/continuum-ai/providers/vision-guard";
+import {
+	parseReasoningDetailsSignature,
+	replaysSignedReasoningText,
+} from "@swcstudio/continuum-ai/utils/reasoning-source";
+import {
+	resolveThinkingReplayTokens,
+	type ThinkingReplayTokens,
+} from "@swcstudio/continuum-catalog/compat/thinking-replay";
+import type { ModelTokenizer } from "@swcstudio/continuum-catalog/types";
+import * as natives from "@swcstudio/continuum-natives";
+import { isRecord, materializeString, stringifyJson } from "@swcstudio/continuum-utils";
+import { LRUCache } from "@swcstudio/continuum-utils/lru";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import { isEstimateCacheable, messageEstimateVersion } from "./compaction/message-cache";
 import { base64ImageSize, estimateImageTokens, type ImageDetail, type ImageSize } from "./image-tokens";
 import { isExcludedFromContext } from "./message-context";

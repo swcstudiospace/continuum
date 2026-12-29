@@ -1,10 +1,18 @@
 import { discoverRelayEndpoints } from "../../src/tools/browser/relay/discovery";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createBrowserPrelude, resolveBrowserKind, resolveRelayKind } from "@oh-my-pi/pi-coding-agent/tools/browser";
-import { acquireBrowser, type BrowserKindTag, releaseBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
-import type { RelayKind } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/kind";
-import { DISCARDED_TABS_PROTOCOL_VERSION } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/protocol";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import {
+	createBrowserPrelude,
+	resolveBrowserKind,
+	resolveRelayKind,
+} from "@swcstudio/continuum-coding-agent/tools/browser";
+import {
+	acquireBrowser,
+	type BrowserKindTag,
+	releaseBrowser,
+} from "@swcstudio/continuum-coding-agent/tools/browser/registry";
+import type { RelayKind } from "@swcstudio/continuum-coding-agent/tools/browser/relay/kind";
+import { DISCARDED_TABS_PROTOCOL_VERSION } from "@swcstudio/continuum-coding-agent/tools/browser/relay/protocol";
 import { toolSession } from "../helpers/Ucodingagen5";
 
 describe("resolveRelayKind", () => {
@@ -14,9 +22,9 @@ describe("resolveRelayKind", () => {
 		["enabled by settings", { settingEnabled: true }, {}, ""],
 		["trimmed URL", { settingEnabled: true, url: "http://127.0.0.1:9333///" }, {}, "http://127.0.0.1:9333"],
 		["blank URL", { settingEnabled: true, url: "   " }, {}, ""],
-		["disabled by env", { settingEnabled: true }, { PI_BROWSER_RELAY: "0" }, null],
-		["required by env", { settingEnabled: false }, { PI_BROWSER_RELAY: "only" }, ""],
-		["enabled by env", { settingEnabled: false }, { PI_BROWSER_RELAY: "1" }, ""],
+		["disabled by env", { settingEnabled: true }, { CONTINUUM_BROWSER_RELAY: "0" }, null],
+		["required by env", { settingEnabled: false }, { CONTINUUM_BROWSER_RELAY: "only" }, ""],
+		["enabled by env", { settingEnabled: false }, { CONTINUUM_BROWSER_RELAY: "1" }, ""],
 	] as const)("resolves the relay when %s", async (_, options, env, endpoint) => {
 		const expected: RelayKind | null =
 			endpoint === null ? null : { kind: "relay", cdpUrl: endpoint || (await discoverRelayEndpoints())[0] || "" };
@@ -95,14 +103,14 @@ describe("Windows relay acquisition", () => {
 
 describe("browser prelude relay guidance", () => {
 	const ENV_KEYS = [
-		"PI_BROWSER_RELAY",
-		"PI_BROWSER_TERN",
-		"PI_BROWSER_CMUX",
+		"CONTINUUM_BROWSER_RELAY",
+		"CONTINUUM_BROWSER_TERN",
+		"CONTINUUM_BROWSER_CMUX",
 		"TERN_PANE_SOCKET",
 		"TERN_PANE",
 		"CMUX_SOCKET_PATH",
-		// Inherited from an interactive omp when the tests run from its bash tool.
-		"PI_TERMINAL_OWNER_PID",
+		// Inherited from an interactive continuum when the tests run from its bash tool.
+		"CONTINUUM_TERMINAL_OWNER_PID",
 	] as const;
 	const savedEnv = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
 	beforeEach(() => {
@@ -122,8 +130,8 @@ describe("browser prelude relay guidance", () => {
 			[{ "browser.relay": true }, "0"],
 			[{ "browser.relay": false }, "1"],
 		] as const) {
-			if (env === undefined) delete process.env.PI_BROWSER_RELAY;
-			else process.env.PI_BROWSER_RELAY = env;
+			if (env === undefined) delete process.env.CONTINUUM_BROWSER_RELAY;
+			else process.env.CONTINUUM_BROWSER_RELAY = env;
 			const session = sessionWith(settings);
 			const onRelay = (await resolveBrowserKind({ action: "open" }, session)).kind === "relay";
 			const guidance = createBrowserPrelude(session).guidance;
@@ -176,7 +184,7 @@ describe("resolveBrowserKind in a subagent", () => {
 		TERN_PANE_SOCKET: "/tmp/tern.sock",
 		TERN_PANE: "1",
 		CMUX_SOCKET_PATH: "/tmp/cmux.sock",
-		PI_BROWSER_WEBKIT: "0",
+		CONTINUUM_BROWSER_WEBKIT: "0",
 	};
 
 	it("skips the relay, Tern and cmux the parent would use for an open without app", async () => {
@@ -184,7 +192,7 @@ describe("resolveBrowserKind in a subagent", () => {
 			"headless",
 		);
 		expect(
-			(await resolveBrowserKind({ action: "open" }, subagent({}), { ...pane, PI_BROWSER_RELAY: "1" })).kind,
+			(await resolveBrowserKind({ action: "open" }, subagent({}), { ...pane, CONTINUUM_BROWSER_RELAY: "1" })).kind,
 		).toBe("headless");
 		expect(
 			(
@@ -197,15 +205,15 @@ describe("resolveBrowserKind in a subagent", () => {
 		).toBe("connected");
 	});
 
-	it("skips Tern and cmux even when PI_BROWSER_TERN=1 or PI_BROWSER_CMUX=1 forces them for the parent", async () => {
-		const forced = { ...pane, PI_BROWSER_TERN: "1", PI_BROWSER_CMUX: "1" };
+	it("skips Tern and cmux even when CONTINUUM_BROWSER_TERN=1 or CONTINUUM_BROWSER_CMUX=1 forces them for the parent", async () => {
+		const forced = { ...pane, CONTINUUM_BROWSER_TERN: "1", CONTINUUM_BROWSER_CMUX: "1" };
 		expect((await resolveBrowserKind({ action: "open" }, subagent({}), forced)).kind).toBe("headless");
 		expect(
 			(
 				await resolveBrowserKind({ action: "open" }, subagent({}), {
 					CMUX_SOCKET_PATH: "/tmp/cmux.sock",
-					PI_BROWSER_CMUX: "1",
-					PI_BROWSER_WEBKIT: "0",
+					CONTINUUM_BROWSER_CMUX: "1",
+					CONTINUUM_BROWSER_WEBKIT: "0",
 				})
 			).kind,
 		).toBe("headless");
@@ -223,24 +231,29 @@ describe("resolveBrowserKind in a subagent", () => {
 		expect((await resolveBrowserKind({ action: "open", app: "tern" }, session, pane)).kind).toBe("tern");
 		expect((await resolveBrowserKind({ action: "open", target: "docs" }, session, pane)).kind).toBe("tern");
 		expect(
-			(await resolveBrowserKind({ action: "open", app: "relay" }, session, { ...pane, PI_BROWSER_RELAY: "0" })).kind,
+			(
+				await resolveBrowserKind({ action: "open", app: "relay" }, session, {
+					...pane,
+					CONTINUUM_BROWSER_RELAY: "0",
+				})
+			).kind,
 		).toBe("headless");
 	});
 
 	it("gets no relay guidance, since its open without app stays out of the user's Chrome", () => {
-		const saved = process.env.PI_BROWSER_RELAY;
-		delete process.env.PI_BROWSER_RELAY;
+		const saved = process.env.CONTINUUM_BROWSER_RELAY;
+		delete process.env.CONTINUUM_BROWSER_RELAY;
 		try {
 			const guidance = createBrowserPrelude(subagent({ "browser.relay": true })).guidance;
 			expect(guidance).toBe(createBrowserPrelude(subagent({ "browser.relay": false })).guidance);
 		} finally {
-			if (saved !== undefined) process.env.PI_BROWSER_RELAY = saved;
+			if (saved !== undefined) process.env.CONTINUUM_BROWSER_RELAY = saved;
 		}
 	});
 });
 
-describe("relay-only sessions (PI_BROWSER_RELAY=only)", () => {
-	const only = { PI_BROWSER_RELAY: "only" };
+describe("relay-only sessions (CONTINUUM_BROWSER_RELAY=only)", () => {
+	const only = { CONTINUUM_BROWSER_RELAY: "only" };
 	const sessionAt = (taskDepth: number) => sessionWith({}, taskDepth);
 
 	it("sends every open to the relay, a subagent's included", async () => {
@@ -258,8 +271,8 @@ describe("relay-only sessions (PI_BROWSER_RELAY=only)", () => {
 	});
 
 	it("tells the model the user's Chrome is the only browser", () => {
-		const saved = process.env.PI_BROWSER_RELAY;
-		process.env.PI_BROWSER_RELAY = "only";
+		const saved = process.env.CONTINUUM_BROWSER_RELAY;
+		process.env.CONTINUUM_BROWSER_RELAY = "only";
 		try {
 			for (const depth of [0, 1]) {
 				const guidance = createBrowserPrelude(sessionAt(depth)).guidance;
@@ -268,8 +281,8 @@ describe("relay-only sessions (PI_BROWSER_RELAY=only)", () => {
 				expect(guidance).not.toContain('app: "auto"');
 			}
 		} finally {
-			if (saved === undefined) delete process.env.PI_BROWSER_RELAY;
-			else process.env.PI_BROWSER_RELAY = saved;
+			if (saved === undefined) delete process.env.CONTINUUM_BROWSER_RELAY;
+			else process.env.CONTINUUM_BROWSER_RELAY = saved;
 		}
 	});
 });

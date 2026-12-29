@@ -1,4 +1,4 @@
-import type { ResolvedThinkingLevel } from "@oh-my-pi/pi-agent-core";
+import type { ResolvedThinkingLevel } from "@swcstudio/continuum-agent-core";
 import type {
 	Api,
 	ApiKeyResolver,
@@ -10,12 +10,12 @@ import type {
 	ProviderSessionState,
 	ServiceTier,
 	ServiceTierByFamily,
-} from "@oh-my-pi/pi-ai";
-import { resolveModelServiceTier, streamSimple } from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-ai";
+import { resolveModelServiceTier, streamSimple } from "@swcstudio/continuum-ai";
 import { replaceTabs, truncateToWidth } from "../utils/text-width";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { formatDuration, formatNumber, prompt } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { formatDuration, formatNumber, prompt } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import { formatModelSelectorValue } from "../config/model-selector";
 import { formatModelStringWithRouting } from "../config/model-resolver";
 import { serviceTierForAllFamilies, serviceTierSettingToTier } from "../config/service-tier";
@@ -45,7 +45,7 @@ import { createLiveBoard, type LiveBoardOutput } from "../modes/view-model/chrom
 import { formatCost } from "../modes/view-model/overlays/agent-hub-renderer";
 
 import { cfgTiers } from "../session/settings";
-import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, eachAsync, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_PAR = 4;
 const DEFAULT_CACHE_MAX_TOKENS = 64;
@@ -66,7 +66,7 @@ const ERROR_WIDTH = 110;
 const UTF8_ENCODER = new TextEncoder();
 const UTF8_DECODER = new TextDecoder();
 const CACHE_PREFIX_CHUNK = cachePrefixChunk;
-const CACHE_PREFIX_PLACEHOLDER = "__OMP_CACHE_BENCH_RAW_PREFIX__";
+const CACHE_PREFIX_PLACEHOLDER = "__CONTINUUM_CACHE_BENCH_RAW_PREFIX__";
 const CACHE_PREFIX_CHUNK_BYTES = UTF8_ENCODER.encode(CACHE_PREFIX_CHUNK).byteLength;
 const RESPONSE_CACHE_STATUS_HEADERS = ["cf-aig-cache-status"] as const;
 
@@ -632,7 +632,7 @@ function formatCachePairLine(pair: BenchCachePairReport, index: number, total: n
 interface BenchRequestOptions {
 	apiKey: ApiKeyResolver;
 	sessionId: string;
-	/** Native OMP messages; cache mode splits the stable prefix from the suffix. */
+	/** Native CONTINUUM messages; cache mode splits the stable prefix from the suffix. */
 	messages: Context["messages"];
 	maxTokens: number;
 	/** Explicit effort from a `:level` selector suffix; absent = provider default. */

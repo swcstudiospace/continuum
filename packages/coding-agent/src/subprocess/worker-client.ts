@@ -17,8 +17,8 @@ import {
 	WhichCachePolicy,
 	workerHostEntry,
 	CLI_NAME,
-} from "@oh-my-pi/pi-utils";
-import { stripGitRepoLocationEnv } from "@oh-my-pi/pi-utils/env";
+} from "@swcstudio/continuum-utils";
+import { stripGitRepoLocationEnv } from "@swcstudio/continuum-utils/env";
 import type { Subprocess } from "bun";
 import { restartLauncherArgv0 } from "../cli/restart-supervisor";
 import {
@@ -30,7 +30,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Shared lifecycle scaffolding for the ONNX inference subprocess clients
@@ -159,7 +159,7 @@ export function resolveCliEntryCmd(): string[] {
 }
 
 /**
- * Resolve the command that relaunches omp later: `/restart` re-execs it, and
+ * Resolve the command that relaunches continuum later: `/restart` re-execs it, and
  * OSC 7577 reports it as the resume command a terminal may run after a reboot.
  * A compiled binary's `process.execPath` is the realpath of the image that
  * started this process; versioned installs (Homebrew kegs, mise, Nix, asdf)
@@ -169,7 +169,7 @@ export function resolveCliEntryCmd(): string[] {
  * (issue #19454) or, once it is pruned, not at all (issue #21641). Name the
  * launcher this process was started through instead, spelled as found and not
  * resolved through symlinks: `argv0` itself when it is a full path, else its
- * PATH lookup. Never a different `omp` on PATH: a build started by path
+ * PATH lookup. Never a different `continuum` on PATH: a build started by path
  * restarts as itself. On Windows a bare `argv0` names no launcher: `cmd.exe`
  * runs a copy in the current directory before PATH and still passes the bare
  * name, while PowerShell passes the full path. Keep the entry command when no
@@ -266,12 +266,12 @@ export function workerEnvFromParent(overlay?: Record<string, string>): Record<st
 
 /**
  * `LD_LIBRARY_PATH` overlay that lets a dlopen'd native addon find its C++
- * runtime. The ONNX addons installed on demand under `~/.omp/agent/cache/**`
+ * runtime. The ONNX addons installed on demand under `~/.continuum/agent/cache/**`
  * are `process.dlopen`'d and need `libstdc++.so.6` / `libgcc_s.so.1`; because
  * each addon carries its own `DT_RUNPATH`, an RPATH on our executable cannot
  * satisfy them, so the path has to come from the environment. On distros where
  * those libraries are outside the loader's default search path (NixOS) the
- * packaged build exports `OMP_NATIVE_LIBRARY_PATH` (see `nix/package.nix`).
+ * packaged build exports `CONTINUUM_NATIVE_LIBRARY_PATH` (see `nix/package.nix`).
  * Appended last so an inherited `LD_LIBRARY_PATH` keeps precedence.
  * Pure for testability; see {@link inferenceWorkerEnv} for the spawn-time glue.
  */
@@ -280,7 +280,7 @@ export function nativeLibraryPathOverlay(
 	platform: NodeJS.Platform,
 ): Record<string, string> {
 	if (platform !== "linux") return {};
-	const native = env.OMP_NATIVE_LIBRARY_PATH;
+	const native = env.CONTINUUM_NATIVE_LIBRARY_PATH;
 	if (typeof native !== "string" || native.length === 0) return {};
 	const inherited = env.LD_LIBRARY_PATH;
 	return { LD_LIBRARY_PATH: inherited ? `${inherited}:${native}` : native };
@@ -470,7 +470,7 @@ interface StderrCapture {
 /** Create a file-backed stderr target that does not pin Bun's event loop. */
 function createStderrCapture(exitLabel: string): StderrCapture {
 	try {
-		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-worker-stderr-"));
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-worker-stderr-"));
 		const fd = fs.openSync(
 			path.join(dir, "stderr.log"),
 			fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_TRUNC,

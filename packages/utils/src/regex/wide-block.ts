@@ -9,7 +9,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const NO_CAPTURES = new Int32Array(2).fill(-1);
 const UNIT_COUNT = 0x10000;

@@ -10,7 +10,7 @@
  * Grouping comes from the namespace planner ({@link buildMCPServerTrees}); this
  * module only maps argv onto its trees and renders the CLI help.
  */
-import { prompt } from "@oh-my-pi/pi-utils";
+import { prompt } from "@swcstudio/continuum-utils";
 import type { ToolCliResult } from "../exec/tool-cli";
 import {
 	buildMCPServerTrees,
@@ -23,7 +23,7 @@ import mcpCommandGroupHelpPrompt from "../prompts/tools/mcp-command-group-help.m
 import mcpCommandHelpPrompt from "../prompts/tools/mcp-command-help.md" with { type: "text" };
 import mcpCommandSummaryPrompt from "../prompts/tools/mcp-command-summary.md" with { type: "text" };
 import type { Tool } from "./index";
-import { type Returned, each, first as firstKernel, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first as firstKernel, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** One namespaced MCP server presented as a single session command. */
 export interface MCPCommand {

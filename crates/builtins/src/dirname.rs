@@ -136,7 +136,7 @@ fn parent(bytes: &[u8]) -> Parent {
 		return Parent::Root;
 	}
 	let mut end = bytes.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(end > 1 && is_sep(bytes[end - 1])) {
 			return Some(());
 		}
@@ -148,7 +148,7 @@ fn parent(bytes: &[u8]) -> Parent {
 	// Step 2: Check if it ends with `/.` and strip the `/+.` pattern
 	if end >= 2 && bytes[end - 1] == b'.' && is_sep(bytes[end - 2]) {
 		let mut slash_start = end - 2;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(slash_start > 0 && is_sep(bytes[slash_start - 1])) {
 				return Some(());
 			}
@@ -167,7 +167,7 @@ fn parent(bytes: &[u8]) -> Parent {
 	let Some(mut result_end) = bytes.iter().rposition(|&b| is_sep(b)) else {
 		return Parent::Dot;
 	};
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(result_end > 1 && is_sep(bytes[result_end - 1])) {
 			return Some(());
 		}

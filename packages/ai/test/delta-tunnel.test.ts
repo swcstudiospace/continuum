@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, setSystemTime, spyOn } from "bun:test";
 import * as zlib from "node:zlib";
-import { AuthGatewayTunnel, type AuthGatewayTunnelLimits, AuthGatewayTunnelSocket } from "@oh-my-pi/pi-ai/auth-gateway";
+import {
+	AuthGatewayTunnel,
+	type AuthGatewayTunnelLimits,
+	AuthGatewayTunnelSocket,
+} from "@swcstudio/continuum-ai/auth-gateway";
 import {
 	decodeTunnelDelta,
 	decodeTunnelDeltaAsync,
@@ -15,14 +19,14 @@ import {
 	type TunnelRequestHeader,
 	tunnelBodySum,
 	tunnelRequestFrames,
-} from "@oh-my-pi/pi-ai/providers/delta-tunnel-frame";
-import { DeltaTunnelSession, DeltaTunnelSessions } from "@oh-my-pi/pi-ai/providers/delta-tunnel-session";
-import { ResponsesWebSocketTransportError } from "@oh-my-pi/pi-ai/providers/responses-websocket-connection";
-import { complete, completeSimple } from "@oh-my-pi/pi-ai/stream";
-import type { Api, Context, FetchImpl } from "@oh-my-pi/pi-ai/types";
-import { transportFetch } from "@oh-my-pi/pi-ai/utils/transport-fetch";
-import { tunnelFetch } from "@oh-my-pi/pi-ai/utils/tunnel-fetch";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+} from "@swcstudio/continuum-ai/providers/delta-tunnel-frame";
+import { DeltaTunnelSession, DeltaTunnelSessions } from "@swcstudio/continuum-ai/providers/delta-tunnel-session";
+import { ResponsesWebSocketTransportError } from "@swcstudio/continuum-ai/providers/responses-websocket-connection";
+import { complete, completeSimple } from "@swcstudio/continuum-ai/stream";
+import type { Api, Context, FetchImpl } from "@swcstudio/continuum-ai/types";
+import { transportFetch } from "@swcstudio/continuum-ai/utils/transport-fetch";
+import { tunnelFetch } from "@swcstudio/continuum-ai/utils/tunnel-fetch";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import { createInitialAssistantMessage } from "../src/providers/assistant-stream";
 import { GW_TOKEN, startGateway } from "./helpers/tai7";
 import { textEvents } from "./helpers/tai10-anthropic";

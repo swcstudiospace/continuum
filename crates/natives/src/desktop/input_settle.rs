@@ -225,7 +225,7 @@ pub(crate) fn until_quiet(
 	token: &OperationToken,
 ) -> Settled {
 	let mut quiet_at = (sent + FIRST_CHANGE).max(now() + MIN_LISTEN);
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		if token.check().is_err() {
 			return Some(Settled::Cancelled);
 		}
@@ -255,7 +255,7 @@ pub(crate) fn until_stable(
 	mut pause: impl FnMut(Duration) -> CoreResult<()>,
 ) -> Settled {
 	let mut last = None;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let Some(print) = fingerprint() else {
 			return Some(Settled::Unread);
 		};

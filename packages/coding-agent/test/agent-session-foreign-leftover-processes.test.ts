@@ -1,9 +1,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as services from "@oh-my-pi/pi-coding-agent/launch/services";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as services from "@swcstudio/continuum-coding-agent/launch/services";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import type { Subprocess } from "bun";
 import { useSessionHarness } from "./helpers/agent-session-9";
 
@@ -19,10 +19,10 @@ function alive(pid: number): boolean {
 }
 
 /**
- * Even with interactive cleanup enabled, a second omp opening the same session id
+ * Even with interactive cleanup enabled, a second continuum opening the same session id
  * must leave a live owner's processes alone. When the owner dies, its leftovers are reclaimable.
  */
-describe.skipIf(process.platform === "win32")("AgentSession leftovers of another omp process", () => {
+describe.skipIf(process.platform === "win32")("AgentSession leftovers of another continuum process", () => {
 	const h = useSessionHarness({});
 	let worker: Subprocess | undefined;
 	let leftoverPid = 0;
@@ -34,7 +34,7 @@ describe.skipIf(process.platform === "win32")("AgentSession leftovers of another
 		leftoverPid = 0;
 	});
 
-	/** Another omp process whose bash tool leaves `cmd &` running under this session's id; resolves with the leftover's pid and a session manager sharing that id. */
+	/** Another continuum process whose bash tool leaves `cmd &` running under this session's id; resolves with the leftover's pid and a session manager sharing that id. */
 	async function startForeignLeftover() {
 		const dir = h.dir.path();
 		const sessionManager = SessionManager.inMemory(dir);
@@ -77,7 +77,9 @@ await Bun.sleep(300_000);
 		}
 		expect(leftoverPid).toBeGreaterThan(0);
 		if (process.platform === "linux") {
-			expect(fs.readFileSync(`/proc/${leftoverPid}/environ`, "utf8")).toContain(`OMP_BASH_SESSION=${sessionId}`);
+			expect(fs.readFileSync(`/proc/${leftoverPid}/environ`, "utf8")).toContain(
+				`CONTINUUM_BASH_SESSION=${sessionId}`,
+			);
 		}
 		/** Resume interactively with the same session id and no registered services. */
 		const disposeSession = async () => {
@@ -106,7 +108,7 @@ await Bun.sleep(300_000);
 		return { pid: leftoverPid, disposeSession };
 	}
 
-	it("does not reap a process another live omp's bash call left running under the same session id", async () => {
+	it("does not reap a process another live continuum's bash call left running under the same session id", async () => {
 		const { pid, disposeSession } = await startForeignLeftover();
 		await disposeSession();
 		// Proving a kill did not happen needs a real window: the SIGKILL would have landed in it.
@@ -114,7 +116,7 @@ await Bun.sleep(300_000);
 		expect(alive(pid)).toBe(true);
 	}, 60_000);
 
-	it("reaps the `&` leftover of an omp that died without its session-end reap", async () => {
+	it("reaps the `&` leftover of an continuum that died without its session-end reap", async () => {
 		const { pid, disposeSession } = await startForeignLeftover();
 		worker?.kill("SIGKILL");
 		await worker?.exited;

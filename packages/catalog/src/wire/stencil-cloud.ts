@@ -1,9 +1,9 @@
 /**
  * Stencil Cloud endpoints. The origin is the `base-url` of `providers/stencil.kdl` (override env
- * `STENCIL_CLOUD_URL`); every `/v1/*` route omp calls — models, inference, usage, search, spotlight,
- * systemone — derives from it, so pointing omp at another deployment is one variable.
+ * `STENCIL_CLOUD_URL`); every `/v1/*` route continuum calls — models, inference, usage, search, spotlight,
+ * systemone — derives from it, so pointing continuum at another deployment is one variable.
  */
-import { $env } from "@oh-my-pi/pi-utils";
+import { $env } from "@swcstudio/continuum-utils";
 import { providerBaseUrl, providerBaseUrlEnv } from "../compat/providers";
 import rules from "../compat/rules.json";
 import type { Api } from "../types";

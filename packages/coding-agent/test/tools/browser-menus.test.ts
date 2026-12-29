@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { type AnswerFor, type NoulAnswer, type Questions, tokenUsage } from "@oh-my-pi/pi-ai";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as judgmentBridge from "@oh-my-pi/pi-coding-agent/eval/judgment-bridge";
-import { ChainJudge } from "@oh-my-pi/pi-coding-agent/judgment";
-import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
-import { actInTab } from "@oh-my-pi/pi-coding-agent/tools/browser/act";
-import { acquireBrowser, releaseBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
-import { decodePng } from "@oh-my-pi/pi-coding-agent/tools/browser/screenshot";
-import { acquireTab, releaseTab, runInTab } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
+import { type AnswerFor, type NoulAnswer, type Questions, tokenUsage } from "@swcstudio/continuum-ai";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as judgmentBridge from "@swcstudio/continuum-coding-agent/eval/judgment-bridge";
+import { ChainJudge } from "@swcstudio/continuum-coding-agent/judgment";
+import { createBrowserPrelude } from "@swcstudio/continuum-coding-agent/tools/browser";
+import { actInTab } from "@swcstudio/continuum-coding-agent/tools/browser/act";
+import { acquireBrowser, releaseBrowser } from "@swcstudio/continuum-coding-agent/tools/browser/registry";
+import { decodePng } from "@swcstudio/continuum-coding-agent/tools/browser/screenshot";
+import { acquireTab, releaseTab, runInTab } from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { chromiumAvailable } from "./chromium-probe";
 

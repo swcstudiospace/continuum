@@ -1,5 +1,10 @@
-import { BROWSER_ACCEPT_ENCODING, chromeUserAgent, HeaderGenerator, latestMajor } from "@oh-my-pi/pi-utils/headers";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	BROWSER_ACCEPT_ENCODING,
+	chromeUserAgent,
+	HeaderGenerator,
+	latestMajor,
+} from "@swcstudio/continuum-utils/headers";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 const generator = new HeaderGenerator({
 	browserListQuery: "last 3 versions",

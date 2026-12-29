@@ -125,7 +125,7 @@ fn lookup<'a>(index: &'a Index, id: &Value) -> Option<&'a Value> {
 	// numbers.
 	let mut digits = [0; 20];
 	let mut start = digits.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		start -= 1;
 		digits[start] = b'0' + (n % 10) as u8;
 		n /= 10;

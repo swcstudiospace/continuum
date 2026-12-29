@@ -3,13 +3,13 @@
  * (`🔍 Grep: needle in src 2 matches · 2 files`), branch trees of items with
  * a trailing `… N more` summary, and file paths with a dim directory.
  */
-import type { TspText } from "@oh-my-pi/pi-wire";
-import type { PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { replaceTabs, truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { TspText } from "@swcstudio/continuum-wire";
+import type { PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import { replaceTabs, truncate, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { fileLink } from "./file-common";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The head's leading glyph. */
 export type SearchGlyph = "pending" | "search" | "warning" | "error";

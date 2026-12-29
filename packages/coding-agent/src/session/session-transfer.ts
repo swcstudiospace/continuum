@@ -1,5 +1,5 @@
 /**
- * Moving a session between machines (`omp session pack|unpack|moved`).
+ * Moving a session between machines (`continuum session pack|unpack|moved`).
  *
  * A session archive is a plain tar:
  *
@@ -25,8 +25,8 @@ import {
 	Snowflake,
 	TempDir,
 	VERSION,
-} from "@oh-my-pi/pi-utils";
-import type * as Archive from "@oh-my-pi/pi-utils/ar";
+} from "@swcstudio/continuum-utils";
+import type * as Archive from "@swcstudio/continuum-utils/ar";
 import transferArrivedTemplate from "../prompts/session/transfer-arrived.md" with { type: "text" };
 import transferDepartedTemplate from "../prompts/session/transfer-departed.md" with { type: "text" };
 import transferStaleForkTemplate from "../prompts/session/transfer-stale-fork.md" with { type: "text" };
@@ -47,7 +47,7 @@ import {
 	forAwait,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Archive format version written by {@link packSession} and the only one {@link unpackSession} reads. */
 export const SESSION_ARCHIVE_VERSION = 1;
@@ -63,8 +63,8 @@ export interface SessionArchiveManifest {
 	id: string;
 	/** Working directory recorded in the journal header on the packing machine. */
 	cwd: string;
-	/** omp version that wrote the archive. */
-	omp: string;
+	/** continuum version that wrote the archive. */
+	continuum: string;
 }
 
 /**
@@ -232,7 +232,7 @@ async function requireSessionId(file: string): Promise<string> {
 
 /**
  * Take this process's ownership lease on session `id` at `file` — the check
- * {@link SessionManager.moveTo} uses — or refuse while another live omp process
+ * {@link SessionManager.moveTo} uses — or refuse while another live continuum process
  * writes it.
  */
 function claimSessionOrRefuse(id: string, file: string, action: string): () => void {
@@ -278,7 +278,7 @@ async function writeArchiveAtomically(
 	target: string,
 	members: readonly (readonly [string, Archive.ArchiveMemberContent])[],
 ): Promise<void> {
-	const { writeArchive }: typeof Archive = require("@oh-my-pi/pi-utils/ar");
+	const { writeArchive }: typeof Archive = require("@swcstudio/continuum-utils/ar");
 	const staging = `${target}.${Snowflake.next()}.tmp`;
 	try {
 		await writeArchive(staging, "tar", members);
@@ -291,7 +291,7 @@ async function writeArchiveAtomically(
 
 /**
  * Pack `sessionFile` with its artifacts and referenced blobs into the tar
- * `outPath` (written atomically). Refuses a session another live omp process
+ * `outPath` (written atomically). Refuses a session another live continuum process
  * is writing; the ownership lease is held while the files are read.
  */
 export async function packSession(sessionFile: string, outPath: string): Promise<PackSessionResult> {
@@ -318,7 +318,7 @@ export async function packSession(sessionFile: string, outPath: string): Promise
 			version: SESSION_ARCHIVE_VERSION,
 			id,
 			cwd: header.cwd,
-			omp: VERSION,
+			continuum: VERSION,
 		};
 		const members: (readonly [string, Archive.ArchiveMemberContent])[] = [
 			[MANIFEST_MEMBER, `${JSON.stringify(manifest, null, 2)}\n`],
@@ -384,7 +384,10 @@ function parseManifest(bytes: Uint8Array, archive: string): SessionArchiveManife
 	if (!isRecord(value)) {
 		throw new SessionTransferError(`Bad session archive ${archive}: manifest.json is not an object.`);
 	}
-	const { version, id, cwd, omp } = value;
+	const { version, id, cwd } = value;
+	// Archives packed by releases under the earlier name carry their version as `omp`. rename:keep
+	const legacyVersion = value.omp; // rename:keep
+	const continuum = value.continuum ?? legacyVersion;
 	if (typeof version !== "number") {
 		throw new SessionTransferError(`Bad session archive ${archive}: manifest.json has no version.`);
 	}
@@ -394,10 +397,12 @@ function parseManifest(bytes: Uint8Array, archive: string): SessionArchiveManife
 			`Unsupported session archive version ${version} in ${archive}: Continuum ${VERSION} reads version ${SESSION_ARCHIVE_VERSION}.${hint}`,
 		);
 	}
-	if (typeof id !== "string" || typeof cwd !== "string" || typeof omp !== "string") {
-		throw new SessionTransferError(`Bad session archive ${archive}: manifest.json needs string id, cwd, and omp.`);
+	if (typeof id !== "string" || typeof cwd !== "string" || typeof continuum !== "string") {
+		throw new SessionTransferError(
+			`Bad session archive ${archive}: manifest.json needs string id, cwd, and continuum.`,
+		);
 	}
-	return { version, id, cwd, omp };
+	return { version, id, cwd, continuum };
 }
 
 /**
@@ -410,7 +415,7 @@ async function readSessionArchive(archive: string): Promise<SessionArchiveConten
 		readArchiveEntries,
 		ArchiveError,
 		formatArchivePathForError,
-	}: typeof Archive = require("@oh-my-pi/pi-utils/ar");
+	}: typeof Archive = require("@swcstudio/continuum-utils/ar");
 	let members: Map<string, Uint8Array>;
 	try {
 		members = await readArchiveEntries(
@@ -624,7 +629,7 @@ export async function unpackSession(archivePath: string, options: UnpackSessionO
 		await blobStore.put(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), { hash });
 	});
 
-	const staging = await TempDir.create("omp-session-unpack-");
+	const staging = await TempDir.create("continuum-session-unpack-");
 	try {
 		const stagedFile = staging.join(`${header.timestamp.replace(/[^\w-]/g, "-")}_${id}.jsonl`);
 		await Bun.write(stagedFile, contents.journal);
@@ -688,7 +693,7 @@ export async function unpackSession(archivePath: string, options: UnpackSessionO
 
 /**
  * Append a `departed` marker to `sessionFile`: the session moved to `label`
- * and this copy is stale. Refuses a session another live omp process writes.
+ * and this copy is stale. Refuses a session another live continuum process writes.
  */
 export async function markSessionMoved(sessionFile: string, label: string): Promise<void> {
 	const target = path.resolve(sessionFile);

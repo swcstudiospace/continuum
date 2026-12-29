@@ -7,12 +7,12 @@
  * PgUp/PgDn page the inspector (when it overflows), the expand key expands
  * it, typing searches, Esc clears the search then closes, Ctrl+C closes.
  */
-import type { Accessor } from "@oh-my-pi/pi-tui";
-import { signal } from "@oh-my-pi/pi-tui";
-import type { MouseEvent } from "@oh-my-pi/pi-tui/driver/contract";
-import { tabAt } from "@oh-my-pi/pi-tui/term/painters/tabs";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { Accessor } from "@swcstudio/continuum-tui";
+import { signal } from "@swcstudio/continuum-tui";
+import type { MouseEvent } from "@swcstudio/continuum-tui/driver/contract";
+import { tabAt } from "@swcstudio/continuum-tui/term/painters/tabs";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { logger } from "@swcstudio/continuum-utils";
 import type {
 	ExtensionDashboardRuntime,
 	ExtensionToggleBlocks,
@@ -32,7 +32,7 @@ import {
 } from "./extensions-data";
 import { appInterruptKeys, matchesAppInterrupt, selectKeyId } from "../../../config/keybindings/matchers";
 import { canonicalKeyId } from "../../../config/keybindings/key-id";
-import { BREAK, each, eachAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, eachAsync, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export type { ExtensionDashboardRuntime };
 

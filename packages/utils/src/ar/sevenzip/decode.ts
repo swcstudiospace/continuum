@@ -5,7 +5,7 @@ import { ArchiveError } from "../error";
 import type { ArchiveLimits } from "../limits";
 import { assertInMemorySize } from "../limits";
 import type { ByteSource } from "../source";
-import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** One 7z coder and its global folder-stream coordinates. */
 export interface SevenZipCoder {

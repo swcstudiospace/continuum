@@ -417,7 +417,7 @@ const WRAPPER_VALUE_OPTIONS: &[&str] = &[
 /// the space-separated values of value-taking options (see
 /// [`WRAPPER_VALUE_OPTIONS`]). Inline `--opt=value` flags are skipped whole.
 fn next_command_word<'a>(tokens: &mut impl Iterator<Item = &'a str>) -> Option<&'a str> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match tokens.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match tokens.next() {
 		Some(tok) => {
 			if !tok.starts_with('-') {
 				return Some(std::ops::ControlFlow::Break(Some(tok)));

@@ -1,5 +1,5 @@
 /**
- * Routing tests for `omp plugin install <local-path>` (#1945): local paths go
+ * Routing tests for `continuum plugin install <local-path>` (#1945): local paths go
  * through `PluginManager.link` (symlink + lockfile entry), never the npm
  * `install` path that produced `Invalid package name: .`.
  *
@@ -8,10 +8,10 @@
 import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { runPluginCommand } from "@oh-my-pi/pi-coding-agent/cli/plugin-cli";
-import { PluginManager } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/manager";
-import { MarketplaceManager } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/marketplace";
-import type { InstalledPlugin } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/types";
+import { runPluginCommand } from "@swcstudio/continuum-coding-agent/cli/plugin-cli";
+import { PluginManager } from "@swcstudio/continuum-coding-agent/extensibility/plugins/manager";
+import { MarketplaceManager } from "@swcstudio/continuum-coding-agent/extensibility/plugins/marketplace";
+import type { InstalledPlugin } from "@swcstudio/continuum-coding-agent/extensibility/plugins/types";
 import { usePluginEnv, writeManifest } from "./helpers/tcodingagen39-plugin-install";
 
 const FAKE_INSTALLED: InstalledPlugin = {
@@ -35,7 +35,7 @@ describe("runPluginCommand({ action: 'install', args: [<local>] })", () => {
 	): Promise<string> {
 		await Bun.write(
 			path.join(dir, "package.json"),
-			JSON.stringify({ name, version, omp: { extensions: ["./src/extension.ts"] } }),
+			JSON.stringify({ name, version, continuum: { extensions: ["./src/extension.ts"] } }),
 		);
 		return dir;
 	}
@@ -106,7 +106,7 @@ describe("runPluginCommand({ action: 'install', args: [<local>] })", () => {
 	});
 
 	test("uninstall removes a linked scoped plugin from node_modules", async () => {
-		const name = "@getpipher/omp-statusline";
+		const name = "@getpipher/continuum-statusline";
 		const manager = new PluginManager(env.root);
 
 		await manager.link(await createLocalPlugin(name));

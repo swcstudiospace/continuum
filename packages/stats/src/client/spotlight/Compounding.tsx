@@ -1,4 +1,4 @@
-import { format } from "@oh-my-pi/pi-utils/dates";
+import { format } from "@swcstudio/continuum-utils/dates";
 import { useMemo, useState } from "react";
 import { getSpotlightSessionContext } from "../api";
 import { Chart, type ChartSeries, Legend, type SlotMarker } from "../charts";
@@ -7,7 +7,7 @@ import { useQuery } from "../data/query";
 import type { SpotlightDashboardStats, SpotlightSessionContext, SpotlightSessionSummary } from "../types";
 import { Badge, Card, ChartSkeleton, EmptyState, ErrorState } from "../ui";
 import { formatShare, formatSignedCompact, formatSignedCost } from "./meta";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export interface CompoundingProps {
 	stats: SpotlightDashboardStats;

@@ -124,7 +124,7 @@ pub(super) fn bring_to_current_space(id: &str) -> CoreResult<()> {
 		// the function is runtime-resolved with its void-returning native ABI.
 		unsafe { (spi.move_windows)(connection, windows.as_opaque(), current) };
 		let deadline = Instant::now() + Duration::from_millis(1200);
-		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<()>> {
+		continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<()>> {
 			control::check()?;
 			verify_owner(spi, connection, wid, pid)?;
 			let observed = memberships(spi, connection, windows.as_opaque())?;
@@ -190,7 +190,7 @@ fn on_another_space(
 	shown: &[u64],
 	memberships: impl IntoIterator<Item = Option<Vec<u64>>>,
 ) -> Option<bool> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(memberships),
 		|spaces| -> Option<std::ops::ControlFlow<_>> {
 			let spaces = spaces?;
@@ -321,8 +321,9 @@ fn display_spaces(spi: &SpaceSpi, connection: i32) -> CoreResult<Vec<(String, u6
 	// SAFETY: The live connection is the only argument to this Copy-rule API.
 	let displays = retain_array(unsafe { (spi.copy_displays)(connection) }, "managed displays")?;
 	let mut result = Vec::with_capacity(displays.len());
-	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::try_each(displays.iter(), |display| -> CoreResult<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
+		displays.iter(),
+		|display| -> CoreResult<std::ops::ControlFlow<_>> {
 			let display = display
 				.downcast_ref::<CFString>()
 				.ok_or_else(|| denied("WindowServer returned malformed managed displays"))?;
@@ -336,7 +337,8 @@ fn display_spaces(spi: &SpaceSpi, connection: i32) -> CoreResult<Vec<(String, u6
 			}
 			result.push((display.to_string(), space));
 			Ok(std::ops::ControlFlow::Continue(()))
-		})? {
+		},
+	)? {
 		return value;
 	}
 	if result.is_empty() {

@@ -36,7 +36,7 @@ use std::{
 
 use clap::{Arg, ArgAction, ArgMatches, Command, builder::ValueParser};
 use jiff::tz::TimeZone;
-use omp_vfs::{FileKind, FileTime, Metadata};
+use continuum_vfs::{FileKind, FileTime, Metadata};
 
 use self::{
 	elf::{ElfLimits, ReadAt},
@@ -330,14 +330,14 @@ impl Opts {
 }
 
 /// Positional reads of an open file.
-struct FileSource<'f>(&'f omp_vfs::File);
+struct FileSource<'f>(&'f continuum_vfs::File);
 
 impl ReadAt for FileSource<'_> {
 	fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
 		let mut file = self.0;
 		file.seek(SeekFrom::Start(offset))?;
 		let mut filled = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(filled < buf.len()) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -369,7 +369,7 @@ impl ReadAt for MemorySource<'_> {
 
 /// The end of a regular file, read the first time a rule asks for it.
 struct FileTail<'f> {
-	file:     &'f omp_vfs::File,
+	file:     &'f continuum_vfs::File,
 	size:     u64,
 	/// The head buffer, which is the tail too when it holds the whole file.
 	head:     &'f [u8],
@@ -408,7 +408,7 @@ struct Scan<'s> {
 /// The bytes of `text` up to its trailing NULs, keeping at least one byte.
 fn trim_nuls(text: &[u8]) -> &[u8] {
 	let mut len = text.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(len > 1 && text[len - 1] == 0) {
 			return Some(());
 		}
@@ -1181,7 +1181,7 @@ impl Scan<'_> {
 /// directory in name order.
 fn read_magic_files(host: &Host, list: &OsStr) -> io::Result<Vec<Vec<u8>>> {
 	let mut sources = Vec::new();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(os_bytes_lossy(list).split(|&c| c == b':'), |entry| -> io::Result<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(os_bytes_lossy(list).split(|&c| c == b':'), |entry| -> io::Result<std::ops::ControlFlow<_>> {
 		let path = host.resolve(&*String::from_utf8_lossy(entry));
 		let mut files = Vec::new();
 		if host.fs().is_dir(&path) {
@@ -1197,7 +1197,7 @@ fn read_magic_files(host: &Host, list: &OsStr) -> io::Result<Vec<Vec<u8>>> {
 		} else {
 			files.push(path);
 		}
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(files), |file| -> io::Result<std::ops::ControlFlow<_>> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(files), |file| -> io::Result<std::ops::ControlFlow<_>> {
 			let source = host.fs().read(&file)?;
 			// A compiled database starts with the magic number.
 			if source.starts_with(&0xF11E_041Cu32.to_le_bytes()) || source.starts_with(&0xF11E_041Cu32.to_be_bytes()) {

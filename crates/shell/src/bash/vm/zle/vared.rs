@@ -332,7 +332,7 @@ fn split_quoted(s: &[u8], sep: &[u8]) -> Vec<BString> {
 	let mut cur = BString::default();
 	let mut have = false;
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}

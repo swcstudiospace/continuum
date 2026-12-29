@@ -1,8 +1,8 @@
     (function() {
       'use strict';
 
-      const marked = new globalThis.ompMarkdown.Marked();
-      const compactionEntryLabel = globalThis.ompCompactionEntryLabel;
+      const marked = new globalThis.continuumMarkdown.Marked();
+      const compactionEntryLabel = globalThis.continuumCompactionEntryLabel;
       const THEME_STORAGE_KEY = 'omp-export-theme';
       const themeSelect = document.getElementById('theme-select');
       let themePreference = 'auto';
@@ -30,7 +30,7 @@
       //
       // Two boot paths share this template:
       //  - Static export: session JSON rides base64-embedded in #session-data.
-      //  - Share viewer: share-loader.js sets `window.__OMP_SESSION_DATA__` to
+      //  - Share viewer: share-loader.js sets `window.__CONTINUUM_SESSION_DATA__` to
       //    a promise resolving to the session JSON (fetched + decrypted).
       // The entire app lives in bootSession(); its body keeps the original
       // one-level indentation to avoid a whole-file reindent.
@@ -566,8 +566,8 @@
       }
 
       /**
-       * Split an OMP interleaved assistant into sidebar text/tool rows.
-       * Pi stores those continuations as separate entries; OMP keeps one
+       * Split an CONTINUUM interleaved assistant into sidebar text/tool rows.
+       * Pi stores those continuations as separate entries; CONTINUUM keeps one
        * content array. Do not mutate session entries or parentIds.
        */
       function buildInterleavedAssistantRows(flatNode, toolResultNodes, includeTools) {
@@ -898,13 +898,13 @@
       // TOOL CALL RENDERING
       // ============================================================
       //
-      // Tool calls use the hosted viewer's <omp-tool-view> web component,
+      // Tool calls use the hosted viewer's <continuum-tool-view> web component,
       // shared with collab-web.
       // Payloads are handed over via a global store keyed by data-key, which
       // survives innerHTML serialization and cloneNode round trips.
 
       const TOOL_VIEW_DATA = new Map();
-      globalThis.__OMP_TOOL_VIEW_DATA = TOOL_VIEW_DATA;
+      globalThis.__CONTINUUM_TOOL_VIEW_DATA = TOOL_VIEW_DATA;
       let toolViewSeq = 0;
 
       function renderToolCall(call, sctx, blockId) {
@@ -920,7 +920,7 @@
             openAgent: (id) => openSubSession(joinKey(sctx.prefix, id)),
           },
         });
-        return '<omp-tool-view class="tool-execution ' + statusClass + '" id="' + blockId + '" data-key="' + key + '" open></omp-tool-view>';
+        return '<continuum-tool-view class="tool-execution ' + statusClass + '" id="' + blockId + '" data-key="' + key + '" open></continuum-tool-view>';
       }
 
       // Session destinations share the transcript tree and renderer. Only one
@@ -1692,7 +1692,7 @@
       // Keyboard shortcuts
       document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
-          if (e.defaultPrevented || e.composedPath().some(node => node.tagName === 'OMP-SESSION-TRACE')) return;
+          if (e.defaultPrevented || e.composedPath().some(node => node.tagName === 'CONTINUUM-SESSION-TRACE')) return;
           if (e.target?.matches('input, textarea, [contenteditable="true"]')) return;
           if (currentView === 'trace' || timelineOpen) {
             setView('transcript');
@@ -1712,7 +1712,7 @@
           // so the chord can't fire on a user's letter input. Avoid Ctrl/Cmd-based
           // chords entirely — every major browser reserves Ctrl+T (new tab) and
           // Ctrl+O (open file), so the shortcut would never reach the page.
-          if (e.defaultPrevented || e.composedPath().some(node => node.tagName === 'OMP-SESSION-TRACE')) return;
+          if (e.defaultPrevented || e.composedPath().some(node => node.tagName === 'CONTINUUM-SESSION-TRACE')) return;
           const t = e.target;
           const editable =
             t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
@@ -1727,7 +1727,7 @@
       // The same embedded snapshot drives both transcript navigation and trace inspection.
       const tracePanel = document.getElementById('trace-panel');
       const traceBody = document.getElementById('trace-body');
-      const traceElement = document.querySelector('omp-session-trace');
+      const traceElement = document.querySelector('continuum-session-trace');
       const timelineToggle = document.getElementById('timeline-toggle');
       const traceExpand = document.getElementById('trace-expand');
       let currentView = 'transcript';
@@ -1789,7 +1789,7 @@
         messages.appendChild(div);
       }
 
-      const pending = window.__OMP_SESSION_DATA__;
+      const pending = window.__CONTINUUM_SESSION_DATA__;
       if (pending && typeof pending.then === 'function') {
         pending.then(bootSession, showLoadError);
       } else {

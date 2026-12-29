@@ -279,10 +279,10 @@ pub(crate) fn physical_key(value: &str) -> CoreResult<PhysicalKey> {
 
 pub fn parse_keys(keys: &[String]) -> CoreResult<Vec<KeyName>> {
 	let mut parsed = Vec::new();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(keys),
 		|keypress| -> CoreResult<std::ops::ControlFlow<_>> {
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 				keypress.split('+'),
 				|component| -> CoreResult<std::ops::ControlFlow<_>> {
 					if component.trim().is_empty() {

@@ -2,8 +2,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { isContextOverflow } from "@oh-my-pi/pi-ai/error";
+import { type } from "@swcstudio/continuum-schema";
+import { isContextOverflow } from "@swcstudio/continuum-ai/error";
 import {
 	buildGitLabDuoWorkflowApprovalStartRequest,
 	buildGitLabDuoWorkflowCreateBody,
@@ -27,8 +27,8 @@ import {
 	runGitLabDuoWorkflowSocket,
 	streamGitLabDuoWorkflow,
 	traceGitLabDuoWorkflow,
-} from "@oh-my-pi/pi-ai/providers/gitlab-duo-workflow";
-import { configureCredentialRedaction } from "@oh-my-pi/pi-ai/providers/transform-messages";
+} from "@swcstudio/continuum-ai/providers/gitlab-duo-workflow";
+import { configureCredentialRedaction } from "@swcstudio/continuum-ai/providers/transform-messages";
 import type {
 	AssistantMessage,
 	Context,
@@ -38,11 +38,11 @@ import type {
 	ProviderSessionState,
 	Tool,
 	ToolResultMessage,
-} from "@oh-my-pi/pi-ai/types";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { validateToolArguments } from "@oh-my-pi/pi-ai/utils/validation";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { extractHttpStatusFromError } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/types";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { validateToolArguments } from "@swcstudio/continuum-ai/utils/validation";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { extractHttpStatusFromError } from "@swcstudio/continuum-utils";
 import { withEnv } from "./helpers";
 
 beforeAll(() => configureCredentialRedaction(true));
@@ -147,7 +147,7 @@ function checkpoint(status: string, uiChatLog: unknown[], extra: Record<string, 
 function mcpRead(requestID: string | undefined, args: string | Record<string, unknown> = { path: "src/index.ts" }) {
 	return {
 		...(requestID ? { requestID } : {}),
-		runMCPTool: { name: "mcp__omp__read", args: typeof args === "string" ? args : JSON.stringify(args) },
+		runMCPTool: { name: "mcp__continuum__read", args: typeof args === "string" ? args : JSON.stringify(args) },
 	};
 }
 
@@ -402,14 +402,14 @@ describe("GitLab Duo Workflow provider protocol", () => {
 		).toBe("wss://duo-workflow-svc.runway.gitlab.net/");
 	});
 
-	it("advertises OMP tools under their bare names with the official GitLab MCP schema", () => {
+	it("advertises CONTINUUM tools under their bare names with the official GitLab MCP schema", () => {
 		const mcpTools = buildGitLabDuoWorkflowMcpTools([...nativeTools, editTool]);
-		// The server matches tool calls under the exact wire name, so it must equal OMP's bare name.
+		// The server matches tool calls under the exact wire name, so it must equal CONTINUUM's bare name.
 		expect(mcpTools.map(tool => tool.name)).toEqual(["read", "write", "grep", "glob", "bash", "lsp", "todo", "edit"]);
 		expect(mcpTools[0]).toMatchObject({
 			name: "read",
 			originalToolName: "read",
-			serverName: "omp",
+			serverName: "continuum",
 			isApproved: true,
 		});
 		expect(JSON.parse(mcpTools[0]?.inputSchema ?? "")).toMatchObject({ type: "object" });
@@ -435,9 +435,9 @@ describe("GitLab Duo Workflow provider protocol", () => {
 		expect(payload.preapproved_tools).toEqual(payload.mcpTools.map(tool => tool.name));
 	});
 
-	it("always emits an inline flowConfig carrying the OMP system prompt with reasoning events", () => {
+	it("always emits an inline flowConfig carrying the CONTINUUM system prompt with reasoning events", () => {
 		const payload = buildGitLabDuoWorkflowStartRequest("workflow-1", model, {
-			systemPrompt: ["OMP authoritative operating rules. Bridge the local tools."],
+			systemPrompt: ["CONTINUUM authoritative operating rules. Bridge the local tools."],
 			messages: context.messages,
 		});
 		expect(payload.flowConfigSchemaVersion).toBe("v1");
@@ -451,7 +451,7 @@ describe("GitLab Duo Workflow provider protocol", () => {
 		expect(agentComponent?.ui_log_events).toContain("on_agent_reasoning");
 		const prompt = flow?.prompts.find(entry => entry.prompt_id === agentComponent?.prompt_id);
 		expect(prompt?.unit_primitives).toEqual(["duo_agent_platform"]);
-		expect(prompt?.prompt_template.system).toContain("OMP authoritative operating rules.");
+		expect(prompt?.prompt_template.system).toContain("CONTINUUM authoritative operating rules.");
 		expect(prompt?.prompt_template.user).toBe("{{goal}}");
 		// A single-turn goal has no ChatML markers, so the history note is not appended.
 		expect(prompt?.prompt_template.system).not.toContain("written as a plain-text log");
@@ -499,7 +499,7 @@ describe("GitLab Duo Workflow provider protocol", () => {
 		const patToken = `${"glpat"}-abcdefgh12345678ijkl`;
 		const sessionCookie = "_gitlab_session=0123456789abcdef0123456789abcdef";
 		const payload = buildGitLabDuoWorkflowStartRequest("workflow-1", model, {
-			systemPrompt: [`OMP system instructions: preserve the local tool bridge. token ${patToken}`],
+			systemPrompt: [`CONTINUUM system instructions: preserve the local tool bridge. token ${patToken}`],
 			messages: [
 				{
 					role: "user",
@@ -509,7 +509,7 @@ describe("GitLab Duo Workflow provider protocol", () => {
 				assistant(
 					[
 						{ type: "text", text: `Assistant answer. token ${patToken}` },
-						// `i` is the OMP-internal intent field: it must be stripped from replayed args.
+						// `i` is the CONTINUUM-internal intent field: it must be stripped from replayed args.
 						{
 							type: "toolCall",
 							id: "call-1",
@@ -531,7 +531,7 @@ describe("GitLab Duo Workflow provider protocol", () => {
 			"<client_prompt_envelope>",
 			"<instructions>",
 			"<conversation>",
-			"OMP system instructions",
+			"CONTINUUM system instructions",
 		]) {
 			expect(goal).not.toContain(absent);
 		}
@@ -542,7 +542,7 @@ describe("GitLab Duo Workflow provider protocol", () => {
 		expect(goal).toContain("Latest user request.");
 		expect(goal.trimEnd().endsWith("<|im_end|>")).toBe(true);
 		// Calls render as a past-tense `<ran NAME>{args}</ran>` record linked to the next
-		// `<ran:result>` turn by adjacency, so the OMP-internal call id is omitted.
+		// `<ran:result>` turn by adjacency, so the CONTINUUM-internal call id is omitted.
 		expect(goal).toContain('<ran read>{"path":"src/main.ts"}</ran>');
 		expect(goal).not.toContain("Reading main");
 		expect(goal).not.toContain("<tool_call>");
@@ -556,7 +556,7 @@ describe("GitLab Duo Workflow provider protocol", () => {
 		expect(goal).not.toContain("[REDACTED]");
 
 		const system = payload.flowConfig?.prompts[0]?.prompt_template.system;
-		expect(system).toContain("OMP system instructions: preserve the local tool bridge.");
+		expect(system).toContain("CONTINUUM system instructions: preserve the local tool bridge.");
 		expect(system).not.toContain(patToken);
 		expect(system).toContain("[gitlab_token_redacted]");
 	});
@@ -1139,7 +1139,7 @@ describe("GitLab Duo Workflow WebSocket state machine", () => {
 		const { output, stream, run } = runSocket([
 			checkpoint("CREATED", [
 				question,
-				{ message_type: "request", content: "Read src/index.ts", tool_info: { name: "mcp__omp__read" } },
+				{ message_type: "request", content: "Read src/index.ts", tool_info: { name: "mcp__continuum__read" } },
 				agent("Draft"),
 			]),
 			checkpoint("CREATED", [question]),
@@ -1166,8 +1166,8 @@ describe("GitLab Duo Workflow WebSocket state machine", () => {
 
 	it("streams batched ui_chat_log entries in order with per-entry agent deltas", async () => {
 		const toolEntries = [
-			{ message_type: "request", content: "Read src/index.ts", tool_info: { name: "mcp__omp__read" } },
-			{ message_type: "tool", content: "file text", tool_info: { name: "mcp__omp__read" } },
+			{ message_type: "request", content: "Read src/index.ts", tool_info: { name: "mcp__continuum__read" } },
+			{ message_type: "tool", content: "file text", tool_info: { name: "mcp__continuum__read" } },
 		];
 		const first = agent("I'll inspect the file first.");
 		const { output, stream, run } = runSocket([
@@ -1309,8 +1309,8 @@ describe("GitLab Duo Workflow WebSocket state machine", () => {
 			checkpoint("INPUT_REQUIRED", [
 				{ message_type: "agent", message_sub_type: "reasoning", content: "I will inspect first." },
 				agent("Found the target. Reading it now."),
-				{ message_type: "request", content: "Read README.md", tool_info: { name: "mcp__omp__read" } },
-				{ message_type: "tool", content: "README text", tool_info: { name: "mcp__omp__read" } },
+				{ message_type: "request", content: "Read README.md", tool_info: { name: "mcp__continuum__read" } },
+				{ message_type: "tool", content: "README text", tool_info: { name: "mcp__continuum__read" } },
 				agent("Final answer."),
 			]),
 		]);

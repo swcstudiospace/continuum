@@ -2,17 +2,17 @@ import { sseResponse, toolResult as replayedToolResult } from "./helpers/tai8";
 import { assistant as replayedAssistant } from "./helpers/tai7";
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-storage";
+import { type } from "@swcstudio/continuum-schema";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai/auth-storage";
 import {
 	buildParams,
 	mapOpenAIResponsesToolChoiceForTools,
 	streamOpenAIResponses,
-} from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry/registry";
-import type { Context, FetchImpl, Tool, ToolChoice } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { seedModels } from "@oh-my-pi/pi-catalog/compat/providers";
+} from "@swcstudio/continuum-ai/providers/openai-responses";
+import { getProviderDefinition } from "@swcstudio/continuum-ai/registry/registry";
+import type { Context, FetchImpl, Tool, ToolChoice } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { seedModels } from "@swcstudio/continuum-catalog/compat/providers";
 
 const encodedMuseCredential = JSON.stringify({
 	oauthAccessToken: "meta-account-access",
@@ -90,7 +90,7 @@ describe("Muse Code provider", () => {
 		// 2026-11-03: a subscription key answers 403 `client_attestation_denied`
 		// when the declared tools include `bash`, `web_search` and other reserved
 		// exact names; the same tools prefixed with `_` are accepted.
-		// api.meta.ai also rejects tool names over 64 characters (#9130), and omp
+		// api.meta.ai also rejects tool names over 64 characters (#9130), and continuum
 		// caps MCP names at exactly 64, so such a name must go out unprefixed.
 		const mcpName = "mcp__long_server_name_tool_name_tool_name_tool_name_too_139vuzq6";
 		const tools: Tool[] = [
@@ -115,7 +115,7 @@ describe("Muse Code provider", () => {
 						toolName: "bash",
 						timestamp: 3,
 					}),
-					{ role: "user", content: "search for omp", timestamp: 4 },
+					{ role: "user", content: "search for continuum", timestamp: 4 },
 				],
 			};
 			const searchName = provider === "muse-code" ? "_web_search" : "web_search";
@@ -132,7 +132,7 @@ describe("Muse Code provider", () => {
 						{
 							type: "response.output_item.done",
 							output_index: outputIndex,
-							item: { ...call, arguments: '{"query":"omp"}', status: "completed" },
+							item: { ...call, arguments: '{"query":"continuum"}', status: "completed" },
 						},
 					]),
 					{ type: "response.completed", response: { id: "resp_1", status: "completed", output: [] } },
@@ -150,8 +150,8 @@ describe("Muse Code provider", () => {
 				`${prefix}bash`,
 			]);
 			expect(result.content).toMatchObject([
-				{ type: "toolCall", name: "web_search", arguments: { query: "omp" } },
-				{ type: "toolCall", name: mcpName, arguments: { query: "omp" } },
+				{ type: "toolCall", name: "web_search", arguments: { query: "continuum" } },
+				{ type: "toolCall", name: mcpName, arguments: { query: "continuum" } },
 			]);
 		}
 	});

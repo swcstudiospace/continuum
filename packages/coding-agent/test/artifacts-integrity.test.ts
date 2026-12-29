@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as fsPromises from "node:fs/promises";
-import { ArtifactManager, writeArtifact } from "@oh-my-pi/pi-coding-agent/session/artifacts";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { ArtifactManager, writeArtifact } from "@swcstudio/continuum-coding-agent/session/artifacts";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -15,7 +15,7 @@ function injectShortWrite() {
 }
 
 it("rejects a short write instead of publishing an unreadable spill ID", async () => {
-	using dir = TempDir.createSync("omp-artifact-");
+	using dir = TempDir.createSync("continuum-artifact-");
 	const manager = new ArtifactManager(dir.path(), null);
 	const write = injectShortWrite();
 	try {
@@ -30,7 +30,7 @@ it.each([
 	["existing file", true, false],
 	["existing file when cleanup also fails", true, true],
 ])("a short write preserves the destination (%s)", async (_case, seeded, cleanupFails) => {
-	using dir = TempDir.createSync("omp-artifact-");
+	using dir = TempDir.createSync("continuum-artifact-");
 	const dest = dir.join("Worker.md");
 	if (seeded) await writeArtifact(dest, "original valid report");
 	const write = injectShortWrite();
@@ -48,7 +48,7 @@ it.each([
 });
 
 it("replaces an existing artifact when Windows rejects rename-over-target", async () => {
-	using dir = TempDir.createSync("omp-artifact-");
+	using dir = TempDir.createSync("continuum-artifact-");
 	const dest = dir.join("Worker.md");
 	await writeArtifact(dest, "original report");
 	const rename = fs.promises.rename.bind(fs.promises);

@@ -5,7 +5,7 @@
  * commands do not inherit the image `Env`, so the runner re-applies both.
  */
 import type { GuestArch } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Runtime defaults of one image for one platform. */
 export interface ImageConfig {

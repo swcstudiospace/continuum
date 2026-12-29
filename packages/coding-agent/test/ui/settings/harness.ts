@@ -1,9 +1,9 @@
-import { batch, type KeyEvent, type Signal, signal, type UiEvent, type UiNode } from "@oh-my-pi/pi-tui";
-import { bubbleEvent, bubbleKey, keypathOf, pathTo } from "@oh-my-pi/pi-tui/dispatch";
-import { decodeKey } from "@oh-my-pi/pi-tui/driver/input/keys";
-import { decodeMouse } from "@oh-my-pi/pi-tui/driver/input/mouse";
-import { type PaintEnvironment, paintNode } from "@oh-my-pi/pi-tui/term/paint";
-import { type WidgetContext, widgetFor, widgetState } from "@oh-my-pi/pi-tui/term/widgets";
+import { batch, type KeyEvent, type Signal, signal, type UiEvent, type UiNode } from "@swcstudio/continuum-tui";
+import { bubbleEvent, bubbleKey, keypathOf, pathTo } from "@swcstudio/continuum-tui/dispatch";
+import { decodeKey } from "@swcstudio/continuum-tui/driver/input/keys";
+import { decodeMouse } from "@swcstudio/continuum-tui/driver/input/mouse";
+import { type PaintEnvironment, paintNode } from "@swcstudio/continuum-tui/term/paint";
+import { type WidgetContext, widgetFor, widgetState } from "@swcstudio/continuum-tui/term/widgets";
 
 /** A screen under test: its root node. */
 export interface Driven {

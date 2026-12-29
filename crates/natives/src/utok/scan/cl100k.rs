@@ -57,7 +57,7 @@ fn word<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 		pos
 	};
 	let mut i = start;
-	omp_continuum::unfold(|| match decode_at(units, i) {
+	continuum_kernel::unfold(|| match decode_at(units, i) {
 		Some((c, n)) => {
 			if !cls::is_letter(c) {
 				return Some(());

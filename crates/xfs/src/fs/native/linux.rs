@@ -102,7 +102,7 @@ struct Statx {
 const _: () = assert!(size_of::<Statx>() == 256);
 
 pub(super) fn openat(dir: RawFd, path: *const c_char, flags: c_int) -> io::Result<OwnedFd> {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let extra = NOATIME.load(Ordering::Relaxed);
 		// SAFETY: `path` is a NUL-terminated string the caller keeps alive; the
 		// flags never include `O_CREAT`, so no mode argument is read.
@@ -130,7 +130,7 @@ pub(super) fn list(
 	out: &mut Listing,
 ) -> io::Result<()> {
 	let buf = aligned_buf(&mut s.buf, LIST_BUF);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		// SAFETY: `buf` is writable for its whole length.
 		let n = unsafe {
 			libc::syscall(libc::SYS_getdents64, c_long::from(dir), buf.as_mut_ptr(), buf.len())
@@ -148,7 +148,7 @@ pub(super) fn list(
 		}
 		let mut next = 0i64;
 		let mut off = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if off + DIRENT_NAME > n {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -208,7 +208,7 @@ fn statx(dir: RawFd, path: *const c_char, flags: c_int, mask: c_uint) -> Option<
 		return None;
 	}
 	let mut stx = MaybeUninit::<Statx>::zeroed();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		// SAFETY: `path` is NUL-terminated and `stx` is a valid out-pointer of
 		// the kernel's `struct statx` size.
 		let r = unsafe {
@@ -243,7 +243,7 @@ fn statx(dir: RawFd, path: *const c_char, flags: c_int, mask: c_uint) -> Option<
 /// `fstatat`, retrying `EINTR`.
 fn fstatat(dir: RawFd, path: *const c_char, flags: c_int) -> io::Result<libc::stat> {
 	let mut st = MaybeUninit::<libc::stat>::uninit();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		// SAFETY: `path` is NUL-terminated and `st` is a valid out-pointer.
 		if unsafe { libc::fstatat(dir, path, st.as_mut_ptr(), flags) } == 0 {
 			// SAFETY: `fstatat` succeeded and filled `st`.

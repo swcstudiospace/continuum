@@ -147,7 +147,7 @@ impl Deadline {
 	}
 
 	async fn wait(&self) {
-		omp_continuum::drive((), move |()| async move {
+		continuum_kernel::drive((), move |()| async move {
 			// Registered before reading the state, so a pause or resume between
 			// the read and the wait still wakes it.
 			let changed = self.changed.notified();

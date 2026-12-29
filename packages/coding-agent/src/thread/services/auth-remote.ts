@@ -45,8 +45,8 @@ import type {
 	UsageHeaderIngestOptions,
 	UsageProvider,
 	UsageReport,
-} from "@oh-my-pi/pi-ai";
-import { DEFAULT_USAGE_PROVIDERS } from "@oh-my-pi/pi-ai/usage/registry";
+} from "@swcstudio/continuum-ai";
+import { DEFAULT_USAGE_PROVIDERS } from "@swcstudio/continuum-ai/usage/registry";
 import {
 	type AnthropicSlowModeAvailability,
 	type AnthropicSlowModeEndReason,
@@ -66,7 +66,7 @@ import type {
 	SlowModeLanesProtocol,
 	WireSlowModeHookOptions,
 } from "./auth-protocol";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 type AuthRemote = RemoteObject<AuthStorageProtocol>;
 

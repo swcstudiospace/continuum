@@ -2,10 +2,10 @@ import {
 	Ellipsis,
 	truncateToWidth as nativeTruncateToWidth,
 	wrapTextWithAnsi as nativeWrapTextWithAnsi,
-} from "@oh-my-pi/pi-natives";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import { DEFAULT_TAB_WIDTH } from "@oh-my-pi/pi-utils";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-natives";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
+import { DEFAULT_TAB_WIDTH } from "@swcstudio/continuum-utils";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export { replaceTabs };
 

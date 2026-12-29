@@ -72,7 +72,7 @@ fn long(spelled: &str) -> Result<&'static str, String> {
 fn parse(argv: &[BString]) -> Parsed {
 	let (mut ctty, mut fork, mut wait) = (false, false, false);
 	let mut i = 1;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match argv.get(i) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match argv.get(i) {
 		Some(arg) => {
 			let arg = arg.to_str_lossy();
 			if arg == "--" {

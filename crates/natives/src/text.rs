@@ -42,7 +42,7 @@ pub enum Ellipsis {
 }
 
 fn build_utf16_string(mut data: Vec<u16>) -> Utf16String {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if data.last() != Some(&0) {
 			return Some(());
 		}
@@ -133,7 +133,7 @@ impl AnsiState {
 		}
 
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= params.len() {
 				return Some(());
 			}
@@ -367,7 +367,7 @@ const fn rgb_color(r: u32, g: u32, b: u32) -> ColorVal {
 /// skipped.
 #[inline]
 fn next_sgr_param_u16(params: &[u16], mut i: usize) -> (SgrParam, usize) {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < params.len() && params[i] == b';' as u16) {
 			return Some(());
 		}
@@ -387,7 +387,7 @@ fn next_sgr_param_u16(params: &[u16], mut i: usize) -> (SgrParam, usize) {
 			param.sub_count = field;
 		}
 	};
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= params.len() {
 			return Some(());
 		}
@@ -420,7 +420,7 @@ fn write_u32_u16(out: &mut Vec<u16>, mut val: u32) {
 		return;
 	}
 	let start = out.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if val == 0 {
 			return Some(());
 		}
@@ -588,7 +588,7 @@ fn osc66_meta_payload_u16(seq: &[u16]) -> Option<(&[u16], &[u16])> {
 	};
 
 	let mut sep = 5usize;
-	if omp_continuum::unfold(|| {
+	if continuum_kernel::unfold(|| {
 		if sep >= payload_end {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -612,7 +612,7 @@ fn parse_osc66_meta_u16(meta: &[u16]) -> (usize, Option<usize>) {
 	let mut part_start = 0usize;
 	let mut i = 0usize;
 
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i > meta.len() {
 			return Some(());
 		}
@@ -875,7 +875,7 @@ fn visible_width_u16_up_to(data: &[u16], limit: usize, tab_width: usize) -> (usi
 	let mut i = 0usize;
 	let len = data.len();
 
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if i >= len {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -897,7 +897,7 @@ fn visible_width_u16_up_to(data: &[u16], limit: usize, tab_width: usize) -> (usi
 
 		let start = i;
 		let mut is_ascii = true;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i < len && data[i] != ESC) {
 				return Some(());
 			}
@@ -963,7 +963,7 @@ where
 	let mut current_col = 0usize;
 	let mut i = 0usize;
 
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < data.len() && current_col < end_col) {
 			return Some(());
 		}
@@ -971,7 +971,7 @@ where
 		let mut is_ascii = data[i] <= 0x7f;
 		i += 1;
 		if is_ascii {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(i < data.len() && data[i] <= 0x7f) {
 					return Some(());
 				}
@@ -989,7 +989,7 @@ where
 			}
 		}
 		if !is_ascii {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(i < data.len() && data[i] > 0x7f) {
 					return Some(());
 				}
@@ -1096,7 +1096,7 @@ fn write_line_end_reset(state: &WrapState, out: &mut Vec<u16>) {
 
 fn update_state_from_text(data: &[u16], state: &mut WrapState) {
 	let mut i = 0usize;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= data.len() {
 			return Some(());
 		}
@@ -1114,7 +1114,7 @@ fn update_state_from_text(data: &[u16], state: &mut WrapState) {
 
 fn token_is_whitespace(token: &[u16]) -> bool {
 	let mut i = 0usize;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if i >= token.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -1142,7 +1142,7 @@ fn token_is_whitespace(token: &[u16]) -> bool {
 }
 
 fn trim_end_spaces_in_place(line: &mut Vec<u16>) {
-	omp_continuum::unfold(|| match line.last() {
+	continuum_kernel::unfold(|| match line.last() {
 		Some(&last) => {
 			if last == b' ' as u16 {
 				line.pop();
@@ -1346,7 +1346,7 @@ fn split_into_tokens_with_ansi(line: &[u16], tab_width: usize) -> LineTokens {
 	let mut splitter = TokenSplitter::with_capacity(line.len());
 	let mut i = 0usize;
 
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= line.len() {
 			return Some(());
 		}
@@ -1362,7 +1362,7 @@ fn split_into_tokens_with_ansi(line: &[u16], tab_width: usize) -> LineTokens {
 		// the run as ordinary content.
 		let start = i;
 		let mut is_ascii = true;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i < line.len() && !(line[i] == ESC && ansi_seq_len_u16(line, i).is_some())) {
 				return Some(());
 			}
@@ -1400,7 +1400,7 @@ fn break_long_word(
 	let mut current_width = 0usize;
 	let mut i = 0usize;
 
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= word.len() {
 			return Some(());
 		}
@@ -1437,7 +1437,7 @@ fn break_long_word(
 		}
 		let start = i;
 		let mut is_ascii = true;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i < word.len() && word[i] != ESC) {
 				return Some(());
 			}
@@ -1701,7 +1701,7 @@ fn truncate_to_width_impl<'env>(
 
 	let mut saw_sgr = false;
 
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= text_len {
 			return Some(());
 		}
@@ -1749,7 +1749,7 @@ fn truncate_to_width_impl<'env>(
 
 		let start = i;
 		let mut is_ascii = true;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i < text_len && text[i] != ESC) {
 				return Some(());
 			}
@@ -1829,7 +1829,7 @@ fn slice_with_width_impl(
 	// Store pending ANSI ranges (pos, len) to avoid copying until needed
 	let mut pending_ansi: SmallVec<[(usize, usize); 4]> = SmallVec::new();
 
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < line_len && current_col < end_col) {
 			return Some(());
 		}
@@ -1885,7 +1885,7 @@ fn slice_with_width_impl(
 
 		let start = i;
 		let mut is_ascii = true;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i < line_len && line[i] != ESC) {
 				return Some(());
 			}
@@ -1938,7 +1938,7 @@ fn slice_with_width_impl(
 
 	// Include trailing ANSI sequences (e.g., reset codes) that immediately
 	// follow
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= line.len() {
 			return Some(());
 		}
@@ -2018,7 +2018,7 @@ fn extract_segments_impl(
 		after_end
 	};
 
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < line_len && current_col < done_col) {
 			return Some(());
 		}
@@ -2116,7 +2116,7 @@ fn extract_segments_impl(
 
 		let start = i;
 		let mut is_ascii = true;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i < line_len && line[i] != ESC) {
 				return Some(());
 			}

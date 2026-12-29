@@ -287,7 +287,7 @@ pub fn save_local(
 	if state::zsh_option(root, store, vp, opt)? == (key == TrapKey::Exit) {
 		return Ok(());
 	}
-	let _ = omp_continuum::try_each(
+	let _ = continuum_kernel::try_each(
 		(0..state::scope_count(root, vp)).rev(),
 		|i| -> Result<std::ops::ControlFlow<_>, StoreError> {
 			let Some(mut z) = state::scope_zsh(store, vp, i)? else {
@@ -512,7 +512,7 @@ pub fn zsh_trap(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				})?;
 			return done(0);
 		}
-		let undefined = omp_continuum::try_each(specs, |spec| -> Result<_, Need> {
+		let undefined = continuum_kernel::try_each(specs, |spec| -> Result<_, Need> {
 			let Some(key) = zsh_key(spec, platform) else {
 				ctx.usage(format!("undefined signal: {}", spec.as_bstr()));
 				return done(1).map(std::ops::ControlFlow::Break);
@@ -526,7 +526,7 @@ pub fn zsh_trap(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		return done(0);
 	}
 	let mut status = 0;
-	let undefined = omp_continuum::try_each(&args[1..], |spec| -> Result<_, Need> {
+	let undefined = continuum_kernel::try_each(&args[1..], |spec| -> Result<_, Need> {
 		let Some(key) = zsh_key(spec, platform) else {
 			ctx.usage(format!("undefined signal: {}", spec.as_bstr()));
 			return done(1).map(std::ops::ControlFlow::Break);

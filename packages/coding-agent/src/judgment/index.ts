@@ -16,7 +16,7 @@ import {
 	type AgentTelemetryConfig,
 	recordJudgmentTelemetry,
 	resolveTelemetry,
-} from "@oh-my-pi/pi-agent-core";
+} from "@swcstudio/continuum-agent-core";
 import {
 	type Answer,
 	type AssistantMessage,
@@ -48,15 +48,15 @@ import {
 	TYPESAFE_PROVIDER,
 	tokenUsage,
 	type Usage,
-} from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { isEmbeddedImageContent } from "@oh-my-pi/pi-ai/images/shared";
-import { sendsImageInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
-import { cascadeRulesRevision } from "@oh-my-pi/pi-catalog/compat/cascade";
-import { collapsedVariantAliasRevision } from "@oh-my-pi/pi-catalog/compat/collapse";
-import type { JudgmentImageInput } from "@oh-my-pi/pi-catalog/compat/judgment-images";
-import { calculateCost, getModelPricingStatus } from "@oh-my-pi/pi-catalog/models";
-import { logger, prompt, untilAborted } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { isEmbeddedImageContent } from "@swcstudio/continuum-ai/images/shared";
+import { sendsImageInputOnWire } from "@swcstudio/continuum-ai/providers/vision-guard";
+import { cascadeRulesRevision } from "@swcstudio/continuum-catalog/compat/cascade";
+import { collapsedVariantAliasRevision } from "@swcstudio/continuum-catalog/compat/collapse";
+import type { JudgmentImageInput } from "@swcstudio/continuum-catalog/compat/judgment-images";
+import { calculateCost, getModelPricingStatus } from "@swcstudio/continuum-catalog/models";
+import { logger, prompt, untilAborted } from "@swcstudio/continuum-utils";
 import { normalizeModelContextImages } from "../utils/image-loading";
 import { type FittedImage, fitImage } from "../utils/image-resize";
 import { cfgNoJudge, cfgOffline } from "../config/auxiliary-model-policy";
@@ -88,7 +88,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export * from "./cache";
 

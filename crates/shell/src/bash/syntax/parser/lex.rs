@@ -395,7 +395,7 @@ pub fn looks_like_assignment(s: &[u8]) -> bool {
 		return false;
 	}
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -404,7 +404,7 @@ pub fn looks_like_assignment(s: &[u8]) -> bool {
 			b'=' => return Some(std::ops::ControlFlow::Break(true)),
 			b'[' => {
 				let mut depth = 0usize;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if i >= s.len() {
 						return Some(());
 					}
@@ -482,7 +482,7 @@ impl<'s> Parser<'s> {
 
 	/// Skip newline tokens (`newline_list`).
 	pub(super) fn skip_newlines(&mut self) -> PResult<()> {
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			if !(self.peek_kind()? == T::Newline) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -660,7 +660,7 @@ impl<'s> Parser<'s> {
 
 	/// `read_token`.
 	pub(super) fn read_token(&mut self) -> PResult<Tok> {
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			self.note_doc_line_cont();
 			self.skip_blanks();
 			let lo = self.off();
@@ -1257,7 +1257,7 @@ impl<'s> Parser<'s> {
 		let mut text = Vec::new();
 		let mut line = Vec::new();
 		let delim = &doc.delim[..];
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let line_start = self.mark();
 			line.clear();
 			if !self.read_doc_line(&mut line, !doc.quoted) {
@@ -1272,7 +1272,7 @@ impl<'s> Parser<'s> {
 				{
 					return Some(());
 				}
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if body.first() != Some(&b'\t') {
 						return Some(());
 					}
@@ -1321,7 +1321,7 @@ impl<'s> Parser<'s> {
 	/// One here-document line with its newline (bash `read_a_line`); `false`
 	/// at end of input. `unquoted` removes `\newline`.
 	fn read_doc_line(&mut self, out: &mut Vec<u8>, unquoted: bool) -> bool {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.pos == 0 && core::ptr::eq(self.buf.as_ptr(), cursor::END_ALIAS_SPACE.as_ptr()) {
 				self.pos = 1;
 				return None;
@@ -1497,7 +1497,7 @@ impl<'s> Parser<'s> {
 		} else {
 			cursor - line_start
 		};
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i > 0 && matches!(t(i), b' ' | b'\t' | b'\n')) {
 				return Some(());
 			}
@@ -1505,14 +1505,14 @@ impl<'s> Parser<'s> {
 			None
 		});
 		let token_end = if i > 0 { i + 1 } else { 0 };
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i == 0 || matches!(t(i), b' ' | b'\n' | b'\t' | b';' | b'|' | b'&') {
 				return Some(());
 			}
 			i -= 1;
 			None
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i != token_end && matches!(t(i), b' ' | b'\t' | b'\n')) {
 				return Some(());
 			}

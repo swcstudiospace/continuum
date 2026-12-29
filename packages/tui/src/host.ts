@@ -14,7 +14,7 @@
  * @example
  * ```ignore
  * const surface = createSurface(() => ({ main: transcript.nodes, dock: <Composer model={composer} /> }));
- * const host = await startHost({ surface, theme: currentTheme, title: "omp" });
+ * const host = await startHost({ surface, theme: currentTheme, title: "continuum" });
  * // …
  * await host.stop();
  * ```
@@ -39,10 +39,10 @@ import { prepareHighlighting } from "./text/highlight";
 import type { FramePlan, InputEvent, TerminalDriver } from "./driver/contract";
 import type { MouseTracking } from "./driver/io";
 import { CURSOR_HIDE } from "./driver/output/ansi";
-import { logger } from "@oh-my-pi/pi-utils";
-import { markExpectedCleanupError } from "@oh-my-pi/pi-utils/postmortem";
+import { logger } from "@swcstudio/continuum-utils";
+import { markExpectedCleanupError } from "@swcstudio/continuum-utils/postmortem";
 import { type Accessor, type Reactive, signal } from "./reactive";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Configuration of {@link startHost}. */
 export interface HostOptions extends Pick<
@@ -62,7 +62,7 @@ export interface HostOptions extends Pick<
 	readonly title?: string;
 	/** The title native surfaces open with (Tern names the surface by it). Default: {@link title}. */
 	readonly surfaceTitle?: string;
-	/** The native surface's role (Tern treats `omp.session` as omp's chat session). */
+	/** The native surface's role (Tern treats `continuum.session` as continuum's chat session). */
 	readonly role?: string;
 	/** Program version sent in the TSP hello. */
 	readonly version?: string;
@@ -412,7 +412,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
 		else assumed.close();
 	}
 	// The repository's `tui` debug tool names a socket here. Imported lazily: hosts without it load none of the server.
-	const debugPath = Bun.env.OMP_TUI_DEBUG;
+	const debugPath = Bun.env.CONTINUUM_TUI_DEBUG;
 	const debug = debugPath ? new (await import("./debug/server")).DebugServer(debugPath) : undefined;
 
 	// A signal can release the driver while startup is awaiting the handshake.

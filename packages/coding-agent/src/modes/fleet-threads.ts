@@ -11,7 +11,7 @@
  *   `proc://<id>`) become chips ({@link FleetThreads.mentions}), the composer's address shows the
  *   addressee's state.
  * - **Receipts.** A background job of the main agent (a background subagent's, or a command's)
- *   that settles leaves an `omp.fleet.receipt` row, drawn at once and recorded in the session
+ *   that settles leaves an `continuum.fleet.receipt` row, drawn at once and recorded in the session
  *   as a display-only message (never in the model's context).
  */
 import {
@@ -24,9 +24,9 @@ import {
 	type Signal,
 	signal,
 	untrack,
-} from "@oh-my-pi/pi-tui";
-import type { TspSpan, TspTrayStatus } from "@oh-my-pi/pi-wire";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-tui";
+import type { TspSpan, TspTrayStatus } from "@swcstudio/continuum-wire";
+import { sanitizeText } from "@swcstudio/continuum-utils";
 import type { AsyncJob, AsyncJobManagerApi } from "../async/job-manager";
 import { MAIN_AGENT_ID } from "../registry/agent-hub-types";
 import type { TanResultDetails } from "../session/transcript/messages";
@@ -50,8 +50,8 @@ import type { ToolCall } from "../ui/transcript/tool-block";
 import { plainLine, reportLine } from "../utils/render-utils";
 import { trayAgentDetail } from "./tray";
 import { splitNonProse } from "./view-model/prompt/markdown-prose";
-import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { flatMapLazy } from "@swcstudio/continuum-kernel/generate";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Output lines an unfolded agent shows. */
 const THREAD_OUT_LINES = 4;

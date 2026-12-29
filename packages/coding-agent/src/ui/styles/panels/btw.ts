@@ -1,15 +1,15 @@
-/** Side-answer look (`omp.btw.inject`) and shared boxed sheet painter (`paintSheet` for `/omfg` and `/cleanse`). */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { TspTextProps } from "@oh-my-pi/pi-wire";
+/** Side-answer look (`continuum.btw.inject`) and shared boxed sheet painter (`paintSheet` for `/omfg` and `/cleanse`). */
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { wrap } from "@swcstudio/continuum-tui/text/width";
+import type { TspTextProps } from "@swcstudio/continuum-wire";
 import { appendPictures } from "./btw-pictures";
 import { boxRows, hintText, plainText, propsOf, roleOf, termOf } from "./common";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
-defineRolePainter("col", "omp.btw.inject", (node, cx): Block => {
+defineRolePainter("col", "continuum.btw.inject", (node, cx): Block => {
 	const theme = cx.theme;
 	const sent = propsOf<{ tone?: string }>(node).tone === "success";
 	const color = sent ? "success" : "customMessageLabel";
@@ -47,7 +47,7 @@ const TONE_COLORS: Readonly<Record<string, "error" | "warning" | "success" | "ac
 };
 
 /**
- * Shared boxed sheet painter (`omp.overlay.omfg`, `omp.overlay.cleanse`): a rounded box,
+ * Shared boxed sheet painter (`continuum.overlay.omfg`, `continuum.overlay.cleanse`): a rounded box,
  * the body children between the head and the footer, then the footer: status and hints joined by ` · `.
  */
 export function paintSheet(node: UiNode, cx: PaintContext): Block {
@@ -58,7 +58,7 @@ export function paintSheet(node: UiNode, cx: PaintContext): Block {
 	const term = termOf<BtwSheetTerm>(node);
 	const content: string[] = [""];
 	const children = node.children();
-	const strip = children[1] && roleOf(children[1]) === "omp.user.images" ? children[1] : undefined;
+	const strip = children[1] && roleOf(children[1]) === "continuum.user.images" ? children[1] : undefined;
 	each(children.slice(strip ? 2 : 1, -1).entries(), ([index, child]) => {
 		const rows = cx.paint(child, inner).rows;
 		if (index > 0) content.push("");
@@ -74,11 +74,11 @@ export function paintSheet(node: UiNode, cx: PaintContext): Block {
 	return appendPictures(node, cx, rows) ? { rows, fittable: true } : { rows };
 }
 
-defineRolePainter("col", "omp.overlay.btw", paintSheet);
+defineRolePainter("col", "continuum.overlay.btw", paintSheet);
 
 function footerText(sheet: UiNode, footer: UiNode, theme: Theme): string {
 	if (footer.kind === "text") return styledText(theme, propsOf<TspTextProps>(footer).spans);
-	if (roleOf(footer) === "omp.overlay.hints") return theme.fg("muted", hintText(footer, " · "));
+	if (roleOf(footer) === "continuum.overlay.hints") return theme.fg("muted", hintText(footer, " · "));
 	const [status, hints] = footer.children();
 	const statusProps = status ? propsOf<TspTextProps>(status) : {};
 	const hintLine = hints ? ` · ${hintText(hints, " · ")}` : "";

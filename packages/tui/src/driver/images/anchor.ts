@@ -15,7 +15,7 @@
  * cuts a block's head away leaves the image out ({@link dropCutImages}).
  */
 import { hasGraphics } from "../output/ansi";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A reserved image row. */
 export const RESERVED_ROW = "\x1b[0m";

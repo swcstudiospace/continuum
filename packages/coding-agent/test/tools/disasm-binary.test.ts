@@ -2,15 +2,20 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { cfgBinjaInstall } from "@oh-my-pi/pi-coding-agent/binja/install";
-import { cfgBinjaInstallDir } from "@oh-my-pi/pi-coding-agent/binja/settings";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgDisasmBackend } from "@oh-my-pi/pi-coding-agent/disasm/active";
-import { cfgDisassembler } from "@oh-my-pi/pi-coding-agent/disasm/settings";
-import { formatDatabaseHandle, parseDatabaseHandle } from "@oh-my-pi/pi-coding-agent/disasm/protocol";
-import { ghidraHostSupported } from "@oh-my-pi/pi-coding-agent/ghidra/platform";
-import { isExecutableHeader, parseFatSlices, selectSlice, splitSliceRef } from "@oh-my-pi/pi-coding-agent/disasm/store";
-import { type BinaryView, parseBinaryView } from "@oh-my-pi/pi-coding-agent/tools/read-binary";
+import { cfgBinjaInstall } from "@swcstudio/continuum-coding-agent/binja/install";
+import { cfgBinjaInstallDir } from "@swcstudio/continuum-coding-agent/binja/settings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgDisasmBackend } from "@swcstudio/continuum-coding-agent/disasm/active";
+import { cfgDisassembler } from "@swcstudio/continuum-coding-agent/disasm/settings";
+import { formatDatabaseHandle, parseDatabaseHandle } from "@swcstudio/continuum-coding-agent/disasm/protocol";
+import { ghidraHostSupported } from "@swcstudio/continuum-coding-agent/ghidra/platform";
+import {
+	isExecutableHeader,
+	parseFatSlices,
+	selectSlice,
+	splitSliceRef,
+} from "@swcstudio/continuum-coding-agent/disasm/store";
+import { type BinaryView, parseBinaryView } from "@swcstudio/continuum-coding-agent/tools/read-binary";
 
 describe("isExecutableHeader", () => {
 	const machO = (magic: number[]) => [...magic, 0, 0, 0, 0];

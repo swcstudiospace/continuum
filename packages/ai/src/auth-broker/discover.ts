@@ -19,7 +19,7 @@ import {
 	logger,
 	MAIN_CONFIG_FILENAMES,
 	parseFlag,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { YAML } from "bun";
 import {
 	type AuthAccountPolicies,
@@ -36,7 +36,7 @@ import { HybridAuthCredentialStore } from "./hybrid-store";
 import { type AuthBrokerAccountPool, type AuthBrokerProviderPool, RemoteAuthCredentialStore } from "./remote-store";
 import { readAuthBrokerSnapshotCache, scheduleAuthBrokerSnapshotCacheWrite } from "./snapshot-cache";
 import { DEFAULT_SNAPSHOT_CACHE_TTL_MS, type SnapshotResponse } from "./types";
-import { type Returned, each, first, firstAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, firstAsync, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export interface AuthBrokerClientConfig {
 	url: string;
@@ -92,7 +92,7 @@ export interface AuthBrokerStartupRetry {
 	budgetMs: number;
 }
 
-/** Path to the local bearer token file. Created by `omp auth-broker token`. */
+/** Path to the local bearer token file. Created by `continuum auth-broker token`. */
 export function getAuthBrokerTokenFilePath(): string {
 	return path.join(getConfigRootDir(), "auth-broker.token");
 }
@@ -329,7 +329,7 @@ async function resolveAccountPolicies(
 }
 
 export async function loadAuthBrokerAccountPool(): Promise<AuthBrokerAccountPool | undefined> {
-	const filePath = process.env.OMP_AUTH_BROKER_ACCOUNT_POOL_FILE?.trim();
+	const filePath = process.env.CONTINUUM_AUTH_BROKER_ACCOUNT_POOL_FILE?.trim();
 	if (!filePath) return undefined;
 
 	let parsed: unknown;
@@ -337,23 +337,23 @@ export async function loadAuthBrokerAccountPool(): Promise<AuthBrokerAccountPool
 		const raw = await fs.readFile(filePath, "utf8");
 		parsed = JSON.parse(raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw);
 	} catch (error) {
-		throw new AIError.ConfigurationError(`Unable to read OMP_AUTH_BROKER_ACCOUNT_POOL_FILE at ${filePath}`, {
+		throw new AIError.ConfigurationError(`Unable to read CONTINUUM_AUTH_BROKER_ACCOUNT_POOL_FILE at ${filePath}`, {
 			cause: error,
 		});
 	}
 	if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-		throw new AIError.ConfigurationError("OMP_AUTH_BROKER_ACCOUNT_POOL_FILE must contain a JSON object");
+		throw new AIError.ConfigurationError("CONTINUUM_AUTH_BROKER_ACCOUNT_POOL_FILE must contain a JSON object");
 	}
 
 	const accountPool = new Map<string, ReadonlySet<string> | AuthBrokerProviderPool>();
 	each(Object.entries(parsed), ([provider, value]) => {
 		const normalizedProvider = provider.trim();
 		if (normalizedProvider.length === 0) {
-			throw new AIError.ConfigurationError("OMP_AUTH_BROKER_ACCOUNT_POOL_FILE contains an empty provider id");
+			throw new AIError.ConfigurationError("CONTINUUM_AUTH_BROKER_ACCOUNT_POOL_FILE contains an empty provider id");
 		}
 		if (provider !== normalizedProvider) {
 			throw new AIError.ConfigurationError(
-				"OMP_AUTH_BROKER_ACCOUNT_POOL_FILE contains a provider id with surrounding whitespace",
+				"CONTINUUM_AUTH_BROKER_ACCOUNT_POOL_FILE contains a provider id with surrounding whitespace",
 			);
 		}
 		accountPool.set(provider, parseAccountPoolEntry(provider, value));
@@ -372,7 +372,7 @@ function parseAccountPoolEntry(provider: string, value: unknown): ReadonlySet<st
 	if (value === false) return { accounts: new Set(), apiKeys: false };
 	if (value === null || typeof value !== "object") {
 		throw new AIError.ConfigurationError(
-			`OMP_AUTH_BROKER_ACCOUNT_POOL_FILE entry for ${provider} must be an array of identity keys, a boolean, or an object with "accounts"/"apiKeys"`,
+			`CONTINUUM_AUTH_BROKER_ACCOUNT_POOL_FILE entry for ${provider} must be an array of identity keys, a boolean, or an object with "accounts"/"apiKeys"`,
 		);
 	}
 	const rule: { accounts?: ReadonlySet<string>; apiKeys?: boolean } = {};
@@ -380,20 +380,20 @@ function parseAccountPoolEntry(provider: string, value: unknown): ReadonlySet<st
 		if (key === "accounts") {
 			if (!Array.isArray(field)) {
 				throw new AIError.ConfigurationError(
-					`OMP_AUTH_BROKER_ACCOUNT_POOL_FILE entry for ${provider} has "accounts" that is not an array of identity keys`,
+					`CONTINUUM_AUTH_BROKER_ACCOUNT_POOL_FILE entry for ${provider} has "accounts" that is not an array of identity keys`,
 				);
 			}
 			rule.accounts = parseAccountPoolIdentities(provider, field);
 		} else if (key === "apiKeys") {
 			if (typeof field !== "boolean") {
 				throw new AIError.ConfigurationError(
-					`OMP_AUTH_BROKER_ACCOUNT_POOL_FILE entry for ${provider} has "apiKeys" that is not a boolean`,
+					`CONTINUUM_AUTH_BROKER_ACCOUNT_POOL_FILE entry for ${provider} has "apiKeys" that is not a boolean`,
 				);
 			}
 			rule.apiKeys = field;
 		} else {
 			throw new AIError.ConfigurationError(
-				`OMP_AUTH_BROKER_ACCOUNT_POOL_FILE entry for ${provider} has unknown field ${JSON.stringify(key)}`,
+				`CONTINUUM_AUTH_BROKER_ACCOUNT_POOL_FILE entry for ${provider} has unknown field ${JSON.stringify(key)}`,
 			);
 		}
 	});
@@ -405,12 +405,12 @@ function parseAccountPoolIdentities(provider: string, value: unknown[]): Set<str
 	each(value, identity => {
 		if (typeof identity !== "string" || identity.length === 0) {
 			throw new AIError.ConfigurationError(
-				`OMP_AUTH_BROKER_ACCOUNT_POOL_FILE entry for ${provider} contains an invalid identity key`,
+				`CONTINUUM_AUTH_BROKER_ACCOUNT_POOL_FILE entry for ${provider} contains an invalid identity key`,
 			);
 		}
 		if (identity !== identity.trim()) {
 			throw new AIError.ConfigurationError(
-				`OMP_AUTH_BROKER_ACCOUNT_POOL_FILE entry for ${provider} contains an identity key with surrounding whitespace`,
+				`CONTINUUM_AUTH_BROKER_ACCOUNT_POOL_FILE entry for ${provider} contains an identity key with surrounding whitespace`,
 			);
 		}
 		identities.add(identity);
@@ -419,13 +419,13 @@ function parseAccountPoolIdentities(provider: string, value: unknown[]): Set<str
 }
 
 function resolveSnapshotTtlMs(): number {
-	const raw = process.env.OMP_AUTH_BROKER_SNAPSHOT_TTL_MS;
+	const raw = process.env.CONTINUUM_AUTH_BROKER_SNAPSHOT_TTL_MS;
 	if (raw === undefined) return DEFAULT_SNAPSHOT_CACHE_TTL_MS;
 	const value = raw.trim();
 	if (value === "") return DEFAULT_SNAPSHOT_CACHE_TTL_MS;
 	const ttlMs = Number(value);
 	if (Number.isFinite(ttlMs) && ttlMs >= 0) return ttlMs;
-	logger.warn("Invalid OMP_AUTH_BROKER_SNAPSHOT_TTL_MS; using default", { value: raw });
+	logger.warn("Invalid CONTINUUM_AUTH_BROKER_SNAPSHOT_TTL_MS; using default", { value: raw });
 	return DEFAULT_SNAPSHOT_CACHE_TTL_MS;
 }
 
@@ -502,7 +502,7 @@ function initialSnapshotRetriesSpent(lastError: AIError.AuthBrokerError): AIErro
 /**
  * Resolve broker connection configuration using the same precedence as the TUI:
  *
- * 1. `OMP_AUTH_BROKER_URL` / `OMP_AUTH_BROKER_TOKEN` env vars.
+ * 1. `CONTINUUM_AUTH_BROKER_URL` / `CONTINUUM_AUTH_BROKER_TOKEN` env vars.
  * 2. `auth.broker.url` / `auth.broker.token` from supplied main config or the main YAML file.
  * 3. `<config-root>/auth-broker.token` file (paired with a URL from env/config).
  *
@@ -520,8 +520,8 @@ async function resolveBrokerConfig(
 	readConfig: ReadAuthSettings,
 	resolveConfig = defaultResolveConfigValue,
 ): Promise<AuthBrokerClientConfig | null> {
-	let url = process.env.OMP_AUTH_BROKER_URL;
-	let token = process.env.OMP_AUTH_BROKER_TOKEN;
+	let url = process.env.CONTINUUM_AUTH_BROKER_URL;
+	let token = process.env.CONTINUUM_AUTH_BROKER_TOKEN;
 	if (!url) {
 		const { url: configured } = await readConfig();
 		if (configured) url = await resolveConfig(configured);
@@ -536,8 +536,8 @@ async function resolveBrokerConfig(
 	if (!token) {
 		throw new AIError.MissingApiKeyError(
 			undefined,
-			`OMP_AUTH_BROKER_URL is set (${url}) but no bearer token is available. ` +
-				`Set OMP_AUTH_BROKER_TOKEN, the \`auth.broker.token\` config entry, or place one at ${getAuthBrokerTokenFilePath()}.`,
+			`CONTINUUM_AUTH_BROKER_URL is set (${url}) but no bearer token is available. ` +
+				`Set CONTINUUM_AUTH_BROKER_TOKEN, the \`auth.broker.token\` config entry, or place one at ${getAuthBrokerTokenFilePath()}.`,
 		);
 	}
 	return { url, token };
@@ -669,7 +669,7 @@ export class AuthBrokerStartupError extends AIError.AuthBrokerError {
 }
 
 /**
- * This machine's credential store, `<agentDir>/agent.db`. `OMP_AUTH_ENCRYPT`, else
+ * This machine's credential store, `<agentDir>/agent.db`. `CONTINUUM_AUTH_ENCRYPT`, else
  * `auth.encrypt` in `<agentDir>/config.yml`, forces sealing new secrets under the
  * OS-vault master key on, or off (unsealing those sealed earlier); unset, the
  * store keeps its current mode (see {@link SqliteAuthCredentialStore.unlock}).
@@ -681,7 +681,7 @@ export function openLocalAuthCredentialStore(agentDir: string = getAgentDir()): 
 }
 
 async function openLocalStore(agentDir: string, readConfig: ReadAuthSettings): Promise<SqliteAuthCredentialStore> {
-	const env = $env.OMP_AUTH_ENCRYPT;
+	const env = $env.CONTINUUM_AUTH_ENCRYPT;
 	const encrypt: CredentialEncryption = env ? parseFlag(env) : ((await readConfig()).encrypt ?? "auto");
 	return SqliteAuthCredentialStore.open(getAgentDbPath(agentDir), { encrypt });
 }

@@ -11,7 +11,7 @@
  */
 
 import type { SplitCommitPlan } from "./state";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Lock file basename -> ordered sibling manifests. Order matters: the first

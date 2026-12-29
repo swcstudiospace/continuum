@@ -11,7 +11,16 @@ import { CLI_NAME } from "./dirs";
 import * as logger from "./logger";
 import { isTerminalOutputGuarded, releaseTerminalOutput } from "./terminal-output-guard";
 import { toError } from "./type-guards";
-import { type Break, type Returned, BREAK, drain, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	drain,
+	each,
+	first,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 // Cleanup reasons, in order of priority/meaning.
 export enum Reason {
@@ -74,7 +83,7 @@ const CLEANUP_DEADLINE_MS = 10_000;
  * terminates cleanly (#7393). `Symbol.for` so it survives duplicate module
  * instances across bundles/realms.
  */
-export const NATIVE_PROCESS_EXIT = Symbol.for("omp.postmortem.nativeProcessExit");
+export const NATIVE_PROCESS_EXIT = Symbol.for("continuum.postmortem.nativeProcessExit");
 
 type HardExitFn = (code?: number) => never;
 
@@ -333,7 +342,7 @@ let debugSignalHandler: (() => Promise<void>) | undefined;
 
 /**
  * Set what SIGUSR2 runs on a CLI-owned main thread (out-of-band debug actions such as
- * `omp debug`); `undefined` clears it. A rejection is logged, never fatal.
+ * `continuum debug`); `undefined` clears it. A rejection is logged, never fatal.
  */
 export function setDebugSignalHandler(handler: (() => Promise<void>) | undefined): void {
 	debugSignalHandler = handler;
@@ -448,7 +457,7 @@ function faultWorkerIpcChannels(err: Error): void {
 /**
  * Graceful shutdown driven by `process.stdout`'s own `error` event.
  *
- * A closed stdout consumer (`omp --help | head`, an ACP client dropping the
+ * A closed stdout consumer (`continuum --help | head`, an ACP client dropping the
  * pipe) delivers the broken-pipe write here — attributable to stdout by
  * construction, unlike a process-wide `syscall: "write"` match that a closed
  * subprocess stdin or socket would also satisfy — so it runs cleanup and exits
@@ -537,7 +546,7 @@ export function reportUnsettledEntry(work: Promise<unknown>, describe?: () => st
 		if (code !== 0) return;
 		const command = describe?.();
 		const subject = command ? `\`${CLI_NAME} ${command}\`` : "command";
-		const message = `${subject} ended before completing: the event loop drained while it was still pending (rerun with PI_DEBUG_STARTUP=1 to see the last phase reached)`;
+		const message = `${subject} ended before completing: the event loop drained while it was still pending (rerun with CONTINUUM_DEBUG_STARTUP=1 to see the last phase reached)`;
 		try {
 			fs.writeSync(2, `${CLI_NAME}: ${message}\n`);
 		} catch {}
@@ -549,7 +558,7 @@ export function reportUnsettledEntry(work: Promise<unknown>, describe?: () => st
 // Well-known key marking an error as an *expected* teardown artifact (e.g. a
 // browser run-scope abort at normal run end). `Symbol.for` so the marker
 // survives duplicate module instances across bundles/realms.
-const EXPECTED_CLEANUP = Symbol.for("omp.expectedCleanupError");
+const EXPECTED_CLEANUP = Symbol.for("continuum.expectedCleanupError");
 
 /**
  * Mark an error as expected cleanup fallout so the global fatal handlers
@@ -846,7 +855,7 @@ async function exitAfterSignal(reason: Reason, heading: string, exitCode: number
 	exitProcess(exitCode);
 }
 
-/** Installs OMP's process-wide signal and fatal handlers for a CLI-owned process. */
+/** Installs CONTINUUM's process-wide signal and fatal handlers for a CLI-owned process. */
 export function installProcessHandlers(): void {
 	if (processHandlersInstalled) return;
 	processHandlersInstalled = true;

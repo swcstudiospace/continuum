@@ -1,11 +1,11 @@
-import { createRoot, isUiNode, type JSXNode, jsx, resolveChildren, type UiNode } from "@oh-my-pi/pi-tui";
-import { defineRolePainter, type PaintEnvironment, paintNode } from "@oh-my-pi/pi-tui/term/paint";
+import { createRoot, isUiNode, type JSXNode, jsx, resolveChildren, type UiNode } from "@swcstudio/continuum-tui";
+import { defineRolePainter, type PaintEnvironment, paintNode } from "@swcstudio/continuum-tui/term/paint";
 import { paintToolLook } from "../../../src/ui/styles/tools/block";
 import "../../../src/ui/styles/tools";
 import type { ToolView, ToolViewState } from "../../../src/ui/tools/contract";
 import { ToolBlock, type ToolCall } from "../../../src/ui/transcript/tool-block";
 
-const LOOK_ONLY_ROLE = "omp.test.tool-look";
+const LOOK_ONLY_ROLE = "continuum.test.tool-look";
 defineRolePainter("tool", LOOK_ONLY_ROLE, paintToolLook);
 
 /** The visible rows of a real transcript block, without ANSI styling or right padding. */

@@ -9,9 +9,9 @@ import {
 	untilAborted,
 	withTimeout,
 	workerHostEntry,
-} from "@oh-my-pi/pi-utils";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { resolveImageMaxEdge, resolveImageTokenization } from "@oh-my-pi/pi-catalog/compat/image-tokenization";
+} from "@swcstudio/continuum-utils";
+import type { Model } from "@swcstudio/continuum-ai";
+import { resolveImageMaxEdge, resolveImageTokenization } from "@swcstudio/continuum-catalog/compat/image-tokenization";
 import type { CDPSession, Target, Viewport } from "puppeteer-core";
 import { listenWorkerErrors, logWorkerMessage } from "../../subprocess/worker-client";
 import { TOOL_TIMEOUTS } from "../tool-timeouts";
@@ -79,7 +79,7 @@ import type * as Tern from "./tern/tern-tab";
 import { TernError, TernPageUnfinishedError } from "./tern/wire";
 import { newUploadStagingDir, removeUploadStaging, sweepUploadStaging } from "./upload-files";
 import { WebKitUnavailableError } from "./webkit/host";
-import { type Returned, each, eachAsync, first, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, eachAsync, first, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 // Coding-agent binary/bundle workers route through the CLI entrypoint with a
 // hidden argv mode, so compiled/npm builds only need one JavaScript entry.
@@ -145,12 +145,12 @@ interface TabSessionBase<TBrowser extends BrowserHandle = BrowserHandle> {
 	/** Live session key (`instanceKey`) of the agent that created the tab; see `claimTabName`. */
 	ownerAgentKey?: string;
 	/**
-	 * Opt out of settle-freeze and idle-close reaping, and keep a page omp
+	 * Opt out of settle-freeze and idle-close reaping, and keep a page continuum
 	 * opened in the user's Chrome (relay) open when the session ends. Set at
 	 * creation or explicit reuse by the owning session; another session's
 	 * reuse cannot change the tab's lifetime. Leaving the conversation (`/new`,
 	 * `/delete`, `/resume` of another session, `/clear`) clears it on
-	 * omp-launched tabs so the idle sweep can reclaim them; forks and branches
+	 * continuum-launched tabs so the idle sweep can reclaim them; forks and branches
 	 * continue the conversation and keep it (see `demotePersistTabsForOwner`).
 	 */
 	persist?: boolean;
@@ -168,10 +168,10 @@ interface TabSessionBase<TBrowser extends BrowserHandle = BrowserHandle> {
 export interface WorkerTabSession extends TabSessionBase<PuppeteerBrowserHandle> {
 	backend: "worker";
 	worker: WorkerHandle;
-	/** omp created this page (headless, or a relay open without a target): closing the tab closes it. */
+	/** continuum created this page (headless, or a relay open without a target): closing the tab closes it. */
 	ownsPage: boolean;
 	/**
-	 * omp created this page on a CDP endpoint that keeps pages per connection (Lightpanda): the page closes with its
+	 * continuum created this page on a CDP endpoint that keeps pages per connection (Lightpanda): the page closes with its
 	 * worker's connection, so a replacement worker opens a new page and loads the last URL instead of re-adopting it.
 	 */
 	connectionScoped?: boolean;
@@ -181,7 +181,7 @@ export interface WorkerTabSession extends TabSessionBase<PuppeteerBrowserHandle>
 	openOptions?: Pick<AcquireTabOptions, "viewport" | "initScripts" | "downloadsPath" | "userAgent">;
 	/**
 	 * The tab's upload staging folder. It outlives the tab's workers, since Chrome reads a picked file only when the page
-	 * does, and goes with the page when omp closes it; a page left open in the user's browser keeps it until the sweep.
+	 * does, and goes with the page when continuum closes it; a page left open in the user's browser keeps it until the sweep.
 	 */
 	uploadDir: string;
 	/** In flight while a worker that exited on its own is replaced; runs wait for it before driving the tab. */
@@ -195,7 +195,7 @@ export interface WorkerTabSession extends TabSessionBase<PuppeteerBrowserHandle>
 	 * which this names. The tab stays open with no worker driving it, and the next call on it re-adopts it first.
 	 */
 	heldOut?: WithheldPage;
-	/** Other extensions' frames the omp relay hid in the tab that no call has reported yet. */
+	/** Other extensions' frames the continuum relay hid in the tab that no call has reported yet. */
 	hiddenFrames?: HiddenFrame[];
 	/** The tab was opened with `insecure`; a replacement worker re-applies it. */
 	insecure?: boolean;
@@ -210,14 +210,14 @@ export interface CmuxTabSession extends TabSessionBase<CmuxBrowserHandle> {
 	cmuxAttachedSurface?: string;
 }
 
-/** A tab shown as a Tern browser picture-in-picture over omp's pane, or the user's browser block it adopted. */
+/** A tab shown as a Tern browser picture-in-picture over continuum's pane, or the user's browser block it adopted. */
 export interface TernTabSession extends TabSessionBase<TernBrowserHandle> {
 	backend: "tern";
 	/** The PiP's driver. */
 	ternTab: Tern.TernTab;
 }
 
-/** A tab that is one block (a headless web view) of omp's own WebKit host process. */
+/** A tab that is one block (a headless web view) of continuum's own WebKit host process. */
 export interface WebKitTabSession extends TabSessionBase<WebKitBrowserHandle> {
 	backend: "webkit";
 	/** The block's driver: the host speaks Tern's browser protocol, so it is the Tern tab driver. */
@@ -255,7 +255,7 @@ export interface AcquireTabOptions {
 	insecure?: boolean;
 	/**
 	 * Whether the tab should have a window, for a browser that can give or take
-	 * one while the tab lives (omp's WebKit host). Omitted leaves a reused tab
+	 * one while the tab lives (continuum's WebKit host). Omitted leaves a reused tab
 	 * as it is; other browsers decide visibility when they launch.
 	 */
 	visible?: boolean;
@@ -277,7 +277,7 @@ export interface AcquireTabOptions {
 	 * user's Chrome (relay) after the session ends. Set at creation or explicit
 	 * reuse by the owning session, never by another session's reuse. The opt-out
 	 * lasts for its conversation: `/new`, `/delete`, `/resume` of another session
-	 * and `/clear` hand omp-launched persist tabs back to the idle sweep; forks and
+	 * and `/clear` hand continuum-launched persist tabs back to the idle sweep; forks and
 	 * branches keep them, and only a relay page outlives them.
 	 */
 	persist?: boolean;
@@ -310,7 +310,7 @@ export type RunInTabOptions = {
 
 export interface ReleaseTabOptions {
 	kill?: boolean;
-	/** Leave a page omp opened open in its browser and let go of it, instead of closing it. */
+	/** Leave a page continuum opened open in its browser and let go of it, instead of closing it. */
 	keepPage?: boolean;
 	/** Maximum time for each asynchronous cleanup resource before close fails with diagnostics. */
 	timeoutMs?: number;
@@ -393,13 +393,13 @@ const DEBUGGER_DETACH_REFUSAL =
 /** Most hidden frames one notice names; the rest are counted. */
 const MAX_HIDDEN_FRAMES_NAMED = 5;
 
-/** Record frames the omp relay reports it hid in `tab`, for the next call on it to report. */
+/** Record frames the continuum relay reports it hid in `tab`, for the next call on it to report. */
 function noteHiddenFrames(tab: WorkerTabSession, frames: HiddenFrame[] | undefined): void {
 	if (frames && frames.length > 0) (tab.hiddenFrames ??= []).push(...frames);
 }
 
 /**
- * What the omp relay hid in `tab` since a call last said so, worded for the agent to pass on to the user, who lost
+ * What the continuum relay hid in `tab` since a call last said so, worded for the agent to pass on to the user, who lost
  * the frame too; `undefined` when nothing was hidden. Clears the record.
  */
 function takeHiddenFramesNotice(tab: TabSession | undefined): string | undefined {
@@ -453,7 +453,7 @@ class DebuggerDetachedError extends ToolError {
 		super(message);
 	}
 }
-/** A relay tab's new worker could not adopt it: Chrome keeps omp out of it over what it shows. */
+/** A relay tab's new worker could not adopt it: Chrome keeps continuum out of it over what it shows. */
 class TabWithheldError extends ToolError {
 	constructor(
 		message: string,
@@ -502,7 +502,7 @@ function heldOutWith(context: string): (error: unknown) => never {
 	};
 }
 /**
- * What made Chrome detach omp from a relay tab going to `url`: the page it went to when its URL names one no other
+ * What made Chrome detach continuum from a relay tab going to `url`: the page it went to when its URL names one no other
  * extension may debug (Chrome's PDF viewer, another extension's page), else the likelier frame of another extension.
  */
 function detachCause(url: string | undefined): string {
@@ -984,7 +984,7 @@ async function acquireTabImpl(
 	noteHiddenFrames(tab, info.hiddenFrames);
 	tabs.set(name, tab);
 	sweepClosedTabUploads();
-	// Durably record ownership so another live omp process can reap this page if
+	// Durably record ownership so another live continuum process can reap this page if
 	// this process dies abnormally before its own teardown closes the tab.
 	const scope = sharedTargetScopeOf(browser);
 	if (scope) void recordSharedTarget(scope, info.targetId);
@@ -1193,7 +1193,7 @@ async function adoptsSameBlock(existing: TernTabSession, opts: AcquireTabOptions
 	return pickTernBlock(blocks, opts.target, ternBlocksTaken(existing.name))?.block === existing.ternTab.block;
 }
 
-/** Session fields of a freshly opened Tern-driver block (a Tern PiP or an omp WebKit block). */
+/** Session fields of a freshly opened Tern-driver block (a Tern PiP or an continuum WebKit block). */
 function ternDriverTabFields<TBrowser extends TernBrowserHandle | WebKitBrowserHandle>(
 	name: string,
 	browser: TBrowser,
@@ -1244,7 +1244,7 @@ async function openTernPage(
 }
 
 /**
- * Open a Tern browser PiP over omp's pane and configure it before its first
+ * Open a Tern browser PiP over continuum's pane and configure it before its first
  * real navigation, or with `opts.target` adopt the user's browser block it
  * names. When anything after that fails, the PiP closes again and an adopted
  * block is released (never closed), except for a page that arrived but never
@@ -1305,7 +1305,7 @@ async function acquireTernTab(
 }
 
 /**
- * Open a block of omp's WebKit host through the Tern tab driver: a blank
+ * Open a block of continuum's WebKit host through the Tern tab driver: a blank
  * block configured like a Tern PiP (plus the host's `identity` noise seed,
  * one per session), then the first real navigation. The block closes again
  * when anything after its open fails, except a page that arrived but never
@@ -1514,7 +1514,7 @@ async function runInTabWithSnapshot(
 	opts: RunTabOptions,
 	snapshot: SessionSnapshot,
 ): Promise<RunResultOk> {
-	// Chrome kept omp out of this tab at its last re-adoption: re-adopt it first, a reattach this call and any beside it
+	// Chrome kept continuum out of this tab at its last re-adoption: re-adopt it first, a reattach this call and any beside it
 	// wait for as for one after a worker exit. A call that navigates it moves it with Chrome's tab API first, which
 	// needs no debugger, and is answered by that navigation.
 	const navigation = heldOutNavigation(name, opts);
@@ -1803,7 +1803,7 @@ async function dispatchRun(
 				}
 				if (error.reason === USER_CANCELLED_DEBUGGER) {
 					// The relay hides a tab whose debugging bar the user cancelled, so a re-adoption cannot succeed. The kill
-					// below attempts to close a tab omp opened; only a borrowed one is deliberately kept open.
+					// below attempts to close a tab continuum opened; only a borrowed one is deliberately kept open.
 					const cancelled = tab.ownsPage
 						? `${error.message}. The user cancelled Chrome's debugging bar${landed}. Continuum tried to close the tab it had opened; open a new one to continue`
 						: `${error.message}. The user cancelled Chrome's debugging bar${landed}. Continuum released the tab; the relay hides it until its URL changes, so navigate it in Chrome, then open it again`;
@@ -1861,7 +1861,7 @@ async function dispatchRun(
 				each(pending.toolCalls.values(), ctrl => {
 					ctrl.abort(error);
 				});
-				// A connection-scoped page that closed was closed outside omp: release the tab, as `listTabs` does for a
+				// A connection-scoped page that closed was closed outside continuum: release the tab, as `listTabs` does for a
 				// page the target list no longer shows, instead of re-creating it.
 				if (error.closed && tab.connectionScoped) {
 					const closedOutside = `Tab ${JSON.stringify(name)}'s page closed outside Continuum`;
@@ -1979,7 +1979,7 @@ async function recoverWorkerTab(
 	} catch (recycleError) {
 		const errors = [recycleError, recycleError instanceof Error ? recycleError.cause : undefined];
 		const message = recycleError instanceof Error ? recycleError.message : String(recycleError);
-		// Chrome keeps omp out over what the tab shows (its PDF viewer, another extension's page or frame): the tab is
+		// Chrome keeps continuum out over what the tab shows (its PDF viewer, another extension's page or frame): the tab is
 		// still there, and the user's. Keep it, with no worker, for the next call to re-adopt.
 		const withheld = errors.find(error => error instanceof TabWithheldError)?.page;
 		if (
@@ -2193,7 +2193,7 @@ async function releaseTabInner(tab: TabSession, name: string, opts: ReleaseTabOp
 	// kept open stays the user's: its staged uploads wait for the sweep like a borrowed page's. A connection-scoped
 	// page cannot be kept: it closed with its worker's connection.
 	const closesPage = tab.ownsPage && (!opts.keepPage || tab.connectionScoped === true);
-	// omp closes the pages it owns, and with them goes the last reader of their staged uploads.
+	// continuum closes the pages it owns, and with them goes the last reader of their staged uploads.
 	if (closesPage) await removeUploadStaging(tab.uploadDir);
 	// Close a live tab's owned page by id as well, which confirms it is gone: a worker's own
 	// close can fail and still report `closed` (its CDP socket broke), and the relay retracts a
@@ -2236,14 +2236,14 @@ async function releaseTabInner(tab: TabSession, name: string, opts: ReleaseTabOp
 				// that was never closed, and re-check the browser itself: a
 				// Chromium that stopped answering its CDP endpoint holds every
 				// unclosable target and must be replaced, not left to grow until
-				// the last omp client in the project exits.
+				// the last continuum client in the project exits.
 				recheckSharedBrowser(scope);
 			} else {
 				void forgetSharedTarget(scope, tab.targetId);
 			}
 		} else if (targetCloseFailed) {
 			// Nothing here can retry it; a relay closes a tab of an offline browser once that browser reconnects.
-			logger.warn("Could not confirm a browser tab omp opened was closed; it may still be open", {
+			logger.warn("Could not confirm a browser tab continuum opened was closed; it may still be open", {
 				name,
 				targetId: tab.targetId,
 			});
@@ -2283,9 +2283,9 @@ export async function dropHeadlessTabs(): Promise<void> {
  * creator. Tabs opened with no owner (e.g. from an SDK caller that doesn't
  * identify a session) are skipped and must be released explicitly.
  *
- * A `persist` tab omp opened in the user's Chrome through the relay, which
- * outlives omp, is let go instead of closed: the page stays open for the
- * user. Tabs in browsers omp launched stay omp's to close, persist or not.
+ * A `persist` tab continuum opened in the user's Chrome through the relay, which
+ * outlives continuum, is let go instead of closed: the page stays open for the
+ * user. Tabs in browsers continuum launched stay continuum's to close, persist or not.
  */
 export async function releaseTabsForOwner(ownerId: string, opts: ReleaseTabOptions = {}): Promise<number> {
 	if (!ownerId) return 0;
@@ -2305,11 +2305,11 @@ export async function releaseTabsForOwner(ownerId: string, opts: ReleaseTabOptio
 /**
  * Conversation end for `persist` tabs (issue #21359). `/new`, `/delete`, `/resume` of
  * another session and `/clear` leave the conversation that opted a tab out of turn settle
- * and idle close; an omp-launched tab must not then pin its host — and WebKit's renderer
+ * and idle close; an continuum-launched tab must not then pin its host — and WebKit's renderer
  * and network processes — for the rest of the process. Forks and branches continue the
  * conversation and keep the flag. Clears the flag instead of
  * closing, so the normal idle sweep reaps the tab once it has no run in flight, and a
- * reuse by the same owner can opt back in. A persist page omp opened in the user's
+ * reuse by the same owner can opt back in. A persist page continuum opened in the user's
  * Chrome through the relay is the user's: it is left as it is.
  */
 export function demotePersistTabsForOwner(ownerId: string): number {
@@ -2327,7 +2327,7 @@ export function demotePersistTabsForOwner(ownerId: string): number {
 }
 
 /**
- * Tabs this settle machinery may ever touch: OMP-launched headless puppeteer
+ * Tabs this settle machinery may ever touch: CONTINUUM-launched headless puppeteer
  * tabs (`kindTag === "headless"` covers hidden and visible shared-daemon
  * tabs) that are alive and not opted out with `persist`. Connected, relay,
  * and spawned tabs drive the user's own pages/apps, and cmux surfaces are a
@@ -2693,8 +2693,8 @@ function sweepClosedTabUploads(): void {
 
 /**
  * The tab list that says whether a call's tab is the one in front of its window, for a browser that draws its windows
- * on the user's screen; undefined names no native window. omp's own Chromium (the managed launch, or a Chromium browser
- * omp spawned) ranks its `/json/list` by when each tab was last shown; the loopback relay's marks the extension's active
+ * on the user's screen; undefined names no native window. continuum's own Chromium (the managed launch, or a Chromium browser
+ * continuum spawned) ranks its `/json/list` by when each tab was last shown; the loopback relay's marks the extension's active
  * tab of each window. A headless browser keeps that through a tab's recycle. A connected endpoint may be remote,
  * headless or a build whose list was never measured, and a spawned app's windows are not browser tabs.
  */
@@ -2720,7 +2720,7 @@ async function buildInitPayload(browser: PuppeteerBrowserHandle, opts: AcquireTa
 			browserWSEndpoint,
 			safeDir,
 			uploadDir,
-			// Visible launches still need an OMP-owned page, stealth setup, and
+			// Visible launches still need an CONTINUUM-owned page, stealth setup, and
 			// independent lifecycle; only their fixed device emulation is disabled.
 			emulateViewport: browser.kind.headless,
 			frontTab: frontTabSource(browser.kind),
@@ -2739,7 +2739,7 @@ async function buildInitPayload(browser: PuppeteerBrowserHandle, opts: AcquireTa
 	let page: AttachPage;
 	if (browser.kind.kind === "relay" && !opts.target) {
 		// A relay open without a target gets its own background tab, leaving the user's
-		// selected tab alone, in the browser of the tab omp used last on this relay.
+		// selected tab alone, in the browser of the tab continuum used last on this relay.
 		page = { kind: "create", nearTargetId: lastUsedTargetOn(browser) };
 	} else if (
 		!opts.target &&
@@ -2785,8 +2785,8 @@ async function buildInitPayload(browser: PuppeteerBrowserHandle, opts: AcquireTa
 }
 
 /**
- * `endpoint` of `browser` for a worker adopting `targetId`. Through the omp relay the worker claims the tab as it
- * connects, before puppeteer sends the tab anything: only in a tab omp drives does the relay's extension empty
+ * `endpoint` of `browser` for a worker adopting `targetId`. Through the continuum relay the worker claims the tab as it
+ * connects, before puppeteer sends the tab anything: only in a tab continuum drives does the relay's extension empty
  * another extension's frame (a password manager's inline menu) that makes Chrome refuse the debugger.
  */
 function adoptEndpoint(endpoint: string, browser: PuppeteerBrowserHandle, targetId: string): string {
@@ -2904,7 +2904,7 @@ interface HeldOutNavigation {
 
 /**
  * The navigation the call `opts` makes when it is a single `tab.goto(url)`, `tab.back()`, `tab.forward()` or
- * `tab.reload()` on relay tab `name` while Chrome keeps omp out of it, with no re-adoption already under way.
+ * `tab.reload()` on relay tab `name` while Chrome keeps continuum out of it, with no re-adoption already under way.
  */
 function heldOutNavigation(name: string, opts: RunTabOptions): HeldOutNavigation | undefined {
 	const tab = tabs.get(name);
@@ -2949,7 +2949,7 @@ async function navigateHeldOutTab(
 }
 
 /**
- * Re-adopt a tab Chrome kept omp out of, published as the tab's `workerRecovery` so the call that started it and any
+ * Re-adopt a tab Chrome kept continuum out of, published as the tab's `workerRecovery` so the call that started it and any
  * beside it wait for it; `navigation` first moves the tab with Chrome's tab API. A refusal again rejects them with
  * {@link TabHeldOutError}, the tab still kept; a re-adoption that works is reported by the next result.
  */
@@ -3533,7 +3533,7 @@ async function spawnTabWorker(): Promise<WorkerHandle> {
 	try {
 		const hostEntry = workerHostEntry();
 		const worker = hostEntry
-			? new Worker(hostEntry, { type: "module", argv: ["__omp_worker_tab"] })
+			? new Worker(hostEntry, { type: "module", argv: ["__continuum_worker_tab"] })
 			: new Worker(new URL("./tab-worker-entry.ts", import.meta.url).href, { type: "module" });
 		return wrapBunWorker(worker);
 	} catch (err) {

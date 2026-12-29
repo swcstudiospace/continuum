@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Grouped file output, as ast-grep and ast-edit print it for display:
  *
@@ -14,12 +14,12 @@
  */
 
 import * as nodePath from "node:path";
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import { isUrlLikePath, parseJsonStringArray } from "@oh-my-pi/pi-utils";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import { isUrlLikePath, parseJsonStringArray } from "@swcstudio/continuum-utils";
 import { HASHLINE_TAG_SUFFIX_RE } from "../../tools/hashline-format";
 import { countText, pathSpans } from "./search-common";
-import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
-import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
+import { type Break, BREAK, each, first, unfold } from "@swcstudio/continuum-kernel/unfold";
+import { flatMapLazy } from "@swcstudio/continuum-kernel/generate";
 
 const HEADER = /^(#+)\s+(.*)$/;
 const HEADER_SUFFIX = /\s+\([^)]*\)\s*$/;
@@ -265,13 +265,13 @@ function NumberedCode(props: { readonly lines: readonly NumberedLine[]; readonly
 	);
 }
 
-/** A file's path row (`omp.tool.file`): icon, path cut in the middle, the header's note or match count as a badge. */
+/** A file's path row (`continuum.tool.file`): icon, path cut in the middle, the header's note or match count as a badge. */
 function GroupedFileRow(props: {
 	readonly path: string;
 	readonly badge?: { readonly text: string; readonly title?: string };
 }): JSXNode {
 	return (
-		<row key="file" role="omp.tool.file">
+		<row key="file" role="continuum.tool.file">
 			<icon name="file" />
 			<text spans={pathSpans(props.path)} title={props.path} truncate="middle" lines={1} shrink={1} />
 			{props.badge ? <badge text={props.badge.text} title={props.badge.title} /> : undefined}
@@ -280,7 +280,7 @@ function GroupedFileRow(props: {
 }
 
 /**
- * Grouped output by file (`omp.tool.search.file`): its path row, then its
+ * Grouped output by file (`continuum.tool.search.file`): its path row, then its
  * rows as numbered code (match lines marked, gaps from jumps in the numbers);
  * unnumbered rows stay plain `code`. Rows before any header are loose, unless
  * `file` owns them (a single-file search prints no header, yet its rows get the
@@ -318,7 +318,7 @@ export function groupedOutputNodes(
 				? { text: String(count), title: countText(count, "match") }
 				: undefined;
 		files.push(
-			<col key={`f:${current.path}`} gap="xs" role="omp.tool.search.file">
+			<col key={`f:${current.path}`} gap="xs" role="continuum.tool.search.file">
 				<GroupedFileRow path={current.path} badge={badge} />
 				{current.children}
 			</col>,

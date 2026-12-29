@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /** Layers and blocks the selector controller mounts around its screens. */
-import type { JSXNode, KeyEvent, PageProps, UiNode } from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import type { JSXNode, KeyEvent, PageProps, UiNode } from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import "../../ui/styles/apps/screen/look";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A page Tern styles as the session it belongs to. */
 export const SESSION_PAGE: PageProps = {};
@@ -22,7 +22,7 @@ export function fullscreenMenuView(
 	page: PageProps = SESSION_PAGE,
 ): JSXNode {
 	return (
-		<overlay key={key} size="full" role="omp.app.screen" page={page} onKey={onKey}>
+		<overlay key={key} size="full" role="continuum.app.screen" page={page} onKey={onKey}>
 			{content}
 		</overlay>
 	);
@@ -34,7 +34,7 @@ export function usageDashboardView(native: boolean, content: JSXNode, onKey: (ke
 	return (
 		<overlay
 			key="usage-dashboard"
-			role="omp.overlay.usage"
+			role="continuum.overlay.usage"
 			anchor="center"
 			size="lg"
 			modal
@@ -49,7 +49,7 @@ export function usageDashboardView(native: boolean, content: JSXNode, onKey: (ke
 /** A sheet across the foot of the screen over the transcript (the session model picker). */
 export function bottomSheetView(key: string, content: JSXNode): JSXNode {
 	return (
-		<overlay key={key} anchor="bottom" size="lg" role="omp.app.screen" term={{ width: "full" }}>
+		<overlay key={key} anchor="bottom" size="lg" role="continuum.app.screen" term={{ width: "full" }}>
 			{content}
 		</overlay>
 	);
@@ -112,7 +112,7 @@ export function transcriptFocus(root: UiNode): UiNode {
 }
 
 /** Tern's rewind page: the replayed turns are its `main`; the bar (the last child) docks under them. */
-export const REWIND_PAGE: PageProps = { role: "omp.rewind", dock: 1 };
+export const REWIND_PAGE: PageProps = { role: "continuum.rewind", dock: 1 };
 
 /** The bar a page layer docks (its last child), else the layer. */
 export function layerDock(root: UiNode): UiNode {

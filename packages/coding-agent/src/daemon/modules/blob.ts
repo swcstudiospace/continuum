@@ -8,7 +8,7 @@
  * tunnel on {@link BLOB_RENDER_CHANNEL} open, the unit sends `{id,key}` lines
  * down it and the session answers `{id,mime,base64}` or `{id,error}`.
  */
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
+import { isRecord, logger } from "@swcstudio/continuum-utils";
 import { LocalBlobBackend, MAX_LAZY_RENDER_MS, redactUrl } from "../../blob-broker/broker";
 import { isServeKind } from "../../blob-broker/destinations";
 import {
@@ -36,7 +36,7 @@ import { readBlobBrokerSavingsStatus } from "../../blob-broker/savings";
 import { lineReader } from "../../utils/line-reader";
 import type { DaemonModule, ModuleContext, ModuleTunnel, ModuleUnit } from "../module";
 import type { UnitPolicy } from "../protocol";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** How long a staged upload waits for its next slice or its `blob` call. */
 const UPLOAD_IDLE_MS = 60_000;

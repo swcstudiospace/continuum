@@ -55,14 +55,14 @@ pub fn parse_cmatcher(
 	}
 	let mut i = 0usize;
 	let a = |i: usize| tok::at(s, i);
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ()> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, ()> {
 		if a(i) == 0 {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		let (mut lal, mut ral, mut both, mut fl2) = (0, 0, false, 0u32);
 		let mut left: Vec<Cpattern> = Vec::new();
 		let mut right: Vec<Cpattern> = Vec::new();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(a(i) != 0 && inblank(a(i))) {
 				return Some(());
 			}
@@ -255,7 +255,7 @@ fn parse_pattern(
 	let mut ret = Vec::new();
 	let mut l = 0;
 	*err = false;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(a(*i) != 0 && (if e != 0 { a(*i) != e } else { !inblank(a(*i)) })) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -321,7 +321,7 @@ fn parse_class(s: &[u8], start: usize) -> (Cpattern, usize) {
 		(b'}', 2)
 	};
 	let mut op = ip;
-	if omp_continuum::unfold(|| {
+	if continuum_kernel::unfold(|| {
 		if !(op == ip || a(op) != endchar) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -336,7 +336,7 @@ fn parse_class(s: &[u8], start: usize) -> (Cpattern, usize) {
 	}
 	let mut out = Vec::with_capacity(op - ip + 1);
 	let mut first = true;
-	if omp_continuum::unfold(|| {
+	if continuum_kernel::unfold(|| {
 		if !(first || a(ip) != endchar) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -419,7 +419,7 @@ pub fn mb_patmatchrange(
 		*p = 0;
 	}
 	let mut i = 0usize;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if tok::at(range, i) == 0 {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -489,7 +489,7 @@ pub fn mb_patmatchindex(range: &[u8], mut ind: u32, chr: &mut u32, mtp: &mut i32
 	*chr = CHR_INVALID;
 	*mtp = 0;
 	let mut i = 0usize;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if tok::at(range, i) == 0 {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -549,7 +549,7 @@ pub fn pattern_range_to_string(range: &[u8]) -> Vec<u8> {
 	let mut out = Vec::new();
 	let mut i = 0usize;
 	let a = |i: usize| tok::at(range, i);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if a(i) == 0 {
 			return Some(());
 		}

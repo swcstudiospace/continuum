@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Scope benchmark: how long omp takes on narrowly scoped requests and whether it works the way
+ * Scope benchmark: how long continuum takes on narrowly scoped requests and whether it works the way
  * we want: statically, with the change verified once before it yields. Reports model vs tool
  * time, checks by phase (before the first edit, during the work, final), whether a check
  * followed the last edit, check seconds, re-reads of just-edited files, and edits outside
@@ -21,11 +21,11 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
-import { CLI_THINKING_LEVELS } from "@oh-my-pi/pi-coding-agent/thinking/cli-levels";
-import { eachAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
-import { parseCliThinkingLevel } from "@oh-my-pi/pi-coding-agent/thinking/levels";
-import { postmortem } from "@oh-my-pi/pi-utils";
-import { discoverSharedInfra } from "@oh-my-pi/typescript-edit-benchmark/in-process-client";
+import { CLI_THINKING_LEVELS } from "@swcstudio/continuum-coding-agent/thinking/cli-levels";
+import { eachAsync, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
+import { parseCliThinkingLevel } from "@swcstudio/continuum-coding-agent/thinking/levels";
+import { postmortem } from "@swcstudio/continuum-utils";
+import { discoverSharedInfra } from "@swcstudio/continuum-typescript-edit-benchmark/in-process-client";
 import { BENCH_SETTINGS } from "../../src/bench-settings";
 import { runInProcessCli } from "../../src/in-process-cli";
 import { renderComparison, renderReport, type ScopeResult, type ScopeRun, summarize } from "./result";

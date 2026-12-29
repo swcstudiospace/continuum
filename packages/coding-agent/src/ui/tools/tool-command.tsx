@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Tool commands: a mounted tool invoked inside a bash run (`<tool> …`,
  * `<tool> --help`), recorded on the bash result as dispatches.
@@ -9,16 +9,16 @@
  *
  * Terminal look: `tool-command` (`src/ui/styles/tools/tool-command.ts`).
  */
-import { sanitizeText } from "@oh-my-pi/pi-utils";
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import type { TspSpan, TspText } from "@oh-my-pi/pi-wire";
+import { sanitizeText } from "@swcstudio/continuum-utils";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
+import type { TspSpan, TspText } from "@swcstudio/continuum-wire";
 import type { ToolPresenter, ToolResult, ToolView, ToolViewState } from "./contract";
 import { defaultPresenter } from "./default";
 import { opIcon } from "./eval-status";
 import { type LegacyToolRenderer, legacyParts, legacyView, type ToolRenderPart } from "./legacy";
 import { toolPresenter } from "./registry";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** One tool command invocation inside a bash run, as the bash result records it. */
 export interface ToolCommandDispatch {
@@ -199,14 +199,14 @@ export function ToolCommandNode(props: {
 	return (
 		<col
 			key={props.nodeKey}
-			role="omp.tool.bash.command-tool"
+			role="continuum.tool.bash.command-tool"
 			gap="sm"
 			// The wrapped look's own facts win: its painter draws the nested card from them.
 			term={{ title: view.head?.title, target: view.head?.target, tone: view.tone, ...view.term }}
 		>
 			<text
 				key="head"
-				role="omp.tool.bash.command-tool.head"
+				role="continuum.tool.bash.command-tool.head"
 				spans={typeof head === "string" ? [{ t: head }] : head}
 				wrap="none"
 				truncate="end"

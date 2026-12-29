@@ -24,8 +24,8 @@ import {
 	galleryStatusSettings,
 } from "./status-facts";
 import type { GalleryFixture, GalleryFixtureState } from "./types";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const GAUGE_WINDOW = 200_000;
 

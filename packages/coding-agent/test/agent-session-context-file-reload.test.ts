@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import * as capabilities from "@oh-my-pi/pi-coding-agent/capability";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { buildSessionContextView } from "@oh-my-pi/pi-coding-agent/session/context-view";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import * as repoContext from "@oh-my-pi/pi-coding-agent/utils/active-repo-context";
-import type { WorkspaceTree } from "@oh-my-pi/pi-coding-agent/workspace-tree";
+import * as capabilities from "@swcstudio/continuum-coding-agent/capability";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { buildSessionContextView } from "@swcstudio/continuum-coding-agent/session/context-view";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import * as repoContext from "@swcstudio/continuum-coding-agent/utils/active-repo-context";
+import type { WorkspaceTree } from "@swcstudio/continuum-coding-agent/workspace-tree";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
 const promptText = (session: AgentSession) => session.systemPrompt.join("\n");

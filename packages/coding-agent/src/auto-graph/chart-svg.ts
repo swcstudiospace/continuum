@@ -66,7 +66,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const WIDTH = 720;
 const PAD = 12;
@@ -560,7 +560,7 @@ function drawBars(spec: ChartSpec): Layer {
 	};
 	// A transition prints each row's move after its figures (`8 → 2  −6`), one style for every row.
 	const moves = paired && spec.transition ? pairMoves(series[0]!, series[1]!) : undefined;
-	// Peers on a log axis (`omp-xfs` vs `Go` from 2 to 462) part by their ratio: each row prints it (`4.1×`).
+	// Peers on a log axis (`continuum-xfs` vs `Go` from 2 to 462) part by their ratio: each row prints it (`4.1×`).
 	const ratios =
 		paired && !spec.transition && logSpread(values)
 			? categories.map((_, at) => {

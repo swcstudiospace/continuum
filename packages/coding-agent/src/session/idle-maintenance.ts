@@ -8,9 +8,9 @@
  * invalidates everything captured before it: timers, the settling check and an in-flight recap, so
  * a late reply can never be announced.
  */
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { canCacheTurnEndSideTurn } from "@oh-my-pi/pi-catalog/compat/side-turn-cache";
-import { logger, prompt } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { canCacheTurnEndSideTurn } from "@swcstudio/continuum-catalog/compat/side-turn-cache";
+import { logger, prompt } from "@swcstudio/continuum-utils";
 import { combine } from "../config/registry";
 import { cfgRecap } from "../modes/settings";
 import idleRecapPrompt from "../prompts/system/recap-user.md" with { type: "text" };
@@ -26,7 +26,7 @@ import {
 	cfgCompactionIdleTimeoutSeconds,
 } from "./context-settings";
 import { isSessionSettled, type SessionSettleState } from "./session-settle";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Probes the owner of the session supplies. Both are re-read whenever work could start. */
 export interface IdleMaintenanceOptions {

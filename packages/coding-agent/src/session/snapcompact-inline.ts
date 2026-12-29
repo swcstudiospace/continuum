@@ -15,7 +15,7 @@
  * epoch; within one, the transform keeps each tool result's sent form.
  */
 
-import { Tokenizer } from "@oh-my-pi/pi-agent-core";
+import { Tokenizer } from "@swcstudio/continuum-agent-core";
 import type {
 	Context,
 	ImageContent,
@@ -24,10 +24,10 @@ import type {
 	TextContent,
 	UserContentBlock,
 	UserMessage,
-} from "@oh-my-pi/pi-ai";
-import { reachesBudgetedHost } from "@oh-my-pi/pi-ai";
-import { resolveInlineImageByteBudget } from "@oh-my-pi/pi-catalog/compat/request-size";
-import { sendsImageInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
+} from "@swcstudio/continuum-ai";
+import { reachesBudgetedHost } from "@swcstudio/continuum-ai";
+import { resolveInlineImageByteBudget } from "@swcstudio/continuum-catalog/compat/request-size";
+import { sendsImageInputOnWire } from "@swcstudio/continuum-ai/providers/vision-guard";
 import {
 	HL_FILE_HASH_LENGTH,
 	HL_FILE_HASH_SEP,
@@ -36,8 +36,8 @@ import {
 	HL_LINE_BODY_SEP,
 } from "../tools/hashline-format";
 import type { ReadToolDetails } from "../tools/details/read";
-import { prompt } from "@oh-my-pi/pi-utils";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+import { prompt } from "@swcstudio/continuum-utils";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import type { SnapcompactFrameSink } from "../blob-broker/service";
 import contextFramesNote from "../prompts/system/snapcompact-context-frames-note.md" with { type: "text" };
 import contextStub from "../prompts/system/snapcompact-context-stub.md" with { type: "text" };
@@ -48,7 +48,7 @@ import toolResultNote from "../prompts/system/snapcompact-toolresult-note.md" wi
 import { BRACKET_CONTEXT_ELLIPSIS } from "../tools/read-format";
 import { markTextFrames, steppedExcess } from "./provider-image-budget";
 import type { SentImages, SentToolResultForms } from "./sent-images";
-import { type Break, BREAK, each, eachAsync, iterateAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, eachAsync, iterateAsync, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export type SnapcompactSystemPromptMode = "none" | "agents-md" | "all";
 
@@ -72,7 +72,7 @@ export type SnapcompactSavingsSink = (
 	model: Model,
 ) => void;
 
-// Per-deployment image-count budgets come from the catalog via @oh-my-pi/snapcompact
+// Per-deployment image-count budgets come from the catalog via @swcstudio/continuum-snapcompact
 // (`providerImageBudget`): snapcompact frames are 1568px (<2000px) so
 // dimension/size limits never bind; only COUNT does. Once the budget is
 // spent by already-attached archive/system-prompt images, tool results ship

@@ -1,14 +1,14 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * A Markdown table's chart: the table's numbers planned into a chart (the
  * local planner's guess), drawn as SVG and rastered like any figure. Tables
  * without a chart draw nothing; neither does a chart without room for
  * {@link CHART_MIN_ROWS} rows.
  *
- * Terminal look: `src/ui/styles/figures/figure.ts` (`omp.figure.chart`).
+ * Terminal look: `src/ui/styles/figures/figure.ts` (`continuum.figure.chart`).
  */
-import { computed, effect, type JSXNode, type Reactive, read, untrack } from "@oh-my-pi/pi-tui";
-import { lexMarkdown, type Tokens } from "@oh-my-pi/pi-tui/text/markdown/lexer";
+import { computed, effect, type JSXNode, type Reactive, read, untrack } from "@swcstudio/continuum-tui";
+import { lexMarkdown, type Tokens } from "@swcstudio/continuum-tui/text/markdown/lexer";
 import { buildChart, planChart } from "../../../auto-graph/chart-plan";
 import { analyzeTable } from "../../../auto-graph/table-data";
 import { renderChartSvg } from "../../../auto-graph/chart-svg";
@@ -78,16 +78,17 @@ export function ChartFigure(
 	const term: ChartTerm = { inline: props.inline === true };
 	return () => {
 		const svg = source();
-		if (pending()) return props.inline ? <text key={props.nodeKey} role="omp.figure.chart.pending" /> : undefined;
+		if (pending())
+			return props.inline ? <text key={props.nodeKey} role="continuum.figure.chart.pending" /> : undefined;
 		const state = raster.state();
 		if (typeof svg === "string" && state.status === "ready") {
 			return untrack(() => (
-				<RasterImage raster={state.raster} role="omp.figure.chart" nodeKey={props.nodeKey} term={term} />
+				<RasterImage raster={state.raster} role="continuum.figure.chart" nodeKey={props.nodeKey} term={term} />
 			));
 		}
 		// The surrounding prose is still split even if this chart cannot draw.
 		return props.inline && read(props.source) !== undefined ? (
-			<col key={props.nodeKey} role="omp.figure.chart" />
+			<col key={props.nodeKey} role="continuum.figure.chart" />
 		) : undefined;
 	};
 }

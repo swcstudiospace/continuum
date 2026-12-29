@@ -119,12 +119,12 @@ In session mode:
 
 Kernel startup and per-execution environment patching can receive:
 
-- `PI_SESSION_FILE`
-- `PI_ARTIFACTS_DIR`
-- `PI_TOOL_BRIDGE_URL`
-- `PI_TOOL_BRIDGE_TOKEN`
-- `PI_TOOL_BRIDGE_SESSION`
-- `PI_EVAL_LOCAL_ROOTS`
+- `CONTINUUM_SESSION_FILE`
+- `CONTINUUM_ARTIFACTS_DIR`
+- `CONTINUUM_TOOL_BRIDGE_URL`
+- `CONTINUUM_TOOL_BRIDGE_TOKEN`
+- `CONTINUUM_TOOL_BRIDGE_SESSION`
+- `CONTINUUM_EVAL_LOCAL_ROOTS`
 
 The runner applies the requested cwd and managed environment patch before each cell, with cwd placed first on `sys.path`. A `%cd` or `os.chdir()` inside a cell does not override the host session cwd for the next eval call. Managed entries omitted from the patch are removed from `os.environ`.
 

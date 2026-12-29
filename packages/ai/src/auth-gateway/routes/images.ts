@@ -1,11 +1,11 @@
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
+import { calculateCost } from "@swcstudio/continuum-catalog/models";
 import { generateImage } from "../../images";
 import { validateImageInput } from "../../images/shared";
 import * as imagesServer from "../../providers/images-server";
 import { type AuthGatewayRouteOptions, buildGatewayApiKeyResolver, recordGatewayUsage } from "../dispatch";
 import { codedErrorResponse, gatewayResponseHeaders, json, mirrorRequestAbort, resolveClientIdentity } from "../http";
 import { abortedResponse, gatewayFailureResponse, logGatewayRequest, resolveRouteCredential } from "./gateway-request";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 function isGatewayImageApi(api: string): boolean {
 	return api === "openai-images" || api === "openrouter-images" || api === "google-generative-ai";

@@ -1,11 +1,11 @@
 import { expect, test, vi } from "bun:test";
-import type { CustomToolContext } from "@oh-my-pi/pi-coding-agent/extensibility/custom-tools/types";
-import { HostLink } from "@oh-my-pi/pi-coding-agent/mcp/link";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import { MCPTool } from "@oh-my-pi/pi-coding-agent/mcp/tool-bridge";
-import type { MCPServerConnection, MCPToolDefinition } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { createMCPProxyTools } from "@oh-my-pi/pi-coding-agent/task/executor";
-import { ToolAbortError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
+import type { CustomToolContext } from "@swcstudio/continuum-coding-agent/extensibility/custom-tools/types";
+import { HostLink } from "@swcstudio/continuum-coding-agent/mcp/link";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import { MCPTool } from "@swcstudio/continuum-coding-agent/mcp/tool-bridge";
+import type { MCPServerConnection, MCPToolDefinition } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { createMCPProxyTools } from "@swcstudio/continuum-coding-agent/task/executor";
+import { ToolAbortError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
 import { FakeHost, REMOTE_SPEC } from "./mcp-host/link-fake-host";
 
 import { createMockConnection, createMockTransport } from "./mcp-test-utils";
@@ -49,8 +49,8 @@ test("MCP proxy aborts the live transport request with the caller", async () => 
 
 test.each([180_000, 0])("MCP proxy honors a link deadline of %i beyond 60s", async timeout => {
 	// The link owns the deadline; an environment override would replace both rows' values.
-	const savedTimeout = Bun.env.OMP_MCP_TIMEOUT_MS;
-	delete Bun.env.OMP_MCP_TIMEOUT_MS;
+	const savedTimeout = Bun.env.CONTINUUM_MCP_TIMEOUT_MS;
+	delete Bun.env.CONTINUUM_MCP_TIMEOUT_MS;
 	const host = new FakeHost();
 	const link = new HostLink({
 		name: "test-server",
@@ -87,7 +87,7 @@ test.each([180_000, 0])("MCP proxy honors a link deadline of %i beyond 60s", asy
 		vi.useRealTimers();
 		await link.close();
 		vi.restoreAllMocks();
-		if (savedTimeout === undefined) delete Bun.env.OMP_MCP_TIMEOUT_MS;
-		else Bun.env.OMP_MCP_TIMEOUT_MS = savedTimeout;
+		if (savedTimeout === undefined) delete Bun.env.CONTINUUM_MCP_TIMEOUT_MS;
+		else Bun.env.CONTINUUM_MCP_TIMEOUT_MS = savedTimeout;
 	}
 });

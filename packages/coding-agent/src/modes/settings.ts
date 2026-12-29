@@ -512,7 +512,7 @@ export const cfgTuiScreen = register({
 		label: "Screen",
 		get description() {
 			const shift = formatKeyHint("shift");
-			return `Where the session draws in a plain terminal (Tern draws its own): inline keeps the transcript in terminal scrollback; fullscreen uses the alternate screen with the composer pinned to the bottom and the transcript scrolled in Continuum (PgUp/PgDn, Ctrl+Home/Ctrl+End, mouse wheel), written to the terminal on exit unless Fullscreen Exit Transcript is off. Drag to select text; double-click selects a word, triple-click a line. ${shift}+drag (Option+drag in iTerm2) bypasses omp selection`;
+			return `Where the session draws in a plain terminal (Tern draws its own): inline keeps the transcript in terminal scrollback; fullscreen uses the alternate screen with the composer pinned to the bottom and the transcript scrolled in Continuum (PgUp/PgDn, Ctrl+Home/Ctrl+End, mouse wheel), written to the terminal on exit unless Fullscreen Exit Transcript is off. Drag to select text; double-click selects a word, triple-click a line. ${shift}+drag (Option+drag in iTerm2) bypasses continuum selection`;
 		},
 		options: [
 			{
@@ -809,7 +809,7 @@ export const cfgTuiSpinnerInterval = register({
 	type: "number",
 	// Unset follows `tui.motion`; any value set (file, flag, env) wins over the preset.
 	default: undefined,
-	env: "PI_SPINNER_INTERVAL",
+	env: "CONTINUUM_SPINNER_INTERVAL",
 	validate: raw => {
 		if (raw !== undefined && raw !== null) parseSpinnerInterval(raw);
 	},
@@ -833,7 +833,7 @@ export const cfgTuiMaxFps = register({
 	id: "tui.maxFps",
 	type: "number",
 	default: DEFAULT_MAX_FPS,
-	env: "PI_MAX_FPS",
+	env: "CONTINUUM_MAX_FPS",
 	validate: raw => {
 		if (raw !== undefined && raw !== null) parseMaxFps(raw);
 	},
@@ -935,7 +935,7 @@ export const cfgTuiMotion = register({
 	type: "enum",
 	values: MOTION_MODES,
 	default: "full",
-	env: "PI_MOTION",
+	env: "CONTINUUM_MOTION",
 	ui: {
 		tab: "appearance",
 		group: "Display",
@@ -1851,8 +1851,8 @@ export const cfgUpdateChannel = register({
 
 /**
  * Background self-update: a launch that finds a newer release installs it the
- * way `omp update` would, showing progress beside the welcome banner's version;
- * the next launch runs it. Ignored where omp cannot update itself (Tern, Nix, a
+ * way `continuum update` would, showing progress beside the welcome banner's version;
+ * the next launch runs it. Ignored where continuum cannot update itself (Tern, Nix, a
  * source checkout). Offered by the setup wizard.
  */
 export const cfgUpdateAuto = register({

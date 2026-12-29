@@ -1,7 +1,7 @@
 /** The snapcompact preview: the muted caption and a notice where the (native-only) sample image would be. */
-import { type Block, defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
-import { truncate } from "@oh-my-pi/pi-tui/text/width";
-import type { TspTextProps } from "@oh-my-pi/pi-wire";
+import { type Block, defineRolePainter } from "@swcstudio/continuum-tui/term/paint";
+import { truncate } from "@swcstudio/continuum-tui/text/width";
+import type { TspTextProps } from "@swcstudio/continuum-wire";
 import { plainText, propsOf, termOf } from "./common";
 
 const NOTICES: Readonly<Record<string, string>> = {
@@ -10,7 +10,7 @@ const NOTICES: Readonly<Record<string, string>> = {
 	ready: "(graphic sample needs a Kitty-graphics terminal)",
 };
 
-defineRolePainter("col", "omp.preview.snapcompact-shape", (node, cx): Block => {
+defineRolePainter("col", "continuum.preview.snapcompact-shape", (node, cx): Block => {
 	const theme = cx.theme;
 	const term = termOf<{ graphics: boolean; state: string }>(node);
 	const caption = node.children()[0];

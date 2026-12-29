@@ -1,11 +1,11 @@
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { ImageContent } from "@swcstudio/continuum-ai";
 import {
 	type ImageSize,
 	type ImageTokenization,
 	imageTokens,
 	resolveImageTokenization,
-} from "@oh-my-pi/pi-catalog/compat/image-tokenization";
-import { parseImageMetadata } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/compat/image-tokenization";
+import { parseImageMetadata } from "@swcstudio/continuum-utils";
 
 /**
  * Dimension-based image token estimates shared by the local context counter

@@ -1,22 +1,22 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * `/debug protocols`: one sample of every special terminal protocol (SGR
  * styling, OSC 8 links, OSC 66 text sizing, inline graphics, the desktop
  * notification) with whether the terminal supports it.
  *
  * The terminal frames the panel between two rules and draws the underline
- * and 24-bit sweep of the styling sample (see the `omp.app.probe` look).
+ * and 24-bit sweep of the styling sample (see the `continuum.app.probe` look).
  */
-import { type JSXNode, nativeRendering } from "@oh-my-pi/pi-tui";
-import { registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
-import { textSized } from "@oh-my-pi/pi-tui/text/osc";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import { type JSXNode, nativeRendering } from "@swcstudio/continuum-tui";
+import { registerBlob } from "@swcstudio/continuum-tui/native/blobs";
+import { textSized } from "@swcstudio/continuum-tui/text/osc";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import type { SampleImage } from "../../../modes/view-model/apps/debug/protocol-probe";
 import "../../styles/apps/protocol-probe/look";
 import { imageLinkTarget } from "../../transcript/image-links";
 import { openableImage } from "../../transcript/messages/image";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Cells of the truecolor sweep in the styling sample. */
 export const TRUECOLOR_CELLS = 32;
@@ -38,7 +38,7 @@ export interface ProbeCapabilities {
 export interface ProtocolProbeProps {
 	readonly image: SampleImage;
 	readonly capabilities: ProbeCapabilities;
-	/** The notification was not sent (`PI_NOTIFICATIONS=off`). */
+	/** The notification was not sent (`CONTINUUM_NOTIFICATIONS=off`). */
 	readonly notificationSuppressed: boolean;
 	/** Tern opens a blob copy of the sample image from its menu (the hyperlink policy is not `off`). */
 	readonly linkImage?: boolean;
@@ -104,7 +104,7 @@ export function ProtocolProbe(props: ProtocolProbeProps): JSXNode {
 		{ t: ")" },
 	];
 	return (
-		<col term={{ role: "omp.app.probe" }}>
+		<col term={{ role: "continuum.app.probe" }}>
 			<col hidden />
 			<text wrap="word" spans={[{ s: "accent strong", t: "Terminal Protocol Test" }]} />
 			<text wrap="word" spans={styling} term={{ sample: true }} />
@@ -159,7 +159,7 @@ export function ProtocolProbe(props: ProtocolProbeProps): JSXNode {
 					{ s: "dim", t: NOTIFY_LABELS[caps.notify ?? "bel"] },
 					{ t: ") — " },
 					props.notificationSuppressed
-						? { s: "warning", t: "suppressed (PI_NOTIFICATIONS)" }
+						? { s: "warning", t: "suppressed (CONTINUUM_NOTIFICATIONS)" }
 						: { s: "success", t: "sent — check your desktop / titlebar" },
 				]}
 			/>

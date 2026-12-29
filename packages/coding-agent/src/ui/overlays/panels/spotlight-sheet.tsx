@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The Spotlight sheet: how shaping reduced one tool result.
  *
@@ -14,8 +14,8 @@
  * The terminal shows only the head line and how to close; the sheet is a
  * native glass overlay ({@link spotlightOverlay}).
  */
-import { type JSXNode, signal } from "@oh-my-pi/pi-tui";
-import { formatNumber, sanitizeText } from "@oh-my-pi/pi-utils";
+import { type JSXNode, signal } from "@swcstudio/continuum-tui";
+import { formatNumber, sanitizeText } from "@swcstudio/continuum-utils";
 import {
 	type TspCodeFold,
 	type TspCodeMark,
@@ -23,7 +23,7 @@ import {
 	type TspSpan,
 	type TspTone,
 	toolIntentLabel,
-} from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-wire";
 import {
 	rankPartAt,
 	reasonShows,
@@ -38,7 +38,7 @@ import {
 import "../../styles/panels/spotlight-sheet";
 import { ActionButton } from "./common";
 import { rowsRole } from "../sheet";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface SpotlightSheetProps {
 	readonly spotlight: SpotlightDetails & { original: SpotlightOriginal };
@@ -121,7 +121,7 @@ export function spotlightOverlay(spotlight: SpotlightDetails): {
 			? "kept whole for editing (the model saw the original) · "
 			: "";
 	return {
-		role: "omp.overlay.spotlight",
+		role: "continuum.overlay.spotlight",
 		head: `⭐ Spotlight · ${kept}${spotlight.tool} · ${formatNumber(spotlight.inChars)} → ${formatNumber(spotlight.outChars)} chars · ${saved}`,
 		size: "lg",
 		anchor: "center",
@@ -160,7 +160,7 @@ function ParamRow(props: { readonly param: Param; readonly expanded: boolean; re
 		spans.push(param.style ? { s: param.style, t } : { t });
 	});
 	return (
-		<row role="omp.spotlight.param" gap="md" align="baseline">
+		<row role="continuum.spotlight.param" gap="md" align="baseline">
 			<text text={param.name} />
 			<text lines={expanded ? 2 : 1} truncate="end" title={values.join("\n")} spans={spans} />
 			{props.toggle}
@@ -175,13 +175,13 @@ function RequestParams(props: { readonly request: SpotlightRequestParams; readon
 	const toggle =
 		rest.length > 0 ? (
 			<text
-				role="omp.spotlight.more"
+				role="continuum.spotlight.more"
 				actions={{ click: "params" }}
 				text={props.expanded ? "fewer ▾" : `${rest.map(p => p.name).join(", ")} ▸`}
 			/>
 		) : undefined;
 	return (
-		<col role="omp.spotlight.params" gap="xs">
+		<col role="continuum.spotlight.params" gap="xs">
 			{(props.expanded ? params : params.slice(0, 1)).map((param, i) => (
 				<ParamRow param={param} expanded={props.expanded} toggle={i === 0 ? toggle : undefined} />
 			))}
@@ -212,7 +212,7 @@ function classOf(original: SpotlightOriginal, i: number): LineClass | undefined 
 
 function LegendKey(props: { readonly swatch: JSXNode; readonly label: string }): JSXNode {
 	return (
-		<row role="omp.spotlight.key" gap="xs" align="center">
+		<row role="continuum.spotlight.key" gap="xs" align="center">
 			{props.swatch}
 			<text spans={[{ s: "muted", t: props.label }]} />
 		</row>
@@ -255,7 +255,7 @@ function Summary(props: {
 			if (n) {
 				keys.push(
 					<LegendKey
-						swatch={<text role="omp.spotlight.swatch" tone={tone} text="■" />}
+						swatch={<text role="continuum.spotlight.swatch" tone={tone} text="■" />}
 						label={`${label} ${thousands(n)}`}
 					/>,
 				);
@@ -267,10 +267,10 @@ function Summary(props: {
 	if (props.shown < props.total) facts.push(`first ${thousands(props.shown)} of ${thousands(props.total)} lines`);
 	if (keys.length === 0 && facts.length === 0) return null;
 	return (
-		<row role="omp.spotlight.summary" gap="md" align="center" wrap>
+		<row role="continuum.spotlight.summary" gap="md" align="center" wrap>
 			{keys}
 			<spacer grow={1} />
-			{facts.length > 0 && <text role="omp.spotlight.budget" spans={[{ s: "muted", t: facts.join(" · ") }]} />}
+			{facts.length > 0 && <text role="continuum.spotlight.budget" spans={[{ s: "muted", t: facts.join(" · ") }]} />}
 		</row>
 	);
 }
@@ -362,7 +362,7 @@ function hotCard(sheet: Sheet, window: SpotlightWindow, i: number): TspPropNode 
 		children.push({ k: "text", p: { spans: [{ s: "muted", t }] } });
 	}
 	if (why !== undefined) children.push({ k: "text", p: { spans: [{ s: "error", t: why }] } });
-	return { k: "col", p: { gap: "xs", role: "omp.spotlight.card" }, c: children } as TspPropNode;
+	return { k: "col", p: { gap: "xs", role: "continuum.spotlight.card" }, c: children } as TspPropNode;
 }
 
 function foldOf(sheet: Sheet, window: SpotlightWindow, from: number, to: number): TspCodeFold {
@@ -482,7 +482,7 @@ function WindowCode(props: { readonly sheet: Sheet; readonly section: Section })
 	}
 	return (
 		<code
-			role="omp.spotlight.code"
+			role="continuum.spotlight.code"
 			text={lines.join("\n")}
 			path={window.path}
 			start={window.start}
@@ -507,13 +507,13 @@ function WindowSection(props: { readonly sheet: Sheet; readonly section: Section
 				: undefined;
 	const hasHead = path !== undefined || clip !== undefined || rank !== undefined;
 	return (
-		<col role="omp.spotlight.window" gap="xs">
+		<col role="continuum.spotlight.window" gap="xs">
 			{hasHead && (
-				<row role="omp.spotlight.head" gap="md" align="baseline">
+				<row role="continuum.spotlight.head" gap="md" align="baseline">
 					{path !== undefined && <text spans={[{ s: "mono", t: path }]} />}
-					{clip !== undefined && <text role="omp.spotlight.clip" spans={[{ s: "muted", t: clip }]} />}
+					{clip !== undefined && <text role="continuum.spotlight.clip" spans={[{ s: "muted", t: clip }]} />}
 					<spacer grow={1} />
-					{rank && <text role="omp.spotlight.budget" spans={[{ s: "muted", t: rankFacts(rank) }]} />}
+					{rank && <text role="continuum.spotlight.budget" spans={[{ s: "muted", t: rankFacts(rank) }]} />}
 				</row>
 			)}
 			{shown > 0 && <WindowCode sheet={props.sheet} section={section} />}
@@ -531,7 +531,7 @@ function ShapingNotes(props: { readonly sheet: Sheet; readonly heldOut: boolean 
 	});
 	if (notes.length === 0) return null;
 	return (
-		<col role="omp.spotlight.notes" gap="xs">
+		<col role="continuum.spotlight.notes" gap="xs">
 			<text spans={[{ s: "muted", t: props.heldOut ? "notes the model would have seen" : "notes the model saw" }]} />
 			{notes.map(note => (
 				<text spans={[{ s: "muted mono", t: note }]} />
@@ -563,7 +563,7 @@ export function SpotlightSheet(props: SpotlightSheetProps): JSXNode {
 	const legends = [...new Set(windows.flatMap(window => (window.rank ? [rankLabel(window.rank)] : [])))];
 	return (
 		<col
-			role={rowsRole("omp.spotlight")}
+			role={rowsRole("continuum.spotlight")}
 			gap="md"
 			term={{ head: spotlightOverlay(spotlight).head }}
 			onKey={key => {
@@ -591,10 +591,10 @@ export function SpotlightSheet(props: SpotlightSheetProps): JSXNode {
 				),
 			)}
 			<ShapingNotes sheet={sheet} heldOut={spotlight.holdout === true || spotlight.gated === true} />
-			<row key="actions" role="omp.actions" align="center" gap="sm">
+			<row key="actions" role="continuum.actions" align="center" gap="sm">
 				{legends.map(label => (
-					<row role="omp.spotlight.legend" align="center">
-						<LegendKey swatch={<text role="omp.spotlight.ramp" text="" />} label={label} />
+					<row role="continuum.spotlight.legend" align="center">
+						<LegendKey swatch={<text role="continuum.spotlight.ramp" text="" />} label={label} />
 					</row>
 				))}
 				<spacer grow={1} />

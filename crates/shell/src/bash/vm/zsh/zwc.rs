@@ -280,7 +280,7 @@ impl DumpHeader {
 		let mut out = Vec::new();
 		let end = (self.word(FD_PRELEN) as usize).min(self.bytes.len() / 4);
 		let mut at = FD_PRELEN;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if at + FDHEAD_WORDS > end {
 				return Some(());
 			}

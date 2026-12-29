@@ -6,22 +6,22 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { recordApprovalGrant, resolveApproval } from "@oh-my-pi/pi-coding-agent/tools/approval";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { recordApprovalGrant, resolveApproval } from "@swcstudio/continuum-coding-agent/tools/approval";
 import {
 	type ApprovalGrantStore,
 	approvalDirectoryKey,
 	approvalGrantKey,
 	getApprovalGrants,
-} from "@oh-my-pi/pi-coding-agent/tools/approval-cache";
-import { approvalTargetKey, approvalTreeSearchKey } from "@oh-my-pi/pi-coding-agent/tools/approval-targets";
-import { AstGrepTool } from "@oh-my-pi/pi-coding-agent/tools/ast-grep";
-import { GlobTool } from "@oh-my-pi/pi-coding-agent/tools/glob";
-import { GrepTool } from "@oh-my-pi/pi-coding-agent/tools/grep";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/approval-cache";
+import { approvalTargetKey, approvalTreeSearchKey } from "@swcstudio/continuum-coding-agent/tools/approval-targets";
+import { AstGrepTool } from "@swcstudio/continuum-coding-agent/tools/ast-grep";
+import { GlobTool } from "@swcstudio/continuum-coding-agent/tools/glob";
+import { GrepTool } from "@swcstudio/continuum-coding-agent/tools/grep";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 /** The tool shape approval resolution reads. */
 type SearchSubject = Pick<
@@ -61,7 +61,7 @@ describe("search tool approval cache targets", () => {
 		resolveApproval(tool, args, "always-ask-cached", {}, grants).policy;
 
 	beforeEach(() => {
-		temp = TempDir.createSync("omp-search-approval-");
+		temp = TempDir.createSync("continuum-search-approval-");
 		cwd = temp.path();
 		srcDir = path.join(cwd, "src");
 		otherDir = path.join(cwd, "other");
@@ -184,7 +184,7 @@ describe("search tool approval cache targets", () => {
 	});
 
 	it("covers a later glob with the folder grant recorded from a grep", () => {
-		const agentDir = TempDir.createSync("omp-search-approval-agent-");
+		const agentDir = TempDir.createSync("continuum-search-approval-agent-");
 		try {
 			const store = getApprovalGrants(agentDir.path(), "s1");
 			const grepArgs = { pattern: "hello", path: "src" };

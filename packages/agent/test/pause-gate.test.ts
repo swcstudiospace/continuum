@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { Agent, agentLoop, agentPauseGate } from "@oh-my-pi/pi-agent-core";
-import type { AgentLoopConfig, AgentMessage, AgentTool } from "@oh-my-pi/pi-agent-core/types";
-import type { Message } from "@oh-my-pi/pi-ai";
-import { createMockModel, type MockModel } from "@oh-my-pi/pi-ai/providers/mock";
+import { type } from "@swcstudio/continuum-schema";
+import { Agent, agentLoop, agentPauseGate } from "@swcstudio/continuum-agent-core";
+import type { AgentLoopConfig, AgentMessage, AgentTool } from "@swcstudio/continuum-agent-core/types";
+import type { Message } from "@swcstudio/continuum-ai";
+import { createMockModel, type MockModel } from "@swcstudio/continuum-ai/providers/mock";
 import { createUserMessage } from "./helpers";
 
 function identityConverter(messages: AgentMessage[]): Message[] {

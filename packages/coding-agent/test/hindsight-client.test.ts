@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "bun:test";
-import { HindsightApi } from "@oh-my-pi/pi-coding-agent/hindsight/client";
+import { HindsightApi } from "@swcstudio/continuum-coding-agent/hindsight/client";
 import { asGlobalFetch } from "./helpers/fetch-mock";
 
 const client = () => new HindsightApi({ baseUrl: "http://hindsight.local" });
@@ -10,7 +10,7 @@ it.each([
 	["string", "2026-06-12T19:17:00+08:00", "2026-06-12T19:17:00+08:00"],
 ] as const)("writes the expected timestamp on the retain wire for a %s", async (_case, timestamp, expected) => {
 	const request = vi.spyOn(globalThis, "fetch").mockImplementation(asGlobalFetch(() => Response.json({})));
-	await client().retain("omp", "evening memory", { timestamp });
+	await client().retain("continuum", "evening memory", { timestamp });
 	expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toMatchObject({ items: [{ timestamp: expected }] });
 });
 

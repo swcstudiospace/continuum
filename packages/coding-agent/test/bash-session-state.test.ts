@@ -4,7 +4,7 @@
  * `crates/shell` `exit_and_errexit_keep_session_state`).
  */
 import { afterEach, beforeEach, expect, it } from "bun:test";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { AsyncJobManager } from "../src/async";
 import { Settings } from "../src/config/settings";
 import { releaseShellSessions } from "../src/exec/bash-executor";
@@ -16,7 +16,7 @@ let cwd: string;
 let manager: AsyncJobManager;
 
 beforeEach(() => {
-	tmp = TempDir.createSync("omp-bash-session-state-");
+	tmp = TempDir.createSync("continuum-bash-session-state-");
 	cwd = tmp.path();
 	manager = new AsyncJobManager({});
 });
@@ -83,15 +83,15 @@ it.each([false, true])(
 
 posixIt("keeps variables and functions set by one call for the next call", async () => {
 	const tool = bashTool();
-	await run(tool, "PI_STATE_VAR=kept; pi_state_fn() { printf 'called %s' \"$1\"; }");
-	expect((await run(tool, 'printf "%s " "$PI_STATE_VAR"; pi_state_fn twice')).text).toBe("kept called twice");
+	await run(tool, "CONTINUUM_STATE_VAR=kept; pi_state_fn() { printf 'called %s' \"$1\"; }");
+	expect((await run(tool, 'printf "%s " "$CONTINUUM_STATE_VAR"; pi_state_fn twice')).text).toBe("kept called twice");
 });
 
 posixIt("keeps state and options after a call that exits non-zero", async () => {
 	const tool = bashTool();
-	await run(tool, "set -uo pipefail; PI_STATE_VAR=kept");
+	await run(tool, "set -uo pipefail; CONTINUUM_STATE_VAR=kept");
 	expect((await run(tool, "false")).text).toContain("[exit code 1]");
-	expect((await run(tool, 'printf "%s %s" "$PI_STATE_VAR" "$-"')).text).toMatch(/^kept \S*u\S*$/);
+	expect((await run(tool, 'printf "%s %s" "$CONTINUUM_STATE_VAR" "$-"')).text).toMatch(/^kept \S*u\S*$/);
 });
 
 posixIt(
@@ -100,22 +100,22 @@ posixIt(
 		// Only the held call backgrounds after a short wait; the rest run under the default threshold, far
 		// beyond the test's own budget, so load never backgrounds them.
 		const tool = bashTool();
-		await run(tool, "PI_STATE_VAR=kept; PI_BOTH_VAR=before");
-		const held = heldCommand("PI_BOTH_VAR=owner; ");
+		await run(tool, "CONTINUUM_STATE_VAR=kept; CONTINUUM_BOTH_VAR=before");
+		const held = heldCommand("CONTINUUM_BOTH_VAR=owner; ");
 		expect((await run(tool, held.command, 1.25)).async?.state).toBe("running");
 
 		const overlapping = await run(
 			tool,
-			'printf "[%s]" "$PI_STATE_VAR"; PI_STATE_VAR=carried; PI_BOTH_VAR=fork; pi_fork_fn() { printf fn; }',
+			'printf "[%s]" "$CONTINUUM_STATE_VAR"; CONTINUUM_STATE_VAR=carried; CONTINUUM_BOTH_VAR=fork; pi_fork_fn() { printf fn; }',
 		);
 		expect(overlapping.text).toBe("[kept]");
 		// The next overlapping call sees it before the backgrounded one ends.
-		expect((await run(tool, 'printf "%s:" "$PI_STATE_VAR"; pi_fork_fn')).text).toBe("carried:fn");
+		expect((await run(tool, 'printf "%s:" "$CONTINUUM_STATE_VAR"; pi_fork_fn')).text).toBe("carried:fn");
 
 		await held.release();
 		await manager.waitForAll();
 		// The backgrounded call ended last, so its own state lands and it keeps the name both set.
-		expect((await run(tool, 'printf "%s %s:" "$PI_STATE_VAR" "$PI_BOTH_VAR"; pi_fork_fn')).text).toBe(
+		expect((await run(tool, 'printf "%s %s:" "$CONTINUUM_STATE_VAR" "$CONTINUUM_BOTH_VAR"; pi_fork_fn')).text).toBe(
 			"carried owner:fn",
 		);
 	},
@@ -151,13 +151,13 @@ posixIt(
 	"says nothing about job visibility when the session's own shell started the job",
 	async () => {
 		const tool = bashTool();
-		const started = await run(tool, "/bin/sleep 30 & PI_STATE_PID=$!");
+		const started = await run(tool, "/bin/sleep 30 & CONTINUUM_STATE_PID=$!");
 		const job = started.jobs?.[0];
 		if (!job) throw new Error("expected a published job");
 		try {
 			expect(started.text).toContain(`proc://${job.id}`);
 			expect(started.text).not.toContain("invisible");
-			expect((await run(tool, 'jobs -p | grep -cx "$PI_STATE_PID"')).text).toContain("1");
+			expect((await run(tool, 'jobs -p | grep -cx "$CONTINUUM_STATE_PID"')).text).toContain("1");
 		} finally {
 			manager.cancel(job.id);
 		}
@@ -173,15 +173,15 @@ posixIt(
 		let sessionId = first;
 		const tool = bashTool({}, { getSessionId: () => sessionId });
 		try {
-			const pending = run(tool, "PI_STATE_VAR=from-first");
+			const pending = run(tool, "CONTINUUM_STATE_VAR=from-first");
 			// The session changes after the call started but before its shell runs.
 			sessionId = second;
 			await pending;
 
-			expect((await run(tool, 'printf "[%s]" "$PI_STATE_VAR"')).text).toBe("[]");
+			expect((await run(tool, 'printf "[%s]" "$CONTINUUM_STATE_VAR"')).text).toBe("[]");
 			// The left session's shell was dropped when that call finished.
 			sessionId = first;
-			expect((await run(tool, 'printf "[%s]" "$PI_STATE_VAR"')).text).toBe("[]");
+			expect((await run(tool, 'printf "[%s]" "$CONTINUUM_STATE_VAR"')).text).toBe("[]");
 		} finally {
 			releaseShellSessions(first);
 			releaseShellSessions(second);

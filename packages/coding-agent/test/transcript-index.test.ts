@@ -2,22 +2,22 @@ import { afterEach, beforeEach, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { wordQuery } from "@oh-my-pi/pi-coding-agent/session/search-query";
+import { wordQuery } from "@swcstudio/continuum-coding-agent/session/search-query";
 import {
 	closeTranscriptIndex,
 	indexedMessageCounts,
 	isTranscriptIndexFresh,
 	syncTranscriptIndex,
 	transcriptSessionIds,
-} from "@oh-my-pi/pi-coding-agent/session/transcript-index";
-import { getConfigRootDir, getSessionsDir, removeSyncWithRetries, setAgentDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/transcript-index";
+import { getConfigRootDir, getSessionsDir, removeSyncWithRetries, setAgentDir } from "@swcstudio/continuum-utils";
 
-const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
+const originalAgentDir = process.env.CONTINUUM_CODING_AGENT_DIR;
 let root: string;
 let bucket: string;
 
 beforeEach(() => {
-	root = fs.mkdtempSync(path.join(os.tmpdir(), "omp-transcripts-"));
+	root = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-transcripts-"));
 	setAgentDir(path.join(root, "agent"));
 	closeTranscriptIndex();
 	bucket = path.join(getSessionsDir(), "--proj--");
@@ -30,7 +30,7 @@ afterEach(() => {
 		setAgentDir(originalAgentDir);
 	} else {
 		setAgentDir(path.join(getConfigRootDir(), "agent"));
-		delete process.env.PI_CODING_AGENT_DIR;
+		delete process.env.CONTINUUM_CODING_AGENT_DIR;
 	}
 	removeSyncWithRetries(root);
 });

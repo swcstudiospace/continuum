@@ -152,7 +152,7 @@ fn removed(tag: &Element) -> bool {
 /// Re-serialize the main content so the Markdown renderer sees only it.
 fn serialize(nodes: &[Node], range: Range<usize>, out: &mut String) {
 	let mut index = range.start;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if index >= range.end {
 			return Some(());
 		}
@@ -263,7 +263,7 @@ fn source_link(href: &str) -> Option<(&str, &str)> {
 
 fn push_text(nodes: &[Node], range: Range<usize>, out: &mut String) {
 	let mut index = range.start;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if index >= range.end {
 			return Some(());
 		}

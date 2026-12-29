@@ -2,14 +2,14 @@
  * Headless `/btw` turn lifecycle shared by the TUI controller and RPC mode:
  * record bookkeeping for a new topic or follow-up, and the ephemeral model turn.
  */
-import type { ImageContent, Message, Model } from "@oh-my-pi/pi-ai";
-import { prompt, Snowflake } from "@oh-my-pi/pi-utils";
+import type { ImageContent, Message, Model } from "@swcstudio/continuum-ai";
+import { prompt, Snowflake } from "@swcstudio/continuum-utils";
 import btwUserPrompt from "../prompts/system/btw-user.md" with { type: "text" };
 import btwSteerPrompt from "../prompts/steering/btw-steer.md" with { type: "text" };
 import type { AgentSession } from "./agent-session";
 import type { EphemeralTurnResult } from "./agent-session-types";
 import { type BtwHistoryRecord, type BtwHistoryTurn, getBtwTurns } from "./btw-history";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export interface BtwTurnStart {
 	/** The record with the new turn appended, status `running`. */

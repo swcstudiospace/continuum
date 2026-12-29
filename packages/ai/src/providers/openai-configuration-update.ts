@@ -25,7 +25,7 @@
  */
 
 /** `configuration_update` input item; only `reasoning.effort` is updatable. */
-import { each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export interface ConfigurationUpdateItem {
 	type: "configuration_update";

@@ -8,7 +8,7 @@
 //! and, while every virtual process waits, suspends on the engine's waker, a
 //! wake bell (requests, cancellation, tool completion) and the next tool
 //! deadline. Nothing blocks a thread: a current-thread runtime drives the
-//! driver, the provider futures of a `omp_vfs`-backed [`Fs`], external
+//! driver, the provider futures of a `continuum_vfs`-backed [`Fs`], external
 //! spawning and output pumps together, and a step that exhausts its budget
 //! yields to the runtime. The async side ([`Session::run`]) only sends jobs
 //! over a channel and awaits the reply. Between commands the driver keeps
@@ -55,9 +55,9 @@
 //! nothing could reach them afterwards. A job that is just an external runs
 //! on as its own process, as in bash.
 //!
-//! **Tools.** `timeout`, `nohup` and (with `PI_SMART_GIT`/`PI_GIT_GUARD`)
-//! `git` are host callouts: the driver hands them to its
-//! [`ToolCalls`](crate::tools::ToolCalls), routes the `Done` of their
+//! **Tools.** `timeout`, `nohup` and (with
+//! `CONTINUUM_SMART_GIT`/`CONTINUUM_GIT_GUARD`) `git` are host callouts: the
+//! driver hands them to its [`ToolCalls`](crate::tools::ToolCalls), routes the `Done` of their
 //! subshells there, polls them every turn, and parks no longer than their
 //! next deadline.
 
@@ -72,7 +72,7 @@ use std::{
 };
 
 use bstr::{BString, ByteSlice};
-use omp_builtins::extras::SpeechHost;
+use continuum_builtins::extras::SpeechHost;
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -113,8 +113,8 @@ pub struct SessionConfig {
 	pub cwd:             BString,
 	/// The filesystem: `crate::vfs::VfsFs`, or `crate::sys::StdFs`.
 	pub fs:              Box<dyn Fs + Send>,
-	/// The omp-vfs filesystem slot behind [`SessionConfig::fs`] (a clone of
-	/// the same [`VfsFs`]), when there is one: pi's utilities and in-process
+	/// The continuum-vfs filesystem slot behind [`SessionConfig::fs`] (a clone
+	/// of the same [`VfsFs`]), when there is one: pi's utilities and in-process
 	/// `git worktree add` ([`crate::tools`]) work on the filesystem it holds
 	/// when they run, and externals get the host files its URLs alias
 	/// ([`PiHost::spawn`](crate::bash::Host::spawn)). `None`: every path is
@@ -160,7 +160,7 @@ pub struct RunOptions {
 	pub commands:       Option<SessionCommands>,
 	/// The filesystem of this command and the background jobs it leaves;
 	/// `None`: the session's own.
-	pub filesystem:     Option<omp_vfs::Fs>,
+	pub filesystem:     Option<continuum_vfs::Fs>,
 	/// The command's stdout and stderr are one pipe whose reader takes its
 	/// bytes as shell text: what externals write there is decoded per
 	/// program by the host's output decoding
@@ -874,7 +874,7 @@ fn is_absolute(path: &[u8]) -> bool {
 		|| (cfg!(windows)
 			&& path.get(1) == Some(&b':')
 			&& path.first().is_some_and(u8::is_ascii_alphabetic))
-		|| path.to_path().is_ok_and(omp_vfs::is_virtual_path)
+		|| path.to_path().is_ok_and(continuum_vfs::is_virtual_path)
 }
 
 /// Cancellation requested for one run: none, `TERM` or `KILL`.
@@ -1032,7 +1032,7 @@ impl Driver {
 	/// Run jobs until the session is closed; step background work between
 	/// them.
 	async fn serve(mut self) {
-		omp_continuum::drive(&mut self, |this| async move {
+		continuum_kernel::drive(&mut self, |this| async move {
 			// Adopted fork changes land before any request that follows them.
 			this.image.publish_adopted(&mut this.store);
 			this.service_units();
@@ -1170,8 +1170,8 @@ impl Driver {
 		self.children.set_active(true);
 		let level = &cancel;
 		let (status, applied) =
-			omp_continuum::drive((&mut *self, 0), |(this, mut applied)| async move {
-				omp_continuum::unfold(|| match this.jobs.try_recv() {
+			continuum_kernel::drive((&mut *self, 0), |(this, mut applied)| async move {
+				continuum_kernel::unfold(|| match this.jobs.try_recv() {
 					Ok(request) => {
 						match request {
 							Request::Unit(unit) => this.unit_request(unit),
@@ -1232,7 +1232,7 @@ impl Driver {
 		// A job that ended awaiting its output's flush to the run is reaped
 		// now, not published as a job this run left running: a step without
 		// budget runs nothing, but reaps. The first may only ask for the flush.
-		omp_continuum::drive((&mut *self, 0), |(this, asked)| async move {
+		continuum_kernel::drive((&mut *self, 0), |(this, asked)| async move {
 			if asked == 2 {
 				return std::ops::ControlFlow::Break(());
 			}
@@ -1284,7 +1284,7 @@ impl Driver {
 	/// caller's next look at the session (`live_external_jobs`) sees what the
 	/// command left running. Bounded: a busy background loop never waits.
 	async fn settle(&mut self) {
-		omp_continuum::drive((self, 0..SETTLE_STEPS), |(this, mut steps)| async move {
+		continuum_kernel::drive((self, 0..SETTLE_STEPS), |(this, mut steps)| async move {
 			if steps.next().is_none() {
 				return std::ops::ControlFlow::Break(());
 			}
@@ -1622,7 +1622,7 @@ mod tests {
 		assert!(
 			result
 				.stdout
-				.contains("omp: background job limit reached (1)")
+				.contains("continuum: background job limit reached (1)")
 		);
 		let fields: Vec<_> = result
 			.stdout

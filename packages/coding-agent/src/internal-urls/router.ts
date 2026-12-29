@@ -10,8 +10,8 @@
  * through {@link InternalUrlRouter.normalize}.
  */
 import * as path from "node:path";
-import type { ToolApprovalDecision, ToolTier } from "@oh-my-pi/pi-agent-core";
-import { splitInternalUrlSel, splitUrlScheme } from "@oh-my-pi/pi-utils";
+import type { ToolApprovalDecision, ToolTier } from "@swcstudio/continuum-agent-core";
+import { splitInternalUrlSel, splitUrlScheme } from "@swcstudio/continuum-utils";
 import { ToolError } from "../tools/tool-errors";
 import type { ToolSession } from "../tools";
 import { TIER_RANK } from "../tools/approval";
@@ -27,7 +27,7 @@ import { LocalProtocolHandler } from "./local-protocol";
 import { McpProtocolHandler } from "./mcp-protocol";
 import { MemoryProtocolHandler } from "./memory-protocol";
 import { MrProtocolHandler } from "./mr-protocol";
-import { OmpProtocolHandler } from "./omp-protocol";
+import { ContinuumProtocolHandler } from "./continuum-protocol";
 import { extractUriScheme, parseInternalUrl } from "./parse";
 import { ProcProtocolHandler } from "./proc-protocol";
 import { RuleProtocolHandler } from "./rule-protocol";
@@ -49,7 +49,7 @@ import type {
 	WriteContext,
 } from "./types";
 import { VaultProtocolHandler } from "./vault-protocol";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** A URL whose scheme lets `edit` update it in place through a local mirror (`spec.write.edits`). */
 export interface RemoteEditTarget {
@@ -98,7 +98,7 @@ export class InternalUrlRouter {
 	#handlers = new Map<string, ProtocolHandler>();
 	/** Scheme whose handler resolves resources of unregistered custom schemes (MCP resource URIs). */
 	readonly #resourceFallbackScheme: string;
-	/** Schemes the constructor registers: OMP-owned, never replaced by hosts. */
+	/** Schemes the constructor registers: CONTINUUM-owned, never replaced by hosts. */
 	readonly #builtinSchemes: ReadonlySet<string>;
 
 	constructor() {
@@ -115,7 +115,7 @@ export class InternalUrlRouter {
 		this.register(new ProcProtocolHandler());
 		this.register(new CfgProtocolHandler());
 		this.register(new SshProtocolHandler());
-		// Reserved OMP-owned security-analysis namespace; vendor adapters normalize into its store.
+		// Reserved CONTINUUM-owned security-analysis namespace; vendor adapters normalize into its store.
 		this.register(new SecurityProtocolHandler());
 		this.register(new VaultProtocolHandler());
 		this.register(new IssueProtocolHandler());
@@ -123,7 +123,7 @@ export class InternalUrlRouter {
 		this.register(new MrProtocolHandler());
 		this.register(new GitProtocolHandler());
 		this.register(resourceFallback);
-		this.register(new OmpProtocolHandler());
+		this.register(new ContinuumProtocolHandler());
 		this.register(new HelpProtocolHandler(() => this.reference()));
 		this.register(new AttachmentProtocolHandler());
 		this.register(new ConflictProtocolHandler());
@@ -181,7 +181,7 @@ export class InternalUrlRouter {
 		this.#handlers.set(scheme.toLowerCase(), handler);
 	}
 
-	/** Whether the router constructor registered `scheme` (case-insensitive): an OMP-owned scheme hosts may not replace. */
+	/** Whether the router constructor registered `scheme` (case-insensitive): an CONTINUUM-owned scheme hosts may not replace. */
 	isBuiltin(scheme: string): boolean {
 		return this.#builtinSchemes.has(scheme.toLowerCase());
 	}

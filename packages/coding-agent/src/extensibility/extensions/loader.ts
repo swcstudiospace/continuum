@@ -4,9 +4,9 @@
 import type * as fs1 from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import * as zod from "@oh-my-pi/omptype/zod";
-import type { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
+import { type } from "@swcstudio/continuum-schema";
+import * as zod from "@swcstudio/continuum-schema/zod";
+import type { ThinkingLevel } from "@swcstudio/continuum-agent-core";
 import type {
 	ImageContent,
 	Model,
@@ -15,10 +15,10 @@ import type {
 	ServiceTierFamily,
 	TextContent,
 	TSchema,
-} from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-ai";
 import { type KeyId } from "../../config/keybindings/key-id";
-import { isRuleDirective } from "@oh-my-pi/pi-catalog/compat/axes";
-import { hasFsCode, isEacces, isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { isRuleDirective } from "@swcstudio/continuum-catalog/compat/axes";
+import { hasFsCode, isEacces, isEnoent, logger } from "@swcstudio/continuum-utils";
 import { type ExtensionModule, extensionModuleCapability } from "../../capability/extension-module";
 import { type Hook, hookCapability } from "../../capability/hook";
 import { isServiceTierFamily, isServiceTierForFamily } from "../../config/service-tier";
@@ -63,7 +63,7 @@ import type {
 	ToolInfo,
 	TranscriptPresenter,
 } from "./types";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 installLegacyPiSpecifierShim();
 
@@ -75,7 +75,7 @@ const LINK_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]+$/;
 /** `todo.backend` ids: safe to print and to type in a config file. */
 const TODO_BACKEND_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
-/** Standard schemes an extension may not claim: web, file and mail links. omp's internal URLs are refused too. */
+/** Standard schemes an extension may not claim: web, file and mail links. continuum's internal URLs are refused too. */
 const STANDARD_LINK_SCHEMES: Readonly<Record<string, true>> = {
 	about: true,
 	blob: true,
@@ -841,7 +841,7 @@ async function listConfiguredDirectory(resolved: string): Promise<string[] | nul
 /**
  * Discover absolute paths of extensions to load, without importing or
  * binding factories. Hot path on session startup — the scan walks native
- * `.omp`/`.pi` extension capabilities, JS/TS hook factories, the
+ * `.continuum`/`.pi` extension capabilities, JS/TS hook factories, the
  * installed-plugin tree, and any configured paths.
  *
  * The root session imports these paths once and forwards prepared factories to
@@ -891,7 +891,7 @@ export async function discoverExtensionPaths(
 
 	const ambient = options.ambient !== false;
 	if (ambient) {
-		// 1. Discover extension modules via capability API (native .omp/.pi only).
+		// 1. Discover extension modules via capability API (native .continuum/.pi only).
 		// Scope the load to the native provider — the extension-module capability
 		// also has claude/codex/opencode providers, and their items were
 		// discarded here anyway (see #4198). The provider filter skips the walk

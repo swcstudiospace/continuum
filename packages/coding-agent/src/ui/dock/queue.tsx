@@ -1,25 +1,25 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Messages queued while the agent works (`pendingMessages` slot): steering
  * messages (Enter) and those waiting for the turn to yield (Ctrl+Q).
  *
- * - Natively (role `omp.queue`): a stack of pills, one per message: a `send`
+ * - Natively (role `continuum.queue`): a stack of pills, one per message: a `send`
  *   icon for a steering message or a `clock` icon for one waiting for the
- *   yield (role `omp.queue.icon.<kind>`) and the text on one line; the first
- *   pill also holds the Edit control (`omp.queue.edit`), whose click sends
+ *   yield (role `continuum.queue.icon.<kind>`) and the text on one line; the first
+ *   pill also holds the Edit control (`continuum.queue.edit`), whose click sends
  *   `queue.edit` — answered like the dequeue key (the last queued message goes
  *   back into the editor).
  * - In a text terminal (`src/ui/styles/dock/queue.ts`): a blank row, then per
  *   group a muted `Steering · 1` heading over dim numbered rows, then the dim
  *   hint `└ ⌥↑ to edit`; every row cut to one line.
  */
-import { type JSXNode, signal } from "@oh-my-pi/pi-tui";
-import type { RichText } from "@oh-my-pi/pi-wire";
+import { type JSXNode, signal } from "@swcstudio/continuum-tui";
+import type { RichText } from "@swcstudio/continuum-wire";
 import { richTextToSpans } from "../../atoms";
 import "../styles/dock";
-import { kbdKeys } from "@oh-my-pi/pi-tui/theme/keys";
+import { kbdKeys } from "@swcstudio/continuum-tui/theme/keys";
 import { formatTooltipKey } from "../keys/hints";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Queued messages under one heading. */
 export interface QueuedMessageGroup {
@@ -60,11 +60,11 @@ export function QueuedMessages(props: { readonly model: QueueModel }): JSXNode {
 				const spans = richTextToSpans(message, lines);
 				const first = pills.length === 0;
 				pills.push(
-					<row key={`${label}/${index}`} role="omp.queue.item" align="center" gap="sm" title={label}>
+					<row key={`${label}/${index}`} role="continuum.queue.item" align="center" gap="sm" title={label}>
 						<icon
 							key="icon"
 							name={group.kind === "steering" ? "send" : "clock"}
-							role={`omp.queue.icon.${group.kind}`}
+							role={`continuum.queue.icon.${group.kind}`}
 						/>
 						<text
 							key="text"
@@ -78,7 +78,7 @@ export function QueuedMessages(props: { readonly model: QueueModel }): JSXNode {
 						{first && (
 							<row
 								key="edit"
-								role="omp.queue.edit"
+								role="continuum.queue.edit"
 								gap="xs"
 								align="center"
 								title={title}
@@ -94,7 +94,7 @@ export function QueuedMessages(props: { readonly model: QueueModel }): JSXNode {
 		});
 		return (
 			<col
-				role="omp.queue"
+				role="continuum.queue"
 				gap="xs"
 				term={{ groups, key }}
 				onAction={act => {

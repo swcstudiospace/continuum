@@ -64,7 +64,7 @@ describe("desktop native ABI requirements", () => {
 
 	it("names the loaded addon file, its release and the rebuild when the addon predates the host", () => {
 		const addon = {
-			path: "/w/packages/natives/native/pi_natives.darwin-arm64.node",
+			path: "/w/packages/natives/native/continuum_natives.darwin-arm64.node",
 			version: "18.8.7",
 			packageVersion: "18.12.1",
 			stale: true,
@@ -79,7 +79,7 @@ describe("desktop native ABI requirements", () => {
 		expect(message).toStartWith(
 			"Unsupported: the desktop native addon is older than this host (missing captureRegion,",
 		);
-		expect(message).toContain(`Loaded ${addon.path} (@oh-my-pi/pi-natives@18.8.7; this host is @18.12.1)`);
+		expect(message).toContain(`Loaded ${addon.path} (@swcstudio/continuum-natives@18.8.7; this host is @18.12.1)`);
 		expect(message).toContain("bun run build:native");
 		expect(message).not.toContain("click,");
 		const Missing = adaptDesktopSession(undefined, { ...addon, version: null });
@@ -96,7 +96,7 @@ describe("lazy desktop exports", () => {
 	it("report a stale addon's missing Escape exports with the stale-addon stub", () => {
 		const missingNativeExport = loaderState.missingNativeExport;
 		const stale = {
-			path: "/w/packages/natives/native/pi_natives.darwin-arm64.node",
+			path: "/w/packages/natives/native/continuum_natives.darwin-arm64.node",
 			version: "18.8.7",
 			packageVersion: "18.12.1",
 			stale: true,

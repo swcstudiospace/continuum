@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import type { AssistantMessage, Context } from "@oh-my-pi/pi-ai/types";
+import type { AssistantMessage, Context } from "@swcstudio/continuum-ai/types";
 import { assistant } from "./uai5";
 import { withAuthStorage } from "./uai9";
 

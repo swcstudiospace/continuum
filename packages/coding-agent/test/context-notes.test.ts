@@ -1,23 +1,27 @@
 import { describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { convertOpenAICodexResponsesTools } from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
-import { isJsonSchemaValueValid } from "@oh-my-pi/pi-ai/utils/schema";
-import { validateToolCall } from "@oh-my-pi/pi-ai/utils/validation";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { convertOpenAICodexResponsesTools } from "@swcstudio/continuum-ai/providers/openai-codex-responses";
+import { isJsonSchemaValueValid } from "@swcstudio/continuum-ai/utils/schema";
+import { validateToolCall } from "@swcstudio/continuum-ai/utils/validation";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	CONTEXT_NOTES_ENTRY_TYPE,
 	getContextNotes,
 	MAX_CONTEXT_NOTES_BYTES,
-} from "@oh-my-pi/pi-coding-agent/session/context-notes";
-import type { ContextNotesEntry } from "@oh-my-pi/pi-coding-agent/session/context-notes";
-import type { CustomEntry, ResetBoundaryEntry, SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { ContextNotesTool, NewContextTool } from "@oh-my-pi/pi-coding-agent/tools/context-notes";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/context-notes";
+import type { ContextNotesEntry } from "@swcstudio/continuum-coding-agent/session/context-notes";
+import type {
+	CustomEntry,
+	ResetBoundaryEntry,
+	SessionEntry,
+} from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { ContextNotesTool, NewContextTool } from "@swcstudio/continuum-coding-agent/tools/context-notes";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
+import { TempDir } from "@swcstudio/continuum-utils";
 
-import { cfgCompactionExperimentalContextManagement } from "@oh-my-pi/pi-coding-agent/session/context-settings";
+import { cfgCompactionExperimentalContextManagement } from "@swcstudio/continuum-coding-agent/session/context-settings";
 
 const NOW = "2026-09-04T00:00:00.000Z";
 
@@ -61,7 +65,7 @@ describe("experimental context notes", () => {
 	}
 
 	it("accepts an omitted text on the model wire and reads saved notes without modifying the journal", async () => {
-		using tempDir = TempDir.createSync("omp-context-notes-read-");
+		using tempDir = TempDir.createSync("continuum-context-notes-read-");
 		const sessionDir = path.join(tempDir.path(), "sessions");
 		const { manager, tool } = fixture(SessionManager.create(tempDir.path(), sessionDir));
 		try {

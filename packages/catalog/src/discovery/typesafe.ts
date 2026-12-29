@@ -1,6 +1,6 @@
 import type { FetchImpl, ModelSpec } from "../types";
 import { discoveryFetch, isRecord } from "../utils";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Public TypeSafe API root shared by discovery and judgment requests. */
 export const TYPESAFE_DEFAULT_BASE_URL = "https://api.typesafe.ai";

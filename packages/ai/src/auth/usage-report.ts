@@ -1,4 +1,4 @@
-import { authPolicyFor } from "@oh-my-pi/pi-catalog/compat/auth";
+import { authPolicyFor } from "@swcstudio/continuum-catalog/compat/auth";
 import type { Provider } from "../types";
 import { RETRY_AFTER_WINDOW_ID, resolveUsedFraction } from "../usage";
 import type {
@@ -11,7 +11,7 @@ import type {
 import type { UsageLimitBlock } from "./blocks";
 import type { StoredCredential } from "./pool";
 import type { OAuthAccountIdentity } from "./types";
-import { type Returned, BREAK, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Read a string identity field from report metadata. */
 export function usageReportMetadataValue(report: UsageReport, key: string): string | undefined {

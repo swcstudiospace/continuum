@@ -11,9 +11,9 @@
  * - Tier 2 (gated async): 250ms-debounced `gh` search/view ONLY when locked to Git
  *   and local SQLite has fewer than 5 matches.
  */
-import type { TspTone } from "@oh-my-pi/pi-wire";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import type { TspTone } from "@swcstudio/continuum-wire";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { tryResolveCurrentRepo } from "../../../tools/gh-common";
 import {
 	type ForgeIndexEntry,
@@ -35,7 +35,7 @@ import {
 	rankedSourceResult,
 } from "../types";
 import { formatShortAge } from "./short-age";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_FORGE_ITEMS = 25;
 const SWR_TTL_MS = 120_000;

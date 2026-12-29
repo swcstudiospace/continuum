@@ -1,4 +1,4 @@
-import { prompt } from "@oh-my-pi/pi-utils";
+import { prompt } from "@swcstudio/continuum-utils";
 import type { Settings } from "../config/settings";
 import { cfgDisasmBackend } from "../disasm/active";
 import readSourcesDoc from "../prompts/tools/read-sources.md" with { type: "text" };

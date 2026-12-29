@@ -369,7 +369,7 @@ impl ShellArgs {
 		// `parse_long_options`: `--name` and `-name` (a long name after one
 		// dash counts too); an unknown `--name` is an error, an unknown
 		// `-x` starts the letters.
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, InvocationError> {
 				match argv.get(i) {
 					Some(arg) => {
@@ -438,7 +438,7 @@ impl ShellArgs {
 		let mut command = false;
 		let mut read_stdin = false;
 		let mut shopt_names: Vec<(BString, bool)> = Vec::new();
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, InvocationError> {
 				match argv.get(i) {
 					Some(arg) => {
@@ -451,7 +451,7 @@ impl ShellArgs {
 							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 						}
 						let on = sign == b'-';
-						if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+						if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 							IntoIterator::into_iter(&arg[1..]),
 							|&c| -> Result<std::ops::ControlFlow<_>, InvocationError> {
 								match c {
@@ -581,7 +581,7 @@ impl ShellArgs {
 		let mut command = false;
 		let mut stdin = false;
 		// `Break(true)` returns `a` at once, `Break(false)` ends the options.
-		let early = omp_continuum::try_unfold(|| -> Result<_, InvocationError> {
+		let early = continuum_kernel::try_unfold(|| -> Result<_, InvocationError> {
 			let Some(arg) = argv.get(i) else {
 				return Ok(std::ops::ControlFlow::Break(false));
 			};
@@ -623,7 +623,7 @@ impl ShellArgs {
 			let mut next = i + 1;
 			let mut at = 1;
 			// `Break(true)` ends the options (`-b`), `Break(false)` the word.
-			let ended = omp_continuum::try_unfold(|| -> Result<_, InvocationError> {
+			let ended = continuum_kernel::try_unfold(|| -> Result<_, InvocationError> {
 				if at >= arg.len() {
 					return Ok(std::ops::ControlFlow::Break(false));
 				}
@@ -1068,7 +1068,7 @@ pub fn expand_env_file(
 	let is_name = |c: u8| c == b'_' || c.is_ascii_alphanumeric();
 	let mut out = BString::default();
 	let mut i = 0;
-	if omp_continuum::try_unfold(
+	if continuum_kernel::try_unfold(
 		|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, InvocationError> {
 			match value.get(i) {
 				Some(&c) => {

@@ -1,8 +1,8 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent, TextContent } from "@oh-my-pi/pi-ai";
-import type { RichTextPart } from "@oh-my-pi/pi-wire";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { ImageContent, TextContent } from "@swcstudio/continuum-ai";
+import type { RichTextPart } from "@swcstudio/continuum-wire";
 import type { PromptFollowUp } from "./agent-session-types";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** A queue item prepared before its owning turn is allowed to dispatch. */
 export interface PreparedFollowUp {

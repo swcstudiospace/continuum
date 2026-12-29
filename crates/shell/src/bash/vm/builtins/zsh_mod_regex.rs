@@ -32,7 +32,7 @@ pub fn mb_count(s: &[u8], utf8: bool) -> i64 {
 	let n = if utf8 {
 		let mut n = 0usize;
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= s.len() {
 				return Some(());
 			}

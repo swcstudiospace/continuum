@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { MemorySessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import type { ExecutorOptions } from "@oh-my-pi/pi-coding-agent/task/executor";
-import * as executorModule from "@oh-my-pi/pi-coding-agent/task/executor";
-import * as nameGenerator from "@oh-my-pi/pi-coding-agent/task/name-generator";
-import type { VibeCli } from "@oh-my-pi/pi-coding-agent/tools/details/vibe";
-import { VibeSessionRegistry } from "@oh-my-pi/pi-coding-agent/vibe/runtime";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async/job-manager";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { MemorySessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
+import type { ExecutorOptions } from "@swcstudio/continuum-coding-agent/task/executor";
+import * as executorModule from "@swcstudio/continuum-coding-agent/task/executor";
+import * as nameGenerator from "@swcstudio/continuum-coding-agent/task/name-generator";
+import type { VibeCli } from "@swcstudio/continuum-coding-agent/tools/details/vibe";
+import { VibeSessionRegistry } from "@swcstudio/continuum-coding-agent/vibe/runtime";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 import { finishedVibeRun, vibeParent } from "../helpers/Ucodingagen20";
 
@@ -74,7 +74,7 @@ describe("vibe worker spawn options", () => {
 	});
 
 	it("stores, restores, and retains workers using the parent journal's storage", async () => {
-		using dir = TempDir.createSync("omp-vibe-storage-");
+		using dir = TempDir.createSync("continuum-vibe-storage-");
 		const storage = new MemorySessionStorage();
 		const manager = SessionManager.create(dir.path(), dir.path(), storage);
 		try {

@@ -4,7 +4,7 @@
  * `flag-tables.ts` validates `--prepaint` with it.
  */
 
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const PREPAINT_MODES = ["on", "off", "force"] as const;
 

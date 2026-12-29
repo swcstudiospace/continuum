@@ -1,5 +1,5 @@
 /**
- * `/copy`'s terminal look (`term.look = "omp.copy"`): the transcript
+ * `/copy`'s terminal look (`term.look = "continuum.copy"`): the transcript
  * selectors' screen (`./transcript-view`) headed `⧉ Copy · pick what to put
  * on the clipboard` (or the caller's title), the outlined turn boxed in green
  * with `N blocks ⇥` on its top edge when it has blocks, then the key hints
@@ -9,11 +9,11 @@
  * (`i/n · label · N lines  ⧉ copy  ↗ open`), the focused one boxed; the
  * wheel scrolls the view.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { definePickerLook, type PickerTerm, sheetHit } from "@oh-my-pi/pi-tui/term/painters/picker";
-import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
-import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { definePickerLook, type PickerTerm, sheetHit } from "@swcstudio/continuum-tui/term/painters/picker";
+import { defineRoleWidget } from "@swcstudio/continuum-tui/term/widgets";
+import { truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
 import { expandKeyLabel, keyLabel } from "../../keys/hints";
 import { termOf } from "../panels/common";
 import { filterFooter } from "./common";
@@ -41,7 +41,7 @@ export type CopyLookBlock = {
 
 /** The look's term facts. */
 export type CopyLookTerm = PickerTerm & {
-	/** Terminal role (`omp.copy`): the wheel widget. */
+	/** Terminal role (`continuum.copy`): the wheel widget. */
 	readonly role: string;
 	/** The caller's heading (default `⧉ Copy · pick what to put on the clipboard`). */
 	readonly heading?: string;
@@ -145,10 +145,10 @@ function paintCopy(node: UiNode, cx: PaintContext): Block {
 	return { ...screen, hits: [sheetHit(node, width, screen.rows.length)] };
 }
 
-definePickerLook("omp.copy", paintCopy);
+definePickerLook("continuum.copy", paintCopy);
 
 /** The wheel scrolls the view (the selection stays). */
-defineRoleWidget("picker", "omp.copy", {
+defineRoleWidget("picker", "continuum.copy", {
 	mouse(node, mouse) {
 		if (mouse.action !== "press" || (mouse.button !== "wheel-up" && mouse.button !== "wheel-down")) return false;
 		wheelTranscriptView(node, mouse.button === "wheel-up" ? -1 : 1);

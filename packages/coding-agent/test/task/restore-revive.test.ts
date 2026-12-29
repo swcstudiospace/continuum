@@ -1,28 +1,28 @@
 /**
- * `omp --restore` end to end for a subagent: a transcript a crash cut off mid tool
+ * `continuum --restore` end to end for a subagent: a transcript a crash cut off mid tool
  * call is revived from disk, its cut-off call runs again, the agent answers, and the
  * parent receives the answer as the subagent's job.
  */
 import { expect, it, setSystemTime, vi } from "bun:test";
 import * as path from "node:path";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { Effort } from "@oh-my-pi/pi-ai";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry, MAIN_AGENT_ID } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { isLocalAgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
-import { recordSessionActivation } from "@oh-my-pi/pi-coding-agent/session/exit-diagnostics";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { createPersistedSubagentReviverFactory } from "@oh-my-pi/pi-coding-agent/task/persisted-revive";
-import { restoreSession } from "@oh-my-pi/pi-coding-agent/task/restore";
-import { buildWorkPoolOutputSchema } from "@oh-my-pi/pi-coding-agent/task/workpool-yield";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { Effort } from "@swcstudio/continuum-ai";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry, MAIN_AGENT_ID } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { isLocalAgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session-handle";
+import { recordSessionActivation } from "@swcstudio/continuum-coding-agent/session/exit-diagnostics";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { createPersistedSubagentReviverFactory } from "@swcstudio/continuum-coding-agent/task/persisted-revive";
+import { restoreSession } from "@swcstudio/continuum-coding-agent/task/restore";
+import { buildWorkPoolOutputSchema } from "@swcstudio/continuum-coding-agent/task/workpool-yield";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { quietWorkerSettings, useMockWorkspace } from "../helpers/Ucodingagen10";
 
 const AGENT_ID = "Restored";
 const MOCK_API_SOURCE = "test/restore-revive";
-const workspace = useMockWorkspace("omp-restore-revive-", MOCK_API_SOURCE, { jobs: true });
+const workspace = useMockWorkspace("continuum-restore-revive-", MOCK_API_SOURCE, { jobs: true });
 
 const SPAWN_MODEL = "mock-model";
 const BACKGROUND_RESULT = "background job finished";

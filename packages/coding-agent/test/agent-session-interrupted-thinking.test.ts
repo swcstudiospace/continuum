@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { type AgentMessage, agentLoop } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Model } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import type { ExtensionFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
+import { type AgentMessage, agentLoop } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, Model } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import type { ExtensionFactory } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
 import {
 	type CustomMessage,
 	convertToLlm,
 	INTERRUPTED_THINKING_MESSAGE_TYPE,
 	USER_INTERRUPT_LABEL,
-} from "@oh-my-pi/pi-coding-agent/session/messages";
-import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import type { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+} from "@swcstudio/continuum-coding-agent/session/messages";
+import type { SessionEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import type { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import {
 	createExtensionSession,

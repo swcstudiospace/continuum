@@ -1,5 +1,5 @@
 /**
- * `omp.user` / `omp.user.synthetic` cards: the user's prompt as a filled
+ * `continuum.user` / `continuum.user.synthetic` cards: the user's prompt as a filled
  * bubble.
  *
  * - The prompt is Markdown one cell in from both sides with a blank fill
@@ -14,21 +14,27 @@
  *   (`B`..`C`) when it enters terminal history.
  * - An empty prompt draws nothing.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext, roleOf } from "@oh-my-pi/pi-tui/term/paint";
-import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { renderMarkdownFrame, shieldLiteral } from "@oh-my-pi/pi-tui/text/markdown/index";
-import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { fgSgr } from "@oh-my-pi/pi-tui/theme/color";
-import type { TspCardProps } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import {
+	type Block,
+	defineRolePainter,
+	EMPTY_BLOCK,
+	type PaintContext,
+	roleOf,
+} from "@swcstudio/continuum-tui/term/paint";
+import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { renderMarkdownFrame, shieldLiteral } from "@swcstudio/continuum-tui/text/markdown/index";
+import { truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { fgSgr } from "@swcstudio/continuum-tui/theme/color";
+import type { TspCardProps } from "@swcstudio/continuum-wire";
 import { type GlowingKeyword, MAGIC_KEYWORD_PERIOD_MS, magicKeywordLetters } from "../../composer/magic-keywords";
 import type { RichTextTermChip } from "../../../atoms";
 import { fileLink } from "../tools/file-common";
 import { expandKeyLabel } from "../../keys/hints";
 import { chipInk, fillRow, propsOf, termOf, withResolvedColor } from "./fill";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Prompt start, then command start: terminals that list commands read the marked row (#20123). */
 const ZONE_START = "\x1b]133;A\x07\x1b]133;B\x07";
@@ -191,7 +197,7 @@ function paintUser(node: UiNode, cx: PaintContext): Block {
 	// Images sit under the bubble, after the prompt mark's row: their rows keep the exact shape the
 	// image protocol needs. One under another: a `row` sizes children by visible width, and an image
 	// row's is all escapes.
-	const strip = cx.images && node.children().find(child => roleOf(child) === "omp.user.images");
+	const strip = cx.images && node.children().find(child => roleOf(child) === "continuum.user.images");
 	each(strip ? strip.children() : [], image => {
 		rows.push("", ...cx.paint(image, cx.width).rows);
 	});
@@ -223,5 +229,5 @@ function paintSynthetic(node: UiNode, cx: PaintContext): Block {
 	return { rows };
 }
 
-defineRolePainter("card", "omp.user", paintUser);
-defineRolePainter("card", "omp.user.synthetic", paintSynthetic);
+defineRolePainter("card", "continuum.user", paintUser);
+defineRolePainter("card", "continuum.user.synthetic", paintSynthetic);

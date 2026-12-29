@@ -2,9 +2,9 @@ import { Buffer } from "node:buffer";
 import * as fs from "node:fs/promises";
 import { redactHeaders } from "./http-inspector";
 import { decodeRequestBodyBytes } from "./request-body";
-import { type Returned, each, forInKeys, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, forInKeys, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
-const REQUEST_DEBUG_ENV = "PI_REQ_DEBUG";
+const REQUEST_DEBUG_ENV = "CONTINUUM_REQ_DEBUG";
 const textEncoder = new TextEncoder();
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
@@ -83,7 +83,7 @@ export async function createRequestDebugSession(payload: RequestDebugPayload): P
 /**
  * Dump a fetch-shaped request to `rr-session-N.json`; the returned session's
  * `wrapResponse` streams the raw response into `rr-session-N.res.log`. Called
- * per request by `transportFetch` while `PI_REQ_DEBUG=1`.
+ * per request by `transportFetch` while `CONTINUUM_REQ_DEBUG=1`.
  */
 export async function createFetchRequestDebugSession(
 	input: string | URL | Request,

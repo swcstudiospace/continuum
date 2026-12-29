@@ -1,5 +1,5 @@
 /**
- * The status line in a composer's top chrome (`omp.status.top`, see
+ * The status line in a composer's top chrome (`continuum.status.top`, see
  * `createStatusLine`), one row at the cells the chrome offers:
  *
  * - `top-border` (box): the left and right groups on the status background,
@@ -19,20 +19,20 @@
  * queued for the next send, the tokens it cuts down to (the share it cuts
  * dotted).
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { fitStatus } from "@oh-my-pi/pi-tui/term/painters/status";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { fgSgr } from "@oh-my-pi/pi-tui/theme/color";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { adjustHsv, formatNumber } from "@oh-my-pi/pi-utils";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { fitStatus } from "@swcstudio/continuum-tui/term/painters/status";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { fgSgr } from "@swcstudio/continuum-tui/theme/color";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { adjustHsv, formatNumber } from "@swcstudio/continuum-utils";
 import type { StatusLineSeparatorStyle } from "../../../config/status-line-schema";
 import { sessionAccentHex } from "../../status/accent";
 import type { StatusContext } from "../../status/facts";
 import { compactionMark } from "../../status/format";
 import type { StatusTopLook } from "../../status/status-line";
 import { plainSeparator } from "./status-line";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const RESET = "\x1b[0m";
 const BG_DEFAULT = "\x1b[49m";
@@ -297,4 +297,4 @@ function paintTop(node: UiNode, cx: PaintContext): Block {
 	return { rows: [row] };
 }
 
-defineRolePainter("status", "omp.status.top", paintTop);
+defineRolePainter("status", "continuum.status.top", paintTop);

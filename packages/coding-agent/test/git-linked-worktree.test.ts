@@ -2,8 +2,8 @@ import { expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 function linkWorktree(project: string, worktreeRoot: string): void {
 	const commonDir = path.join(project, ".git");
@@ -17,7 +17,7 @@ function linkWorktree(project: string, worktreeRoot: string): void {
 }
 
 it("resolves a linked checkout from its root or a child without treating the primary as linked", () => {
-	using dir = TempDir.createSync("omp-linked-worktree-");
+	using dir = TempDir.createSync("continuum-linked-worktree-");
 	const root = fs.realpathSync.native(dir.path());
 	const primaryRoot = path.join(root, "pi");
 	const linked = path.join(root, ".tree", "pi", "xx");

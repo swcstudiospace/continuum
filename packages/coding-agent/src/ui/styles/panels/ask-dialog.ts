@@ -1,5 +1,5 @@
 /**
- * The ask card in the terminal (`omp.ask.card`): a box titled `Ask` (the
+ * The ask card in the terminal (`continuum.ask.card`): a box titled `Ask` (the
  * countdown, how many questions are answered) holding every question in one
  * scrolling column — the open one whole (header, mark and question capped at
  * four rows, a Ctrl+O expand/collapse hint while anything is cut, its answer
@@ -11,23 +11,23 @@
  * the terminal and never below ten rows; the column scrolls inside it,
  * following the highlighted row.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
+import type { UiNode } from "@swcstudio/continuum-tui";
 import {
 	type Block,
 	defineRolePainter,
 	EMPTY_BLOCK,
 	type PaintContext,
 	type Painter,
-} from "@oh-my-pi/pi-tui/term/paint";
-import { defineRoleWidget, type Widget } from "@oh-my-pi/pi-tui/term/widgets";
-import { highlightCode } from "@oh-my-pi/pi-tui/text/highlight";
-import { renderMarkdown } from "@oh-my-pi/pi-tui/text/markdown/index";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { padTo, replaceTabs, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
+} from "@swcstudio/continuum-tui/term/paint";
+import { defineRoleWidget, type Widget } from "@swcstudio/continuum-tui/term/widgets";
+import { highlightCode } from "@swcstudio/continuum-tui/text/highlight";
+import { renderMarkdown } from "@swcstudio/continuum-tui/text/markdown/index";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { padTo, replaceTabs, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
 import type { AskDialogModel, AskFoldSummary, AskPill, AskRow } from "../../overlays/panels/ask-dialog";
 import { foldPills, inlineCodeSpans, inlineText } from "../../overlays/panels/ask-dialog";
 import { bindingGlyph, boxRows, keyGlyph, termOf } from "./common";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const DIALOG_HEIGHT_RATIO = 0.7;
 const MIN_DIALOG_ROWS = 10;
@@ -259,7 +259,7 @@ const looks = new Map<string, Painter>();
 const lookMice = new Map<string, NonNullable<Widget["mouse"]>>();
 
 /**
- * Register another card drawn on the `omp.ask.card` role (an HTML form uses
+ * Register another card drawn on the `continuum.ask.card` role (an HTML form uses
  * the ask card's native roles): a card whose `term.look` is `look` paints
  * with `painter`.
  */
@@ -268,7 +268,7 @@ export function defineAskCardLook(look: string, painter: Painter, mouse?: Widget
 	if (mouse) lookMice.set(look, mouse);
 }
 
-defineRoleWidget("col", "omp.ask.card", {
+defineRoleWidget("col", "continuum.ask.card", {
 	mouse(node, mouse, at, cx, hit) {
 		const look = termOf<{ look: string }>(node).look;
 		const handle = look === undefined ? undefined : lookMice.get(look);
@@ -277,7 +277,7 @@ defineRoleWidget("col", "omp.ask.card", {
 });
 
 // An ask takes room from the transcript but may still be fitted into the rows the rest of the dock leaves.
-defineRolePainter("col", "omp.ask.card", (node, cx): Block => ({ ...paintAskCard(node, cx), fittable: true }));
+defineRolePainter("col", "continuum.ask.card", (node, cx): Block => ({ ...paintAskCard(node, cx), fittable: true }));
 
 function paintAskCard(node: UiNode, cx: PaintContext): Block {
 	// No free row in the dock: every look (the html form and swipe deck too) draws nothing.

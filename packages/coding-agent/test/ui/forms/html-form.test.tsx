@@ -1,20 +1,20 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * `forms/html-form` corpus: the HTML form dialog driven by keys, UI events
  * and host changes (focus, skip notice, the clock).
  */
 import { expect, test, vi } from "bun:test";
 import { type NativeNode, nativeShell } from "../../helpers/native-shell";
-import { getBlob } from "@oh-my-pi/pi-tui/native/blobs";
-import type { TspEditorDecoration, TspSpan } from "@oh-my-pi/pi-wire";
+import { getBlob } from "@swcstudio/continuum-tui/native/blobs";
+import type { TspEditorDecoration, TspSpan } from "@swcstudio/continuum-wire";
 import { formatAtomChip } from "../../../src/atoms";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { batch, createRoot, resolveChildren, signal, type UiNode } from "@oh-my-pi/pi-tui";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { styledSpans } from "@oh-my-pi/pi-tui/text/styled-spans";
-import { sliceCells } from "@oh-my-pi/pi-tui/text/width";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
-import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
+import { paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { batch, createRoot, resolveChildren, signal, type UiNode } from "@swcstudio/continuum-tui";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { styledSpans } from "@swcstudio/continuum-tui/text/styled-spans";
+import { sliceCells } from "@swcstudio/continuum-tui/text/width";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
+import { createTestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
 import { parseHtmlForm } from "../../../src/tools/html-form/parse";
 import { HtmlFormDialog, HtmlFormModel } from "../../../src/ui/forms/html-form";
 import "../../../src/ui/styles/panels/ask-dialog";
@@ -360,7 +360,7 @@ test("native Other, saved option notes and their folded previews retain the comp
 
 	ui.click("col", "g1");
 	const folded = ui.children(ui.node("row", "g0.summary"));
-	expectNativeImageSpans(folded.find(node => node.p.role === "omp.ask.fold.note")?.p.spans);
+	expectNativeImageSpans(folded.find(node => node.p.role === "continuum.ask.fold.note")?.p.spans);
 	const other = folded.find(node => node.p.title === `Other: ${formatAtomChip({ type: "image", n: 1 }).label}`)!;
 	expectNativeImageSpans(other.p.spans);
 	ui.click("text", other.id.split("/").at(-1)!);

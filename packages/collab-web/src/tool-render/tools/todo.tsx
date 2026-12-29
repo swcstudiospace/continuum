@@ -1,10 +1,10 @@
 /** `todo` — phased task-list ops and the resulting board. */
-import { romanNumeral } from "@oh-my-pi/pi-utils/format";
+import { romanNumeral } from "@swcstudio/continuum-utils/format";
 import type { ReactNode } from "react";
 import { Badges, ResultText, Row } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, isRecord, normalizeWs, str, truncate } from "../util";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 type TaskStatus = "pending" | "in_progress" | "completed" | "abandoned";
 

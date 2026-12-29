@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { neuralwattModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
-import type { FetchImpl } from "@oh-my-pi/pi-catalog/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { neuralwattModelManagerOptions } from "@swcstudio/continuum-catalog/provider-models/openai-compat";
+import type { FetchImpl } from "@swcstudio/continuum-catalog/types";
 
 const pricing = { input_per_million: 0.45, output_per_million: 3.2, cached_input_per_million: 0.25 };
 

@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { claimLoginExpiryNotices } from "@oh-my-pi/pi-coding-agent/session/login-expiry";
-import type { UsageAccountIdentity } from "@oh-my-pi/pi-coding-agent/slash-commands/helpers/usage-accounts";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { claimLoginExpiryNotices } from "@swcstudio/continuum-coding-agent/session/login-expiry";
+import type { UsageAccountIdentity } from "@swcstudio/continuum-coding-agent/slash-commands/helpers/usage-accounts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -17,7 +17,7 @@ describe("Claude login expiry notices", () => {
 	let dir: string;
 
 	beforeEach(async () => {
-		dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-login-expiry-"));
+		dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-login-expiry-"));
 	});
 
 	afterEach(async () => {
@@ -25,7 +25,7 @@ describe("Claude login expiry notices", () => {
 		await fs.rm(dir, { recursive: true, force: true });
 	});
 
-	/** Reopens agent.db for each check, as a new omp launch would. */
+	/** Reopens agent.db for each check, as a new continuum launch would. */
 	async function check(accounts: UsageAccountIdentity[], nowMs: number): Promise<string[]> {
 		const storage = await AgentStorage.open(path.join(dir, "agent.db"));
 		const notices = claimLoginExpiryNotices(accounts, nowMs, (key, expiresAtMs) =>

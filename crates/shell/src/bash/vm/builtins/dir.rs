@@ -44,8 +44,8 @@ pub fn logical(cwd: &[u8], dir: &[u8]) -> BString {
 		&& (matches!(cwd.components().next(), Some(std::path::Component::Prefix(_)))
 			|| matches!(dir.components().next(), Some(std::path::Component::Prefix(_))))
 	{
-		let path = omp_vfs::absolute_path(cwd, dir);
-		return omp_vfs::normalize_lexically(&path)
+		let path = continuum_vfs::absolute_path(cwd, dir);
+		return continuum_vfs::normalize_lexically(&path)
 			.into_os_string()
 			.into_encoded_bytes()
 			.into();
@@ -133,7 +133,7 @@ pub fn cd(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	}
 	candidates.push((resolve(&target), print));
 	let mut last_err = None;
-	let changed = omp_continuum::try_each(candidates, |(dir, show)| -> Result<_, Need> {
+	let changed = continuum_kernel::try_each(candidates, |(dir, show)| -> Result<_, Need> {
 		match ctx.probe(Probe::Chdir { path: dir.clone() })? {
 			ProbeResult::Bytes(Ok(_)) => {
 				// `cd -P` takes the directory's real name; `-e` fails when
@@ -299,9 +299,9 @@ fn symbolic_mode(mode: &[u8], initial: u32) -> Result<u32, String> {
 	};
 	let mut bits = initial;
 	let mut at = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let mut who = 0;
-		omp_continuum::unfold(|| match mode.get(at) {
+		continuum_kernel::unfold(|| match mode.get(at) {
 			Some(&c) => {
 				who |= match c {
 					b'u' => 0o700,
@@ -319,7 +319,7 @@ fn symbolic_mode(mode: &[u8], initial: u32) -> Result<u32, String> {
 			who = ALL;
 		}
 		// `Some(None)` ends the clause at its `,`.
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let op = mode.get(at).copied().unwrap_or(0);
 			at += 1;
 			if !matches!(op, b'+' | b'-' | b'=') {
@@ -329,7 +329,7 @@ fn symbolic_mode(mode: &[u8], initial: u32) -> Result<u32, String> {
 				))));
 			}
 			let mut perm = 0;
-			omp_continuum::unfold(|| match mode.get(at) {
+			continuum_kernel::unfold(|| match mode.get(at) {
 				Some(&c) => {
 					match c {
 						b'u' => perm = copy(6),

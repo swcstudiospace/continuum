@@ -10,7 +10,7 @@
 import { callSocket, OvnfsError, socketFeatures } from "./client";
 import { forgetDaemon, startDaemon } from "./daemon";
 
-/** The fields of ovnfs's `new` (`api.NewArgs`) omp sends. */
+/** The fields of ovnfs's `new` (`api.NewArgs`) continuum sends. */
 export interface NewArgs {
 	/** Folder to capture; exactly one of `dir` and `base`. */
 	dir?: string;
@@ -23,7 +23,7 @@ export interface NewArgs {
 	session?: string;
 }
 
-/** The parts of ovnfs's `new` reply omp reads. */
+/** The parts of ovnfs's `new` reply continuum reads. */
 export interface NewReply {
 	checkout: { name: string; path: string; base: string; created: string };
 	/** How the folder was captured; absent for a checkout from a snapshot. */

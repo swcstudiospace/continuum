@@ -1,5 +1,5 @@
 /**
- * Rewind's terminal look (the `omp.rewind.bar` row): the transcript
+ * Rewind's terminal look (the `continuum.rewind.bar` row): the transcript
  * selectors' screen (`./transcript-view`) headed `↶ Rewind · pick the point
  * to continue from`, the outlined turn boxed in the accent, then the counter
  * and key hints (after the filter field while filtering).
@@ -8,15 +8,15 @@
  * one per branch (the current path first) under a `⑂ n/m · label` head; the
  * column ←/→ moved into has the accent head.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { truncate } from "@oh-my-pi/pi-tui/text/width";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { truncate } from "@swcstudio/continuum-tui/text/width";
 import { expandKeyLabel, keyLabel } from "../../keys/hints";
 import { bindingGlyph, selectNavGlyphs, termOf } from "../panels/common";
 import { laneWindow } from "../../../modes/view-model/overlays/session-families";
 import { filterFooter } from "./common";
 import { type Lane, type LaneItem, laneRows, transcriptScreen } from "./transcript-view";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** One branch of a fork, drawn as a column. */
 export type RewindLookColumn = {
@@ -133,4 +133,4 @@ function paintRewind(node: UiNode, cx: PaintContext): Block {
 	return transcriptScreen(node, cx, { head, body, footer, rows: term.rows });
 }
 
-defineRolePainter("row", "omp.rewind.bar", paintRewind);
+defineRolePainter("row", "continuum.rewind.bar", paintRewind);

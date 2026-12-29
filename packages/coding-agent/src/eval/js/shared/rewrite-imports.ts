@@ -8,12 +8,12 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 // Static ESM `import` declarations are not valid inside vm.runInContext (script-mode parsing),
 // and dynamic `import(...)` would otherwise resolve specifiers against the worker module's URL
 // instead of the session cwd. We rewrite both forms so they route through the worker-injected
-// `__omp_import__` helper, which resolves the specifier against the active session cwd. A real
+// `__continuum_import__` helper, which resolves the specifier against the active session cwd. A real
 // parser keeps imports embedded in string literals, template literals, or comments intact.
 
 type BabelImportDeclaration = {
@@ -293,15 +293,18 @@ export async function diagnoseCellSyntaxError(code: string): Promise<SyntaxError
 // Callee substituted for dynamic `import(...)` calls. Functions handed to puppeteer
 // (`tab.evaluate`, `page.evaluate`, `waitForFunction`, `$$eval`, ...) are serialized with
 // `Function.prototype.toString()` and re-evaluated inside the browser page, where the
-// worker-injected `__omp_import__` global does not exist. The swap therefore guards on the
+// worker-injected `__continuum_import__` global does not exist. The swap therefore guards on the
 // helper's presence and falls back to native dynamic import, so serialized code keeps
 // working in foreign realms while in-worker code still resolves against the session cwd.
-const DYNAMIC_IMPORT_CALLEE = '(typeof __omp_import__ === "function" ? __omp_import__ : (s, o) => import(s, o))';
+const DYNAMIC_IMPORT_CALLEE =
+	'(typeof __continuum_import__ === "function" ? __continuum_import__ : (s, o) => import(s, o))';
 
-function buildOmpImportCall(sourceLiteral: string, optionsLiteral: string | undefined): string {
-	// Route every static import through the worker-injected `__omp_import__` helper so the
+function buildContinuumImportCall(sourceLiteral: string, optionsLiteral: string | undefined): string {
+	// Route every static import through the worker-injected `__continuum_import__` helper so the
 	// specifier resolves against the session cwd (and `with`-attribute imports keep working).
-	return optionsLiteral ? `__omp_import__(${sourceLiteral}, ${optionsLiteral})` : `__omp_import__(${sourceLiteral})`;
+	return optionsLiteral
+		? `__continuum_import__(${sourceLiteral}, ${optionsLiteral})`
+		: `__continuum_import__(${sourceLiteral})`;
 }
 
 // Walks every node in `root`, depth-first, invoking `visit` on each one. Skips Babel's
@@ -362,7 +365,7 @@ function buildOptionsLiteral(node: BabelImportDeclaration): string | undefined {
 		const key = attr.key.type === "Identifier" ? attr.key.name : JSON.stringify(attr.key.value);
 		return `${key}: ${JSON.stringify(attr.value.value)}`;
 	});
-	// Native dynamic import takes options as `{ with: { ... } }`. `__omp_import__` forwards the
+	// Native dynamic import takes options as `{ with: { ... } }`. `__continuum_import__` forwards the
 	// options bag verbatim, so we wrap the attribute pairs accordingly.
 	return `{ with: { ${pairs.join(", ")} } }`;
 }
@@ -370,7 +373,7 @@ function buildOptionsLiteral(node: BabelImportDeclaration): string | undefined {
 function rewriteImportNode(node: BabelImportDeclaration): string {
 	const sourceLiteral = JSON.stringify(node.source.value);
 	const optionsLiteral = buildOptionsLiteral(node);
-	const importCall = buildOmpImportCall(sourceLiteral, optionsLiteral);
+	const importCall = buildContinuumImportCall(sourceLiteral, optionsLiteral);
 
 	let defaultName: string | undefined;
 	let namespaceName: string | undefined;
@@ -439,7 +442,7 @@ export async function rewriteImports(code: string): Promise<string> {
 
 	const edits: SourceEdit[] = [];
 
-	// Top-level static `import` declarations become `await __omp_import__(...)` calls.
+	// Top-level static `import` declarations become `await __continuum_import__(...)` calls.
 	each(ast.program.body, node => {
 		if (node.type !== "ImportDeclaration") return;
 		const decl = node as unknown as BabelImportDeclaration;
@@ -447,7 +450,7 @@ export async function rewriteImports(code: string): Promise<string> {
 	});
 
 	// Dynamic `import(...)` expressions (anywhere) get their `import` keyword swapped for
-	// `__omp_import__` so the specifier resolves against the session cwd instead of the worker
+	// `__continuum_import__` so the specifier resolves against the session cwd instead of the worker
 	// module's URL.
 	walkNodes(ast, node => {
 		const keyword = dynamicImportKeywordRange(node);
@@ -889,8 +892,8 @@ function instrumentBindingAssignments(
 	if (edits.length === 0) return code;
 
 	const used = new Set<string>();
-	const valueName = uniqueInternalName(ast, "__omp_assignment_value__", used);
-	const globalName = uniqueInternalName(ast, "__omp_assignment_global__", used);
+	const valueName = uniqueInternalName(ast, "__continuum_assignment_value__", used);
+	const globalName = uniqueInternalName(ast, "__continuum_assignment_global__", used);
 	const result = applySourceEdits(
 		code,
 		edits.map(assignment => ({
@@ -1002,7 +1005,7 @@ async function returnFinalExpression(
 		const semicolonMatch = statement.match(/;\s*$/);
 		const trimmedStatement = semicolonMatch ? statement.slice(0, semicolonMatch.index) : statement;
 		return {
-			source: `${code.slice(0, node.start)}__omp_set_final_expr__((${trimmedStatement}));${code.slice(node.end)}`,
+			source: `${code.slice(0, node.start)}__continuum_set_final_expr__((${trimmedStatement}));${code.slice(node.end)}`,
 			returned: true,
 			suppressed,
 		};
@@ -1045,14 +1048,14 @@ async function returnFinalExpression(
 	}
 	if (last?.type === "ReturnStatement") {
 		// Top-level `return value;` is otherwise swallowed: it forces the cell into an async IIFE
-		// wrapper that discards the returned value. Rewrite into `__omp_set_final_expr__((expr))`
+		// wrapper that discards the returned value. Rewrite into `__continuum_set_final_expr__((expr))`
 		// so the runtime can surface the value to the caller just like a trailing expression.
 		const ret = last as unknown as { start: number; end: number; argument?: { start: number; end: number } | null };
 		if (!ret.argument) return { source: code, returned: false };
 		const prefix = code.slice(0, ret.start);
 		const suffix = code.slice(ret.end);
 		const expr = code.slice(ret.argument.start, ret.argument.end);
-		return { source: `${prefix}__omp_set_final_expr__((${expr}));${suffix}`, returned: true };
+		return { source: `${prefix}__continuum_set_final_expr__((${expr}));${suffix}`, returned: true };
 	}
 	return { source: code, returned: false };
 }

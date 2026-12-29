@@ -3,17 +3,17 @@
  * wait, task…): plain text of spans, the inline status mark, the tinted
  * status box and the rows of a body's `text` nodes.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { padTo, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import type { TspSpan, TspText } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import { padTo, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import type { TspSpan, TspText } from "@swcstudio/continuum-wire";
 import { type FeedModel, feedModelBadge } from "../../tools/agent-common";
 import { tintRow } from "./default";
 import { isActive, spinnerGlyph } from "./frame";
 import type { ToolProps } from "./look";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** The characters of a text, without styles. */
 export function plainText(text: TspText | undefined): string {

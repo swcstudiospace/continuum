@@ -1,5 +1,5 @@
 /**
- * Wire protocol of the agent mesh: omp instances on one machine messaging
+ * Wire protocol of the agent mesh: continuum instances on one machine messaging
  * each other's agents through the daemon's `agents` room unit.
  *
  * Each instance attaches one tunnel (LF-delimited JSON) to the daemon's single
@@ -13,7 +13,7 @@
  */
 import type { AgentStatus } from "../registry/agent-hub-types";
 import type { IrcDeliveryReceipt } from "./irc-types";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Daemon module kind and `caps` key. */
 export const AGENT_MESH_KIND = "agents";

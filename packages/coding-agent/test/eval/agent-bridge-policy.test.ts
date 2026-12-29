@@ -1,14 +1,14 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, type Mock, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
 import type {
 	AgentProgress,
 	SingleResult,
 	StructuredSubagentOutput,
-} from "@oh-my-pi/pi-coding-agent/task/task-details";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/task/task-details";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { AsyncJobManager } from "../../src/async";
 import { ModelRegistry } from "../../src/config/model-registry";
 import { Settings } from "../../src/config/settings";
@@ -209,7 +209,7 @@ interface EvalEnv {
 }
 
 function evalEnv(sessionSettings?: Settings): EvalEnv {
-	const tempDir = TempDir.createSync("omp-eval-agent-");
+	const tempDir = TempDir.createSync("continuum-eval-agent-");
 	tempDirs.push(tempDir);
 	const sessionFile = path.join(tempDir.path(), "session.jsonl");
 	const artifactsDir = sessionFile.slice(0, -6);
@@ -470,7 +470,7 @@ describe("runEvalAgent", () => {
 
 	it("retains settled agent handles across job eviction for 30 minutes and isolates owners", async () => {
 		mockAgents();
-		const tempDir = TempDir.createSync("omp-eval-agent-retention-");
+		const tempDir = TempDir.createSync("continuum-eval-agent-retention-");
 		tempDirs.push(tempDir);
 		const sessionFile = path.join(tempDir.path(), "session.jsonl");
 		const artifactsDir = sessionFile.slice(0, -6);
@@ -1444,10 +1444,10 @@ describe("runEvalAgent isolation", () => {
 			name: "a non-schema branch merge failure",
 			mergeMode: "branch",
 			schema: undefined,
-			result: (id: string) => ({ output: "ran", branchName: `omp/task/${id}` }),
+			result: (id: string) => ({ output: "ran", branchName: `continuum/task/${id}` }),
 			mergeSummary:
-				"\n\n<system-notification>Branch merge failed: omp/task/x.\nConflict: foo.ts</system-notification>",
-			error: /isolated apply failed.*Branch merge failed.*Captured branch preserved as omp\/task\//s,
+				"\n\n<system-notification>Branch merge failed: continuum/task/x.\nConflict: foo.ts</system-notification>",
+			error: /isolated apply failed.*Branch merge failed.*Captured branch preserved as continuum\/task\//s,
 		},
 	])("throws with the preserved artifact on $name", async ({ mergeMode, schema, result, mergeSummary, error }) => {
 		mockIsolatedRun(result);
@@ -1518,10 +1518,10 @@ describe("runEvalAgent isolation", () => {
 		{
 			name: "the captured branch",
 			mergeMode: "branch",
-			result: (id: string) => ({ output: "branched", branchName: `omp/task/${id}` }),
+			result: (id: string) => ({ output: "branched", branchName: `continuum/task/${id}` }),
 			check: (result: EvalAgentResult) => {
-				expect(result.details.branchName).toMatch(/^omp\/task\//);
-				expect(result.text).toContain("omp/task/");
+				expect(result.details.branchName).toMatch(/^continuum\/task\//);
+				expect(result.text).toContain("continuum/task/");
 			},
 		},
 		{
@@ -1578,7 +1578,7 @@ describe("runEvalAgent isolation", () => {
 
 		expect(result.details.patchPath).toMatch(/\.patch$/);
 		expect(
-			rmSpy.mock.calls.some(([target]) => typeof target === "string" && target.includes("omp-eval-agent-")),
+			rmSpy.mock.calls.some(([target]) => typeof target === "string" && target.includes("continuum-eval-agent-")),
 		).toBe(false);
 	});
 });

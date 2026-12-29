@@ -186,7 +186,7 @@ pub fn wait_readable(
 	fd: std::os::fd::BorrowedFd<'_>,
 	is_cancelled: impl Fn() -> bool,
 ) -> io::Result<()> {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if is_cancelled() {
 			return Some(Err(crate::cancelled()));
 		}
@@ -224,7 +224,7 @@ pub fn wait_pipe_readable(file: &std::fs::File, is_cancelled: impl Fn() -> bool)
 	use windows_sys::Win32::System::Pipes::PeekNamedPipe;
 
 	let mut pause = Duration::from_millis(1);
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		if is_cancelled() {
 			return Some(Err(crate::cancelled()));
 		}
@@ -379,7 +379,7 @@ pub(crate) fn read_to_end_sized(
 			.map_err(|_| io::Error::from(io::ErrorKind::OutOfMemory))?;
 	}
 	let start = buf.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if buf.len() == buf.capacity() {
 			// A full buffer may sit exactly at EOF: probe before growing it.
 			let mut probe = [0; 32];
@@ -552,7 +552,7 @@ pub(crate) const fn host(file: &std::fs::File) -> &std::fs::File {
 async fn read_to_end_handle(handle: &dyn FileHandle, buf: &mut Vec<u8>) -> io::Result<usize> {
 	let start = buf.len();
 	let chunk = vec![0; COPY_CHUNK];
-	omp_continuum::drive((buf, chunk), |(buf, mut chunk)| async move {
+	continuum_kernel::drive((buf, chunk), |(buf, mut chunk)| async move {
 		match handle.read(&mut chunk).await {
 			Ok(0) => return std::ops::ControlFlow::Break(Ok(buf.len() - start)),
 			Ok(n) => buf.extend_from_slice(&chunk[..n]),
@@ -565,7 +565,7 @@ async fn read_to_end_handle(handle: &dyn FileHandle, buf: &mut Vec<u8>) -> io::R
 }
 
 async fn write_all_handle(handle: &dyn FileHandle, buf: &[u8]) -> io::Result<()> {
-	omp_continuum::drive(buf, |buf| async move {
+	continuum_kernel::drive(buf, |buf| async move {
 		if buf.is_empty() {
 			return std::ops::ControlFlow::Break(Ok(()));
 		}

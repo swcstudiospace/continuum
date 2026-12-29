@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { invalidateCommandConfig } from "@oh-my-pi/pi-coding-agent/config/resolve-config-value";
-import { mergeDiscoveredModel } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { Model } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { invalidateCommandConfig } from "@swcstudio/continuum-coding-agent/config/resolve-config-value";
+import { mergeDiscoveredModel } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 /**
  * Regression for the v15.2.4 tp- key bug: Xiaomi `tp-` token-plan keys discover models on
@@ -34,7 +34,7 @@ function bundled(baseUrl: string, extra: Partial<Model<"openai-completions">> = 
 
 /** Runs `body` with a `!command` that prints a token file's contents, rotated via the returned `rotate`. */
 async function withTokenCommand(body: (command: string, rotate: (token: string) => Promise<void>) => Promise<void>) {
-	using dir = TempDir.createSync("omp-rot-");
+	using dir = TempDir.createSync("continuum-rot-");
 	const tokenFile = dir.join("token.txt");
 	// Re-invoke the running Bun; JSON-quoted paths survive spaces under both `/bin/sh -c` and `cmd.exe /c`.
 	const readScript = "process.stdout.write(await Bun.file(Bun.argv[1]).text())";

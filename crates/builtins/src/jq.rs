@@ -18,7 +18,7 @@ use std::{
 use crate::openfile::OpenFile;
 use clap::{ArgMatches, Command, CommandFactory, FromArgMatches, Parser, error::ErrorKind};
 use jaq_json::Val;
-use omp_vfs::BlockingFs;
+use continuum_vfs::BlockingFs;
 
 use crate::host::{Host, Utility};
 
@@ -276,7 +276,7 @@ mod cli {
 			let mut args_done = false;
 			let argc = argv.len();
 			let mut i = 1;
-			let exit = omp_continuum::try_unfold(|| -> std::ops::ControlFlow<Option<Action>> {
+			let exit = continuum_kernel::try_unfold(|| -> std::ops::ControlFlow<Option<Action>> {
 				if i >= argc {
 					return std::ops::ControlFlow::Break(None);
 				}
@@ -309,7 +309,7 @@ mod cli {
 					None => (&text[1..], true),
 				};
 				// a long option in one step, or a cluster of short ones
-				let done = omp_continuum::try_unfold(|| -> std::ops::ControlFlow<Option<Action>> {
+				let done = continuum_kernel::try_unfold(|| -> std::ops::ControlFlow<Option<Action>> {
 					if text.is_empty() {
 						return std::ops::ControlFlow::Break(None);
 					}
@@ -503,7 +503,7 @@ mod filter {
 		ValT as _,
 		input::{self, Inputs, RcIter},
 	};
-	use omp_vfs::BlockingFs;
+	use continuum_vfs::BlockingFs;
 
 	use super::{Error, Session, Val, output, read};
 
@@ -742,7 +742,7 @@ def tonumber: tonumber_;
 
 		let default = ["~/.jq", "$ORIGIN/../lib/jq", "$ORIGIN/../lib"].map(PathBuf::from);
 		let lib_dirs = if paths.is_empty() { &default[..] } else { paths };
-		let origin = omp_vfs::parent_path(path).filter(|p| !p.as_os_str().is_empty());
+		let origin = continuum_vfs::parent_path(path).filter(|p| !p.as_os_str().is_empty());
 		let origin = origin.unwrap_or(Path::new("."));
 		let origin = fs.canonicalize(origin).unwrap_or_else(|_| origin.to_path_buf());
 		let linker = Linker { fs: fs.clone(), lib_dirs: lib_dirs.to_vec(), origin };
@@ -885,7 +885,7 @@ def tonumber: tonumber_;
 		let lib_origin = if import.main {
 			linker.origin.clone()
 		} else {
-			omp_vfs::parent_path(import.parent).map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+			continuum_vfs::parent_path(import.parent).map_or_else(|| PathBuf::from("."), Path::to_path_buf)
 		};
 		let search = import.meta.as_ref().and_then(|m| m.get("search"));
 		let dirs: Vec<Option<&Path>> = match search {
@@ -999,7 +999,7 @@ def tonumber: tonumber_;
 			return read_error.take();
 		}
 		let mut inputs = data.inputs;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(!stop() && !session.cancelled()) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -1126,7 +1126,7 @@ mod read {
 	};
 
 	use jaq_json::read::{Flags, Parser, utf8};
-	use omp_vfs::BlockingFs;
+	use continuum_vfs::BlockingFs;
 
 	use super::{Cli, Val};
 
@@ -1212,7 +1212,7 @@ mod read {
 	/// reading hit the end of input.
 	fn gets(read: &mut dyn BufRead, buf: &mut Vec<u8>) -> io::Result<(bool, bool)> {
 		fn fill(read: &mut dyn BufRead) -> io::Result<&[u8]> {
-			omp_continuum::unfold(|| match read.fill_buf() {
+			continuum_kernel::unfold(|| match read.fill_buf() {
 				Err(e) if e.kind() == io::ErrorKind::Interrupted => None,
 				Ok(_) => Some(Ok(())),
 				Err(e) => Some(Err(e)),
@@ -1220,7 +1220,7 @@ mod read {
 			// reborrow to return the buffer out of the loop
 			read.fill_buf()
 		}
-		match omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		match continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			let available = fill(read)?;
 			if available.is_empty() {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok((false, true)))));
@@ -1243,7 +1243,7 @@ mod read {
 			std::ops::ControlFlow::Break(value) => return value,
 		};
 		let mut missing = utf8::missing_bytes(buf).unwrap_or(0);
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if !(missing > 0) {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
@@ -1342,7 +1342,7 @@ mod read {
 		fn next(&mut self) -> Option<Self::Item> {
 			let mut is_last = false;
 			let mut line: Option<Vec<u8>> = None;
-			match omp_continuum::unfold(|| {
+			match continuum_kernel::unfold(|| {
 				if let Some(parser) = &mut self.parser {
 					if parser.remaining() == 0 {
 						is_last = match self.reader.read_more() {
@@ -1444,7 +1444,7 @@ mod output {
 			// where each code starts, then one past the end of the last
 			let mut codes = Vec::with_capacity(9);
 			let mut pos = 0;
-			omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<()>> {
+			continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<()>> {
 				codes.push(pos);
 				pos += s[pos..].iter().take_while(|c| c.is_ascii_digit() || **c == b';').count();
 				if pos == s.len() || codes.len() >= colors.0.len() {
@@ -1563,7 +1563,7 @@ mod output {
 			let mut pending: Option<(&Val, usize, Option<&[u8]>)> =
 				Some((v, level, self.colors.as_ref().map(|colors| colors.of(v))));
 
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, WriteError> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, WriteError> {
 				if let Some((v, level, color)) = pending.take() {
 					if let Some(color) = color {
 						w.write_all(color)?;
@@ -2176,7 +2176,7 @@ fn process(
 	session: &Session,
 ) -> io::Result<Processed> {
 	let mut status = JQ_OK_NO_OUTPUT;
-	let flow = omp_continuum::try_each(outputs, |output| -> std::ops::ControlFlow<io::Result<Processed>> {
+	let flow = continuum_kernel::try_each(outputs, |output| -> std::ops::ControlFlow<io::Result<Processed>> {
 		let error = match output {
 			Ok(v) => match out.print(buf, stdout, &v) {
 				Ok(printed) => {
@@ -2301,7 +2301,7 @@ fn run_tests(host: &mut Host, library_path: &[PathBuf], args: &[OsString]) -> i3
 	let code = (|| {
 		let (mut skip, mut take, mut nfiles) = (-1, -1, 0);
 		let mut args = args.iter();
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.next() {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match args.next() {
 			Some(arg) => {
 			let count = match arg.as_encoded_bytes() {
 				b"--skip" => Some((&mut skip, "--skip")),
@@ -2388,7 +2388,7 @@ impl Tests<'_> {
 		let mut err_msg = String::new();
 		let w = &mut *self.out;
 
-		omp_continuum::unfold(|| match lines.next_line() {
+		continuum_kernel::unfold(|| match lines.next_line() {
 			Some(line) => {
 			if skipline(&line) {
 				return None;
@@ -2431,7 +2431,7 @@ impl Tests<'_> {
 								err_msg = last;
 							}
 							let mut err_buf = &err_msg[..];
-							omp_continuum::unfold(|| match lines.next_line() {
+							continuum_kernel::unfold(|| match lines.next_line() {
 								Some(buf) => {
 								if skipline(&buf) {
 									return Some(());
@@ -2488,7 +2488,7 @@ impl Tests<'_> {
 									vals.append(&mut program.vals);
 									let inputs = core::iter::once(Ok(input));
 									filter::run(false, &program, &vals, self.session, inputs, || false, |outputs| {
-										if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match lines.next_line() {
+										if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match lines.next_line() {
 											Some(buf) => {
 											if skipline(&buf) {
 												return Some(std::ops::ControlFlow::Continue(()));
@@ -2539,7 +2539,7 @@ impl Tests<'_> {
 				invalid += 1;
 			}
 			// skip the rest of the test
-			omp_continuum::unfold(|| match lines.next_line() {
+			continuum_kernel::unfold(|| match lines.next_line() {
 				Some(buf) => {
 				if skipline(&buf) {
 					return Some(());
@@ -3149,7 +3149,7 @@ mod tests {
 		let path = dir.path().join("in.json");
 		let json = format!("[{}]", vec!["1"; 8192].join(","));
 		std::fs::write(&path, &json).expect("write input");
-		let loaded = super::read::load_file(&omp_vfs::BlockingFs::native(), &path).expect("load");
+		let loaded = super::read::load_file(&continuum_vfs::BlockingFs::native(), &path).expect("load");
 		std::fs::File::options()
 			.write(true)
 			.open(&path)

@@ -1,7 +1,7 @@
-import type { CursorHistoryPayload } from "@oh-my-pi/pi-ai";
-import { isAnthropicServerToolHistoryBlock } from "@oh-my-pi/pi-ai/providers/anthropic-wire";
-import { countNewlines, isRecord, stringifyJson } from "@oh-my-pi/pi-utils";
-import { PRESERVE_KEY as SNAPCOMPACT_PRESERVE_KEY } from "@oh-my-pi/snapcompact";
+import type { CursorHistoryPayload } from "@swcstudio/continuum-ai";
+import { isAnthropicServerToolHistoryBlock } from "@swcstudio/continuum-ai/providers/anthropic-wire";
+import { countNewlines, isRecord, stringifyJson } from "@swcstudio/continuum-utils";
+import { PRESERVE_KEY as SNAPCOMPACT_PRESERVE_KEY } from "@swcstudio/continuum-snapcompact";
 import {
 	type BlobStore,
 	externalizeImageDataSync,
@@ -21,7 +21,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export const MAX_PERSIST_CHARS = 500_000;
 export const TRUNCATION_NOTICE = "\n\n[Session persistence truncated large content]";
@@ -214,7 +214,7 @@ function externalizeCursorHistoryRecords(entry: FileEntry, blobStore: BlobStore)
 /**
  * Drop every blob ref remembered for `blobStore`, so the next persist checks
  * each blob on disk again. Call when a session write failed: a ref whose line
- * never reached a session file is unreferenced, so `omp gc` may collect its blob.
+ * never reached a session file is unreferenced, so `continuum gc` may collect its blob.
  */
 export function forgetExternalizedBlobs(blobStore: BlobStore): void {
 	externalizedImageRefs.delete(blobStore);

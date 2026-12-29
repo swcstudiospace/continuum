@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { streamDevin } from "@oh-my-pi/pi-ai/providers/devin";
-import type { Model } from "@oh-my-pi/pi-ai/types";
-import { GetUserJwtResponseSchema } from "@oh-my-pi/pi-catalog/discovery/devin-proto";
-import { create, toBinary } from "@oh-my-pi/pi-catalog/discovery/protobuf";
-import { logger } from "@oh-my-pi/pi-utils";
+import { streamDevin } from "@swcstudio/continuum-ai/providers/devin";
+import type { Model } from "@swcstudio/continuum-ai/types";
+import { GetUserJwtResponseSchema } from "@swcstudio/continuum-catalog/discovery/devin-proto";
+import { create, toBinary } from "@swcstudio/continuum-catalog/discovery/protobuf";
+import { logger } from "@swcstudio/continuum-utils";
 import { testModel, userMessage } from "./helpers/uai7";
 
 afterEach(() => {

@@ -4,8 +4,8 @@
  * dictation, pasted image paths). Read by the native tree and the terminal
  * look; the terminal painter records the geometry paging and the wheel use.
  */
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import { type Accessor, type KeyEvent, type ScrollRequest, signal, untrack } from "@oh-my-pi/pi-tui";
+import type { ImageContent } from "@swcstudio/continuum-ai";
+import { type Accessor, type KeyEvent, type ScrollRequest, signal, untrack } from "@swcstudio/continuum-tui";
 import { holdText, SpaceHoldGesture, type SpaceHoldHandler } from "../../../config/keybindings/space-hold";
 import type { BtwInjectState } from "../../../modes/view-model/overlays/btw-inject";
 import { compactImageMarkers, formatVisionMarker } from "../../../modes/view-model/prompt/composer-attachments";
@@ -29,7 +29,7 @@ import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/ma
 import { getKeybindings } from "../../../config/keybindings/keybindings";
 import { actionKey } from "../../keys/hints";
 import { btwQuestionText } from "./btw-question";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** `btw.inject` hooks, given while injecting is on for this view. */
 export interface BtwHistoryInject {

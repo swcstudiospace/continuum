@@ -11,9 +11,9 @@ import {
 	getBtwInject,
 	getBtwRecordInject,
 	resolveBtwInject,
-} from "@oh-my-pi/pi-coding-agent/session/btw-history";
-import { splitBtwInject } from "@oh-my-pi/pi-coding-agent/session/btw-inject";
-import { acquireFileLock, withFileLock } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/btw-history";
+import { splitBtwInject } from "@swcstudio/continuum-coding-agent/session/btw-inject";
+import { acquireFileLock, withFileLock } from "@swcstudio/continuum-utils";
 
 const MAX_DATE = 8.64e15;
 const READ_FAILURE = "Failed to read BTW history";
@@ -45,7 +45,7 @@ describe("BtwHistoryStore", () => {
 	const entryPath = (id: string, ext = "json") => path.join(historyDir, `entry-${id}.${ext}`);
 
 	beforeEach(async () => {
-		directory = await fs.mkdtemp(path.join(os.tmpdir(), "omp-btw-history-"));
+		directory = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-btw-history-"));
 		artifactsDir = path.join(directory, "session");
 		historyDir = path.join(artifactsDir, "btw-history");
 	});

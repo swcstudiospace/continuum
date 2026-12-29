@@ -186,7 +186,7 @@ impl GitRepo {
 		// Read only for a moved path: the parent commit holds the blob a
 		// staged `git mv` left under the new path.
 		let mut parent_tree = None;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			selection.iter().chain(&hook_patches),
 			|patch| -> Result<std::ops::ControlFlow<_>> {
 				let paths = [patch.old_path.as_deref(), patch.new_path.as_deref()];
@@ -764,84 +764,86 @@ fn parse_file_patch(raw: &str) -> std::result::Result<FilePatch, ApplyFailure> {
 	// confirms them; binary and mode-only patches have no such records.
 	let mut paths_confirmed = !ambiguous_header;
 	let mut index = 1;
-	omp_continuum::try_unfold(|| -> std::result::Result<std::ops::ControlFlow<_>, ApplyFailure> {
-		if index >= lines.len() {
-			return Ok(std::ops::ControlFlow::Break(()));
-		}
-		let line = lines[index].trim_end_matches('\n');
-		if let Some(value) = line.strip_prefix("old mode ") {
-			patch.old_mode = parse_mode(value);
-		} else if let Some(value) = line.strip_prefix("new mode ") {
-			patch.new_mode = parse_mode(value);
-		} else if let Some(value) = line.strip_prefix("new file mode ") {
-			patch.old_path = None;
-			patch.new_mode = parse_mode(value);
-		} else if let Some(value) = line.strip_prefix("deleted file mode ") {
-			patch.new_path = None;
-			patch.old_mode = parse_mode(value);
-		} else if let Some(value) = line.strip_prefix("rename from ") {
-			patch.old_path = Some(decode_path(value)?);
-			paths_confirmed = true;
-		} else if let Some(value) = line.strip_prefix("rename to ") {
-			patch.new_path = Some(decode_path(value)?);
-			paths_confirmed = true;
-		} else if let Some(value) = line.strip_prefix("index ") {
-			let ids = value.split_whitespace().next().unwrap_or_default();
-			if let Some((old, new)) = ids.split_once("..") {
-				patch.old_oid = Some(old.to_owned());
-				patch.new_oid = Some(new.to_owned());
+	continuum_kernel::try_unfold(
+		|| -> std::result::Result<std::ops::ControlFlow<_>, ApplyFailure> {
+			if index >= lines.len() {
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
-			if let Some(mode) = value.split_whitespace().nth(1).and_then(parse_mode) {
-				patch.old_mode.get_or_insert(mode);
-				patch.new_mode.get_or_insert(mode);
-			}
-		} else if let Some(value) = line.strip_prefix("--- ") {
-			patch.old_path = parse_marker_path(value, 'a')?;
-			paths_confirmed = true;
-		} else if let Some(value) = line.strip_prefix("+++ ") {
-			patch.new_path = parse_marker_path(value, 'b')?;
-			paths_confirmed = true;
-		} else if line.starts_with("@@") {
-			let (hunk, next) = parse_hunk(&lines, index)?;
-			patch.hunks.push(hunk);
-			index = next;
-			return Ok(std::ops::ControlFlow::Continue(()));
-		} else if line == "GIT binary patch" {
-			index += 1;
-			omp_continuum::unfold(|| {
-				if index >= lines.len() {
-					return Some(());
+			let line = lines[index].trim_end_matches('\n');
+			if let Some(value) = line.strip_prefix("old mode ") {
+				patch.old_mode = parse_mode(value);
+			} else if let Some(value) = line.strip_prefix("new mode ") {
+				patch.new_mode = parse_mode(value);
+			} else if let Some(value) = line.strip_prefix("new file mode ") {
+				patch.old_path = None;
+				patch.new_mode = parse_mode(value);
+			} else if let Some(value) = line.strip_prefix("deleted file mode ") {
+				patch.new_path = None;
+				patch.old_mode = parse_mode(value);
+			} else if let Some(value) = line.strip_prefix("rename from ") {
+				patch.old_path = Some(decode_path(value)?);
+				paths_confirmed = true;
+			} else if let Some(value) = line.strip_prefix("rename to ") {
+				patch.new_path = Some(decode_path(value)?);
+				paths_confirmed = true;
+			} else if let Some(value) = line.strip_prefix("index ") {
+				let ids = value.split_whitespace().next().unwrap_or_default();
+				if let Some((old, new)) = ids.split_once("..") {
+					patch.old_oid = Some(old.to_owned());
+					patch.new_oid = Some(new.to_owned());
 				}
-				let header = lines[index].trim_end_matches('\n');
-				let Some((kind, size)) = parse_binary_header(header) else {
-					return Some(());
-				};
+				if let Some(mode) = value.split_whitespace().nth(1).and_then(parse_mode) {
+					patch.old_mode.get_or_insert(mode);
+					patch.new_mode.get_or_insert(mode);
+				}
+			} else if let Some(value) = line.strip_prefix("--- ") {
+				patch.old_path = parse_marker_path(value, 'a')?;
+				paths_confirmed = true;
+			} else if let Some(value) = line.strip_prefix("+++ ") {
+				patch.new_path = parse_marker_path(value, 'b')?;
+				paths_confirmed = true;
+			} else if line.starts_with("@@") {
+				let (hunk, next) = parse_hunk(&lines, index)?;
+				patch.hunks.push(hunk);
+				index = next;
+				return Ok(std::ops::ControlFlow::Continue(()));
+			} else if line == "GIT binary patch" {
 				index += 1;
-				let mut encoded = Vec::new();
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if index >= lines.len() {
 						return Some(());
 					}
-					let data = lines[index].trim_end_matches('\n');
-					if data.is_empty() {
-						index += 1;
+					let header = lines[index].trim_end_matches('\n');
+					let Some((kind, size)) = parse_binary_header(header) else {
 						return Some(());
-					}
-					if parse_binary_header(data).is_some() {
-						return Some(());
-					}
-					encoded.push(data.to_owned());
+					};
 					index += 1;
+					let mut encoded = Vec::new();
+					continuum_kernel::unfold(|| {
+						if index >= lines.len() {
+							return Some(());
+						}
+						let data = lines[index].trim_end_matches('\n');
+						if data.is_empty() {
+							index += 1;
+							return Some(());
+						}
+						if parse_binary_header(data).is_some() {
+							return Some(());
+						}
+						encoded.push(data.to_owned());
+						index += 1;
+						None
+					});
+					patch.binary.push(BinaryBlock { kind, size, encoded });
 					None
 				});
-				patch.binary.push(BinaryBlock { kind, size, encoded });
-				None
-			});
-			return Ok(std::ops::ControlFlow::Continue(()));
-		}
-		index += 1;
-		Ok(std::ops::ControlFlow::Continue(()))
-	})?;
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			index += 1;
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)?;
 	if !paths_confirmed {
 		return Err(ApplyFailure::Invalid(
 			"diff --git header paths are ambiguous and no ---/+++/rename record confirms them".into(),
@@ -949,7 +951,7 @@ fn parse_quoted_path(quoted: &str) -> std::result::Result<(String, &str), ApplyF
 	let bytes = quoted.as_bytes();
 	let mut decoded = Vec::new();
 	let mut index = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if index >= bytes.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -1097,7 +1099,7 @@ fn parse_hunk(lines: &[&str], start: usize) -> std::result::Result<(Hunk, usize)
 	let mut body: Vec<HunkLine> = Vec::new();
 	let mut raw = String::from(lines[start]);
 	let mut index = start + 1;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if index >= lines.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -1206,7 +1208,7 @@ fn apply_patches_to_map(
 	patches: &[FilePatch],
 	options: &ApplyOptions,
 ) -> Result<()> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(patches),
 		|patch| -> Result<std::ops::ControlFlow<_>> {
 			let (source_path, target_path, source_mode, target_mode) =
@@ -1562,7 +1564,7 @@ fn hunk_sides(hunk: &Hunk, reverse: bool) -> (usize, usize, Vec<Line<'_>>, Vec<L
 fn split_lines(bytes: &[u8]) -> Vec<Line<'_>> {
 	let mut lines = Vec::new();
 	let mut rest = bytes;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if rest.is_empty() {
 			return Some(());
 		}
@@ -1583,7 +1585,7 @@ fn decode_binary_block(
 	base: &[u8],
 ) -> std::result::Result<Vec<u8>, ApplyFailure> {
 	let mut compressed = Vec::new();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(&block.encoded),
 		|line| -> std::result::Result<std::ops::ControlFlow<_>, ApplyFailure> {
 			let bytes = line.as_bytes();
@@ -1602,7 +1604,7 @@ fn decode_binary_block(
 				},
 			};
 			let mut decoded = Vec::with_capacity((bytes.len().saturating_sub(1) / 5) * 4);
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 				bytes[1..].chunks(5),
 				|chunk| -> std::result::Result<std::ops::ControlFlow<_>, ApplyFailure> {
 					if chunk.len() != 5 {
@@ -1679,7 +1681,7 @@ fn apply_git_delta(base: &[u8], delta: &[u8]) -> std::result::Result<Vec<u8>, Ap
 		return Err(ApplyFailure::Context("binary delta base size mismatch".into()));
 	}
 	let mut result = Vec::with_capacity(result_size);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> std::result::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, ApplyFailure> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> std::result::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, ApplyFailure> {
 		if cursor >= delta.len() {
 			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 		}
@@ -1747,25 +1749,27 @@ fn apply_git_delta(base: &[u8], delta: &[u8]) -> std::result::Result<Vec<u8>, Ap
 fn read_delta_varint(data: &[u8], cursor: &mut usize) -> std::result::Result<usize, ApplyFailure> {
 	let mut value = 0_usize;
 	let mut shift = 0;
-	omp_continuum::try_unfold(|| -> std::result::Result<std::ops::ControlFlow<_>, ApplyFailure> {
-		let byte = *data
-			.get(*cursor)
-			.ok_or_else(|| ApplyFailure::Invalid("truncated delta header".into()))?;
-		*cursor += 1;
-		value |= usize::from(byte & 0x7f)
-			.checked_shl(shift)
-			.ok_or_else(|| ApplyFailure::Invalid("delta varint overflow".into()))?;
-		if byte & 0x80 == 0 {
-			return Ok(std::ops::ControlFlow::Break(Ok(value)));
-		}
-		shift += 7;
-		if shift >= usize::BITS {
-			return Ok(std::ops::ControlFlow::Break(Err(ApplyFailure::Invalid(
-				"delta varint overflow".into(),
-			))));
-		}
-		Ok(std::ops::ControlFlow::Continue(()))
-	})?
+	continuum_kernel::try_unfold(
+		|| -> std::result::Result<std::ops::ControlFlow<_>, ApplyFailure> {
+			let byte = *data
+				.get(*cursor)
+				.ok_or_else(|| ApplyFailure::Invalid("truncated delta header".into()))?;
+			*cursor += 1;
+			value |= usize::from(byte & 0x7f)
+				.checked_shl(shift)
+				.ok_or_else(|| ApplyFailure::Invalid("delta varint overflow".into()))?;
+			if byte & 0x80 == 0 {
+				return Ok(std::ops::ControlFlow::Break(Ok(value)));
+			}
+			shift += 7;
+			if shift >= usize::BITS {
+				return Ok(std::ops::ControlFlow::Break(Err(ApplyFailure::Invalid(
+					"delta varint overflow".into(),
+				))));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)?
 }
 
 fn merge_patch_bytes(
@@ -2488,7 +2492,7 @@ pub(super) fn write_worktree_blob(
 ) -> Result<()> {
 	let mut absolute = root.to_path_buf();
 	let mut components = Path::new(path).components().peekable();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			match components.next() {
 				Some(component) => {
@@ -2578,7 +2582,7 @@ fn remove_worktree_path(repo: &GitRepo, path: &str) -> Result<()> {
 		}
 	}
 	let mut directory = absolute.parent();
-	omp_continuum::unfold(|| match directory {
+	continuum_kernel::unfold(|| match directory {
 		Some(current) => {
 			if current == repo.root() {
 				return Some(());

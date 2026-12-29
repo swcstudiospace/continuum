@@ -1,4 +1,4 @@
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export { cosineSimilarity } from "./vector-math";
 

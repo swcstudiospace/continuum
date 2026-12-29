@@ -2,22 +2,22 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AuthStorage } from "@oh-my-pi/pi-ai";
+import { AuthStorage } from "@swcstudio/continuum-ai";
 import type {
 	BlobBrokerDoctorCheck,
 	BlobBrokerPurgeRequest,
 	BlobBrokerPurgeResponse,
 	BlobBrokerStatus,
-} from "@oh-my-pi/pi-coding-agent/blob-broker/protocol";
-import { ProviderFileCache } from "@oh-my-pi/pi-coding-agent/blob-broker/provider-file-types";
+} from "@swcstudio/continuum-coding-agent/blob-broker/protocol";
+import { ProviderFileCache } from "@swcstudio/continuum-coding-agent/blob-broker/provider-file-types";
 import {
 	type ImagesCliDependencies,
 	type ImagesCommandArgs,
 	type ImagesResolvedConfig,
 	runImagesCommand,
-} from "@oh-my-pi/pi-coding-agent/cli/images-cli";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { FetchImpl } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/cli/images-cli";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { FetchImpl } from "@swcstudio/continuum-utils";
 
 let root: string;
 let requests: Array<{ pathname: string; body: unknown }>;
@@ -61,7 +61,7 @@ const status: BlobBrokerStatus = {
 };
 
 beforeEach(async () => {
-	root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-images-cli-"));
+	root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-images-cli-"));
 	requests = [];
 	routes = new Map();
 	stdout = [];

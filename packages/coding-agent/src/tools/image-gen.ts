@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
 import {
 	type GeneratedImage,
 	generateImage,
@@ -9,11 +9,19 @@ import {
 	type ImageGenerationResult,
 	isImageGenerationApi,
 	type Model,
-} from "@oh-my-pi/pi-ai";
-import { ProviderHttpError } from "@oh-my-pi/pi-ai/error";
+} from "@swcstudio/continuum-ai";
+import { ProviderHttpError } from "@swcstudio/continuum-ai/error";
 import { ToolError } from "./tool-errors";
-import { getEffectiveTokenCost } from "@oh-my-pi/pi-catalog/models";
-import { isEnoent, logger, parseImageMetadata, prompt, ptree, truncate, untilAborted } from "@oh-my-pi/pi-utils";
+import { getEffectiveTokenCost } from "@swcstudio/continuum-catalog/models";
+import {
+	isEnoent,
+	logger,
+	parseImageMetadata,
+	prompt,
+	ptree,
+	truncate,
+	untilAborted,
+} from "@swcstudio/continuum-utils";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import { type RoleChainCandidate, resolveModelRoleValue, resolveRoleChain } from "../config/model-resolver";
 import { roleCandidatePool } from "../config/model-roles";
@@ -25,7 +33,7 @@ import { journalCompletion } from "../session/model-usage-journal";
 import { resolveConfiguredModelTarget } from "../session/role-models";
 import { saveImagesToTemp } from "../utils/image-temp";
 import { resolveReadPath, specialFileKind } from "./path-utils";
-import { each, eachAsync, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const IMAGE_TIMEOUT = 3 * 60 * 1000;
 const MAX_IMAGE_SIZE = 35 * 1024 * 1024;

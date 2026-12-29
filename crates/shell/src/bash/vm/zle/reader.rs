@@ -474,7 +474,7 @@ impl Reader {
 		cont: bool,
 		cmdstack: Vec<&'static str>,
 	) -> Option<WaitKey> {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			match self.phase {
 				Phase::Idle => {
 					// zsh history: the event begins (`hbegin`, so `%h` is the

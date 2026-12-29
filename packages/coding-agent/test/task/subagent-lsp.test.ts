@@ -1,21 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import type { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	cfgLspDiagnosticsOnEdit,
 	cfgLspDiagnosticsOnWrite,
 	cfgLspFormatOnWrite,
-} from "@oh-my-pi/pi-coding-agent/lsp/settings";
-import type { PlanModeState } from "@oh-my-pi/pi-coding-agent/plan-mode/state";
-import type { AgentSession, PromptOptions } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { TaskTool } from "@oh-my-pi/pi-coding-agent/task";
-import type { TaskParams } from "@oh-my-pi/pi-coding-agent/task/task-details";
-import type { IsolationHandle, WorktreeBaseline } from "@oh-my-pi/pi-coding-agent/task/worktree";
-import * as worktreeModule from "@oh-my-pi/pi-coding-agent/task/worktree";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import "@oh-my-pi/pi-coding-agent/tools/yield";
+} from "@swcstudio/continuum-coding-agent/lsp/settings";
+import type { PlanModeState } from "@swcstudio/continuum-coding-agent/plan-mode/state";
+import type { AgentSession, PromptOptions } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { TaskTool } from "@swcstudio/continuum-coding-agent/task";
+import type { TaskParams } from "@swcstudio/continuum-coding-agent/task/task-details";
+import type { IsolationHandle, WorktreeBaseline } from "@swcstudio/continuum-coding-agent/task/worktree";
+import * as worktreeModule from "@swcstudio/continuum-coding-agent/task/worktree";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { TempDir } from "@swcstudio/continuum-utils";
+import "@swcstudio/continuum-coding-agent/tools/yield";
 import {
 	assistantStop,
 	childSessionDefaults,
@@ -136,7 +136,7 @@ describe("subagent LSP availability", () => {
 
 	it("keeps LSP available and persists the worktree cwd for an isolated child", async () => {
 		mockIsolation();
-		await using dir = await TempDir.create("omp-isolated-session-cwd-");
+		await using dir = await TempDir.create("continuum-isolated-session-cwd-");
 		const session = createSession({ isolationEnabled: true, sessionFile: dir.join("parent.jsonl") });
 		const options = await dispatch(session, ["lsp", "write"], true);
 		expect(options).toMatchObject({ cwd: "/tmp/isolated-subagent", enableLsp: true });

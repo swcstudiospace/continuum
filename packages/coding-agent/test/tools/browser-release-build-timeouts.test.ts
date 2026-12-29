@@ -1,8 +1,8 @@
 import { scheduler } from "node:timers/promises";
 import { afterAll, describe, expect, test, vi } from "bun:test";
-import { isPuppeteerTimeout, loadPuppeteer } from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
-import { navigateMainFrame } from "@oh-my-pi/pi-coding-agent/tools/browser/navigation";
-import { getTab } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
+import { isPuppeteerTimeout, loadPuppeteer } from "@swcstudio/continuum-coding-agent/tools/browser/launch";
+import { navigateMainFrame } from "@swcstudio/continuum-coding-agent/tools/browser/navigation";
+import { getTab } from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
 import { type Page, TimeoutError } from "puppeteer-core";
 import { chromiumAvailable } from "./chromium-probe";
 import { browserInvoker, cleanUpBrowser, managedChromiumSession } from "../helpers/ucodingagen7";

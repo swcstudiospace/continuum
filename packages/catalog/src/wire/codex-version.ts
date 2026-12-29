@@ -8,18 +8,18 @@
  * `@openai/codex` instead:
  *
  *  - The first read in a process loads the cache record
- *    (`$XDG_CACHE_HOME/omp/codex-client-version.json`, else `<agent-dir>/codex-client-version.json`)
+ *    (`$XDG_CACHE_HOME/continuum/codex-client-version.json`, else `<agent-dir>/codex-client-version.json`)
  *    synchronously and keeps that value for the rest of the process. The
  *    version keys the model-cache namespace and must not move mid-process.
  *  - When the record is older than {@link REFRESH_INTERVAL_MS}, a background
  *    fetch rewrites it; the next process starts with the new version.
  *  - The result never drops below the pinned {@link CODEX_CLIENT_VERSION}.
  *
- * `PI_AI_CODEX_CLIENT_VERSION` pins the version explicitly and disables both
+ * `CONTINUUM_AI_CODEX_CLIENT_VERSION` pins the version explicitly and disables both
  * the disk record and the network refresh; so does running under `bun test`.
  */
 import * as fs from "node:fs";
-import { compareVersions, getCodexClientVersionPath, logger } from "@oh-my-pi/pi-utils";
+import { compareVersions, getCodexClientVersionPath, logger } from "@swcstudio/continuum-utils";
 import { CODEX_CLIENT_VERSION } from "./codex";
 
 const NPM_LATEST_URL = "https://registry.npmjs.org/@openai/codex/latest";
@@ -42,7 +42,7 @@ function newerOf(candidate: string | undefined): string {
 }
 
 function isDynamicResolutionDisabled(): boolean {
-	return Boolean(process.env.PI_AI_CODEX_CLIENT_VERSION) || process.env.NODE_ENV === "test";
+	return Boolean(process.env.CONTINUUM_AI_CODEX_CLIENT_VERSION) || process.env.NODE_ENV === "test";
 }
 
 function readRecord(): VersionRecord | null {
@@ -80,11 +80,11 @@ async function refreshRecord(): Promise<void> {
 
 /**
  * Codex client version to present on the wire and to key the model cache:
- * `PI_AI_CODEX_CLIENT_VERSION` → latest npm release recorded on disk (when newer
+ * `CONTINUUM_AI_CODEX_CLIENT_VERSION` → latest npm release recorded on disk (when newer
  * than the pin) → {@link CODEX_CLIENT_VERSION}. Stable for the life of the process.
  */
 export function getCodexClientVersion(): string {
-	const override = process.env.PI_AI_CODEX_CLIENT_VERSION;
+	const override = process.env.CONTINUUM_AI_CODEX_CLIENT_VERSION;
 	if (override) return override;
 	if (resolvedVersion !== null) return resolvedVersion;
 	if (isDynamicResolutionDisabled()) {

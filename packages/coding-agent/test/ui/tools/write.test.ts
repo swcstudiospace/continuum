@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { cellRow } from "@oh-my-pi/pi-tui/testing/cells";
-import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { cellRow } from "@swcstudio/continuum-tui/testing/cells";
+import { createTestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 import "../../../src/ui/styles/tools/write";
 import { writePresenter } from "../../../src/ui/tools/write";
 import { ToolBlock, ToolCall } from "../../../src/ui/transcript/tool-block";

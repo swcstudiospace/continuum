@@ -84,21 +84,21 @@ interface MCPServerConfigBase {
 	 * ids instead of per-transport integers. See `RequestIdAllocator` in
 	 * `./request-id`.
 	 *
-	 * OMP-specific, so only the OMP-owned discovery providers parse it (native,
-	 * standalone `mcp.json`, OMP plugins). Providers that translate another
+	 * CONTINUUM-specific, so only the CONTINUUM-owned discovery providers parse it (native,
+	 * standalone `mcp.json`, CONTINUUM plugins). Providers that translate another
 	 * tool's config do not, since the key is not part of those formats.
 	 */
 	requestIdFormat?: MCPRequestIdFormat;
 	/**
 	 * Include server-provided instructions in the system prompt (default: true).
-	 * OMP-specific: only native config, standalone `mcp.json`, and OMP plugins
+	 * CONTINUUM-specific: only native config, standalone `mcp.json`, and CONTINUUM plugins
 	 * parse this option; providers for other tools' formats ignore it.
 	 */
 	instructions?: boolean;
 	/**
 	 * `process.platform` values the server runs on (default: every platform). On any
 	 * other platform discovery skips it, unless enabled by name for the session.
-	 * OMP-specific, parsed by the same providers as `instructions`.
+	 * CONTINUUM-specific, parsed by the same providers as `instructions`.
 	 */
 	platforms?: NodeJS.Platform[];
 	/** Authentication configuration (optional) */

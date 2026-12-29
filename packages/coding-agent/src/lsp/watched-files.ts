@@ -1,7 +1,7 @@
 /**
  * Client side of LSP file watching (`workspace/didChangeWatchedFiles`).
  *
- * OMP advertises dynamic registration for watched files, so language servers
+ * CONTINUUM advertises dynamic registration for watched files, so language servers
  * hand watching to the client instead of running their own watchers (whose
  * failure modes, such as tsgo's re-arm loop on SMB drives, the client cannot
  * contain). A forwarder belongs to whoever owns the server process: the mux
@@ -17,9 +17,9 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { DirectoryChangeAction, type DirectoryChanges, DirectoryWatcher } from "@oh-my-pi/pi-natives";
-import { hasFsCode, logger, relativePathWithinNormalizedRoot } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import { DirectoryChangeAction, type DirectoryChanges, DirectoryWatcher } from "@swcstudio/continuum-natives";
+import { hasFsCode, logger, relativePathWithinNormalizedRoot } from "@swcstudio/continuum-utils";
 import { mapWithConcurrencyLimit, Semaphore } from "../task/parallel";
 import { FileChangeType, type FileEvent } from "./types";
 import { fileToUri, uriToFile } from "./uri";
@@ -33,7 +33,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Method a server registers to have the client watch files for it. */
 export const WATCHED_FILES_METHOD = "workspace/didChangeWatchedFiles";

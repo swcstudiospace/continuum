@@ -10,8 +10,8 @@ import type {
 	CompiledDeadGrant,
 	CompiledOAuthRequest,
 	CompiledUserinfo,
-} from "@oh-my-pi/pi-catalog/compat/types";
-import { $env, isRecord } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/compat/types";
+import { $env, isRecord, PARTNER_USER_AGENT } from "@swcstudio/continuum-utils";
 import * as AIError from "../../error";
 import type { FetchImpl } from "../../types";
 import { HOOKS } from "../hooks";
@@ -25,7 +25,12 @@ import type {
 	ValueHook,
 } from "../hooks/types";
 import type { OAuthCredentials } from "../oauth/types";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
+
+/** Sign-in and refresh requests to Stencil carry the name it knows. */
+function providerHeaders(provider: string): Record<string, string> | undefined {
+	return provider === "stencil" ? { "User-Agent": PARTNER_USER_AGENT } : undefined;
+}
 
 /** Far-future epoch ms: credentials that never expire (durable minted keys, session JWTs). */
 export const NEVER_EXPIRES = 8.64e15;
@@ -292,6 +297,7 @@ export async function postTokenRequest(
 		params[key] = typeof value === "string" ? template(value, vars) : value;
 	});
 	const headers: Record<string, string> = {
+		...providerHeaders(context.provider),
 		...context.headers,
 		...templateMap(request.headers, vars),
 		"Content-Type": request.body === "json" ? "application/json" : "application/x-www-form-urlencoded",
@@ -371,7 +377,11 @@ export async function applyUserinfo(
 	if (!userinfo) return credentials;
 	try {
 		const response = await context.fetch(template(userinfo.url, vars), {
-			headers: { ...context.headers, Authorization: `Bearer ${credentials.access}` },
+			headers: {
+				...providerHeaders(context.provider),
+				...context.headers,
+				Authorization: `Bearer ${credentials.access}`,
+			},
 			signal: context.signal,
 		});
 		if (!response.ok) return credentials;

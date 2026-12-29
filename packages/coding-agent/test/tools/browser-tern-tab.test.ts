@@ -2,26 +2,26 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import { pathToFileURL } from "node:url";
-import { RunOutput } from "@oh-my-pi/pi-coding-agent/tools/browser/run-output";
-import type { ScreenshotResult } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-protocol";
+import { RunOutput } from "@swcstudio/continuum-coding-agent/tools/browser/run-output";
+import type { ScreenshotResult } from "@swcstudio/continuum-coding-agent/tools/browser/tab-protocol";
 import {
 	TernElementHandle,
 	type TernOpenOptions,
 	TernTab,
 	userSourceFunction,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/tern/tern-tab";
-import { parseTernSelector } from "@oh-my-pi/pi-coding-agent/tools/browser/tern/selectors";
-import { TernError, TernSocketClient } from "@oh-my-pi/pi-coding-agent/tools/browser/tern/wire";
-import { ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
-import { encodeRawPng } from "@oh-my-pi/pi-coding-agent/utils/png-encode";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
+} from "@swcstudio/continuum-coding-agent/tools/browser/tern/tern-tab";
+import { parseTernSelector } from "@swcstudio/continuum-coding-agent/tools/browser/tern/selectors";
+import { TernError, TernSocketClient } from "@swcstudio/continuum-coding-agent/tools/browser/tern/wire";
+import { ToolError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
+import { encodeRawPng } from "@swcstudio/continuum-coding-agent/utils/png-encode";
+import { TempDir } from "@swcstudio/continuum-utils";
+import { isRecord } from "@swcstudio/continuum-utils/type-guards";
 import { type FakeAnswer, type FakeDaemon, startFakeDaemon } from "./tern-fake-daemon";
 
 interface FakePage {
 	/** Event batches the `events` op hands out, one per poll. */
 	eventBatches: Array<Array<Record<string, unknown>>>;
-	/** Kit method stubs (isolated-world `__ompTernKit` calls). */
+	/** Kit method stubs (isolated-world `__continuumTernKit` calls). */
 	kit: Record<string, (args: unknown[]) => unknown>;
 	/** Which `events` answer (0-based) first reports the PiP's initial about:blank load (default 0). */
 	blankLoadPoll?: number;
@@ -92,7 +92,7 @@ async function startPage({
 				};
 			case "eval": {
 				const args = Array.isArray(op.args) ? op.args : [];
-				if (String(op.function).includes("__ompTernKit") && typeof args[0] === "string") {
+				if (String(op.function).includes("__continuumTernKit") && typeof args[0] === "string") {
 					const stub = kit[args[0]];
 					if (!stub) return { error: { kind: "js", message: `Error: kit method ${args[0]} not stubbed` } };
 					return { ok: { value: { value: stub(Array.isArray(args[1]) ? args[1] : []) } } };
@@ -114,7 +114,7 @@ function capture(message: Record<string, unknown>): Record<string, unknown> {
 		world: "page",
 		main: true,
 		url: "https://example.test/",
-		body: JSON.stringify({ omp: "tern", ts: 1, ...message }),
+		body: JSON.stringify({ continuum: "tern", ts: 1, ...message }),
 	};
 }
 
@@ -475,10 +475,10 @@ describe("TernTab", () => {
 		});
 		const tab = await openTab(fake);
 		expect(await tab.dialog()).toEqual({ open: true, type: "prompt", message: "Name?", defaultValue: "x" });
-		await tab.handleDialog({ accept: true, text: "omp" });
+		await tab.handleDialog({ accept: true, text: "continuum" });
 		expect(fake.requests.find(request => request.op.op === "dialog")!.op).toMatchObject({
 			accept: true,
-			text: "omp",
+			text: "continuum",
 		});
 		expect(await tab.dialog()).toEqual({ open: false });
 	});
@@ -581,7 +581,7 @@ describe("TernTab", () => {
 			if (op.op === "open") return OPEN;
 			if (op.op === "events") return blankLoad();
 			const source = String(op.function);
-			if (source.includes("__ompTernKit")) return { ok: { value: { value: arrived ? "page" : null } } };
+			if (source.includes("__continuumTernKit")) return { ok: { value: { value: arrived ? "page" : null } } };
 			if (!source.includes("readyState")) return empty;
 			// The page: the helper's function runs against a stand-in document whose parser reaches `<body>` after it looks.
 			const look: () => unknown = new Function("globalThis", `return (${source});`)({ document });
@@ -837,7 +837,7 @@ describe("TernTab screenshots", () => {
 	}
 
 	it("captures JPEG once unless comparing pixels against a PNG baseline", async () => {
-		using temp = TempDir.createSync("omp-tern-shot-");
+		using temp = TempDir.createSync("continuum-tern-shot-");
 		const tab = await screenshotTab(temp.path());
 		const opts = { format: "jpeg", silent: true, path: "view.jpg" } as const;
 		await tab.screenshot(opts);
@@ -849,7 +849,7 @@ describe("TernTab screenshots", () => {
 	it.each(["binary", "base64"] as const)(
 		"writes a page.screenshot() capture and returns the same bytes as %s",
 		async encoding => {
-			using temp = TempDir.createSync("omp-tern-page-shot-");
+			using temp = TempDir.createSync("continuum-tern-page-shot-");
 			const tab = await screenshotTab(temp.path());
 			const dest = temp.join("view.png");
 			const result = await tab.page.screenshot({ encoding, path: encoding === "binary" ? "view.png" : dest });
@@ -860,7 +860,7 @@ describe("TernTab screenshots", () => {
 	);
 
 	it("saves JPEG for a .jpg destination unless an explicit type is set", async () => {
-		using temp = TempDir.createSync("omp-tern-page-shot-");
+		using temp = TempDir.createSync("continuum-tern-page-shot-");
 		const tab = await screenshotTab(temp.path());
 		const fileUrl = pathToFileURL(temp.join("view.jpg")).href.replace(/\.jpg$/, "%2Ejpg");
 		const jpegBytes = Buffer.from(await jpegBase64(), "base64");
@@ -875,7 +875,7 @@ describe("TernTab screenshots", () => {
 	});
 
 	it("rejects page.screenshot() to a missing directory without creating it", async () => {
-		using temp = TempDir.createSync("omp-tern-page-shot-");
+		using temp = TempDir.createSync("continuum-tern-page-shot-");
 		const tab = await screenshotTab(temp.path());
 		await expect(tab.page.screenshot({ path: "missing/view.png" })).rejects.toThrow(/ENOENT/);
 		await expect(fs.stat(temp.join("missing"))).rejects.toThrow(/ENOENT/);

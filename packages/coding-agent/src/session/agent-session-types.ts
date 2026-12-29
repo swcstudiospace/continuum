@@ -6,7 +6,7 @@ import type {
 	StreamFn,
 	ThinkingLevel,
 	ToolCallContext,
-} from "@oh-my-pi/pi-agent-core";
+} from "@swcstudio/continuum-agent-core";
 import type {
 	AssistantMessage,
 	AudioContent,
@@ -19,8 +19,8 @@ import type {
 	ServiceTierByFamily,
 	SimpleStreamOptions,
 	ToolChoice,
-} from "@oh-my-pi/pi-ai";
-import type { postmortem } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import type { postmortem } from "@swcstudio/continuum-utils";
 import type { AdvisorConfig } from "../advisor/advisor-config-types";
 import type { AsyncJob, AsyncJobDeliveryState, AsyncJobManager, AsyncJobManagerApi } from "../async";
 import type { EffectiveExtensionRoots } from "../capability/types";
@@ -54,7 +54,7 @@ import type { ImageDescriptions } from "../utils/image-vision-fallback";
 import type { ConfiguredThinkingLevel } from "../utils/render-utils";
 import type { ShellStream } from "../tools/shell-steps";
 import type { JobWidgetView } from "../tools/details/job-widget";
-import type { RichText, RichTextPart, ShellTrace } from "@oh-my-pi/pi-wire";
+import type { RichText, RichTextPart, ShellTrace } from "@swcstudio/continuum-wire";
 import type { SystemPromptSources } from "./context-usage";
 import type { ToolSession } from "../tools";
 import type { ToolCommandState } from "../tools/tool-commands";
@@ -87,7 +87,7 @@ export interface AgentSessionDisposeOptions {
 	 * under the turn (`EXIT`, also a subagent cut off by its owner's shutdown;
 	 * `SIGTERM`/`SIGHUP` from the host, such as a terminal restarting; a fatal
 	 * error) additionally records a turn still in flight as interrupted, so
-	 * `omp --restore` goes on with it. `SIGINT` and `MANUAL` stop it, as a quit does.
+	 * `continuum --restore` goes on with it. `SIGINT` and `MANUAL` stop it, as a quit does.
 	 */
 	reason?: postmortem.Reason;
 }
@@ -842,7 +842,7 @@ export interface EphemeralTurnOptions {
 	 * again. They run from a fresh tool session (the advisor tool factory), so main's tool state (hashline
 	 * snapshots, read counts) is untouched; a call to any other tool, or one whose approval tier is above
 	 * `read`, is refused. Absent, or with no factory: no tool runs. Not with `tools: false`.
-	 * `tern` adds allowlisted Tern commands when omp runs in a Tern pane and main has `bash`: `look` those
+	 * `tern` adds allowlisted Tern commands when continuum runs in a Tern pane and main has `bash`: `look` those
 	 * that only read, `actions` also those that open blocks.
 	 */
 	readTools?: { names: readonly string[]; maxRounds?: number; tern?: "look" | "actions" };

@@ -14,7 +14,7 @@
  * rejected. Gzip is handled by callers (`Bun.gzipSync` / `Bun.gunzipSync`).
  */
 
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface TarEntry {
 	/** POSIX path relative to the archive root; no `.`/`..` segments, no leading `/`. */

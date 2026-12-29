@@ -11,13 +11,13 @@
  * The player runs at one rate per utterance, so every chunk is resampled to the
  * rate of the utterance's first chunk.
  */
-import type { Api, ApiKeyResolver, Model } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { synthesizeSpeech } from "@oh-my-pi/pi-ai/speech";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { Api, ApiKeyResolver, Model } from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { synthesizeSpeech } from "@swcstudio/continuum-ai/speech";
+import { logger } from "@swcstudio/continuum-utils";
 import { AudioChunkChannel, type TtsAudio, type TtsStreamHandle, ttsClient } from "./tts-client";
 import { decodeWav, resamplePcm } from "./wav";
-import { type Break, type Returned, BREAK, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export interface CloudSpeechStreamOptions {
 	/** Candidates in attempt order: cloud speech models, optionally followed by local ones. */

@@ -8,5 +8,5 @@ import { describeCachingE2E } from "./helpers/tai7";
 await describeCachingE2E({
 	title: "openai-responses → anthropic caching",
 	wire: "responses",
-	model: Bun.env.OMP_E2E_ANTHROPIC_MODEL ?? "claude-sonnet-4-5",
+	model: Bun.env.CONTINUUM_E2E_ANTHROPIC_MODEL ?? "claude-sonnet-4-5",
 });

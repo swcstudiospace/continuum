@@ -3,10 +3,10 @@
  * `/plan` turns plan mode fully off without approving the draft.
  */
 import { describe, expect, it, vi } from "bun:test";
-import type { StreamFn } from "@oh-my-pi/pi-agent-core";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { cfgPlanEnabled } from "@oh-my-pi/pi-coding-agent/plan-mode/settings";
-import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
+import type { StreamFn } from "@swcstudio/continuum-agent-core";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { cfgPlanEnabled } from "@swcstudio/continuum-coding-agent/plan-mode/settings";
+import { USER_INTERRUPT_LABEL } from "@swcstudio/continuum-coding-agent/session/messages";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { useModeHarness } from "./helpers/tcodingagen19";
 

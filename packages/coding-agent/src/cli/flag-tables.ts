@@ -2,7 +2,7 @@
  * Single source of truth for argv flag classification, shared by `parseArgs`, the profile bootstrap,
  * and subcommand detection, which all derive their flag sets from these records.
  *
- * IMPORT RULE: no runtime imports from `@oh-my-pi/pi-utils` (direct or transitive): its `env.ts`
+ * IMPORT RULE: no runtime imports from `@swcstudio/continuum-utils` (direct or transitive): its `env.ts`
  * loads `.env` files at module init, racing the profile bootstrap. Type-only imports are safe;
  * setters receive runtime dependencies through {@link ParseDeps}.
  */
@@ -17,7 +17,7 @@ import type { ConfiguredThinkingLevel } from "../utils/render-utils";
 import type { Args, Mode } from "./args";
 import { PREPAINT_MODES, parsePrepaintMode } from "./prepaint";
 import { CliUsageError } from "./usage-error";
-import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, forInKeys, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Runtime dependencies `args.ts` injects into the setters that validate input. */
 export interface ParseDeps {
@@ -63,7 +63,7 @@ const STRING_FIELDS = {
 	/** Open the session carrying this id (a lowercase UUID), or start one under it instead of a minted id. */
 	"--session-id": "sessionId",
 	"--export": "export",
-	/** Hidden: JSON argv array of the launcher wrapping omp, placed before omp in the OSC 7577 resume report. */
+	/** Hidden: JSON argv array of the launcher wrapping continuum, placed before continuum in the OSC 7577 resume report. */
 	"--resume-prefix": "resumePrefix",
 	"--output-schema": "outputSchema",
 } as const;
@@ -291,7 +291,7 @@ export const STRING_VALUE_FLAGS: ReadonlySet<string> = new Set(Object.keys(STRIN
 export const OPTIONAL_VALUE_FLAGS: ReadonlySet<string> = new Set(Object.keys(OPTIONAL_FLAGS));
 
 /**
- * Long-form value-less flags: the bootstrap tells them (`omp --print --profile work`) from unknown
+ * Long-form value-less flags: the bootstrap tells them (`continuum --print --profile work`) from unknown
  * long options that may be extension string flags consuming the next token.
  */
 export const VALUELESS_FLAGS: ReadonlySet<string> = new Set(
@@ -305,7 +305,7 @@ export const VALUELESS_FLAGS: ReadonlySet<string> = new Set(
 export const EXTENSION_SHADOWABLE_STRING_FLAGS: ReadonlySet<string> = new Set(["--plan"]);
 
 /** Marker the profile bootstrap leaves where stripping `--profile`/`--alias` would join argv tokens. */
-export const PROFILE_BOOTSTRAP_BOUNDARY_ARG = "--omp-profile-boundary";
+export const PROFILE_BOOTSTRAP_BOUNDARY_ARG = "--continuum-profile-boundary";
 
 /** Whether a bare long option (`--xxx`, no `=`) is unknown, so possibly an extension string flag. */
 export function isUnknownLongValueCandidate(arg: string): boolean {
@@ -318,7 +318,7 @@ export function isUnknownLongValueCandidate(arg: string): boolean {
 	);
 }
 
-/** Whether option `flag` consumes the next argv token as `parseArgs` does (`omp --model acp`). */
+/** Whether option `flag` consumes the next argv token as `parseArgs` does (`continuum --model acp`). */
 export function flagConsumesValue(flag: string, next: string | undefined): boolean {
 	if (next === undefined || (flag.startsWith("--") && flag.includes("="))) return false;
 	const valueLike = !next.startsWith("-");

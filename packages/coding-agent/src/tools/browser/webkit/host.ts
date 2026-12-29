@@ -1,5 +1,5 @@
 /**
- * omp's WebKit host process: the ABKit engine's `ABHost`, started with no arguments (every profile ephemeral) and
+ * continuum's WebKit host process: the ABKit engine's `ABHost`, started with no arguments (every profile ephemeral) and
  * driven over its standard streams in the Tern daemon's framing and JSON protocol (`../tern/wire.ts`), so the same
  * client and tab driver work against it; stderr carries diagnostics only. It exits when its stdin closes.
  *
@@ -8,13 +8,13 @@
  */
 import * as path from "node:path";
 import { ToolAbortError, ToolError } from "../../tool-errors";
-import { logger, readLines } from "@oh-my-pi/pi-utils";
+import { logger, readLines } from "@swcstudio/continuum-utils";
 import type { Subprocess } from "bun";
 import { gracefulKillTreeOnce } from "../attach";
 import type { TernInputStep } from "../tern/keys";
 import { TernSocketClient, type TernTransport, type TernTransportEvents } from "../tern/wire";
 import { WebKitViewer } from "./viewer";
-import { each, forAwait, drain } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forAwait, drain } from "@swcstudio/continuum-kernel/unfold";
 
 /** How long a host may take to exit after its stdin closed before its process tree is killed. */
 const EXIT_GRACE_MS = 2_000;
@@ -27,7 +27,7 @@ const DRAIN_MS = 250;
  */
 const GREETING_TIMEOUT_MS = 60_000;
 
-/** omp's WebKit host cannot run here: it did not start, or could not open its first tab. An open falls back to Chromium. */
+/** continuum's WebKit host cannot run here: it did not start, or could not open its first tab. An open falls back to Chromium. */
 export class WebKitUnavailableError extends ToolError {}
 
 /** A host child process as the wire client's byte stream: frames to its stdin, frames from its stdout. */
@@ -57,7 +57,7 @@ class HostProcessTransport implements TernTransport {
 			stdout: "pipe",
 			stderr: "pipe",
 		});
-		// A host nobody closed must not hold omp open; it exits with omp's end of its stdin.
+		// A host nobody closed must not hold continuum open; it exits with continuum's end of its stdin.
 		child.unref();
 		this.#child = child;
 		const drained = (async () => {

@@ -3,24 +3,24 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentToolContext, AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { type InternalUrl, VaultProtocolHandler } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls/router";
-import type { ProtocolHandler } from "@oh-my-pi/pi-coding-agent/internal-urls/types";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { postProcessToolResult, wrapToolWithMetaNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
-import { ReadTool, SNAPSHOT_MAX_BYTES } from "@oh-my-pi/pi-coding-agent/tools/read";
-import * as pdfRead from "@oh-my-pi/pi-coding-agent/tools/read-pdf";
-import { ternShowsMedia } from "@oh-my-pi/pi-coding-agent/tools/tern-media";
-import { ToolAbortError, ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
-import { hasFsCode, removeSyncWithRetries, spillUrl, spillUrlIds } from "@oh-my-pi/pi-utils";
-import * as ar from "@oh-my-pi/pi-utils/ar";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import type { AgentToolContext, AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { type InternalUrl, VaultProtocolHandler } from "@swcstudio/continuum-coding-agent/internal-urls";
+import { InternalUrlRouter } from "@swcstudio/continuum-coding-agent/internal-urls/router";
+import type { ProtocolHandler } from "@swcstudio/continuum-coding-agent/internal-urls/types";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { postProcessToolResult, wrapToolWithMetaNotice } from "@swcstudio/continuum-coding-agent/tools/output-meta";
+import { ReadTool, SNAPSHOT_MAX_BYTES } from "@swcstudio/continuum-coding-agent/tools/read";
+import * as pdfRead from "@swcstudio/continuum-coding-agent/tools/read-pdf";
+import { ternShowsMedia } from "@swcstudio/continuum-coding-agent/tools/tern-media";
+import { ToolAbortError, ToolError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
+import { hasFsCode, removeSyncWithRetries, spillUrl, spillUrlIds } from "@swcstudio/continuum-utils";
+import * as ar from "@swcstudio/continuum-utils/ar";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { toolText } from "../helpers/tool-text";
 
 const PNG = Buffer.from(
@@ -162,7 +162,7 @@ describe("in-memory range reads keep the requested lines", () => {
 	])("leading context line that %s", async (_label, lines, selector, expected) => {
 		files["f.txt"] = `${lines.join("\n")}\n`;
 		const output = await readRemote("f.txt", selector);
-		// Rows are `N:` in hashline mode and `N|` with plain line numbers (`PI_EDIT_VARIANT` picks the mode).
+		// Rows are `N:` in hashline mode and `N|` with plain line numbers (`CONTINUUM_EDIT_VARIANT` picks the mode).
 		expect([...output.matchAll(/^(\d+)[:|]/gm)].map(match => Number(match[1]))).toEqual(expected);
 	});
 
@@ -238,7 +238,7 @@ describe("read with a `;` list mixing URLs and local paths", () => {
 	it.each([
 		// An extensionless file with a selector is a local path, not an MCP resource.
 		["Makefile:1-1;a.ts:1-1", true, ["build:", "export const a = 1;"], []],
-		["omp://;a.ts:1-1", true, ["export const a = 1;"], ["Documentation file not found"]],
+		["continuum://;a.ts:1-1", true, ["export const a = 1;"], ["Documentation file not found"]],
 		["https://127.0.0.1:9/x;a.ts:1-1", true, ["export const a = 1;"], []],
 		["x.json?q={a,b};y.json?q=.b", true, ["x-a", "y-b"], ["y-a"]],
 		["https://127.0.0.1:9/x;v=1", false, [], []],
@@ -367,7 +367,7 @@ describe("spills of a session without a session file", () => {
 			);
 		} finally {
 			await manager.close();
-			fs.rmSync(path.join(os.tmpdir(), "omp-local", manager.getSessionId()), { recursive: true, force: true });
+			fs.rmSync(path.join(os.tmpdir(), "continuum-local", manager.getSessionId()), { recursive: true, force: true });
 		}
 	});
 });

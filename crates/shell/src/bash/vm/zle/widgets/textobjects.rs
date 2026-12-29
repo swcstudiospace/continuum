@@ -51,7 +51,7 @@ pub fn select_word(ed: &mut Editor, all: bool, blank: bool) -> i32 {
 		// Back to the first character of the class at the cursor (within
 		// the line), then forward over it.
 		ed.mark = ed.cs;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ed.mark == 0 {
 				return Some(());
 			}
@@ -63,7 +63,7 @@ pub fn select_word(ed: &mut Editor, all: bool, blank: bool) -> i32 {
 			ed.mark = pos;
 			None
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ed.cs >= len {
 				return Some(());
 			}
@@ -83,7 +83,7 @@ pub fn select_word(ed: &mut Editor, all: bool, blank: bool) -> i32 {
 			let nclass = viclass(at(&ed.line, ed.cs));
 			// Blanks at either end: the next run of one class too.
 			if nclass == 0 || sclass == 0 {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if ed.cs >= len {
 						return Some(());
 					}
@@ -111,7 +111,7 @@ pub fn select_word(ed: &mut Editor, all: bool, blank: bool) -> i32 {
 		}
 		if ed.cs < ed.mark {
 			// The cursor before the mark: extend backwards.
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if n <= 0 {
 					return Some(());
 				}
@@ -119,7 +119,7 @@ pub fn select_word(ed: &mut Editor, all: bool, blank: bool) -> i32 {
 				let mut pos = ed.cs;
 				if all && (viclass(at(&ed.line, pos)) == 0 || at(&ed.line, pos) == '\n') {
 					all = false;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if pos == 0 {
 							return Some(());
 						}
@@ -143,7 +143,7 @@ pub fn select_word(ed: &mut Editor, all: bool, blank: bool) -> i32 {
 				pos = ed.cs;
 				sclass = viclass(at(&ed.line, ed.cs));
 				// Back over the run of one class.
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(at(&ed.line, pos) != '\n' && viclass(at(&ed.line, pos)) == sclass) {
 						return Some(());
 					}
@@ -160,7 +160,7 @@ pub fn select_word(ed: &mut Editor, all: bool, blank: bool) -> i32 {
 					pos = ed.cs;
 					utils::decpos(ed, &mut pos);
 					if viclass(ed.line[pos]) == 0 {
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if pos == 0 {
 								return Some(());
 							}
@@ -184,7 +184,7 @@ pub fn select_word(ed: &mut Editor, all: bool, blank: bool) -> i32 {
 	ed.region_active = u8::from(ed.region_active != 0);
 
 	// Each further count takes another run of one class.
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		n -= 1;
 		if n <= 0 {
 			return Some(());
@@ -193,7 +193,7 @@ pub fn select_word(ed: &mut Editor, all: bool, blank: bool) -> i32 {
 			utils::inccs(ed);
 		}
 		sclass = viclass(at(&ed.line, ed.cs));
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ed.cs >= len {
 				return Some(());
 			}
@@ -214,7 +214,7 @@ pub fn select_word(ed: &mut Editor, all: bool, blank: bool) -> i32 {
 				if n == 1 && sclass == 0 {
 					doblanks = false;
 				}
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if ed.cs >= len {
 						return Some(());
 					}
@@ -234,7 +234,7 @@ pub fn select_word(ed: &mut Editor, all: bool, blank: bool) -> i32 {
 	// line's indentation).
 	if doblanks {
 		let mut pos = ed.mark;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if pos == 0 {
 				return Some(());
 			}
@@ -341,7 +341,7 @@ pub fn select_argument(ed: &mut Editor, inner: bool, interactive_comments: bool)
 	let mut wcur = 0;
 	let mut wend = 0i64;
 	let mut ends = ends.into_iter();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		wstarts[wcur] = wend;
 		wcur = (wcur + 1) % n;
 		let Some(e) = ends.next() else {
@@ -358,7 +358,7 @@ pub fn select_argument(ed: &mut Editor, inner: bool, interactive_comments: bool)
 
 	if inner {
 		let end = ed.cs;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(ed.mark < ed.cs && iblank(at(&ed.line, ed.mark))) {
 				return Some(());
 			}

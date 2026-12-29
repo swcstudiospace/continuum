@@ -4,7 +4,7 @@
  * the renderers reproduce the author's spacing rather than TeX's.
  */
 import { BIG_OPERATORS, FUNCTIONS, INTEGRALS, LIMIT_FUNCTIONS, SYMBOLS } from "./symbols";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Attribute and color changes a style command makes (`false` cancels an enclosing attribute). */
 export interface StyleChange {

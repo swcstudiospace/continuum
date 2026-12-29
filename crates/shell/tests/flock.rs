@@ -11,13 +11,13 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use omp_shell::{Shell, ShellOptions, ShellRunOptions, cancel::CancelToken};
+use continuum_shell::{Shell, ShellOptions, ShellRunOptions, cancel::CancelToken};
 
 /// Runs `script` in a fresh shell in `dir`, returning its exit status and
 /// everything it wrote. `timeout_ms` cancels the run.
 async fn run_for(dir: &Path, script: &str, timeout_ms: u32) -> (Option<i32>, bool, String) {
 	let shell = Shell::new(Some(ShellOptions {
-		session_env: Some(HashMap::from([("PI_DISABLE_UUTILS_BUILTINS".into(), "0".into())])),
+		session_env: Some(HashMap::from([("CONTINUUM_DISABLE_UUTILS_BUILTINS".into(), "0".into())])),
 		..Default::default()
 	}));
 	let (tx, rx) = flume::unbounded::<String>();

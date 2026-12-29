@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import * as path from "node:path";
-import { hashlineFileHash } from "@oh-my-pi/pi-natives";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { type EditMode, EditTool } from "@oh-my-pi/pi-coding-agent/edit";
-import { type EditToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/edit";
-import { resolveLocalUrlToPath } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import type { PlanModeState } from "@oh-my-pi/pi-coding-agent/plan-mode/state";
-import type { ClientBridge } from "@oh-my-pi/pi-coding-agent/session/client-bridge";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { hashlineFileHash } from "@swcstudio/continuum-natives";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { type EditMode, EditTool } from "@swcstudio/continuum-coding-agent/edit";
+import { type EditToolDetails } from "@swcstudio/continuum-coding-agent/tools/details/edit";
+import { resolveLocalUrlToPath } from "@swcstudio/continuum-coding-agent/internal-urls";
+import type { PlanModeState } from "@swcstudio/continuum-coding-agent/plan-mode/state";
+import type { ClientBridge } from "@swcstudio/continuum-coding-agent/session/client-bridge";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 interface SessionOptions {
 	bridge?: ClientBridge;
@@ -52,7 +52,7 @@ let tmp: TempDir;
 
 beforeEach(async () => {
 	resetSettingsForTest();
-	tmp = TempDir.createSync("omp-acp-edit-");
+	tmp = TempDir.createSync("continuum-acp-edit-");
 	await Settings.init({ inMemory: true, cwd: tmp.path() });
 });
 

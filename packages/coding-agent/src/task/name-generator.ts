@@ -6,7 +6,7 @@
  * 1202 adjectives × 355 animals = 426,710 combinations.
  */
 
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const ADJECTIVES = [
 	"able",

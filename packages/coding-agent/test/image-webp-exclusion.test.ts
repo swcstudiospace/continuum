@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { Api, ImageContent, Message, Model, UserMessage } from "@oh-my-pi/pi-ai";
-import { buildResponsesInput } from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModels } from "@oh-my-pi/pi-catalog/models";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { CustomMessage } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionProviderBoundary } from "@oh-my-pi/pi-coding-agent/session/session-provider-boundary";
+import type { Api, ImageContent, Message, Model, UserMessage } from "@swcstudio/continuum-ai";
+import { buildResponsesInput } from "@swcstudio/continuum-ai/providers/openai-shared";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModels } from "@swcstudio/continuum-catalog/models";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { CustomMessage } from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionProviderBoundary } from "@swcstudio/continuum-coding-agent/session/session-provider-boundary";
 import {
 	normalizeModelContextImages,
 	normalizeModelContextMessages,
-} from "@oh-my-pi/pi-coding-agent/utils/image-loading";
-import { modelLacksWebpSupport, webpExclusionForModel } from "@oh-my-pi/pi-coding-agent/utils/image-input";
+} from "@swcstudio/continuum-coding-agent/utils/image-loading";
+import { modelLacksWebpSupport, webpExclusionForModel } from "@swcstudio/continuum-coding-agent/utils/image-input";
 
 // 1x1 red PNG seed, upscaled + re-encoded as WebP at test time so no binary
 // fixture is checked in. Bun.Image sniffs format from bytes.
@@ -91,15 +91,15 @@ describe("modelLacksWebpSupport", () => {
 });
 
 describe("normalizeModelContextImages model-aware WebP exclusion", () => {
-	const prior = Bun.env.OMP_NO_WEBP;
+	const prior = Bun.env.CONTINUUM_NO_WEBP;
 
 	beforeEach(() => {
-		delete (Bun.env as Record<string, string | undefined>).OMP_NO_WEBP;
+		delete (Bun.env as Record<string, string | undefined>).CONTINUUM_NO_WEBP;
 	});
 
 	afterEach(() => {
-		if (prior === undefined) delete (Bun.env as Record<string, string | undefined>).OMP_NO_WEBP;
-		else Bun.env.OMP_NO_WEBP = prior;
+		if (prior === undefined) delete (Bun.env as Record<string, string | undefined>).CONTINUUM_NO_WEBP;
+		else Bun.env.CONTINUUM_NO_WEBP = prior;
 	});
 
 	test.each(["ollama-cloud", "anthropic"] as const)("normalizes image encoding for %s", async provider => {

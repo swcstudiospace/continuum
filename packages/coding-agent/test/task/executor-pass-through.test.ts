@@ -7,43 +7,43 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import { resolveThresholdTokens, shouldCompact } from "@oh-my-pi/pi-agent-core/compaction";
-import type { Context, Model, ServiceTierByFamily } from "@oh-my-pi/pi-ai";
-import { unregisterCustomApis } from "@oh-my-pi/pi-ai/api-registry";
-import { createMockModel, registerMockApi } from "@oh-my-pi/pi-ai/providers/mock";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { closeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import type { Rule } from "@oh-my-pi/pi-coding-agent/capability/rule";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { parseAgentFields } from "@oh-my-pi/pi-coding-agent/discovery/helpers";
-import type { ToolPathWithSource } from "@oh-my-pi/pi-coding-agent/extensibility/custom-tools";
-import type { CustomTool } from "@oh-my-pi/pi-coding-agent/extensibility/custom-tools/types";
-import type { PreparedExtension } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import { scopeMCPManager } from "@oh-my-pi/pi-coding-agent/mcp/server-scope";
-import type { MCPStdioServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { type AgentRef, AgentRegistry, MAIN_AGENT_ID } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { CreateAgentSessionOptions } from "@oh-my-pi/pi-coding-agent/sdk";
-import * as sdkModule from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { cfgCompaction } from "@oh-my-pi/pi-coding-agent/session/context-settings";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import { resolveThresholdTokens, shouldCompact } from "@swcstudio/continuum-agent-core/compaction";
+import type { Context, Model, ServiceTierByFamily } from "@swcstudio/continuum-ai";
+import { unregisterCustomApis } from "@swcstudio/continuum-ai/api-registry";
+import { createMockModel, registerMockApi } from "@swcstudio/continuum-ai/providers/mock";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { closeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import type { Rule } from "@swcstudio/continuum-coding-agent/capability/rule";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { parseAgentFields } from "@swcstudio/continuum-coding-agent/discovery/helpers";
+import type { ToolPathWithSource } from "@swcstudio/continuum-coding-agent/extensibility/custom-tools";
+import type { CustomTool } from "@swcstudio/continuum-coding-agent/extensibility/custom-tools/types";
+import type { PreparedExtension } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import { scopeMCPManager } from "@swcstudio/continuum-coding-agent/mcp/server-scope";
+import type { MCPStdioServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { type AgentRef, AgentRegistry, MAIN_AGENT_ID } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { CreateAgentSessionOptions } from "@swcstudio/continuum-coding-agent/sdk";
+import * as sdkModule from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { cfgCompaction } from "@swcstudio/continuum-coding-agent/session/context-settings";
 import {
 	cfgProvidersCacheRetention,
 	cfgTierAnthropic,
 	cfgTierGoogle,
 	cfgTierOpenai,
-} from "@oh-my-pi/pi-coding-agent/session/settings";
-import { spotlightAllowed } from "@oh-my-pi/pi-coding-agent/spotlight/access";
-import { cfgSpotlightExperimentEnabled } from "@oh-my-pi/pi-coding-agent/spotlight/settings";
-import { type ExecutorOptions, runSubprocess } from "@oh-my-pi/pi-coding-agent/task/executor";
-import { createPersistedSubagentReviverFactory } from "@oh-my-pi/pi-coding-agent/task/persisted-revive";
-import { spawnRootSessionId } from "@oh-my-pi/pi-coding-agent/task/root-session";
-import { effortCeilingFor } from "@oh-my-pi/pi-coding-agent/thinking/levels";
-import { __saveDirsForTests, removeSyncWithRetries, removeWithRetries, setAgentDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/settings";
+import { spotlightAllowed } from "@swcstudio/continuum-coding-agent/spotlight/access";
+import { cfgSpotlightExperimentEnabled } from "@swcstudio/continuum-coding-agent/spotlight/settings";
+import { type ExecutorOptions, runSubprocess } from "@swcstudio/continuum-coding-agent/task/executor";
+import { createPersistedSubagentReviverFactory } from "@swcstudio/continuum-coding-agent/task/persisted-revive";
+import { spawnRootSessionId } from "@swcstudio/continuum-coding-agent/task/root-session";
+import { effortCeilingFor } from "@swcstudio/continuum-coding-agent/thinking/levels";
+import { __saveDirsForTests, removeSyncWithRetries, removeWithRetries, setAgentDir } from "@swcstudio/continuum-utils";
 import { manyToolName } from "../fixtures/many-tools-mcp";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { localSession } from "../helpers/local-session";
@@ -82,7 +82,7 @@ function preloaded(extensionPath: string, toolPath: string) {
 describe("runSubprocess parent-discovery pass-through (issue #2190)", () => {
 	it("forwards rules, extension policy, preloaded sources, and the credential resolver by identity", async () => {
 		const rules: Rule[] = [{ name: "rule-a" } as unknown as Rule];
-		const sources = preloaded("/abs/parent/.omp/extensions/foo.ts", "tools/x.ts");
+		const sources = preloaded("/abs/parent/.continuum/extensions/foo.ts", "tools/x.ts");
 		const extensionRoots = () => ({
 			explicit: ["/abs/parent/explicit-extension"],
 			mode: "explicit-only" as const,
@@ -572,7 +572,7 @@ describe("runSubprocess follows the parent's MCP manager", () => {
 	};
 
 	beforeEach(() => {
-		workDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-subagent-mcp-follow-"));
+		workDir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-subagent-mcp-follow-"));
 		manager = new MCPManager(workDir);
 	});
 
@@ -694,7 +694,7 @@ describe("runSubprocess scopes MCP servers by the agent's `mcp:`", () => {
 	let manager: MCPManager;
 
 	beforeEach(async () => {
-		workDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-subagent-mcp-scope-"));
+		workDir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-subagent-mcp-scope-"));
 		manager = new MCPManager(workDir);
 		await manager.connectServers({ alpha: fixtureConfig(), bravo: fixtureConfig() }, {});
 		expect(await manager.waitForStartup(0)).toEqual({ connected: ["alpha", "bravo"], pending: [], failed: [] });
@@ -804,7 +804,7 @@ describe("runSubprocess names the main session of its subagent tree", () => {
 	describe("through a revive", () => {
 		const MOCK_API_SOURCE = "test/executor-pass-through-root-session";
 		/** The grandchild's assignment: no other prompt holds it, so it marks the grandchild's own requests. */
-		const GRANDCHILD_TASK = `omp-test-grandchild-${Bun.randomUUIDv7("hex")}`;
+		const GRANDCHILD_TASK = `continuum-test-grandchild-${Bun.randomUUIDv7("hex")}`;
 		let restoreDirs: () => void;
 		let savedHome: string | undefined;
 		let scratch: string;
@@ -812,12 +812,12 @@ describe("runSubprocess names the main session of its subagent tree", () => {
 		beforeEach(async () => {
 			restoreDirs = __saveDirsForTests();
 			savedHome = process.env.HOME;
-			scratch = await fs.promises.mkdtemp(path.join(os.tmpdir(), "omp-root-session-revive-"));
+			scratch = await fs.promises.mkdtemp(path.join(os.tmpdir(), "continuum-root-session-revive-"));
 			const home = path.join(scratch, "home");
 			await fs.promises.mkdir(home, { recursive: true });
 			restoreEnvValue("HOME", home);
 			vi.spyOn(os, "homedir").mockReturnValue(home);
-			setAgentDir(path.join(home, ".omp", "agent"));
+			setAgentDir(path.join(home, ".continuum", "agent"));
 			AgentLifecycleManager.resetGlobalForTests();
 			registerMockApi(MOCK_API_SOURCE);
 		}, 15_000);

@@ -1,32 +1,32 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
-import { Agent } from "@oh-my-pi/pi-agent-core";
+import { Agent } from "@swcstudio/continuum-agent-core";
 import type {
 	ResetCreditAccountStatus,
 	ResetCreditTarget,
 	SessionRestrictionLease,
 	UsageReport,
 	UsageResetCredit,
-} from "@oh-my-pi/pi-ai";
-import * as envApiKey from "@oh-my-pi/pi-ai/env-api-key";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { closeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { runUsageCommand } from "@oh-my-pi/pi-coding-agent/cli/usage-cli";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { ExtensionRuntime } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import { initializeExtensions } from "@oh-my-pi/pi-coding-agent/modes/runtime-init";
-import * as sdkModule from "@oh-my-pi/pi-coding-agent/sdk";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
+} from "@swcstudio/continuum-ai";
+import * as envApiKey from "@swcstudio/continuum-ai/env-api-key";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { closeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { runUsageCommand } from "@swcstudio/continuum-coding-agent/cli/usage-cli";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { ExtensionRuntime } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import { initializeExtensions } from "@swcstudio/continuum-coding-agent/modes/runtime-init";
+import * as sdkModule from "@swcstudio/continuum-coding-agent/sdk";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
 import {
 	type CodexAutoRedeemCoordinator,
 	createCodexAutoRedeemCoordinator,
-} from "@oh-my-pi/pi-coding-agent/session/codex-auto-reset";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { resetWindowModes } from "@oh-my-pi/pi-coding-agent/session/settings";
-import { __resetDirsFromEnvForTests, logger, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/codex-auto-reset";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { resetWindowModes } from "@swcstudio/continuum-coding-agent/session/settings";
+import { __resetDirsFromEnvForTests, logger, setAgentDir, TempDir } from "@swcstudio/continuum-utils";
 import { mockSchedulerWaitWithClock } from "./helpers/mock-scheduler-clock";
 
 const ACCOUNT_ID = "claude-account";
@@ -650,11 +650,10 @@ describe("Claude saved-reset trigger integration", () => {
 		expectEnded(pooled.session, "error");
 	});
 
-	it("adopts a reset `omp usage reset` just spent instead of spending again", async () => {
+	it("adopts a reset `continuum usage reset` just spent instead of spending again", async () => {
 		const originalEnv = {
-			PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR,
-			OMP_PROFILE: process.env.OMP_PROFILE,
-			PI_PROFILE: process.env.PI_PROFILE,
+			CONTINUUM_CODING_AGENT_DIR: process.env.CONTINUUM_CODING_AGENT_DIR,
+			CONTINUUM_PROFILE: process.env.CONTINUUM_PROFILE,
 		};
 		setAgentDir(tempDir.path());
 		try {

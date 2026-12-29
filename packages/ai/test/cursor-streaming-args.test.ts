@@ -8,11 +8,11 @@ import {
 	synthesizeCursorExecToolCall,
 	type ToolCallState,
 	type UsageState,
-} from "@oh-my-pi/pi-ai/providers/cursor";
-import type { AssistantMessageEvent } from "@oh-my-pi/pi-ai/types";
-import { getStreamingPartialJson, kCursorExecResolved } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { validateToolArguments } from "@oh-my-pi/pi-ai/utils/validation";
+} from "@swcstudio/continuum-ai/providers/cursor";
+import type { AssistantMessageEvent } from "@swcstudio/continuum-ai/types";
+import { getStreamingPartialJson, kCursorExecResolved } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { validateToolArguments } from "@swcstudio/continuum-ai/utils/validation";
 
 function newHarness() {
 	const output = replayedAssistant([], { api: "cursor-agent", provider: "cursor", model: "cursor-composer-2.5" });

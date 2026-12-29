@@ -3,11 +3,11 @@
  * unrelated mutations must not discard it or replay its old list snapshot.
  */
 import { describe, expect, it } from "bun:test";
-import type { MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { isSessionSettled } from "@oh-my-pi/pi-coding-agent/session/session-settle";
-import { TodoTool } from "@oh-my-pi/pi-coding-agent/tools";
+import type { MockResponse } from "@swcstudio/continuum-ai/providers/mock";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { isSessionSettled } from "@swcstudio/continuum-coding-agent/session/session-settle";
+import { TodoTool } from "@swcstudio/continuum-coding-agent/tools";
 import { messageTexts, toolCallResponse, useSessionHarness } from "./helpers/agent-session-8";
 
 const REMINDER_MARKER = "todo failed, so todo progress is not visible to the user.";

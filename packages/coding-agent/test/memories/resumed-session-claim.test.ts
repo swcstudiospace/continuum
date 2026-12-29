@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, setSystemTime, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { Model } from "@oh-my-pi/pi-ai";
-import * as ai from "@oh-my-pi/pi-ai";
-import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { startMemoryStartupTask } from "@oh-my-pi/pi-coding-agent/memories";
-import { closeMemoryDb, openMemoryDb } from "@oh-my-pi/pi-coding-agent/memories/storage";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { getAgentDbPath, TempDir } from "@oh-my-pi/pi-utils";
+import type { Model } from "@swcstudio/continuum-ai";
+import * as ai from "@swcstudio/continuum-ai";
+import type { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { startMemoryStartupTask } from "@swcstudio/continuum-coding-agent/memories";
+import { closeMemoryDb, openMemoryDb } from "@swcstudio/continuum-coding-agent/memories/storage";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { getAgentDbPath, TempDir } from "@swcstudio/continuum-utils";
 import { createAssistantMessage } from "../helpers/agent-session-setup";
 
 const HOUR = 60 * 60;

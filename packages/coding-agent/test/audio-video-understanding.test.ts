@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
 import type {
 	AudioContent,
 	completeSimple,
@@ -11,24 +11,24 @@ import type {
 	Model,
 	ModelSpec,
 	VideoReferenceContent,
-} from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { BlobStore } from "@oh-my-pi/pi-coding-agent/session/blob-store";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { resolveBlobRefsInEntriesSync } from "@oh-my-pi/pi-coding-agent/session/session-loader";
-import { prepareEntryForPersistence } from "@oh-my-pi/pi-coding-agent/session/session-persistence";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/registry";
-import { VideoReadTool } from "@oh-my-pi/pi-coding-agent/tools/video-read";
-import { formatAtomChip } from "@oh-my-pi/pi-coding-agent/atoms";
-import { buildAtomHovercard } from "@oh-my-pi/pi-coding-agent/ui/transcript/atom-hovercard";
-import { AUDIO_WAVEFORM_BINS, AudioError, prepareAudioContent } from "@oh-my-pi/pi-coding-agent/utils/audio";
-import { generateFileMentionMessages } from "@oh-my-pi/pi-coding-agent/utils/file-mentions";
-import { presetSymbols } from "@oh-my-pi/pi-tui/theme/symbols";
-import { persistSessionMediaFile, resolveSessionMediaPath } from "@oh-my-pi/pi-coding-agent/utils/media-file";
-import { findMediaBinary, runFfmpeg } from "@oh-my-pi/pi-coding-agent/utils/video";
-import { executeVideoRead, probeVideoReadMetadata } from "@oh-my-pi/pi-coding-agent/utils/video-read";
+} from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { BlobStore } from "@swcstudio/continuum-coding-agent/session/blob-store";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { resolveBlobRefsInEntriesSync } from "@swcstudio/continuum-coding-agent/session/session-loader";
+import { prepareEntryForPersistence } from "@swcstudio/continuum-coding-agent/session/session-persistence";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/registry";
+import { VideoReadTool } from "@swcstudio/continuum-coding-agent/tools/video-read";
+import { formatAtomChip } from "@swcstudio/continuum-coding-agent/atoms";
+import { buildAtomHovercard } from "@swcstudio/continuum-coding-agent/ui/transcript/atom-hovercard";
+import { AUDIO_WAVEFORM_BINS, AudioError, prepareAudioContent } from "@swcstudio/continuum-coding-agent/utils/audio";
+import { generateFileMentionMessages } from "@swcstudio/continuum-coding-agent/utils/file-mentions";
+import { presetSymbols } from "@swcstudio/continuum-tui/theme/symbols";
+import { persistSessionMediaFile, resolveSessionMediaPath } from "@swcstudio/continuum-coding-agent/utils/media-file";
+import { findMediaBinary, runFfmpeg } from "@swcstudio/continuum-coding-agent/utils/video";
+import { executeVideoRead, probeVideoReadMetadata } from "@swcstudio/continuum-coding-agent/utils/video-read";
 import { rejectionOf } from "./helpers/rejection";
 import { resultText, toolSession } from "./helpers/Ucodingagen5";
 import { assistantMessage } from "./helpers/ucodingagen14";
@@ -71,7 +71,7 @@ describeMedia("client-side video_read and native audio understanding", () => {
 	let flacAudioPath: string;
 
 	beforeAll(async () => {
-		tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "omp-av-test-"));
+		tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "continuum-av-test-"));
 		artifactsDir = path.join(tmpDir, "artifacts");
 		await fsp.mkdir(artifactsDir, { recursive: true });
 		avVideoPath = path.join(tmpDir, "clip.mp4");

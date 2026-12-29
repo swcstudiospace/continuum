@@ -85,7 +85,7 @@ fn classify(text: &str, at: usize) -> Option<(Class, usize)> {
 /// End of the run of `class` chars starting at `at`.
 #[inline]
 fn run_end(text: &str, mut at: usize, class: Class) -> usize {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if let Some((found, len)) = classify(text, at)
 			&& found == class
 		{
@@ -106,7 +106,7 @@ fn run_end(text: &str, mut at: usize, class: Class) -> usize {
 fn pre_tokenize(text: &str) -> Vec<(usize, usize)> {
 	let mut spans = Vec::new();
 	let mut at = 0;
-	omp_continuum::unfold(|| match classify(text, at) {
+	continuum_kernel::unfold(|| match classify(text, at) {
 		Some((class, len)) => {
 			let start = at;
 			at += len;
@@ -128,7 +128,7 @@ fn pre_tokenize(text: &str) -> Vec<(usize, usize)> {
 						at = run_end(text, at, word);
 					} else {
 						let mut last = start;
-						omp_continuum::unfold(|| match classify(text, at) {
+						continuum_kernel::unfold(|| match classify(text, at) {
 							Some((Class::Blank | Class::Space, len)) => {
 								last = at;
 								at += len;
@@ -461,7 +461,7 @@ impl Tokenizer {
 		let mut symbols: Vec<(u32, usize, usize)> = (start..end)
 			.filter_map(|at| self.byte_ids[usize::from(bytes[at])].map(|id| (id, at, at + 1)))
 			.collect();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let best = symbols
 				.array_windows()
 				.enumerate()

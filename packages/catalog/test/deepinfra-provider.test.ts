@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
-import { getBundledModels } from "@oh-my-pi/pi-catalog/models";
-import { DEEPINFRA_BASE_URL, deepinfraModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { resolveProviderModels } from "@swcstudio/continuum-catalog/model-manager";
+import { getBundledModels } from "@swcstudio/continuum-catalog/models";
+import {
+	DEEPINFRA_BASE_URL,
+	deepinfraModelManagerOptions,
+} from "@swcstudio/continuum-catalog/provider-models/openai-compat";
 import { discoverById, jsonFetch, spec, withTempDir } from "./helpers/ucatalog2";
 
 const row = (id: string, metadata: Record<string, unknown>) => ({ id, object: "model", metadata });

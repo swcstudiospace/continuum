@@ -5,10 +5,10 @@ import {
 	type Dialect,
 	encodeInbandToolHistory,
 	getDialectDefinition,
-} from "@oh-my-pi/pi-ai/dialect";
-import { buildStringArgsResolver } from "@oh-my-pi/pi-ai/dialect/coercion";
-import { streamOpenAICompletions } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import { stream } from "@oh-my-pi/pi-ai/stream";
+} from "@swcstudio/continuum-ai/dialect";
+import { buildStringArgsResolver } from "@swcstudio/continuum-ai/dialect/coercion";
+import { streamOpenAICompletions } from "@swcstudio/continuum-ai/providers/openai-completions";
+import { stream } from "@swcstudio/continuum-ai/stream";
 import type {
 	Api,
 	AssistantMessage,
@@ -18,16 +18,19 @@ import type {
 	Model,
 	ModelSpec,
 	ToolCall,
-} from "@oh-my-pi/pi-ai/types";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { MarkupHealingScanner, type StreamMarkupHealingPattern } from "@oh-my-pi/pi-ai/utils/stream-markup-healing";
+} from "@swcstudio/continuum-ai/types";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import {
+	MarkupHealingScanner,
+	type StreamMarkupHealingPattern,
+} from "@swcstudio/continuum-ai/utils/stream-markup-healing";
 import {
 	inbandSystemPrompt,
 	restoreReplyText,
 	restoreToolMarkup,
 	withDefusedToolMarkup,
-} from "@oh-my-pi/pi-ai/utils/tool-markup-defuse";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+} from "@swcstudio/continuum-ai/utils/tool-markup-defuse";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import { sseResponse } from "./helpers/tai12";
 import { assistant } from "./helpers/uai5";
 
@@ -366,7 +369,7 @@ describe("defused tool-call syntax in in-band dialect history", () => {
 				typeof message?.content === "string"
 					? message.content
 					: (message?.content ?? []).flatMap(block => (block.type === "text" ? [block.text] : [])).join("");
-			// The file's copy no longer parses; the model's real call, rendered by omp, still does.
+			// The file's copy no longer parses; the model's real call, rendered by continuum, still does.
 			expect(scan(dialect, text(result))).toBe(0);
 			expect(scan(dialect, text(ownCall))).toBe(1);
 			// The adapter of a host that heals a grammar leaves the in-band request, rendered call included, alone.

@@ -1,5 +1,5 @@
 /**
- * `omp if-bench` — instruction-following and working-memory benchmark.
+ * `continuum if-bench` — instruction-following and working-memory benchmark.
  *
  * One cacheable conversation per model: turn N issues N glyph actions over the
  * array the model itself reported last turn, while a `nya{1,N}` directive
@@ -7,8 +7,8 @@
  * the depth it reaches before it either loses the array or drops the cat sound,
  * which makes the two failure modes separable from a single reply.
  */
-import { streamSimple } from "@oh-my-pi/pi-ai";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import { streamSimple } from "@swcstudio/continuum-ai";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import {
 	type BenchOutputDeps,
 	type BenchRuntime,

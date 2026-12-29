@@ -1,10 +1,10 @@
 import { expect, spyOn, test } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createRoot } from "@oh-my-pi/pi-tui";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { createRoot } from "@swcstudio/continuum-tui";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { describeTree } from "@swcstudio/continuum-tui/testing/corpus";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import "../../../src/ui/styles/tools/edit";
 import { editToolPresenter } from "../../../src/ui/tools/edit";
 import { bodyNodes, toolNode } from "./screens";
@@ -63,7 +63,7 @@ test("a partly rejected edit is error-styled yet still shows the diff that lande
 });
 
 test("edit errors shorten home paths in the native and terminal views", () => {
-	const home = path.join(os.tmpdir(), "omp-edit-home");
+	const home = path.join(os.tmpdir(), "continuum-edit-home");
 	const target = path.join(home, "repo", "a.txt");
 	const spy = spyOn(os, "homedir").mockReturnValue(home);
 	const state = { expanded: false, isPartial: false, argsComplete: true, executionStarted: true };

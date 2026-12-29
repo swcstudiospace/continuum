@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
 import type { CodexSecurityCloudFetch } from "../../src/security";
 import {
@@ -80,8 +80,8 @@ afterEach(async () => {
 
 /** A security store for a fresh repository whose `origin` is `origin` (none when undefined). */
 async function repositoryStore(origin: string | undefined): Promise<SecurityStore> {
-	const repositoryRoot = await fs.mkdtemp(path.join(os.tmpdir(), "omp-cloud-security-repo-"));
-	const stateRoot = await fs.mkdtemp(path.join(os.tmpdir(), "omp-cloud-security-state-"));
+	const repositoryRoot = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-cloud-security-repo-"));
+	const stateRoot = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-cloud-security-state-"));
 	tempDirs.push(repositoryRoot, stateRoot);
 	if (origin) {
 		await $`git init --initial-branch=main`.cwd(repositoryRoot).quiet();

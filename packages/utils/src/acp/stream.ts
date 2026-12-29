@@ -1,6 +1,6 @@
 import { stringifyJsonLine } from "../json";
 import type { AnyMessage } from "./transport";
-import { type Break, BREAK, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Bidirectional JSON-RPC message transport. */
 export interface Stream {

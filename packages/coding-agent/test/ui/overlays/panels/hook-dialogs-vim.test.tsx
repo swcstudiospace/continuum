@@ -1,12 +1,12 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Vim in the hook editor's box (upstream's HookEditorComponent `vimMode`): Escape leaves Insert
  * mode before it cancels the dialog, Normal-mode commands edit the box, `u` and Ctrl+R step its
  * own undo history, and the box opens in the start mode.
  */
 import { describe, expect, test } from "bun:test";
-import { createRoot, resolveChildren } from "@oh-my-pi/pi-tui";
-import { decodeInput } from "@oh-my-pi/pi-tui/driver/input/decoder";
+import { createRoot, resolveChildren } from "@swcstudio/continuum-tui";
+import { decodeInput } from "@swcstudio/continuum-tui/driver/input/decoder";
 import type { DialogVim } from "../../../../src/ui/composer/vim-editor";
 import { HookEditor } from "../../../../src/ui/overlays/panels/hook-dialogs";
 import { findKind } from "../../../helpers/overlay-terminal";

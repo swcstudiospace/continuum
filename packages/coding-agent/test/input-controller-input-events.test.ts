@@ -1,20 +1,23 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { ImageContent, TextContent } from "@oh-my-pi/pi-ai";
-import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { ExtensionRuntime, loadExtensionFromFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import type { ExtensionFactory, InputEvent } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { buildSkillPromptMessage } from "@oh-my-pi/pi-coding-agent/extensibility/skills";
-import { CommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/command-controller";
-import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
-import { cfgContinueShortcuts } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
-import type { PromptOptions } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { BlobPutOptions, BlobPutResult } from "@oh-my-pi/pi-coding-agent/session/blob-store";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { ImageContent, TextContent } from "@swcstudio/continuum-ai";
+import type { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import {
+	ExtensionRuntime,
+	loadExtensionFromFactory,
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import type { ExtensionFactory, InputEvent } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { buildSkillPromptMessage } from "@swcstudio/continuum-coding-agent/extensibility/skills";
+import { CommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/command-controller";
+import { InputController } from "@swcstudio/continuum-coding-agent/modes/controllers/input-controller";
+import { cfgContinueShortcuts } from "@swcstudio/continuum-coding-agent/modes/settings";
+import { UiHelpers } from "@swcstudio/continuum-coding-agent/modes/utils/ui-helpers";
+import type { PromptOptions } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { BlobPutOptions, BlobPutResult } from "@swcstudio/continuum-coding-agent/session/blob-store";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createInputContext, draftParts, type Gate, gate } from "./helpers/tcodingagen16";
 
 const ENTER = "enter";
@@ -309,7 +312,7 @@ describe("interactive native input ingress", () => {
 	});
 
 	it("Ctrl+Enter skill dispatch preserves drafts typed during both interception and queue rejection", async () => {
-		using temp = TempDir.createSync("omp-native-input-skill-");
+		using temp = TempDir.createSync("continuum-native-input-skill-");
 		const hook = gate();
 		const dispatch = gate();
 		const h = await createHarness(holdInput(hook));

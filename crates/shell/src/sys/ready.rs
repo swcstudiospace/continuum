@@ -63,7 +63,7 @@ pub fn now(fd: RawFd, events: i16) -> io::Result<bool> {
 
 fn poll_now(fd: RawFd, events: i16) -> io::Result<bool> {
 	let mut p = libc::pollfd { fd, events, revents: 0 };
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		// SAFETY: one valid pollfd; a zero timeout never waits.
 		let n = unsafe { libc::poll(&raw mut p, 1, 0) };
 		if n >= 0 {
@@ -223,7 +223,7 @@ impl Poller {
 		let ended = polling.ended;
 		#[cfg(test)]
 		FORGET_WAITS.set(FORGET_WAITS.get() + 1);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if polling.ended != ended {
 				return Some(());
 			}
@@ -325,7 +325,7 @@ fn run(mut wake: PipeReader) {
 	let mut watched: Vec<Watched> = Vec::new();
 	let mut drain = [0u8; 64];
 	// The thread polls for as long as the process runs.
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		watched.clear();
 		{
 			let entries = POLLER.entries.lock();
@@ -422,7 +422,7 @@ fn select_now(fd: RawFd, events: i16) -> io::Result<bool> {
 	} else {
 		(&raw mut set, std::ptr::null_mut())
 	};
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		let mut zero = libc::timeval { tv_sec: 0, tv_usec: 0 };
 		// SAFETY: the set pointer is valid or null; a zero timeout never waits.
 		let n = unsafe { libc::select(fd + 1, rd, wr, std::ptr::null_mut(), &raw mut zero) };

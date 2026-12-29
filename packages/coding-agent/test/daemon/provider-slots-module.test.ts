@@ -3,14 +3,14 @@
  * in-memory tunnels, one {@link DaemonProviderSlots} per simulated process.
  */
 import { describe, expect, it, vi } from "bun:test";
-import { unregisterCustomApis } from "@oh-my-pi/pi-ai/api-registry";
-import { createMockModel, registerMockApi } from "@oh-my-pi/pi-ai/providers/mock";
+import { unregisterCustomApis } from "@swcstudio/continuum-ai/api-registry";
+import { createMockModel, registerMockApi } from "@swcstudio/continuum-ai/providers/mock";
 import {
 	__providerInFlightForTesting,
 	configureProviderSlotBroker,
 	hasProviderSlotBroker,
 	streamSimple,
-} from "@oh-my-pi/pi-ai/stream";
+} from "@swcstudio/continuum-ai/stream";
 import {
 	DaemonProviderSlots,
 	installDaemonProviderSlotBroker,

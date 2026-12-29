@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
- * The status line: a `status` bar (`omp.status`) of the configured segments
+ * The status line: a `status` bar (`continuum.status`) of the configured segments
  * — preset or custom, each a `seg` keyed by its id with its side and drop
- * priority — and the extension statuses under it (`omp.status.hook`), in an
- * `omp.status.panel` column.
+ * priority — and the extension statuses under it (`continuum.status.hook`), in an
+ * `continuum.status.panel` column.
  *
  * Drop order follows the bar's terminal behaviour: the right group yields
  * before the left, each from its outer end; the session title truncates
@@ -22,11 +22,11 @@ import {
 	nativeRendering,
 	Show,
 	type UiNode,
-} from "@oh-my-pi/pi-tui";
-import type { PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { sparkline } from "@oh-my-pi/pi-tui/term/painters/chart";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import type { TspSpan, TspTone } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-tui";
+import type { PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { sparkline } from "@swcstudio/continuum-tui/term/painters/chart";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import type { TspSpan, TspTone } from "@swcstudio/continuum-wire";
 import { sanitizeHookStatusText, sanitizeStatusText } from "../../modes/view-model/chrome/shared";
 import type { StatusLineSettings } from "../../modes/view-model/status-line/types";
 import type { ContextLineMode, StatusLineSegmentId, StatusLineSeparatorStyle } from "../../config/status-line-schema";
@@ -172,7 +172,7 @@ export interface StatusChrome {
 	bottomBar(cx: PaintContext, groups: "full" | "left", width: number): string;
 }
 
-/** Terminal look facts of a top attachment (`omp.status.top`). */
+/** Terminal look facts of a top attachment (`continuum.status.top`). */
 export type StatusTopLook = {
 	readonly attachment: StatusAttachment;
 	/** The bar's segments. */
@@ -195,7 +195,7 @@ export type StatusTopLook = {
 	readonly faint: boolean;
 };
 
-/** Terminal look facts of a bar (`omp.status`). */
+/** Terminal look facts of a bar (`continuum.status`). */
 export type StatusBarLook = {
 	readonly groups: "both" | "left";
 	/** The configured separator style, drawn as the plain glyph for it (`plainSeparator`). */
@@ -263,7 +263,7 @@ export function createStatusLine(props: StatusLineProps): {
 				faint: facts.focusedAgentId !== undefined,
 			};
 		};
-		return (<status role="omp.status.top" term={look} />) as UiNode;
+		return (<status role="continuum.status.top" term={look} />) as UiNode;
 	};
 	const tops: Record<StatusAttachment, UiNode> = {
 		"top-border": top("top-border"),
@@ -272,7 +272,10 @@ export function createStatusLine(props: StatusLineProps): {
 	};
 	const bottom = (groups: StatusBarLook["groups"]): UiNode =>
 		(
-			<status role="omp.status" term={(): StatusBarLook => ({ groups, separator: separator(), segs: barSegs() })} />
+			<status
+				role="continuum.status"
+				term={(): StatusBarLook => ({ groups, separator: separator(), segs: barSegs() })}
+			/>
 		) as UiNode;
 	const bottoms = { full: bottom("both"), left: bottom("left") };
 	const chrome: StatusChrome = {
@@ -283,13 +286,13 @@ export function createStatusLine(props: StatusLineProps): {
 		bottomBar: (cx, groups, width) => cx.paint(bottoms[groups], width).rows[0] ?? "",
 	};
 	const panel = (
-		<col role="omp.status.panel" term={(): StatusPanelLook => ({ placement: props.placement() })}>
+		<col role="continuum.status.panel" term={(): StatusPanelLook => ({ placement: props.placement() })}>
 			<status
 				key="bar"
 				ref={node => {
 					bar = node;
 				}}
-				role="omp.status"
+				role="continuum.status"
 				transparent={() => props.settings().transparent === true}
 				term={(): StatusBarLook => ({
 					groups: props.placement().bar === "left" ? "left" : "both",
@@ -302,7 +305,7 @@ export function createStatusLine(props: StatusLineProps): {
 						return (
 							<seg
 								key={key}
-								role={`omp.status.${key}`}
+								role={`continuum.status.${key}`}
 								side={() => seg()?.side}
 								priority={() => seg()?.priority}
 								min={() => {
@@ -325,7 +328,7 @@ export function createStatusLine(props: StatusLineProps): {
 				{(status, index) => (
 					<text
 						key={`hook-${index}`}
-						role="omp.status.hook"
+						role="continuum.status.hook"
 						text={() => sanitizeStatusText(status())}
 						wrap="none"
 						term={(): StatusHookLook => ({ ansi: sanitizeHookStatusText(status()) })}

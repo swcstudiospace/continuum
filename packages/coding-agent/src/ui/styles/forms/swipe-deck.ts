@@ -1,5 +1,5 @@
 /**
- * Terminal look of the swipe deck (`omp.ask.card`, look `omp.swipe-deck`): a box titled `Ask · N of M` (the
+ * Terminal look of the swipe deck (`continuum.ask.card`, look `continuum.swipe-deck`): a box titled `Ask · N of M` (the
  * countdown in parentheses) holding the form's text, what the last card got, the deck, the top card's note (its
  * editor while open), a pip per card, and the keys. The deck is drawn as 3D cards rasterized into characters
  * (`./card-raster`): the top card at rest, its face showing the card's pictures as coloured characters over its
@@ -10,12 +10,12 @@
  * The box takes at most 70% of the terminal: the form's text gives way to the deck, a card's text to its
  * pictures. Hidden (alt+h) it is one line.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { flattenLine } from "@oh-my-pi/pi-utils";
-import { truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { hexToRgb } from "@oh-my-pi/pi-utils/color";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { flattenLine } from "@swcstudio/continuum-utils";
+import { truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { hexToRgb } from "@swcstudio/continuum-utils/color";
 import { type MediaState, pictureRowLimit } from "../../forms/html-form/media";
 import type { Arrival, Decision, SwipeDeckModel, Verdict } from "../../forms/html-form/swipe-model";
 import { actionKey, formatKeyHint } from "../../keys/hints";
@@ -36,11 +36,11 @@ import {
 	facePalette,
 	stampedFace,
 } from "./swipe-faces";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Terminal facts of the deck card. */
 export type SwipeDeckLook = {
-	readonly look: "omp.swipe-deck";
+	readonly look: "continuum.swipe-deck";
 	readonly model: SwipeDeckModel;
 	/** Rows of the terminal (the card takes at most 70%). */
 	readonly terminalRows: number;
@@ -446,4 +446,4 @@ function paintSwipeDeck(node: UiNode, cx: PaintContext): Block {
 	return { rows: boxRows(theme, head, [...shown, ...above, ...deck, ...below], cx.width) };
 }
 
-defineAskCardLook("omp.swipe-deck", paintSwipeDeck);
+defineAskCardLook("continuum.swipe-deck", paintSwipeDeck);

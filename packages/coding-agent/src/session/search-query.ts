@@ -17,7 +17,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export interface WordQuery {
 	/** FTS5 MATCH expression: every term as a prefix phrase (`git-commit` → `"git commit"*`). */

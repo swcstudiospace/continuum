@@ -187,7 +187,7 @@ fn parse_clause(text: &[u8], umask: u32) -> Option<Clause> {
 	let mut i = 0;
 	// Prefix: D/F and the class letters, in any order.
 	// Ends on the operator, or on the whole clause when the prefix is an octal mode.
-	let ended = omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<Result<Op, Clause>>> {
+	let ended = continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<Result<Op, Clause>>> {
 		let &c = text.get(i)?;
 		i += 1;
 		match c {

@@ -1,19 +1,19 @@
 import { describe, expect, it } from "bun:test";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createSessionManager } from "@oh-my-pi/pi-coding-agent/main";
-import { loadEntriesFromFile } from "@oh-my-pi/pi-coding-agent/session/session-loader";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createSessionManager } from "@swcstudio/continuum-coding-agent/main";
+import { loadEntriesFromFile } from "@swcstudio/continuum-coding-agent/session/session-loader";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import {
 	lastSessionTransfer,
 	markSessionMoved,
 	SESSION_TRANSFER_MESSAGE_TYPE,
-} from "@oh-my-pi/pi-coding-agent/session/session-transfer";
+} from "@swcstudio/continuum-coding-agent/session/session-transfer";
 import { useTempAgentDir } from "./helpers/session-dirs-3";
 import { makeAssistantMessage } from "./session-manager/helpers";
 
 describe("resuming a session that moved away", () => {
-	const dirs = useTempAgentDir("omp-session-moved-resume-");
+	const dirs = useTempAgentDir("continuum-session-moved-resume-");
 
 	async function resume(file: string): Promise<SessionManager> {
 		const manager = await createSessionManager(parseArgs(["--resume", file]), dirs.cwd, Settings.isolated({}));

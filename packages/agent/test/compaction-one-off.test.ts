@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { compact } from "@oh-my-pi/pi-agent-core/compaction";
-import { createAssistantMessageEventStream, type SimpleStreamOptions } from "@oh-my-pi/pi-ai";
-import { registerCustomApi, unregisterCustomApis } from "@oh-my-pi/pi-ai/api-registry";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { compact } from "@swcstudio/continuum-agent-core/compaction";
+import { createAssistantMessageEventStream, type SimpleStreamOptions } from "@swcstudio/continuum-ai";
+import { registerCustomApi, unregisterCustomApis } from "@swcstudio/continuum-ai/api-registry";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { makePreparation, SPLIT_TURN, textReply } from "./helpers/tagent2";
 
 const api = "one-off-summary-test";

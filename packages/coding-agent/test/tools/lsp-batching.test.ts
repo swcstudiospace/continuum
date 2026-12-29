@@ -2,21 +2,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentToolContext, ToolCallContext } from "@oh-my-pi/pi-agent-core";
-import { createDraft } from "@oh-my-pi/pi-coding-agent/commit/selective/draft";
-import { ChangeJournal } from "@oh-my-pi/pi-coding-agent/commit/selective/journal";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createLspWritethrough } from "@oh-my-pi/pi-coding-agent/lsp";
-import { FileFormatResult } from "@oh-my-pi/pi-coding-agent/tools/details/lsp";
-import * as lspConfig from "@oh-my-pi/pi-coding-agent/lsp/config";
-import type { LinterClient, ServerConfig } from "@oh-my-pi/pi-coding-agent/lsp/types";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { DeferredDiagnosticsEntry, ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { addFileWriteFallback } from "@oh-my-pi/pi-coding-agent/tools/file-write-fallback";
-import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { AgentToolContext, ToolCallContext } from "@swcstudio/continuum-agent-core";
+import { createDraft } from "@swcstudio/continuum-coding-agent/commit/selective/draft";
+import { ChangeJournal } from "@swcstudio/continuum-coding-agent/commit/selective/journal";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createLspWritethrough } from "@swcstudio/continuum-coding-agent/lsp";
+import { FileFormatResult } from "@swcstudio/continuum-coding-agent/tools/details/lsp";
+import * as lspConfig from "@swcstudio/continuum-coding-agent/lsp/config";
+import type { LinterClient, ServerConfig } from "@swcstudio/continuum-coding-agent/lsp/types";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import type { DeferredDiagnosticsEntry, ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { addFileWriteFallback } from "@swcstudio/continuum-coding-agent/tools/file-write-fallback";
+import { WriteTool } from "@swcstudio/continuum-coding-agent/tools/write";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { cleanupTempDirs, commitFiles, initRepo, tempDir as repoDir } from "../helpers/tcodingagen38";
 import { resultText } from "../helpers/Ucodingagen27";
 
@@ -37,7 +37,7 @@ describe("createLspWritethrough batching", () => {
 	let tempDir: TempDir;
 
 	beforeEach(() => {
-		tempDir = TempDir.createSync("omp-lsp-batch-");
+		tempDir = TempDir.createSync("continuum-lsp-batch-");
 	});
 
 	afterEach(() => {
@@ -151,10 +151,10 @@ describe("write tool batch flush under lsp.formatOnWrite", () => {
 	});
 
 	it("journals the formatting of earlier entries, so commit.draft selects them whole", async () => {
-		const root = await repoDir("omp-lsp-batch-journal-");
+		const root = await repoDir("continuum-lsp-batch-journal-");
 		await initRepo(root);
 		await commitFiles(root, { "a.ts": "const a = 0;\n", "b.ts": "const b = 0;\n" });
-		const journal = ChangeJournal.at(await repoDir("omp-lsp-batch-journal-artifacts-"));
+		const journal = ChangeJournal.at(await repoDir("continuum-lsp-batch-journal-artifacts-"));
 		const session: ToolSession = {
 			cwd: root,
 			hasUI: false,
@@ -199,7 +199,7 @@ describe("write tool batch flush under lsp.formatOnWrite", () => {
 	});
 
 	it("reports reformatting when formatOnWrite changes a single write's bytes", async () => {
-		const root = await repoDir("omp-write-reformat-");
+		const root = await repoDir("continuum-write-reformat-");
 		const session: ToolSession = {
 			cwd: root,
 			hasUI: false,
@@ -238,7 +238,7 @@ describe("write tool batch flush under lsp.formatOnWrite", () => {
 	});
 
 	it("reports cause-neutral disk drift when the flushing file changes externally with formatOnWrite disabled", async () => {
-		const root = await repoDir("omp-write-external-drift-");
+		const root = await repoDir("continuum-write-external-drift-");
 		const targetA = path.join(root, "a.ts");
 		const targetB = path.join(root, "b.ts");
 		const externalContent = "const b = 1; // saved by editor\n";
@@ -305,7 +305,7 @@ describe.skipIf(process.getuid?.() === 0)("createLspWritethrough batching with a
 	const disposers: Array<() => void> = [];
 
 	beforeEach(async () => {
-		tempDir = TempDir.createSync("omp-lsp-batch-broker-");
+		tempDir = TempDir.createSync("continuum-lsp-batch-broker-");
 		// The seam hands handlers a symlink-resolved path and `os.tmpdir()` sits
 		// under `/var` — itself a link — on macOS, so a lexical fixture root would
 		// differ from the brokered path for a reason unrelated to this test.
@@ -371,7 +371,7 @@ describe.skipIf(process.platform === "win32")("write tool shebang execute bits u
 	let linted: LintedMode[];
 
 	beforeEach(async () => {
-		tempDir = TempDir.createSync("omp-lsp-shebang-");
+		tempDir = TempDir.createSync("continuum-lsp-shebang-");
 		sessionManager = SessionManager.inMemory(tempDir.path());
 		authStorage = await AuthStorage.create(":memory:");
 		linted = [];

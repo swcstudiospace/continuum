@@ -1,7 +1,7 @@
 // No imports: RPC hosts bundle this module (e.g. into a browser webview) to split answers
-// the way omp does, without pulling native or Bun-only code.
+// the way continuum does, without pulling native or Bun-only code.
 
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const INJECT_OPEN = "<inject>";
 

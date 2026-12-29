@@ -80,7 +80,7 @@ fn one(v: Value) -> PResult<Ret> { Ok(Ret::One(v)) }
 
 fn piece_import(interp: &mut Interp<'_>, mut a: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 	let mut override_at = None;
-	let _ = omp_continuum::try_each(a.iter().enumerate().skip(1), |(idx, sv)| -> PResult<std::ops::ControlFlow<_>> {
+	let _ = continuum_kernel::try_each(a.iter().enumerate().skip(1), |(idx, sv)| -> PResult<std::ops::ControlFlow<_>> {
 		if interp.read_sv(sv)?.to_pstr().bytes == b":override" {
 			override_at = Some(idx);
 			return Ok(std::ops::ControlFlow::Break(()));
@@ -261,8 +261,8 @@ fn get_epochs(_: &mut Interp<'_>, a: Vec<Sv>, cx: Cx) -> PResult<Ret> {
 	if cx == Cx::List { Ok(Ret::Many(vec![Value::Int(l), Value::Int(r)])) } else { one(Value::Int(r)) }
 }
 
-const DATE_SEP: &str = "Time::Piece::_omp_date_separator";
-const TIME_SEP: &str = "Time::Piece::_omp_time_separator";
+const DATE_SEP: &str = "Time::Piece::_continuum_date_separator";
+const TIME_SEP: &str = "Time::Piece::_continuum_time_separator";
 fn separator(interp: &mut Interp<'_>, a: &[Sv], key: &str) -> PStr {
 	let v = arg(a, 1);
 	if v.is_undef() { interp.sv(key).get().to_pstr() } else { v.to_pstr() }
@@ -302,8 +302,8 @@ fn datetime(_: &mut Interp<'_>, a: Vec<Sv>, _: Cx) -> PResult<Ret> {
 	out.push(&time_string(&a, &PStr::from_bytes(b":")));
 	one(Value::Str(out))
 }
-const WEEKDAYS: &str = "Time::Piece::_omp_weekdays";
-const MONTH_NAMES: &str = "Time::Piece::_omp_months";
+const WEEKDAYS: &str = "Time::Piece::_continuum_weekdays";
+const MONTH_NAMES: &str = "Time::Piece::_continuum_months";
 fn date_names(i: &mut Interp<'_>, a: &[Sv], cx: Cx, key: &str, defaults: &[&str]) -> PResult<Ret> {
 	let av = i.av(key);
 	if a.len() > 1 {

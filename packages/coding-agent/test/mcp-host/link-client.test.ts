@@ -8,13 +8,13 @@ import {
 	type MCPConnectOptions,
 	subscribeToResources,
 	unsubscribeFromResources,
-} from "@oh-my-pi/pi-coding-agent/mcp/client";
-import { type MCPElicitRequest, MCPMeta } from "@oh-my-pi/pi-coding-agent/mcp/protocol";
-import type { MCPElicitHandler } from "@oh-my-pi/pi-coding-agent/mcp/types";
+} from "@swcstudio/continuum-coding-agent/mcp/client";
+import { type MCPElicitRequest, MCPMeta } from "@swcstudio/continuum-coding-agent/mcp/protocol";
+import type { MCPElicitHandler } from "@swcstudio/continuum-coding-agent/mcp/types";
 import { rejectionOf } from "../helpers/rejection";
 import { FakeHost, type FakeTunnel, type Message, metaOf, paramsOf, settled } from "./link-fake-host";
 
-const TIMEOUT_ENV = "OMP_MCP_TIMEOUT_MS";
+const TIMEOUT_ENV = "CONTINUUM_MCP_TIMEOUT_MS";
 const ROOTS = [{ uri: "file:///work/project", name: "project" }];
 const DISCOVER = {
 	resultType: "complete",
@@ -106,7 +106,7 @@ describe("modern MCP client operations", () => {
 		const connection = await connect();
 		const tunnel = host.tunnel;
 
-		expect(metaOf(await tunnel.next("server/discover"))["omp/cache"]).toBe("stale-ok");
+		expect(metaOf(await tunnel.next("server/discover"))["continuum/cache"]).toBe("stale-ok");
 		expect(paramsOf(await tunnel.next("subscriptions/listen")).notifications).toEqual({
 			toolsListChanged: true,
 			promptsListChanged: true,
@@ -155,7 +155,7 @@ describe("modern MCP client operations", () => {
 			expect((await listing).map(tool => tool.name)).toEqual(["a", "b"]);
 			expect("cursor" in paramsOf(first)).toBe(false);
 			expect(paramsOf(second).cursor).toBe(cursor);
-			expect(metaOf(second)["omp/cache"]).toBe("stale-ok");
+			expect(metaOf(second)["continuum/cache"]).toBe("stale-ok");
 			expect(await listTools(connection)).toBe(await listing);
 			expect(tunnel.sent.filter(message => message.method === "tools/list")).toHaveLength(2);
 		},
@@ -419,7 +419,7 @@ describe("modern MCP client operations", () => {
 		const asked = tunnel.sent.filter(
 			message => message.method === "server/discover" || message.method === "tools/list",
 		);
-		expect(asked.map(message => metaOf(message)["omp/cache"])).toEqual(["no-store", "no-store"]);
+		expect(asked.map(message => metaOf(message)["continuum/cache"])).toEqual(["no-store", "no-store"]);
 	});
 
 	it("rejects a list the server answered by asking for input, and memoizes nothing from it", async () => {

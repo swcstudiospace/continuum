@@ -1,11 +1,11 @@
 /**
- * `omp zsh|bash|sh [args...]` as registered commands. `cli.ts` runs them
+ * `continuum zsh|bash|sh [args...]` as registered commands. `cli.ts` runs them
  * before the command framework (raw argv passthrough); these classes give
- * them their `omp --help` and completion entries, and run the shell when a
+ * them their `continuum --help` and completion entries, and run the shell when a
  * leading launch flag routed the argv through the framework.
  */
 
-import { Command, type CommandCtor } from "@oh-my-pi/pi-utils/cli";
+import { Command, type CommandCtor } from "@swcstudio/continuum-utils/cli";
 import { nativeShellHelp } from "../cli/command-help";
 import { runNativeShell } from "../cli/native-shell";
 
@@ -23,9 +23,9 @@ export function nativeShellCommand(name: "zsh" | "bash" | "sh"): CommandCtor {
 	};
 }
 
-/** `omp zsh`. */
+/** `continuum zsh`. */
 export const Zsh = nativeShellCommand("zsh");
-/** `omp bash`. */
+/** `continuum bash`. */
 export const Bash = nativeShellCommand("bash");
-/** `omp sh`. */
+/** `continuum sh`. */
 export const Sh = nativeShellCommand("sh");

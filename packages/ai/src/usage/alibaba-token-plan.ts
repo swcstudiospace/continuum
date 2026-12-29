@@ -1,9 +1,9 @@
-import { toNumber } from "@oh-my-pi/pi-catalog/utils";
-import { chromeUserAgent } from "@oh-my-pi/pi-utils/headers";
+import { toNumber } from "@swcstudio/continuum-catalog/utils";
+import { chromeUserAgent } from "@swcstudio/continuum-utils/headers";
 import {
 	ALIBABA_TOKEN_PLAN_CN_BASE_URL,
 	parseAlibabaTokenPlanCredential,
-} from "@oh-my-pi/pi-catalog/wire/alibaba-token-plan";
+} from "@swcstudio/continuum-catalog/wire/alibaba-token-plan";
 import type {
 	CredentialRankingStrategy,
 	UsageFetchContext,
@@ -15,7 +15,7 @@ import type {
 import { isRecord } from "../utils";
 import { alibabaTokenPlanCookieError } from "../utils/alibaba-token-plan-cookie";
 import { HOUR_MS, parsePositiveTimestamp, WEEK_MS } from "./shared";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const PROVIDER = "alibaba-token-plan";
 const USAGE_API = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage";

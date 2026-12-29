@@ -9,8 +9,8 @@ import type {
 	AgentToolResult,
 	AgentToolUpdateCallback,
 	ToolApprovalDecision,
-} from "@oh-my-pi/pi-agent-core";
-import type { Model, ToolExample } from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-agent-core";
+import type { Model, ToolExample } from "@swcstudio/continuum-ai";
 import {
 	EditSession,
 	editDescription,
@@ -24,8 +24,8 @@ import {
 	type EditUrlResolution,
 	type EditWriteRequest,
 	type EditWriteResponse,
-} from "@oh-my-pi/pi-natives";
-import { isEnoent, isRecord, logger, pathIsWithin, prompt } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-natives";
+import { isEnoent, isRecord, logger, pathIsWithin, prompt } from "@swcstudio/continuum-utils";
 import { type FileSnapshot, readSnapshot } from "../commit/selective/journal";
 import {
 	extractUriScheme,
@@ -119,7 +119,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export type {
 	EditRenderContext,

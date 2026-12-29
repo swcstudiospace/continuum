@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { LspTool } from "@oh-my-pi/pi-coding-agent/lsp";
-import * as lspClient from "@oh-my-pi/pi-coding-agent/lsp/client";
-import { configCache } from "@oh-my-pi/pi-coding-agent/lsp/config";
-import { fileToUri } from "@oh-my-pi/pi-coding-agent/lsp/uri";
-import { ToolAbortError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { LspTool } from "@swcstudio/continuum-coding-agent/lsp";
+import * as lspClient from "@swcstudio/continuum-coding-agent/lsp/client";
+import { configCache } from "@swcstudio/continuum-coding-agent/lsp/config";
+import { fileToUri } from "@swcstudio/continuum-coding-agent/lsp/uri";
+import { ToolAbortError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
+import { TempDir } from "@swcstudio/continuum-utils";
 import type { FakeLspOptions } from "../fixtures/fake-lsp-server";
 
 const STATUS = "rust-analyzer/analyzerStatus";
@@ -19,7 +19,7 @@ let dir: TempDir;
 let cwd: string;
 
 beforeEach(async () => {
-	dir = await TempDir.create("omp-lsp-crate-note-");
+	dir = await TempDir.create("continuum-lsp-crate-note-");
 	cwd = await fs.realpath(dir.path());
 	await Bun.write(path.join(cwd, FILE), "fn target() {}\n");
 });

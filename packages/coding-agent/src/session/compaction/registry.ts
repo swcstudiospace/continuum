@@ -6,14 +6,14 @@
 import {
 	type CompactionSettings as EngineCompactionSettings,
 	shouldUseProviderNativeCompaction,
-} from "@oh-my-pi/pi-agent-core/compaction";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { sendsImageInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
+} from "@swcstudio/continuum-agent-core/compaction";
+import type { Model } from "@swcstudio/continuum-ai";
+import { sendsImageInputOnWire } from "@swcstudio/continuum-ai/providers/vision-guard";
 import {
 	canCacheMidTurnSideTurn,
 	canCacheTurnEndHandoff,
 	canCacheTurnEndSideTurn,
-} from "@oh-my-pi/pi-catalog/compat/side-turn-cache";
+} from "@swcstudio/continuum-catalog/compat/side-turn-cache";
 import type { CompactionSettings } from "../context-settings";
 import { COMPACTION_LABELS, isCompactionMethod } from "./labels";
 import type {
@@ -24,7 +24,7 @@ import type {
 	CompactionMethodDef,
 	ParsedCompactArgs,
 } from "./types";
-import { type Returned, each, first as firstKernel, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first as firstKernel, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Canonical definitions for every supported compaction method. */
 export const COMPACTION_METHOD_DEFS: readonly CompactionMethodDef[] = [

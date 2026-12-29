@@ -132,7 +132,7 @@ enum Pad {
 
 fn render(fmt: &[u8], tm: &Tm<'_>, out: &mut Vec<u8>) {
 	let mut i = 0;
-	let _ = omp_continuum::unfold(|| {
+	let _ = continuum_kernel::unfold(|| {
 		if i >= fmt.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -146,7 +146,7 @@ fn render(fmt: &[u8], tm: &Tm<'_>, out: &mut Vec<u8>) {
 		let mut pad = None;
 		let mut upper = false;
 		let mut swap = false;
-		omp_continuum::unfold(|| match fmt.get(i) {
+		continuum_kernel::unfold(|| match fmt.get(i) {
 			Some(&f) => {
 				match f {
 					b'_' => pad = Some(Pad::Space),
@@ -162,7 +162,7 @@ fn render(fmt: &[u8], tm: &Tm<'_>, out: &mut Vec<u8>) {
 			_ => Some(()),
 		});
 		let wstart = i;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(fmt.get(i).is_some_and(u8::is_ascii_digit)) {
 				return Some(());
 			}

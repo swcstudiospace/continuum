@@ -15,7 +15,7 @@ import { ThinkingInbandScanner } from "../dialect/thinking";
 import type { InbandScanEvent, InbandScanner } from "../dialect/types";
 import type { Api, Context, Model, StreamOptions, ToolCall } from "../types";
 import { invalidToolCallArguments } from "./tool-call-arguments";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export type StreamMarkupHealingPattern = "kimi" | "dsml" | "qwen" | "thinking";
 

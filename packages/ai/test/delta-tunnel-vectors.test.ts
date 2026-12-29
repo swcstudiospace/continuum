@@ -13,7 +13,7 @@ import {
 	type TunnelRequestHeader,
 	tunnelBodySum,
 	tunnelRequestFrames,
-} from "@oh-my-pi/pi-ai/providers/delta-tunnel-frame";
+} from "@swcstudio/continuum-ai/providers/delta-tunnel-frame";
 
 const DIR = path.join(import.meta.dir, "fixtures/tunnel-vectors");
 

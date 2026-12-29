@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	clearAll,
 	getCached,
@@ -16,8 +16,8 @@ import {
 	readForgeIndexSync,
 	resetForTests as resetCacheForTests,
 	upsertForgeIndex,
-} from "@oh-my-pi/pi-coding-agent/tools/github-cache";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/github-cache";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 
 const TEST_REPO = "Owner/Example";
 const OTHER_REPO = "Owner/Other";
@@ -27,15 +27,15 @@ let originalEnv: string | undefined;
 
 beforeEach(async () => {
 	tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "gh-forge-index-"));
-	originalEnv = process.env.OMP_GITHUB_CACHE_DB;
-	process.env.OMP_GITHUB_CACHE_DB = path.join(tempDir, "github-cache.db");
+	originalEnv = process.env.CONTINUUM_GITHUB_CACHE_DB;
+	process.env.CONTINUUM_GITHUB_CACHE_DB = path.join(tempDir, "github-cache.db");
 	resetCacheForTests();
 });
 
 afterEach(async () => {
 	resetCacheForTests();
-	if (originalEnv === undefined) delete process.env.OMP_GITHUB_CACHE_DB;
-	else process.env.OMP_GITHUB_CACHE_DB = originalEnv;
+	if (originalEnv === undefined) delete process.env.CONTINUUM_GITHUB_CACHE_DB;
+	else process.env.CONTINUUM_GITHUB_CACHE_DB = originalEnv;
 	await removeWithRetries(tempDir);
 });
 

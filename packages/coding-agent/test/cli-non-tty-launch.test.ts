@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 // Launch-mode selection without a terminal on stdin (scripts, CI, `</dev/null`).
 // Before: a bare or prompt-carrying launch chose interactive mode, booted the TUI
@@ -45,7 +45,7 @@ async function launchWithoutTerminal(
 		// CI can run on EC2 even when no credential variables are inherited.
 		AWS_EC2_METADATA_DISABLED: "true",
 		// Test runtime: keeps the child off the OS keychain.
-		PI_TEST_RUNTIME: "1",
+		CONTINUUM_TEST_RUNTIME: "1",
 	};
 	const discoveryArgs = extensionDiscovery ? [] : ["--no-extensions"];
 	const proc = Bun.spawn([process.execPath, cliEntry, "--no-session", ...discoveryArgs, ...MODEL_ARGS, ...args], {
@@ -192,7 +192,7 @@ for (const fixture of cases) {
 	it(
 		fixture.name,
 		async () => {
-			using tmp = TempDir.createSync("omp-non-tty-");
+			using tmp = TempDir.createSync("continuum-non-tty-");
 			const extension = fixture.extension ? ["-e", await writeFlagExtension(tmp, ...fixture.extension)] : [];
 			const { exitCode, stdout, stderr } = await launchWithoutTerminal(tmp, [...extension, ...fixture.args], {
 				extensionDiscovery: fixture.discovery,

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { serializeConversation, serializeConversationForSummary } from "@oh-my-pi/pi-agent-core/compaction";
-import type { AssistantMessage, Message, ToolResultMessage } from "@oh-my-pi/pi-ai";
+import { serializeConversation, serializeConversationForSummary } from "@swcstudio/continuum-agent-core/compaction";
+import type { AssistantMessage, Message, ToolResultMessage } from "@swcstudio/continuum-ai";
 import { createAssistantMessage } from "./helpers";
 
 const assistant = (...content: AssistantMessage["content"]): Message => createAssistantMessage(content);

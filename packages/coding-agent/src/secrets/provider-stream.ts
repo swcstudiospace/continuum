@@ -1,20 +1,33 @@
-import { type AssistantMessage, type AssistantMessageEvent, type RawSseEvent, type ToolCall } from "@oh-my-pi/pi-ai";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import * as AIError from "@oh-my-pi/pi-ai/error";
+import {
+	type AssistantMessage,
+	type AssistantMessageEvent,
+	type RawSseEvent,
+	type ToolCall,
+} from "@swcstudio/continuum-ai";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import * as AIError from "@swcstudio/continuum-ai/error";
 import {
 	clearStreamingPartialJson,
 	copyCursorExecResolved,
 	getStreamingPartialJson,
 	setStreamingPartialJson,
-} from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { parseReasoningDetailsSignature } from "@oh-my-pi/pi-ai/utils/reasoning-source";
-import { isRecord, parseStreamingJson, tryParseJson } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/utils/block-symbols";
+import { parseReasoningDetailsSignature } from "@swcstudio/continuum-ai/utils/reasoning-source";
+import { isRecord, parseStreamingJson, tryParseJson } from "@swcstudio/continuum-utils";
 import { CostCapError } from "../session/cost-gate";
 import { obfuscateMessages, transformAssistantReplayText, transformNativeReplayText } from "./message-transform";
 import type { JsonValue, SecretObfuscator } from "./obfuscator";
 import { mapJsonStrings } from "./placeholder-scan";
 import { canonicalizeSecretWireReferences } from "./wire-aliases";
-import { type Break, type Returned, BREAK, each, forAwait, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	forAwait,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 type Block = AssistantMessage["content"][number];
 type DeltaEvent = Extract<AssistantMessageEvent, { delta: string }>;

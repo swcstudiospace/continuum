@@ -644,7 +644,7 @@ pub fn execbuiltin<'a>(
 	let mut flags = bn.flags;
 	let mut i = 0;
 	if let Some(mut optstr) = bn.optstr {
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.get(i) {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match args.get(i) {
 			Some(word) => {
 				let arg = word.as_slice();
 				let sense = match arg.first() {
@@ -678,7 +678,7 @@ pub fn execbuiltin<'a>(
 				}
 				let mut q = start + 1;
 				if let std::ops::ControlFlow::Break(value) =
-					omp_continuum::unfold(|| match arg.get(q) {
+					continuum_kernel::unfold(|| match arg.get(q) {
 						Some(&c) => {
 							let Some(pos) = optstr.iter().position(|&o| o == c) else {
 								let sign = if sense { '-' } else { '+' };

@@ -17,7 +17,7 @@
  */
 
 /** Columns a line holds before it wraps onto a new one. */
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_LINE_CHARS = 64 * 1024;
 /** Payload an OSC/DCS/APC string may carry before it counts as garbage and output resumes. */

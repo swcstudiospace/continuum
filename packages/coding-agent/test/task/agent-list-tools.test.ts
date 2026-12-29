@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { TaskTool } from "@oh-my-pi/pi-coding-agent/task";
-import * as discoveryModule from "@oh-my-pi/pi-coding-agent/task/discovery";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { TaskTool } from "@swcstudio/continuum-coding-agent/task";
+import * as discoveryModule from "@swcstudio/continuum-coding-agent/task/discovery";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
 
 function createSession(cwd: string, settings: Settings): ToolSession {
 	return {
@@ -36,7 +36,7 @@ describe("task description agent tool grants", () => {
 			agents: [agent("task"), agent("lookout", ["read", "grep", "yield"])],
 			projectAgentsDir: null,
 		});
-		const line = await agentLines(createSession("/tmp/omp-agent-list-tools", Settings.isolated()));
+		const line = await agentLines(createSession("/tmp/continuum-agent-list-tools", Settings.isolated()));
 
 		expect(line("lookout")).toContain("read, grep");
 		expect(line("lookout")).not.toContain("yield");
@@ -62,7 +62,7 @@ describe("task description agent tool grants", () => {
 			modelRoles: { slow: "vendor-a/deep-model:high,vendor-c/backup", plan: "vendor-b/planner" },
 			"task.agentModelOverrides": { auditor: "@plan", mixer: "@plan,vendor-d/direct" },
 		});
-		const line = await agentLines(createSession("/tmp/omp-agent-list-models", settings));
+		const line = await agentLines(createSession("/tmp/continuum-agent-list-models", settings));
 
 		// Every configured candidate in spawn order: a later one runs when an earlier one is unavailable,
 		// and the caller's own model when none of them is.

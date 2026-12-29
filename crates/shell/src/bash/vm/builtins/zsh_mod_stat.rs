@@ -54,7 +54,7 @@ pub fn stat(ctx: &mut Ctx<'_, '_>, argv: &[BString]) -> R {
 	let mut flags = 0u32;
 	let mut found = 0;
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(i < argv.len() && matches!(argv[i].first(), Some(b'+' | b'-'))) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -89,7 +89,7 @@ pub fn stat(ctx: &mut Ctx<'_, '_>, argv: &[BString]) -> R {
 			flags |= STF_PICK;
 		} else {
 			let mut j = 0;
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 				if j >= arg.len() {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}
@@ -236,7 +236,7 @@ pub fn stat(ctx: &mut Ctx<'_, '_>, argv: &[BString]) -> R {
 	let mut hash: Vec<BString> = Vec::new();
 	let mut ret = 0;
 	let mut k = 0;
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, Need> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, Need> {
 		if !opt(b'f') && k >= args.len() {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
@@ -519,7 +519,7 @@ pub fn ztrftime(
 	};
 	let digit = |n: u32| b'0' + u8::try_from(n % 10).unwrap_or(0);
 	let mut i = 0;
-	if omp_continuum::unfold(|| {
+	if continuum_kernel::unfold(|| {
 		if i >= fmt.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -541,7 +541,7 @@ pub fn ztrftime(
 		}
 		if fmt.get(i).is_some_and(u8::is_ascii_digit) {
 			let mut d = i + 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(fmt.get(d).is_some_and(u8::is_ascii_digit)) {
 					return Some(());
 				}
@@ -561,10 +561,10 @@ pub fn ztrftime(
 		}
 		// zsh's `morefmt`: flags and widths go to `strftime` whole.
 		let mut via_strftime = false;
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			let n = i - start;
 			if !(n == 1 || (n == 2 && strip) || fmt.get(i) == Some(&b'.')) {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(fmt.get(i).is_some_and(|c| b"OE^#_-0123456789".contains(c))) {
 						return Some(());
 					}

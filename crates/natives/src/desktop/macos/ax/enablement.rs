@@ -5,10 +5,11 @@
 //! an assistive client that queries the application's `AXRole`, and publish it
 //! over IPC a few hundred milliseconds later; a read before that sees an empty
 //! page. Older Electron builds it only once `AXManualAccessibility` is set, so
-//! omp writes that flag only to an Electron window whose web content did not
-//! appear: it switches on the app's full screen-reader mode, which costs the
-//! app work on every page change until it quits, and Electron 38 reads it back
-//! as `false` whatever its state, so no client can tell who switched it on.
+//! continuum writes that flag only to an Electron window whose web content did
+//! not appear: it switches on the app's full screen-reader mode, which costs
+//! the app work on every page change until it quits, and Electron 38 reads it
+//! back as `false` whatever its state, so no client can tell who switched it
+//! on.
 
 use std::{
 	cell::RefCell,
@@ -50,7 +51,7 @@ struct Process {
 
 impl Process {
 	fn of(pid: libc::pid_t) -> Option<Self> {
-		let info = omp_builtins::proc_sys::bsdinfo(pid)?;
+		let info = continuum_builtins::proc_sys::bsdinfo(pid)?;
 		Some(Self { pid, started: (info.pbi_start_tvsec, info.pbi_start_tvusec) })
 	}
 }
@@ -211,7 +212,7 @@ fn enable_manual(app: &AXUIElement) {
 /// passed; whether one appeared.
 fn wait_for_web_content(window: &AXUIElement) -> CoreResult<bool> {
 	let deadline = Instant::now() + READY_WAIT;
-	return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		if has_web_content(window, deadline)? {
 			return Ok(std::ops::ControlFlow::Break(Ok(true)));
 		}
@@ -229,7 +230,7 @@ fn wait_for_web_content(window: &AXUIElement) -> CoreResult<bool> {
 fn has_web_content(window: &AXUIElement, deadline: Instant) -> CoreResult<bool> {
 	let mut queue = VecDeque::from([(window.retain(), 0)]);
 	let mut visited = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			match queue.pop_front() {
 				Some((element, depth)) => {

@@ -1,6 +1,6 @@
 import type { MaybePromise } from "./protocol";
 import type { Stream } from "./stream";
-import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** JSON-RPC request identifier. */
 export type JsonRpcId = string | number | null;

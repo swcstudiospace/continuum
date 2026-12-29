@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "bun:test";
-import CommitCommand from "@oh-my-pi/pi-coding-agent/commands/commit";
-import * as pipeline from "@oh-my-pi/pi-coding-agent/commit";
-import { postmortem } from "@oh-my-pi/pi-utils";
+import CommitCommand from "@swcstudio/continuum-coding-agent/commands/commit";
+import * as pipeline from "@swcstudio/continuum-coding-agent/commit";
+import { postmortem } from "@swcstudio/continuum-utils";
 import * as theme from "../src/ui/theme/service";
 
 function start() {
@@ -9,7 +9,7 @@ function start() {
 	return {
 		run: vi.spyOn(pipeline, "runCommitCommand"),
 		quit: vi.spyOn(postmortem, "quit").mockResolvedValue(undefined),
-		command: new CommitCommand([], { bin: "omp", version: "test", commands: new Map() }),
+		command: new CommitCommand([], { bin: "continuum", version: "test", commands: new Map() }),
 	};
 }
 

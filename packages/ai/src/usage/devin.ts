@@ -9,7 +9,7 @@
  * surface on that identity tuple.
  */
 
-import { quotaTierFor } from "@oh-my-pi/pi-catalog/compat/behavior";
+import { quotaTierFor } from "@swcstudio/continuum-catalog/compat/behavior";
 import {
 	BillingStrategy,
 	GetUserStatusRequestSchema,
@@ -20,10 +20,10 @@ import {
 	type PlanStatus,
 	TeamsTier,
 	type Timestamp,
-} from "@oh-my-pi/pi-catalog/discovery/devin-proto";
-import { create, toBinary } from "@oh-my-pi/pi-catalog/discovery/protobuf";
-import { DEVIN_DEFAULT_BASE_URL, devinCliMetadata } from "@oh-my-pi/pi-catalog/wire/devin";
-import { decodeDevinUnaryMessage } from "@oh-my-pi/pi-catalog/wire/devin-proto";
+} from "@swcstudio/continuum-catalog/discovery/devin-proto";
+import { create, toBinary } from "@swcstudio/continuum-catalog/discovery/protobuf";
+import { DEVIN_DEFAULT_BASE_URL, devinCliMetadata } from "@swcstudio/continuum-catalog/wire/devin";
+import { decodeDevinUnaryMessage } from "@swcstudio/continuum-catalog/wire/devin-proto";
 import type {
 	CredentialRankingContext,
 	CredentialRankingStrategy,
@@ -38,7 +38,7 @@ import type {
 	UsageWindow,
 } from "../usage";
 import { buildUsageAmount, DAY_MS, parsePositiveTimestamp, usageStatus, WEEK_MS } from "./shared";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const PROVIDER = "devin";
 // Seat management lives on the Cascade backend, never on the `api.devin.ai`

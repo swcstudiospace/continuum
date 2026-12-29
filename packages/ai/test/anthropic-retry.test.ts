@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { isProviderRetryableError } from "@oh-my-pi/pi-ai/error";
-import { streamAnthropic } from "@oh-my-pi/pi-ai/providers/anthropic";
-import { AnthropicMessages } from "@oh-my-pi/pi-ai/providers/anthropic-client";
-import type { ProviderRetry } from "@oh-my-pi/pi-ai/types";
+import { isProviderRetryableError } from "@swcstudio/continuum-ai/error";
+import { streamAnthropic } from "@swcstudio/continuum-ai/providers/anthropic";
+import { AnthropicMessages } from "@swcstudio/continuum-ai/providers/anthropic-client";
+import type { ProviderRetry } from "@swcstudio/continuum-ai/types";
 import {
 	sayHiContext as context,
 	httpError,

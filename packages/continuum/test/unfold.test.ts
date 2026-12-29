@@ -12,7 +12,7 @@ import {
 	iterateAsync,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** A generator that records whether it was closed. */
 function* numbers(count: number, closed: { value: boolean }): Generator<number> {

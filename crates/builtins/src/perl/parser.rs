@@ -690,7 +690,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 			b"if" | b"unless" => {
 				self.bump();
 				let mut arms = vec![(self.condition().await?, spelling == b"unless", self.block().await?)];
-				omp_continuum::unfold_async(async || -> ResultOf<std::ops::ControlFlow<()>> {
+				continuum_kernel::unfold_async(async || -> ResultOf<std::ops::ControlFlow<()>> {
 					if self.eat(b"elsif").is_none() { return Ok(std::ops::ControlFlow::Break(())); }
 					arms.push((self.condition().await?, false, self.block().await?));
 					Ok(std::ops::ControlFlow::Continue(()))
@@ -865,7 +865,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 
 	async fn statements(&mut self, in_block: bool) -> ResultOf<Vec<Stmt>> {
 		let mut stmts = Vec::new();
-		omp_continuum::unfold_async(async || -> ResultOf<std::ops::ControlFlow<()>> {
+		continuum_kernel::unfold_async(async || -> ResultOf<std::ops::ControlFlow<()>> {
 			let t = self.peek();
 			if matches!(t.kind, Kind::Eof | Kind::Data(_)) || in_block && self.lex.text(&t) == b"}" {
 				return Ok(std::ops::ControlFlow::Break(()));
@@ -1189,7 +1189,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 		let (mut optional, mut slurpy, mut element_seen) = (false, false, false);
 		// yyerror's context starts at the token before the one being scanned.
 		let mut context = open.start;
-		omp_continuum::unfold_async(async || -> ResultOf<std::ops::ControlFlow<()>> {
+		continuum_kernel::unfold_async(async || -> ResultOf<std::ops::ControlFlow<()>> {
 			self.unpeek();
 			let at = self.after_space(self.lex.pos);
 			self.lex.advance(at);
@@ -1232,7 +1232,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 			let name_start = self.after_space(after);
 			let name_end = ident_unit(src, name_start, utf8, false).map(|len| {
 				let mut end = name_start + len;
-				omp_continuum::unfold(|| match ident_unit(src, end, utf8, true) {
+				continuum_kernel::unfold(|| match ident_unit(src, end, utf8, true) {
 					Some(len) => { end += len;
 					None
 				}
@@ -1258,7 +1258,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 			let assign = src.get(pos) == Some(&b'=') && !matches!(src.get(pos + 1), Some(b'=' | b'~' | b'>'));
 			if !assign && !matches!(src.get(pos), Some(b',' | b')')) {
 				let mut end = (pos + 1).min(src.len());
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(end < src.len() && !matches!(src[end], b'$' | b'@' | b'%' | b')')) {
 						return Some(());
 					} end += 1;
@@ -1353,7 +1353,7 @@ impl<'s, 'h> Parser<'s, 'h> {
 
 	fn attributes(&mut self) -> ResultOf<Vec<Attribute>> {
 		let mut attrs = Vec::new();
-		omp_continuum::try_unfold(|| -> ResultOf<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> ResultOf<std::ops::ControlFlow<_>> {
 			if !(self.peek().kind == Kind::Word) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -1394,8 +1394,8 @@ fn for_literal_args(expr: &Expr, f: &mut impl FnMut(&[u8])) {
 }
 
 fn after_space(src: &[u8], mut at: usize) -> usize {
-	return omp_continuum::unfold(|| {
-		omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(src.get(at).is_some_and(u8::is_ascii_whitespace)) {
 				return Some(());
 			} at += 1;
@@ -1446,7 +1446,7 @@ fn prototype_problems(proto: &PStr, name: &str) -> Vec<String> {
 /// End of a `)` token and the blanks toke.c skips after it (yyerror context).
 fn paren_end(src: &[u8], close: usize) -> usize {
 	let mut end = close + 1;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(matches!(src.get(end), Some(b' ' | b'\t'))) {
 			return Some(());
 		} end += 1;
@@ -1463,7 +1463,7 @@ fn without_newline(bytes: &[u8]) -> &[u8] {
 /// `s`, or the reason it is not a strict version.
 fn strict_version(s: &[u8]) -> Result<usize, &'static str> {
 	let at = |i: usize| s.get(i).copied().unwrap_or(0);
-	let digits = |mut i: usize| { omp_continuum::unfold(|| {
+	let digits = |mut i: usize| { continuum_kernel::unfold(|| {
 		if !(at(i).is_ascii_digit()) {
 			return Some(());
 		} i += 1;
@@ -1478,7 +1478,7 @@ fn strict_version(s: &[u8]) -> Result<usize, &'static str> {
 		decimals += 1;
 		d += 1;
 		let mut parts = 0;
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, &'static str> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, &'static str> {
 			if !at(d).is_ascii_digit() { return Ok(std::ops::ControlFlow::Break(())); }
 			parts += 1;
 			let part = d;
@@ -1508,7 +1508,7 @@ fn strict_version(s: &[u8]) -> Result<usize, &'static str> {
 		d
 	};
 	let mut end = d;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(at(end).is_ascii_whitespace()) {
 			return Some(());
 		} end += 1;

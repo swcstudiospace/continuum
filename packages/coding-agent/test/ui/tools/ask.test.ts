@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { createRoot, isUiNode } from "@oh-my-pi/pi-tui";
-import { getBlob } from "@oh-my-pi/pi-tui/native/blobs";
-import { type PaintImages, paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { createRoot, isUiNode } from "@swcstudio/continuum-tui";
+import { getBlob } from "@swcstudio/continuum-tui/native/blobs";
+import { type PaintImages, paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 import "../../../src/ui/styles/tools/ask";
 import { askPresenter } from "../../../src/ui/tools/ask";
 import { figureWorkSettled } from "../../../src/ui/transcript/figures/svg";
@@ -42,7 +42,7 @@ test("a streaming ask's svg fence only grows, so Tern keeps drawing it on instea
 			const figure = (): { text: string; stream?: boolean } | undefined => {
 				const nodes = [node];
 				for (const at of nodes) nodes.push(...at.children());
-				return nodes.find(at => at.kind === "md" && at.props().role === "omp.ask.figure")?.props() as
+				return nodes.find(at => at.kind === "md" && at.props().role === "continuum.ask.figure")?.props() as
 					| { text: string; stream?: boolean }
 					| undefined;
 			};

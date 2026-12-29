@@ -38,7 +38,7 @@ fn echo_bytes(args: &[BString], out: &mut Vec<u8>, xpg: bool, options: bool) {
 	let mut newline = true;
 	let mut escapes = xpg;
 	let mut rest = args;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if options && let Some((first, tail)) = rest.split_first() {
 			let Some(flags) = first.strip_prefix(b"-") else {
 				return Some(());
@@ -83,7 +83,7 @@ fn echo_bytes(args: &[BString], out: &mut Vec<u8>, xpg: bool, options: bool) {
 /// output.
 pub fn escapes_into(arg: &[u8], out: &mut Vec<u8>, printf_b: bool) -> bool {
 	let mut pos = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if pos >= arg.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -328,7 +328,7 @@ impl LineState {
 	/// Feed `data`; `true` when an unescaped delimiter ended the line.
 	fn feed(&mut self, mut data: &[u8], raw: bool, delim: Option<u8>, cs: Charset) -> bool {
 		if let std::ops::ControlFlow::Break(value) =
-			omp_continuum::unfold(|| match data.split_first() {
+			continuum_kernel::unfold(|| match data.split_first() {
 				Some((&c, after)) => {
 					if self.mb.is_empty() && !self.pass_next {
 						let run = plain_len(data, raw, delim, cs);
@@ -440,7 +440,7 @@ impl<'a> Ifs<'a> {
 	fn new(ifs: &'a [u8], cs: Charset) -> Self {
 		let mut chars = Vec::new();
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= ifs.len() {
 				return Some(());
 			}
@@ -485,7 +485,7 @@ fn field(ifs: &Ifs<'_>, m: &Line, mut i: usize) -> (BString, usize) {
 	if ifs.chars.is_empty() {
 		return (m.text(i.min(m.len()), m.len()), m.len());
 	}
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < m.len() && ifs.sep(m, i) && ifs.whitesep(m, i)) {
 			return Some(());
 		}
@@ -493,7 +493,7 @@ fn field(ifs: &Ifs<'_>, m: &Line, mut i: usize) -> (BString, usize) {
 		None
 	});
 	let mut j = i;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if j >= m.len() || ifs.sep(m, j) {
 			return Some(());
 		}
@@ -505,7 +505,7 @@ fn field(ifs: &Ifs<'_>, m: &Line, mut i: usize) -> (BString, usize) {
 	if j < m.len() {
 		j += 1;
 	}
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(j < m.len() && spctabnl(m, j) && ifs.sep(m, j)) {
 			return Some(());
 		}
@@ -514,7 +514,7 @@ fn field(ifs: &Ifs<'_>, m: &Line, mut i: usize) -> (BString, usize) {
 	});
 	if j < m.len() && whitesep && ifs.sep(m, j) && !ifs.whitesep(m, j) {
 		j += 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(j < m.len() && ifs.whitesep(m, j) && ifs.sep(m, j)) {
 				return Some(());
 			}
@@ -538,7 +538,7 @@ fn last_value(ifs: &Ifs<'_>, m: &Line, i: usize) -> BString {
 		return word;
 	}
 	let mut end = m.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if end <= i + 1 {
 			return Some(());
 		}
@@ -565,7 +565,7 @@ fn skip_ifs_ws(ifs: &Ifs<'_>, m: &Line) -> usize {
 fn split_all(ifs: &Ifs<'_>, m: &Line) -> Vec<BString> {
 	let mut out = Vec::new();
 	let mut i = skip_ifs_ws(ifs, m);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= m.len() {
 			return Some(());
 		}
@@ -610,7 +610,7 @@ fn read_line(
 	let LineSpec { fd, delim, nchars, raw, cs, timeout_ns } = spec;
 	let mut st = LineState::default();
 	let mut part = 0;
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
 		if nchars.is_some_and(|n| st.full(n)) {
 			return Ok(std::ops::ControlFlow::Break((
 				std::mem::take(&mut st).finish(),
@@ -840,23 +840,24 @@ pub fn read(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	};
 	let ifs = Ifs::new(&ifs, cs);
 	let mut i = skip_ifs_ws(&ifs, &marked);
-	let failed = omp_continuum::try_each(init.iter().enumerate(), |(j, name)| -> Result<_, Need> {
-		if !super::vars::assignable_name(ctx, name, base + j)? {
-			ctx.err(Diag::InvalidIdent { name: name.clone() });
-			return done(1).map(std::ops::ControlFlow::Break);
-		}
-		let value = if i < marked.len() {
-			let (f, next) = field(&ifs, &marked, i);
-			i = next;
-			f
-		} else {
-			BString::default()
-		};
-		if !bind(ctx, name, AssignValue::Scalar(value)) {
-			return done(2).map(std::ops::ControlFlow::Break);
-		}
-		Ok(std::ops::ControlFlow::Continue(()))
-	})?;
+	let failed =
+		continuum_kernel::try_each(init.iter().enumerate(), |(j, name)| -> Result<_, Need> {
+			if !super::vars::assignable_name(ctx, name, base + j)? {
+				ctx.err(Diag::InvalidIdent { name: name.clone() });
+				return done(1).map(std::ops::ControlFlow::Break);
+			}
+			let value = if i < marked.len() {
+				let (f, next) = field(&ifs, &marked, i);
+				i = next;
+				f
+			} else {
+				BString::default()
+			};
+			if !bind(ctx, name, AssignValue::Scalar(value)) {
+				return done(2).map(std::ops::ControlFlow::Break);
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	if let std::ops::ControlFlow::Break(outcome) = failed {
 		return Ok(outcome);
 	}
@@ -898,7 +899,7 @@ fn select_menu(items: &[BString], columns: usize) -> Vec<u8> {
 	(0..rows).for_each(|row| {
 		let mut ind = row;
 		let mut pos = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let width = if pos == 0 { first_len } else { indices_len };
 			let item = items[ind].to_str_lossy();
 			let _ = write!(out, "{:>width$}) {item}", ind + 1);
@@ -909,7 +910,7 @@ fn select_menu(items: &[BString], columns: usize) -> Vec<u8> {
 			}
 			// bash `indent`: tabs to tab stops, then spaces.
 			let (mut from, to) = (pos + elem_len, pos + max_elem_len);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if from >= to {
 					return Some(());
 				}
@@ -973,7 +974,7 @@ pub fn select_next(
 		.and_then(|f| f.scratch.take())
 		.unwrap_or_default();
 	let mut part = 0;
-	let result = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Flow> {
+	let result = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Flow> {
 		let p = Probe::Input {
 			fd: 0,
 			delim: Some(b'\n'),
@@ -1087,7 +1088,7 @@ fn zsh_select_list(items: &[BString], start: u32, columns: usize, lines: usize) 
 	let ct = items.len();
 	let mut longest = items.iter().map(|i| i.len()).max().unwrap_or(0).max(1) + 1;
 	let mut t0 = ct;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if t0 == 0 {
 			return Some(());
 		}
@@ -1106,12 +1107,12 @@ fn zsh_select_list(items: &[BString], start: u32, columns: usize, lines: usize) 
 	let start = start as usize;
 	let mut out = Vec::new();
 	let mut t1 = start;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(t1 != colsz && t1 - start < lines.saturating_sub(2)) {
 			return Some(());
 		}
 		let mut ap = t1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let n = ap + 1;
 			let before = out.len();
 			out.extend_from_slice(n.to_string().as_bytes());

@@ -1,5 +1,5 @@
 /**
- * Protocol handler for `git://` URLs backed by `@oh-my-pi/pi-natives/vcs`.
+ * Protocol handler for `git://` URLs backed by `@swcstudio/continuum-natives/vcs`.
  *
  * URL shapes:
  * - `git://` — compact overview: HEAD state, working tree summary, local branches (capped at 20), worktrees, tags, and recent commits.
@@ -25,9 +25,9 @@ import {
 	type VcsNumstatEntry,
 	type VcsStatusOptions,
 	VcsTreeNodeKind,
-} from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { formatBytes, spillUrl } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-natives";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { formatBytes, spillUrl } from "@swcstudio/continuum-utils";
 import { parsePositiveDecimalInt } from "../tools/gh-common";
 import { decodeUtf8Text } from "../tools/read-format";
 import { saveOutputArtifact } from "../tools/streaming-output";
@@ -43,7 +43,7 @@ import type {
 	SchemeSpec,
 	UrlCompletion,
 } from "./types";
-import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, eachAsync, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const FULL_SHA_RE = /^[0-9a-f]{40}$/i;
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";

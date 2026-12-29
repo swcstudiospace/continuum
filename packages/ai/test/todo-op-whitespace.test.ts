@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { Tool } from "@oh-my-pi/pi-ai/types";
-import { validateToolArguments } from "@oh-my-pi/pi-ai/utils/validation";
+import { type } from "@swcstudio/continuum-schema";
+import type { Tool } from "@swcstudio/continuum-ai/types";
+import { validateToolArguments } from "@swcstudio/continuum-ai/utils/validation";
 
 function check(
 	name: string,

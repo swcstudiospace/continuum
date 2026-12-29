@@ -3,20 +3,20 @@
  * when it ends, and the reply is saved on the session as a usage entry attached to the step.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, type Mock, vi } from "bun:test";
-import * as ai from "@oh-my-pi/pi-ai";
-import type { AssistantMessage, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings, settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
-import { cfgDisplayStepSummaries, cfgDisplayUsageItems } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { USAGE_ITEMS } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/usage-row";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { SecretObfuscator } from "@oh-my-pi/pi-coding-agent/secrets/obfuscator";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { RequestMonitor } from "@oh-my-pi/pi-coding-agent/session/request-trace";
-import { STEP_SUMMARY_MARKER } from "@oh-my-pi/pi-coding-agent/utils/caption";
-import * as runStatus from "@oh-my-pi/pi-coding-agent/utils/run-status";
-import * as terminalSession from "@oh-my-pi/pi-tui/driver/session";
+import * as ai from "@swcstudio/continuum-ai";
+import type { AssistantMessage, ToolResultMessage } from "@swcstudio/continuum-ai";
+import type { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings, settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EventController } from "@swcstudio/continuum-coding-agent/modes/controllers/event-controller";
+import { cfgDisplayStepSummaries, cfgDisplayUsageItems } from "@swcstudio/continuum-coding-agent/modes/settings";
+import { USAGE_ITEMS } from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/usage-row";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { SecretObfuscator } from "@swcstudio/continuum-coding-agent/secrets/obfuscator";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { RequestMonitor } from "@swcstudio/continuum-coding-agent/session/request-trace";
+import { STEP_SUMMARY_MARKER } from "@swcstudio/continuum-coding-agent/utils/caption";
+import * as runStatus from "@swcstudio/continuum-coding-agent/utils/run-status";
+import * as terminalSession from "@swcstudio/continuum-tui/driver/session";
 import { initTheme } from "../../../src/ui/theme/service";
 import {
 	type ContextOverrides,

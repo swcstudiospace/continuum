@@ -206,7 +206,7 @@ fn reverse_lines(
 	// `window[..end]` is not written yet; separators are searched in `window[..limit]`.
 	let mut end = window.len();
 	let mut limit = end;
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, TacError> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, TacError> {
 		if let Some(i) = finder.rfind(&window[..limit]) {
 			let line_start = if before { i } else { i + separator.len() };
 			out.write_all(&window[line_start..end]).map_err(TacError::Write)?;
@@ -245,7 +245,7 @@ fn translate_regex_flavor(bytes: &[u8]) -> String {
 	let mut prev_was_backslash = false;
 	let mut last_byte: Option<u8> = None;
 
-	omp_continuum::unfold(|| match bytes.get(i) {
+	continuum_kernel::unfold(|| match bytes.get(i) {
 		Some(byte) => {
 		let is_escaped = prev_was_backslash;
 		prev_was_backslash = false;
@@ -342,7 +342,7 @@ fn tac(
 		None
 	};
 
-	let _ = omp_continuum::try_each(IntoIterator::into_iter(filenames), |filename| -> Result<std::ops::ControlFlow<_>, TacError> {
+	let _ = continuum_kernel::try_each(IntoIterator::into_iter(filenames), |filename| -> Result<std::ops::ControlFlow<_>, TacError> {
 		if host.is_cancelled() {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}

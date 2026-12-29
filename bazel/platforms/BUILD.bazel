@@ -1,4 +1,4 @@
-# One platform per shipped pi_natives addon. linux platforms inherit the zig
+# One platform per shipped continuum_natives addon. linux platforms inherit the zig
 # libc-aware platforms so cc toolchain resolution pins glibc 2.17 (the shipped
 # portability floor) or musl; x86_64 platforms get -Ctarget-cpu=x86-64-v2 via
 # //crates/natives. darwin resolves against //bazel/toolchains/darwin on

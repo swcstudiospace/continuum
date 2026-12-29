@@ -7,39 +7,50 @@
  * compaction item as replacement history.
  */
 
-import { forAwait, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum";
-import type { Api, CodexCompactionContext, FetchImpl, Model, ProviderSessionState } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { createOpenAICodexCompactionRequestContext } from "@oh-my-pi/pi-ai/providers/openai-codex-compaction";
+import { forAwait, unfold, unfoldAsync } from "@swcstudio/continuum-kernel";
+import type { Api, CodexCompactionContext, FetchImpl, Model, ProviderSessionState } from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { createOpenAICodexCompactionRequestContext } from "@swcstudio/continuum-ai/providers/openai-codex-compaction";
 import {
 	applyCodexResponsesLiteShape,
 	moveCodexInstructionsToInput,
 	resolveCodexResponsesLite,
 	withCodexRoutingFieldsFirst,
-} from "@oh-my-pi/pi-ai/providers/openai-codex/request-transformer";
+} from "@swcstudio/continuum-ai/providers/openai-codex/request-transformer";
 import type {
 	OpenAICodexCompactionBody,
 	OpenAICodexCompatibilityMetadata,
-} from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
+} from "@swcstudio/continuum-ai/providers/openai-codex-responses";
 import {
 	getOpenAIPromptCacheKey,
 	getOpenAIResponsesRoutingSessionId,
 	parseAzureDeploymentNameMap,
 	resolveOpenAIRequestSetup,
-} from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { openOpenAIResponsesCompactionEventStream } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { ResponsesWebSocketTransportError } from "@oh-my-pi/pi-ai/providers/responses-websocket-connection";
+} from "@swcstudio/continuum-ai/providers/openai-shared";
+import { openOpenAIResponsesCompactionEventStream } from "@swcstudio/continuum-ai/providers/openai-responses";
+import { ResponsesWebSocketTransportError } from "@swcstudio/continuum-ai/providers/responses-websocket-connection";
 import {
 	extendOpenAIWirePrefix,
 	freezeOpenAIWirePrefix,
 	type OpenAIWirePrefix,
-} from "@oh-my-pi/pi-ai/providers/openai-wire-prefix";
-import { captureOpenAIHttpError } from "@oh-my-pi/pi-ai/utils/openai-http";
-import { withResolvedHeaders } from "@oh-my-pi/pi-ai/utils/model-headers";
-import type { CatalogPolicyInputs } from "@oh-my-pi/pi-catalog/types";
-import { isBedrockOpenAIUrl } from "@oh-my-pi/pi-catalog/hosts";
-import { applyCodexRequestHeaders, CODEX_BASE_URL, OPENAI_HEADER_VALUES } from "@oh-my-pi/pi-catalog/wire/codex";
-import { $env, isUnexpectedSocketCloseMessage, logger, ptree, stringifyJson, toError } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/providers/openai-wire-prefix";
+import { captureOpenAIHttpError } from "@swcstudio/continuum-ai/utils/openai-http";
+import { withResolvedHeaders } from "@swcstudio/continuum-ai/utils/model-headers";
+import type { CatalogPolicyInputs } from "@swcstudio/continuum-catalog/types";
+import { isBedrockOpenAIUrl } from "@swcstudio/continuum-catalog/hosts";
+import {
+	applyCodexRequestHeaders,
+	CODEX_BASE_URL,
+	OPENAI_HEADER_VALUES,
+} from "@swcstudio/continuum-catalog/wire/codex";
+import {
+	$env,
+	isUnexpectedSocketCloseMessage,
+	logger,
+	ptree,
+	stringifyJson,
+	toError,
+} from "@swcstudio/continuum-utils";
 import { appendAzureApiVersion, resolveAzureOpenAiBaseUrl } from "./azure-openai-endpoint";
 import { prepareBedrockCompactionRequest } from "./bedrock";
 
@@ -368,7 +379,7 @@ export async function requestCompactionV2Streaming(
 	if (isCodexResponses && !shouldUseCodexProviderTransport(model)) {
 		// Metadata generation is request work; importing compaction policy must not load the Codex transport.
 		const { createOpenAICodexCompatibilityMetadata } =
-			await import("@oh-my-pi/pi-ai/providers/openai-codex-responses");
+			await import("@swcstudio/continuum-ai/providers/openai-codex-responses");
 		codexMetadata = createOpenAICodexCompatibilityMetadata({
 			sessionId: request.sessionId,
 			cacheAffinitySessionId: request.cacheAffinitySessionId,
@@ -440,7 +451,8 @@ async function attemptCompactionV2Streaming(
 
 	if (shouldUseCodexProviderTransport(model)) {
 		// The native transport is only needed when sending a Codex compaction request.
-		const { openCodexCompactionEventStream } = await import("@oh-my-pi/pi-ai/providers/openai-codex-responses");
+		const { openCodexCompactionEventStream } =
+			await import("@swcstudio/continuum-ai/providers/openai-codex-responses");
 		const eventStream = await openCodexCompactionEventStream(model, body, {
 			apiKey,
 			signal,
@@ -855,7 +867,7 @@ export function buildCompactionV2ReplacementHistory(
 }
 
 function isRetainedUserMessageForCompactionV2(item: Record<string, unknown>): boolean {
-	// Responses input messages may omit `type`: omp serializes turns as
+	// Responses input messages may omit `type`: continuum serializes turns as
 	// `{ role, content }`, which the API reads as `type: "message"`.
 	const isMessage = item.type === "message" || (item.type === undefined && typeof item.role === "string");
 	return isMessage && item.role === "user" && !isContextualUserMessage(item);

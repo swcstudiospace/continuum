@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { Agent, type AgentMessage, type AgentTool } from "@oh-my-pi/pi-agent-core";
-import { createMockModel, type MockHandler, type MockModel } from "@oh-my-pi/pi-ai/providers/mock";
+import { Agent, type AgentMessage, type AgentTool } from "@swcstudio/continuum-agent-core";
+import { createMockModel, type MockHandler, type MockModel } from "@swcstudio/continuum-ai/providers/mock";
 import {
 	AsyncJobManager,
 	compileNotifyPattern,
@@ -9,22 +9,25 @@ import {
 	NOTIFY_MAX_LINES,
 	type NotifyBatch,
 	OutputNotifier,
-} from "@oh-my-pi/pi-coding-agent/async";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { TextTap } from "@oh-my-pi/pi-coding-agent/job-widgets/text-tap";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { type AsyncNotifyEntry, buildAsyncNotifyBatchMessage } from "@oh-my-pi/pi-coding-agent/session/async-notify";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { type CustomMessage, convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { AsyncNotifyDetails } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { BashTool } from "@oh-my-pi/pi-coding-agent/tools/bash";
-import { WaitTool } from "@oh-my-pi/pi-coding-agent/tools/wait";
+} from "@swcstudio/continuum-coding-agent/async";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { TextTap } from "@swcstudio/continuum-coding-agent/job-widgets/text-tap";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import {
+	type AsyncNotifyEntry,
+	buildAsyncNotifyBatchMessage,
+} from "@swcstudio/continuum-coding-agent/session/async-notify";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { type CustomMessage, convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import type { AsyncNotifyDetails } from "@swcstudio/continuum-coding-agent/session/transcript/messages";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { BashTool } from "@swcstudio/continuum-coding-agent/tools/bash";
+import { WaitTool } from "@swcstudio/continuum-coding-agent/tools/wait";
 import "../src/ui/styles/messages";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { printRows } from "../src/ui/print-rows";
 import { AsyncNotify } from "../src/ui/transcript/messages/async-cards";
 import { until } from "./helpers/fake-clock";

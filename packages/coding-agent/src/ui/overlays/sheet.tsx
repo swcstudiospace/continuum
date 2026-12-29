@@ -1,6 +1,6 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /** Sheets: Tern draws a screen inside its own titled, sized, anchored `overlay`; terminal rows draw the screen bare. */
-import { type Accessor, type JSX, type JSXNode, nativeRendering, type UiNode } from "@oh-my-pi/pi-tui";
+import { type Accessor, type JSX, type JSXNode, nativeRendering, type UiNode } from "@swcstudio/continuum-tui";
 import type { OverlayHandle, OverlayOptions } from "../shell/overlays";
 import type { Shell } from "../shell/shell";
 

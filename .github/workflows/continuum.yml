@@ -1,7 +1,6 @@
 # CI for swcstudiospace/continuum. Upstream's ci.yml, nix.yml, stale.yml and
-# bun-cache-warm.yml stay unchanged (so upstream merges are clean) and are
-# disabled in this repository: their main-branch jobs need upstream's runners
-# and publish to upstream's registries.
+# bun-cache-warm.yml are renamed with the rest of the tree and stay disabled in
+# this repository: their main-branch jobs need upstream's runners.
 name: Continuum CI
 
 on:
@@ -232,10 +231,10 @@ jobs:
            run: bun scripts/stamp-native-version.ts packages/natives/native/*.node
          - name: Install project-local TUI debug tool dependencies
            if: matrix.bucket.script == 'ci:test:ts:native'
-           run: bun install --cwd .omp/tools --frozen-lockfile
+           run: bun install --cwd .continuum/tools --frozen-lockfile
          - name: Run the bucket
            env:
-              OMP_TEST_CONCURRENCY: "4"
-              OMP_TEST_SHARD: ${{ matrix.bucket.shard }}
+              CONTINUUM_TEST_CONCURRENCY: "4"
+              CONTINUUM_TEST_SHARD: ${{ matrix.bucket.shard }}
               SCRIPT: ${{ matrix.bucket.script }}
            run: bun run "$SCRIPT"

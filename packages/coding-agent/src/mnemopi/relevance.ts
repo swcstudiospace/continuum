@@ -1,9 +1,9 @@
-import { type AnswerFor, type ChoiceQuestion, judgeQuestions, renderQuestion } from "@oh-my-pi/pi-ai";
+import { type AnswerFor, type ChoiceQuestion, judgeQuestions, renderQuestion } from "@swcstudio/continuum-ai";
 import { stripRetentionProtocolMarkers } from "../hindsight/content";
 import type { ChainJudge } from "../judgment";
 import questionFile from "../prompts/judge/memory-relevance.json" with { type: "json" };
 import guidance from "./relevance-guide.md" with { type: "text" };
-import { BREAK, each, firstAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, firstAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const QUESTION = judgeQuestions(questionFile).relevance;
 

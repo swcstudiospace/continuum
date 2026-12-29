@@ -7,11 +7,11 @@
  * `play`, `pause`, `step`, `reset`, `live`, `seek:3`, `speed:2`,
  * `select:<node>`, `expand:<node>`).
  */
-import { batch, type Signal, signal } from "@oh-my-pi/pi-tui";
-import type { ShellTrace, ShellVizPreferences } from "@oh-my-pi/pi-wire";
+import { batch, type Signal, signal } from "@swcstudio/continuum-tui";
+import type { ShellTrace, ShellVizPreferences } from "@swcstudio/continuum-wire";
 import { defaultShellVizPreferences } from "../../tools/shell-viz";
 import { applyShellVizAction } from "../apps/shell-visualizer/model";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** How often a playing replay advances its cursor. */
 const REPLAY_TICK_MS = 80;

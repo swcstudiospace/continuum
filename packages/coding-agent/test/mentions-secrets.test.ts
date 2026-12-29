@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
-import { CredentialCipher } from "@oh-my-pi/pi-ai/auth/credential-cipher";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { CredentialCipher } from "@swcstudio/continuum-ai/auth/credential-cipher";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { parseMentionQuery, SecretsMentionSource } from "../src/autocomplete/mentions";
 import { createPromptActionAutocompleteProvider } from "../src/autocomplete/prompt-actions";
 import { KeybindingsManager } from "../src/config/keybindings/keybindings";
@@ -10,7 +10,7 @@ const scope = "@s:";
 const noAction = () => {};
 
 test("lists only saved IDs and refreshes the secret scope after a rename", async () => {
-	using directory = TempDir.createSync("omp-mentions-secrets-");
+	using directory = TempDir.createSync("continuum-mentions-secrets-");
 	const cipher = new CredentialCipher(Buffer.alloc(32, 1));
 	const opened = spyOn(cipher, "open");
 	const store = await UserSecretStore.open(directory.path(), { cipher });

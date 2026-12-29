@@ -4,12 +4,12 @@ import {
 	type Dialect,
 	encodeInbandToolHistory,
 	getDialectDefinition,
-} from "@oh-my-pi/pi-ai/dialect";
-import { messageContentText } from "@oh-my-pi/pi-ai/dialect/rendering";
-import { wrapInbandToolStream } from "@oh-my-pi/pi-ai/dialect/owned-stream";
-import type { Api, AssistantMessage, Context, Model, ModelSpec, Tool, ToolCall } from "@oh-my-pi/pi-ai/types";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { MarkupHealingScanner } from "@oh-my-pi/pi-ai/utils/stream-markup-healing";
+} from "@swcstudio/continuum-ai/dialect";
+import { messageContentText } from "@swcstudio/continuum-ai/dialect/rendering";
+import { wrapInbandToolStream } from "@swcstudio/continuum-ai/dialect/owned-stream";
+import type { Api, AssistantMessage, Context, Model, ModelSpec, Tool, ToolCall } from "@swcstudio/continuum-ai/types";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { MarkupHealingScanner } from "@swcstudio/continuum-ai/utils/stream-markup-healing";
 import {
 	defuseInbandMessages,
 	defuseToolMarkup,
@@ -17,9 +17,9 @@ import {
 	restoreReplyText,
 	restoreToolMarkup,
 	withDefusedToolMarkup,
-} from "@oh-my-pi/pi-ai/utils/tool-markup-defuse";
-import { validateToolArguments } from "@oh-my-pi/pi-ai/utils/validation";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+} from "@swcstudio/continuum-ai/utils/tool-markup-defuse";
+import { validateToolArguments } from "@swcstudio/continuum-ai/utils/validation";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import { assistant } from "./helpers/uai5";
 
 const toolResult = (text: string, id = "call_read"): Context["messages"][number] => ({

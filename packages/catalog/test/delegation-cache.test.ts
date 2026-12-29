@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import * as cascade from "@oh-my-pi/pi-catalog/compat/cascade";
-import { resolveDelegationBias } from "@oh-my-pi/pi-catalog/compat/delegation";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import * as cascade from "@swcstudio/continuum-catalog/compat/cascade";
+import { resolveDelegationBias } from "@swcstudio/continuum-catalog/compat/delegation";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { spec } from "./helpers/ucatalog2";
 
 const openAiModel = (id: string) => buildModel(spec("openai-responses", "openai", id, { reasoning: true }));

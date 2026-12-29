@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as vm from "node:vm";
 import { collectModuleSourceSpecifiers, stripTypeScriptSyntax } from "./rewrite-imports";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 interface LocalModuleEntry {
 	version: number;
@@ -123,7 +123,7 @@ export class LocalModuleLoader {
 		const version = this.#moduleVersions.get(modulePath) ?? 1;
 		this.#moduleVersions.set(modulePath, version);
 		const fileUrl = pathToFileURL(modulePath).href;
-		const identifier = `${fileUrl}?omp-session=${this.#sessionTag}&v=${version}`;
+		const identifier = `${fileUrl}?continuum-session=${this.#sessionTag}&v=${version}`;
 		const wrappedSource = buildModuleSource(stripped, modulePath);
 		const module = new vm.SourceTextModule(wrappedSource, {
 			context: this.#context,
@@ -371,7 +371,7 @@ function buildRequire(fromPath: string, packageRoot: string | undefined): NodeJS
 function buildModuleSource(source: string, modulePath: string): string {
 	const moduleDir = path.dirname(modulePath);
 	return [
-		`const require = globalThis.__omp_get_require__(${JSON.stringify(pathToFileURL(modulePath).href)});`,
+		`const require = globalThis.__continuum_get_require__(${JSON.stringify(pathToFileURL(modulePath).href)});`,
 		`const __filename = ${JSON.stringify(modulePath)};`,
 		`const __dirname = ${JSON.stringify(moduleDir)};`,
 		source,

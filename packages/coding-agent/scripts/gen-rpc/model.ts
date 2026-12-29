@@ -2,11 +2,11 @@
  * Normalizes the RPC wire bundle (JSON Schema 2020-12 + `x-rpc`) into a small
  * type model shared by every language emitter.
  *
- * Emitters read only the bundle, never the omptype source, so the bundle is
+ * Emitters read only the bundle, never the continuum-schema source, so the bundle is
  * proven sufficient for generators written in other languages.
  */
 import type { RpcWireBundle, RpcWireCommand } from "../../src/modes/rpc/wire";
-import { type Returned, BREAK, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** A wire type reference or inline shape. */
 export type WireType =

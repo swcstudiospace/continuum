@@ -1,6 +1,6 @@
-import { type NarrowContext, type } from "@oh-my-pi/omptype";
-import { AXES } from "@oh-my-pi/pi-catalog/compat/axes";
-import { STANDARD_EFFORTS, THINKING_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
+import { type NarrowContext, type } from "@swcstudio/continuum-schema";
+import { AXES } from "@swcstudio/continuum-catalog/compat/axes";
+import { STANDARD_EFFORTS, THINKING_EFFORTS } from "@swcstudio/continuum-catalog/effort";
 import {
 	MODEL_KINDS,
 	MODEL_TOKENIZERS,
@@ -8,14 +8,14 @@ import {
 	type OpenAIReasoningFormat,
 	RUNNER_API_KINDS,
 	SPEECH_FORMATS,
-} from "@oh-my-pi/pi-catalog/types";
-import { once } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/types";
+import { once } from "@swcstudio/continuum-utils";
 import {
 	isConfigurableFrameSize,
 	MAX_CONFIGURED_FRAME_SIZE,
 	MIN_CONFIGURED_FRAME_SIZE,
 	SHAPE_VARIANT_NAMES,
-} from "@oh-my-pi/snapcompact";
+} from "@swcstudio/continuum-snapcompact";
 import { PROVIDER_ENDPOINT_TYPES } from "./provider-endpoint-type";
 
 /** String vocabulary a catalog axis declares; `T` is the catalog type over that vocabulary. */
@@ -478,10 +478,10 @@ export const getModelsConfigSchemaBundle = once(() => {
 		 */
 		"requestMetadata?": { "[string]": "string" },
 		/**
-		 * Streaming transport override. When set to `"pi-native"`, omp dispatches
+		 * Streaming transport override. When set to `"pi-native"`, continuum dispatches
 		 * every model under this provider via the auth-gateway's
 		 * `POST /v1/pi/stream` endpoint instead of the per-provider SDK. The
-		 * provider's `baseUrl` must point at a compatible `omp auth-gateway`
+		 * provider's `baseUrl` must point at a compatible `continuum auth-gateway`
 		 * and `apiKey` must carry the gateway bearer. The provider's model list
 		 * comes from the gateway's `GET /v1/pi/models`.
 		 */

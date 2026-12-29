@@ -147,7 +147,7 @@ fn resolve_block(
 	// exactly where its first statement does, so adopting it would swallow
 	// every following sibling statement.
 	let mut node = leaf;
-	omp_continuum::unfold(|| match node.parent() {
+	continuum_kernel::unfold(|| match node.parent() {
 		Some(parent) => {
 			if parent.id() == root.id() {
 				return Some(());
@@ -212,7 +212,7 @@ fn block_end(node: Node<'_>, code: &str) -> Option<(u32, usize)> {
 	}
 	if is_first_outer_attribute(node) {
 		let mut next = node.next_named_sibling();
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match next {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match next {
 			Some(sibling) => {
 				if sibling.has_error() {
 					return Some(std::ops::ControlFlow::Break(None));
@@ -254,7 +254,7 @@ fn is_doc_comment(node: Node<'_>, code: &str) -> bool {
 fn is_first_doc_comment(node: Node<'_>, code: &str) -> bool {
 	let mut below = node;
 	let mut prev = node.prev_named_sibling();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match prev {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match prev {
 		Some(sibling) => {
 			if !sibling.is_extra() || node_content_end_line(sibling) + 1 < node_start_line(below) {
 				return Some(std::ops::ControlFlow::Break(true));
@@ -280,7 +280,7 @@ fn is_first_doc_comment(node: Node<'_>, code: &str) -> bool {
 fn documented_item_end(node: Node<'_>) -> Option<(u32, usize)> {
 	let mut above = node;
 	let mut next = node.next_named_sibling();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match next {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match next {
 		Some(sibling) => {
 			if node_start_line(sibling) > node_content_end_line(above) + 1 {
 				return Some(std::ops::ControlFlow::Continue(()));
@@ -317,7 +317,7 @@ fn is_outer_attribute(node: Node<'_>) -> bool {
 /// (an earlier item, an inner attribute, the container's opening line) does.
 fn is_first_outer_attribute(node: Node<'_>) -> bool {
 	let mut prev = node.prev_named_sibling();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match prev {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match prev {
 		Some(sibling) => {
 			if is_outer_attribute(sibling) {
 				return Some(std::ops::ControlFlow::Break(false));
@@ -373,7 +373,7 @@ fn is_statement_sequence(parent: Node<'_>, node: Node<'_>) -> bool {
 	let end_row = node.end_position().row;
 	let mut next = node.next_named_sibling();
 	let mut skipped_extra = false;
-	omp_continuum::unfold(|| match next.filter(|s| s.is_extra()) {
+	continuum_kernel::unfold(|| match next.filter(|s| s.is_extra()) {
 		Some(sibling) => {
 			skipped_extra = true;
 			next = sibling.next_named_sibling();
@@ -490,7 +490,7 @@ fn collect_boundaries(cursor: &mut TreeCursor<'_>, merged: &[LineRange], out: &m
 		}
 	}
 	if cursor.goto_first_child() {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			collect_boundaries(cursor, merged, out);
 			if !cursor.goto_next_sibling() {
 				return Some(());
@@ -609,7 +609,7 @@ pub fn node_chain_at(options: BlockRangeOptions) -> Result<Option<Vec<NodeSpan>>
 	};
 	let mut chain = Vec::new();
 	let mut node = Some(leaf);
-	omp_continuum::unfold(|| match node {
+	continuum_kernel::unfold(|| match node {
 		Some(current) => {
 			if current.id() == root.id() {
 				return Some(());
@@ -1506,10 +1506,15 @@ mod tests {
 	/// instead of one directory, skipping anything over 64 KiB.
 	async fn repo_files(byte_budget: Option<usize>) -> Vec<PathBuf> {
 		let root = Path::new("../..").canonicalize().expect("repository root");
-		let opts = omp_xfs::walk::Options { gitignore: true, skip_git: true, ..Default::default() };
-		let walked =
-			omp_xfs::walk::collect(&omp_xfs::Fs::native(), &root, &opts, false, |_, entry| {
-				let wanted = entry.file_type == omp_xfs::FileType::File
+		let opts =
+			continuum_xfs::walk::Options { gitignore: true, skip_git: true, ..Default::default() };
+		let walked = continuum_xfs::walk::collect(
+			&continuum_xfs::Fs::native(),
+			&root,
+			&opts,
+			false,
+			|_, entry| {
+				let wanted = entry.file_type == continuum_xfs::FileType::File
 					&& matches!(
 						entry
 							.rel_path()
@@ -1518,13 +1523,14 @@ mod tests {
 						Some("ts" | "py" | "rs")
 					);
 				if wanted {
-					omp_xfs::walk::Action::Continue
+					continuum_xfs::walk::Action::Continue
 				} else {
-					omp_xfs::walk::Action::Skip
+					continuum_xfs::walk::Action::Skip
 				}
-			})
-			.await
-			.expect("repository should walk");
+			},
+		)
+		.await
+		.expect("repository should walk");
 		let mut files: Vec<PathBuf> = walked
 			.iter()
 			.map(|entry| root.join(entry.rel_path()))
@@ -1590,7 +1596,7 @@ mod tests {
 	}
 
 	#[tokio::test(flavor = "multi_thread")]
-	#[ignore = "full repository sweep; run with `cargo nextest run --release -p omp-ast \
+	#[ignore = "full repository sweep; run with `cargo nextest run --release -p continuum-ast \
 	            --run-ignored ignored-only`"]
 	async fn pruned_walk_matches_unpruned_on_full_repo_corpus() {
 		let files = repo_files(None).await;

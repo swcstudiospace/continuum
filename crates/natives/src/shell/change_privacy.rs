@@ -5,8 +5,8 @@ use std::{
 	path::{Component, Path, PathBuf},
 };
 
+use continuum_vfs::{canonical_host_path, change_path};
 use napi_derive::napi;
-use omp_vfs::{canonical_host_path, change_path};
 
 /// Host storage excluded from automatic shell and eval snapshots, including
 /// relocated session files.
@@ -178,7 +178,7 @@ fn aliases(mut path: PathBuf, mut visit: impl FnMut(&Path) -> bool) -> bool {
 			}
 			let mut prefix = PathBuf::new();
 			let mut parts = path.components();
-			let next = omp_continuum::unfold(|| {
+			let next = continuum_kernel::unfold(|| {
 				let Some(part) = parts.next() else {
 					return Some(None);
 				};

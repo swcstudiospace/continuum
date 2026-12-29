@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "bun:test";
-import { type BedrockOptions, streamBedrock } from "@oh-my-pi/pi-ai/providers/amazon-bedrock";
-import { completeSimple } from "@oh-my-pi/pi-ai/stream";
-import type { FetchImpl, Model, SimpleStreamOptions } from "@oh-my-pi/pi-ai/types";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { type BedrockOptions, streamBedrock } from "@swcstudio/continuum-ai/providers/amazon-bedrock";
+import { completeSimple } from "@swcstudio/continuum-ai/stream";
+import type { FetchImpl, Model, SimpleStreamOptions } from "@swcstudio/continuum-ai/types";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { withEnv } from "./helpers";
 import {
 	BEDROCK_TEST_CONTEXT,
@@ -234,9 +234,9 @@ async function withFakeTimers(fn: () => Promise<void>): Promise<void> {
 	try {
 		await withEnv(
 			{
-				PI_STREAM_IDLE_TIMEOUT_MS: undefined,
-				PI_OPENAI_STREAM_IDLE_TIMEOUT_MS: undefined,
-				PI_STREAM_FIRST_EVENT_TIMEOUT_MS: undefined,
+				CONTINUUM_STREAM_IDLE_TIMEOUT_MS: undefined,
+				CONTINUUM_OPENAI_STREAM_IDLE_TIMEOUT_MS: undefined,
+				CONTINUUM_STREAM_FIRST_EVENT_TIMEOUT_MS: undefined,
 			},
 			fn,
 		);
@@ -591,7 +591,7 @@ describe("Bedrock native compaction transport", () => {
 			// Ordinary Converse turns keep the global pre-header default, not the model idle window.
 			await expectTimeout({}, 900_000);
 			await expectTimeout({ anthropicCompaction: {}, streamIdleTimeoutMs: 1_500_000 }, 1_500_000);
-			await withEnv({ PI_STREAM_FIRST_EVENT_TIMEOUT_MS: "5" }, async () => {
+			await withEnv({ CONTINUUM_STREAM_FIRST_EVENT_TIMEOUT_MS: "5" }, async () => {
 				await expectTimeout(
 					{ anthropicCompaction: {}, streamIdleTimeoutMs: 1_500_000, streamFirstEventTimeoutMs: 20 },
 					20,

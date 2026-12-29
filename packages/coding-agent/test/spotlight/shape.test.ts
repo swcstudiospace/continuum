@@ -4,7 +4,7 @@ import {
 	MIN_SAVED_TOKENS,
 	newShapeState,
 	shapeResult,
-} from "@oh-my-pi/pi-coding-agent/spotlight/shape/index";
+} from "@swcstudio/continuum-coding-agent/spotlight/shape/index";
 import type {
 	CallContext,
 	Scorer,
@@ -13,10 +13,10 @@ import type {
 	ShapeInput,
 	ShapeOutcome,
 	ShapeSink,
-} from "@oh-my-pi/pi-coding-agent/spotlight/types";
-import type { ShapeState } from "@oh-my-pi/pi-coding-agent/spotlight/shape/state";
-import { rankPartAt, reasonShows } from "@oh-my-pi/pi-coding-agent/tools/details/spotlight";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/spotlight/types";
+import type { ShapeState } from "@swcstudio/continuum-coding-agent/spotlight/shape/state";
+import { rankPartAt, reasonShows } from "@swcstudio/continuum-coding-agent/tools/details/spotlight";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 function context(over: Partial<CallContext> = {}): CallContext {
 	return { task: "Fix the service.", said: "", intent: "", commands: [], source: "", ...over };
@@ -876,7 +876,7 @@ describe("spotlight shaping", () => {
 				(_, i) => `- Step ${i + 1}: the marker at line ${i * 7} named its read, and the follow-up returned it.`,
 			).join("\n");
 		const run = (input: ShapeInput) => shape(input, { rank: 0.2 });
-		const agentRun = 'PI_X=1 bun src/cli.ts -p "$(cat probe.md)"';
+		const agentRun = 'CONTINUUM_X=1 bun src/cli.ts -p "$(cat probe.md)"';
 
 		for (const input of [
 			{ tool: "wait", command: "wait", text: report(80), cwd: "/nonexistent" },

@@ -22,7 +22,7 @@ async fn external_exit_status_uses_the_low_byte() {
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread")]
 async fn every_spawned_program_is_the_oom_killers_first_pick() {
-	omp_builtins::oom::enable();
+	continuum_builtins::oom::enable();
 	let reports = [
 		"/bin/cat /proc/self/oom_score_adj",
 		"/bin/sh -c '/bin/cat /proc/self/oom_score_adj'",
@@ -274,7 +274,7 @@ async fn pidwait_returns_after_the_matching_process_exits() {
 	// the child without a wall-clock race.
 	// `-e` prints the kernel command name, which on macOS is the resolved
 	// executable rather than the symlink name `-x` matches.
-	let command_name = omp_builtins::ProcInfo::all()
+	let command_name = continuum_builtins::ProcInfo::all()
 		.into_iter()
 		.find(|process| process.pid() == pid)
 		.expect("waited process info")
@@ -882,7 +882,7 @@ async fn kill_builtin_signals_group_when_marker_precedes_negative_pid() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn kill_builtin_signals_every_process_in_a_jobspec_pipeline() {
-	const MARKER: &str = "PI_SHELL_TEST_KILL_JOBSPEC_PIPELINE";
+	const MARKER: &str = "CONTINUUM_SHELL_TEST_KILL_JOBSPEC_PIPELINE";
 	if std::env::var_os(MARKER).is_none() {
 		run_isolated_kill_test(
 			"shell::tests::process_control::kill_builtin_signals_every_process_in_a_jobspec_pipeline",
@@ -967,7 +967,7 @@ async fn kill_builtin_signals_every_process_in_a_jobspec_pipeline() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn stopped_later_pipeline_stage_finishes_once_continued() {
-	const MARKER: &str = "PI_SHELL_TEST_STOPPED_LATER_STAGE";
+	const MARKER: &str = "CONTINUUM_SHELL_TEST_STOPPED_LATER_STAGE";
 	if std::env::var_os(MARKER).is_none() {
 		run_isolated_kill_test(
 			"shell::tests::process_control::stopped_later_pipeline_stage_finishes_once_continued",
@@ -1011,7 +1011,7 @@ async fn stopped_later_pipeline_stage_finishes_once_continued() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn stopped_interactive_job_stops_every_pipeline_stage() {
-	const MARKER: &str = "PI_SHELL_TEST_STOPPED_INTERACTIVE_JOB";
+	const MARKER: &str = "CONTINUUM_SHELL_TEST_STOPPED_INTERACTIVE_JOB";
 	if std::env::var_os(MARKER).is_none() {
 		run_isolated_kill_test(
 			"shell::tests::process_control::stopped_interactive_job_stops_every_pipeline_stage",
@@ -1071,7 +1071,7 @@ async fn stopped_interactive_job_stops_every_pipeline_stage() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn resumed_pipeline_drains_every_selected_stop_report() {
-	const MARKER: &str = "PI_SHELL_TEST_DRAINED_STOP_REPORTS";
+	const MARKER: &str = "CONTINUUM_SHELL_TEST_DRAINED_STOP_REPORTS";
 	if std::env::var_os(MARKER).is_none() {
 		run_isolated_kill_test(
 			"shell::tests::process_control::resumed_pipeline_drains_every_selected_stop_report",
@@ -1183,7 +1183,7 @@ async fn resumed_pipeline_drains_every_selected_stop_report() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn wait_reports_a_stop_that_precedes_the_wait() {
-	const MARKER: &str = "PI_SHELL_TEST_STOP_BEFORE_WAIT";
+	const MARKER: &str = "CONTINUUM_SHELL_TEST_STOP_BEFORE_WAIT";
 	if std::env::var_os(MARKER).is_none() {
 		run_isolated_kill_test(
 			"shell::tests::process_control::wait_reports_a_stop_that_precedes_the_wait",
@@ -1236,7 +1236,7 @@ async fn wait_reports_a_stop_that_precedes_the_wait() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn stopped_background_job_does_not_stop_foreground_process() {
-	const MARKER: &str = "PI_SHELL_TEST_STOPPED_BACKGROUND_JOB";
+	const MARKER: &str = "CONTINUUM_SHELL_TEST_STOPPED_BACKGROUND_JOB";
 	if std::env::var_os(MARKER).is_none() {
 		run_isolated_kill_test(
 			"shell::tests::process_control::stopped_background_job_does_not_stop_foreground_process",
@@ -1410,7 +1410,7 @@ async fn kill_builtin_translates_signal_names_and_numbers() {
 /// are unaffected.
 #[tokio::test(flavor = "multi_thread")]
 async fn kill_builtin_signals_only_the_shell_at_its_own_pid() {
-	const MARKER: &str = "PI_SHELL_TEST_KILL_OWN_PID";
+	const MARKER: &str = "CONTINUUM_SHELL_TEST_KILL_OWN_PID";
 	if std::env::var_os(MARKER).is_none() {
 		run_isolated_kill_test(
 			"shell::tests::process_control::kill_builtin_signals_only_the_shell_at_its_own_pid",
@@ -1438,7 +1438,7 @@ async fn kill_builtin_signals_only_the_shell_at_its_own_pid() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn kill_builtin_refuses_own_process_group() {
-	const MARKER: &str = "PI_SHELL_TEST_KILL_OWN_GROUP";
+	const MARKER: &str = "CONTINUUM_SHELL_TEST_KILL_OWN_GROUP";
 	if std::env::var_os(MARKER).is_none() {
 		run_isolated_kill_test(
 			"shell::tests::process_control::kill_builtin_refuses_own_process_group",
@@ -1498,7 +1498,7 @@ async fn kill_builtin_refuses_ancestors_but_not_unrelated_processes() {
 /// selected signal, even when that PID is requested explicitly.
 #[tokio::test(flavor = "multi_thread")]
 async fn pkill_builtin_excludes_own_pid() {
-	const MARKER: &str = "PI_SHELL_TEST_PKILL_OWN_PID";
+	const MARKER: &str = "CONTINUUM_SHELL_TEST_PKILL_OWN_PID";
 	if std::env::var_os(MARKER).is_none() {
 		run_isolated_kill_test(
 			"shell::tests::process_control::pkill_builtin_excludes_own_pid",

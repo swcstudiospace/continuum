@@ -6,10 +6,10 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import type { MCPTool } from "@oh-my-pi/pi-coding-agent/mcp/tool-bridge";
-import type { MCPHttpServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { removeSyncWithRetries } from "@oh-my-pi/pi-utils";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import type { MCPTool } from "@swcstudio/continuum-coding-agent/mcp/tool-bridge";
+import type { MCPHttpServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { removeSyncWithRetries } from "@swcstudio/continuum-utils";
 import { type FlakyHttpMcpServer, startFlakyHttpMcpServer } from "./fixtures/flaky-http-mcp";
 
 const GUARD_MS = 5_000;
@@ -31,7 +31,7 @@ describe("MCP command-backed headers", () => {
 
 	/** Connect a server whose `Authorization` header is minted by `!cat <token file>`. */
 	async function connected() {
-		workDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-mcp-command-header-"));
+		workDir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-mcp-command-header-"));
 		const tokenFile = path.join(workDir, "token");
 		let token = "Bearer token-1";
 		fs.writeFileSync(tokenFile, token);

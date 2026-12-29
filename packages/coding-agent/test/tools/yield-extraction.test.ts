@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
-import "@oh-my-pi/pi-coding-agent/tools/yield";
-import { subprocessToolRegistry } from "@oh-my-pi/pi-coding-agent/task/subprocess-tool-registry";
+import "@swcstudio/continuum-coding-agent/tools/yield";
+import { subprocessToolRegistry } from "@swcstudio/continuum-coding-agent/task/subprocess-tool-registry";
 
 const handler = subprocessToolRegistry.getHandler("yield");
 

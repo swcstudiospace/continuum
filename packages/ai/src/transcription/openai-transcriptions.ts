@@ -1,11 +1,11 @@
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
-import type { Api, FetchImpl, Model, Usage } from "@oh-my-pi/pi-catalog/types";
-import { type } from "@oh-my-pi/omptype";
+import { calculateCost } from "@swcstudio/continuum-catalog/models";
+import type { Api, FetchImpl, Model, Usage } from "@swcstudio/continuum-catalog/types";
+import { type } from "@swcstudio/continuum-schema";
 import { type ApiKey, withAuth } from "../auth-retry";
 import * as AIError from "../error";
 import { readOpenAIErrorEnvelope } from "../utils/openai-http";
 import type { TranscriptionRequest, TranscriptionResult, TranscriptionSegment, TranscriptionWord } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export interface TranscriptionOptions {
 	apiKey: ApiKey;

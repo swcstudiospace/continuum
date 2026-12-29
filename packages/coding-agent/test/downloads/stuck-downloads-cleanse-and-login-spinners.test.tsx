@@ -1,12 +1,12 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
-import { type DownloadActivity, onDownloadActivity } from "@oh-my-pi/pi-coding-agent/downloads/activity";
-import { ModelDownloadActivity } from "@oh-my-pi/pi-coding-agent/downloads/model-downloads";
-import { ModelWorkerHost } from "@oh-my-pi/pi-coding-agent/subprocess/model-worker-host";
-import { TinyTitleClient } from "@oh-my-pi/pi-coding-agent/tiny/title-client";
-import { initTheme } from "@oh-my-pi/pi-coding-agent/ui/theme/service";
-import { createRoot, resolveChildren, type UiNode } from "@oh-my-pi/pi-tui";
-import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
+import { type DownloadActivity, onDownloadActivity } from "@swcstudio/continuum-coding-agent/downloads/activity";
+import { ModelDownloadActivity } from "@swcstudio/continuum-coding-agent/downloads/model-downloads";
+import { ModelWorkerHost } from "@swcstudio/continuum-coding-agent/subprocess/model-worker-host";
+import { TinyTitleClient } from "@swcstudio/continuum-coding-agent/tiny/title-client";
+import { initTheme } from "@swcstudio/continuum-coding-agent/ui/theme/service";
+import { createRoot, resolveChildren, type UiNode } from "@swcstudio/continuum-tui";
+import { createTestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
 import { CleansePanel, CleanseRun } from "../../src/ui/overlays/panels/cleanse-panel";
 import { LoginDialog, LoginDialogState } from "../../src/ui/overlays/panels/login-dialog";
 
@@ -58,7 +58,7 @@ describe("PR 6: downloads, /cleanse, and login dialog stuck spinners", () => {
 				{ modelKey: "whisper"; status: "initiate"; name?: string }
 			>({
 				name: "stt",
-				workerArg: "__omp_worker_stt",
+				workerArg: "__continuum_worker_stt",
 				modelLabel: key => `STT ${key}`,
 				handleMessage: () => {},
 				failRequest: () => {},
@@ -144,14 +144,14 @@ describe("PR 6: downloads, /cleanse, and login dialog stuck spinners", () => {
 		);
 		const mounted = mountLoginDialog(state);
 		try {
-			// 1. Active non-problem progress renders Live (omp.login.waiting).
+			// 1. Active non-problem progress renders Live (continuum.login.waiting).
 			state.showProgress("Exchanging authorization code...");
-			expect(mounted.roles()).toContain("omp.login.waiting");
+			expect(mounted.roles()).toContain("continuum.login.waiting");
 
 			// 2. Unanswered input step stops Live spinner and switches progress row to Done.
 			void state.showManualInput("Paste code:").catch(() => {});
-			expect(mounted.roles()).not.toContain("omp.login.waiting");
-			expect(mounted.roles()).toContain("omp.login.done");
+			expect(mounted.roles()).not.toContain("continuum.login.waiting");
+			expect(mounted.roles()).toContain("continuum.login.done");
 		} finally {
 			mounted.dispose();
 		}
@@ -165,8 +165,8 @@ describe("PR 6: downloads, /cleanse, and login dialog stuck spinners", () => {
 		const mounted2 = mountLoginDialog(state2);
 		try {
 			state2.showProgress("Authentication failed: invalid token");
-			expect(mounted2.roles()).not.toContain("omp.login.waiting");
-			expect(mounted2.roles()).toContain("omp.login.done");
+			expect(mounted2.roles()).not.toContain("continuum.login.waiting");
+			expect(mounted2.roles()).toContain("continuum.login.done");
 		} finally {
 			mounted2.dispose();
 		}
@@ -181,21 +181,21 @@ describe("PR 6: downloads, /cleanse, and login dialog stuck spinners", () => {
 		const mounted = mountLoginDialog(state);
 		try {
 			state.showProgress("Exchanging authorization code...");
-			expect(mounted.roles()).toContain("omp.login.waiting");
+			expect(mounted.roles()).toContain("continuum.login.waiting");
 
 			const first = state.showManualInput("Paste code:");
-			expect(mounted.roles()).toContain("omp.login.prompt");
-			expect(mounted.roles()).not.toContain("omp.login.waiting");
+			expect(mounted.roles()).toContain("continuum.login.prompt");
+			expect(mounted.roles()).not.toContain("continuum.login.waiting");
 			state.field()?.text.set("bad-code");
 			state.submit();
 			expect(await first).toBe("bad-code");
-			expect(mounted.roles()).not.toContain("omp.login.prompt");
+			expect(mounted.roles()).not.toContain("continuum.login.prompt");
 
 			// Retry after rejected paste: stale answer must be cleared and Live stays off.
 			const retry = state.showManualInput("Paste code:");
 			const retryPromise = retry.catch(() => {});
-			expect(mounted.roles()).toContain("omp.login.prompt");
-			expect(mounted.roles()).not.toContain("omp.login.waiting");
+			expect(mounted.roles()).toContain("continuum.login.prompt");
+			expect(mounted.roles()).not.toContain("continuum.login.waiting");
 			state.cancel();
 			await retryPromise;
 		} finally {
@@ -214,15 +214,15 @@ describe("PR 6: downloads, /cleanse, and login dialog stuck spinners", () => {
 			const abortController = new AbortController();
 			const manual = state.showManualInput("Paste code:", abortController.signal);
 			const manualPromise = manual.catch(() => {});
-			expect(mounted.roles()).toContain("omp.login.prompt");
-			expect(mounted.roles()).not.toContain("omp.login.waiting");
+			expect(mounted.roles()).toContain("continuum.login.prompt");
+			expect(mounted.roles()).not.toContain("continuum.login.waiting");
 
 			abortController.abort(new Error("Browser callback completed"));
 			await manualPromise;
 
 			state.showProgress("Finishing sign-in…");
-			expect(mounted.roles()).not.toContain("omp.login.prompt");
-			expect(mounted.roles()).toContain("omp.login.waiting");
+			expect(mounted.roles()).not.toContain("continuum.login.prompt");
+			expect(mounted.roles()).toContain("continuum.login.waiting");
 		} finally {
 			mounted.dispose();
 		}

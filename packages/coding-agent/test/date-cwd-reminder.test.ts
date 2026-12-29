@@ -1,21 +1,21 @@
 import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
-import type { Api, AssistantMessage, Context, Message, Model, ModelSpec } from "@oh-my-pi/pi-ai";
-import { clearCustomApis, registerCustomApi } from "@oh-my-pi/pi-ai";
-import { streamAnthropic } from "@oh-my-pi/pi-ai/providers/anthropic";
-import type { MessageCreateParams } from "@oh-my-pi/pi-ai/providers/anthropic-wire";
-import { isPerCallContextMessage, markPerCallContextMessage } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { requestBodyText } from "@oh-my-pi/pi-ai/utils/request-body";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import type { Api, AssistantMessage, Context, Message, Model, ModelSpec } from "@swcstudio/continuum-ai";
+import { clearCustomApis, registerCustomApi } from "@swcstudio/continuum-ai";
+import { streamAnthropic } from "@swcstudio/continuum-ai/providers/anthropic";
+import type { MessageCreateParams } from "@swcstudio/continuum-ai/providers/anthropic-wire";
+import { isPerCallContextMessage, markPerCallContextMessage } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { requestBodyText } from "@swcstudio/continuum-ai/utils/request-body";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	type CreateAgentSessionOptions,
 	createAgentSession,
 	type ExtensionFactory,
-} from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
+} from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
 import {
 	createSessionDateCwdReminderJournal,
 	DateCwdReminderInjector,
@@ -23,11 +23,11 @@ import {
 	type DateCwdReminderPlacement,
 	isDateCwdReminderControl,
 	renderDateCwdReminder,
-} from "@oh-my-pi/pi-coding-agent/session/date-cwd-reminder";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { formatLocalCalendarDate } from "@oh-my-pi/pi-coding-agent/utils/local-date";
-import { normalizePromptPath } from "@oh-my-pi/pi-coding-agent/utils/prompt-path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/date-cwd-reminder";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { formatLocalCalendarDate } from "@swcstudio/continuum-coding-agent/utils/local-date";
+import { normalizePromptPath } from "@swcstudio/continuum-coding-agent/utils/prompt-path";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createAssistantMessage as ai } from "./helpers/agent-session-setup";
 
 const D14 = "2026-08-14";
@@ -67,12 +67,12 @@ describe("DateCwdReminderInjector", () => {
 		const messages: Message[] = [user("hello", 1), ai("hi")];
 		const context: Context = { systemPrompt, messages };
 
-		const out = new DateCwdReminderInjector().transform(context, D14, "/work/omp");
+		const out = new DateCwdReminderInjector().transform(context, D14, "/work/continuum");
 
 		expect(out).not.toBe(context);
 		expect(out.systemPrompt).toBe(systemPrompt);
 		expect(out.messages).not.toBe(messages);
-		expect(out.messages[0]).toEqual(user(prefixed(D14, "hello", "/work/omp"), 1));
+		expect(out.messages[0]).toEqual(user(prefixed(D14, "hello", "/work/continuum"), 1));
 		expect(out.messages[1]).toBe(messages[1]);
 		expect(context.messages).toBe(messages);
 	});

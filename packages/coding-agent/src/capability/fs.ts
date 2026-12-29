@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type Returned, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 // Replaced, not cleared, by `clearCache`: a read in flight across a clear writes to the map it
 // started with, so it cannot republish bytes read before the clear.

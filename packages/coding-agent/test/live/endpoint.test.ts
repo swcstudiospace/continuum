@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
-import type { AuthStorage } from "@oh-my-pi/pi-ai";
-import { OPENAI_HEADERS } from "@oh-my-pi/pi-catalog/wire/codex";
-import * as natives from "@oh-my-pi/pi-natives";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { LiveSessionController, type LiveSessionControllerOptions } from "@oh-my-pi/pi-coding-agent/live/controller";
-import { buildLiveSessionUpdate, buildSessionStateUpdate } from "@oh-my-pi/pi-coding-agent/live/protocol";
-import * as liveTransport from "@oh-my-pi/pi-coding-agent/live/transport";
+import type { AuthStorage } from "@swcstudio/continuum-ai";
+import { OPENAI_HEADERS } from "@swcstudio/continuum-catalog/wire/codex";
+import * as natives from "@swcstudio/continuum-natives";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import {
+	LiveSessionController,
+	type LiveSessionControllerOptions,
+} from "@swcstudio/continuum-coding-agent/live/controller";
+import { buildLiveSessionUpdate, buildSessionStateUpdate } from "@swcstudio/continuum-coding-agent/live/protocol";
+import * as liveTransport from "@swcstudio/continuum-coding-agent/live/transport";
 import {
 	buildLiveSidebandUrl,
 	type LiveEndpoint,
@@ -15,7 +18,7 @@ import {
 	liveEndpointSidebandUrl,
 	parseLiveEndpointCallId,
 	resolveLiveEndpoint,
-} from "@oh-my-pi/pi-coding-agent/live/transport";
+} from "@swcstudio/continuum-coding-agent/live/transport";
 
 /** Headers only Codex calls carry besides {@link OPENAI_HEADERS}; a custom endpoint must never see any. */
 const CODEX_ONLY_HEADERS = ["x-oai-attestation", "openai-alpha", "x-session-id", "voice-session-id"];
@@ -136,18 +139,18 @@ describe("live endpoint credentials", () => {
 	test("resolves live.apiKey like other configured secrets", async () => {
 		expect(await resolveLiveEndpoint(Settings.isolated())).toBeUndefined();
 		expect(await resolveLiveEndpoint(Settings.isolated({ "live.endpoint": "  " }))).toBeUndefined();
-		process.env.OMP_LIVE_ENDPOINT_TEST_KEY = "from-env";
+		process.env.CONTINUUM_LIVE_ENDPOINT_TEST_KEY = "from-env";
 		try {
 			const settings = Settings.isolated({
 				"live.endpoint": " http://127.0.0.1:8080/v1 ",
-				"live.apiKey": "OMP_LIVE_ENDPOINT_TEST_KEY",
+				"live.apiKey": "CONTINUUM_LIVE_ENDPOINT_TEST_KEY",
 			});
 			expect(await resolveLiveEndpoint(settings)).toEqual({
 				baseUrl: "http://127.0.0.1:8080/v1",
 				apiKey: "from-env",
 			});
 		} finally {
-			delete process.env.OMP_LIVE_ENDPOINT_TEST_KEY;
+			delete process.env.CONTINUUM_LIVE_ENDPOINT_TEST_KEY;
 		}
 		const literal = Settings.isolated({ "live.endpoint": "http://127.0.0.1:8080/v1", "live.apiKey": "sk-local" });
 		expect(await resolveLiveEndpoint(literal)).toEqual({ baseUrl: "http://127.0.0.1:8080/v1", apiKey: "sk-local" });

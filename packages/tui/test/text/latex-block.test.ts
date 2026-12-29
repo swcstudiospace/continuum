@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { stripVTControlCharacters } from "node:util";
-import { latexToBlock } from "@oh-my-pi/pi-tui/text/latex-block";
+import { latexToBlock } from "@swcstudio/continuum-tui/text/latex-block";
 
 describe("latexToBlock (stacked display fractions)", () => {
 	it.each([

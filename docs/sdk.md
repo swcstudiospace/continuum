@@ -2,14 +2,14 @@
 
 # SDK
 
-The SDK is the in-process integration surface for `@oh-my-pi/pi-coding-agent`.
+The SDK is the in-process integration surface for `@swcstudio/continuum-coding-agent`.
 Use it when you want direct access to agent state, event streaming, tool wiring, and session control from a Bun process.
 
 If you need cross-language/process isolation, use RPC mode instead.
 
 ## Installation
 
-Continuum's SDK comes from a source checkout; the `@oh-my-pi/pi-coding-agent` package on npm is upstream Oh My Pi, not Continuum.
+Continuum's SDK comes from a source checkout; Continuum does not publish to npm.
 
 ```sh
 git clone https://github.com/swcstudiospace/continuum
@@ -20,7 +20,7 @@ bun setup      # workspaces, the native addon (needs Rust), and the `continuum` 
 `bun setup` registers the package with `bun link`. In your own project, link it:
 
 ```sh
-bun link @oh-my-pi/pi-coding-agent
+bun link @swcstudio/continuum-coding-agent
 ```
 
 Update with `git pull && bun setup` in the checkout. Requires Bun 1.4.4 or newer and the Rust toolchain in `rust-toolchain.toml`. Before the first model-backed prompt, configure
@@ -30,7 +30,7 @@ available model, but prompting cannot.
 
 ## Entry points
 
-The package root, `@oh-my-pi/pi-coding-agent`, is the complete embedding surface. It includes `createAgentSession` and the focused `/sdk` exports, plus lower-level session, auth, model, mode, extension, and tool APIs.
+The package root, `@swcstudio/continuum-coding-agent`, is the complete embedding surface. It includes `createAgentSession` and the focused `/sdk` exports, plus lower-level session, auth, model, mode, extension, and tool APIs.
 
 Import these core embedding APIs from the package root:
 
@@ -44,14 +44,14 @@ Import these core embedding APIs from the package root:
 - Discovery helpers (`discoverExtensions`, `discoverSkills`, `discoverContextFiles`, `discoverPromptTemplates`, `discoverSlashCommands`, `discoverCustomTSCommands`, `discoverMCPServers`)
 - Tool factory surface (`createTools`, `BUILTIN_TOOLS`, tool classes)
 
-The narrower `@oh-my-pi/pi-coding-agent/sdk` subpath exports `createAgentSession`, its option/result types, `Settings`, `AgentRegistry`, discovery and system-prompt helpers, workspace-tree helpers, selected extension/MCP/tool types, and selected tool classes/factories. It does **not** export `SessionManager`, `AuthStorage`, or `ModelRegistry`; import those three from the package root as the examples below do.
+The narrower `@swcstudio/continuum-coding-agent/sdk` subpath exports `createAgentSession`, its option/result types, `Settings`, `AgentRegistry`, discovery and system-prompt helpers, workspace-tree helpers, selected extension/MCP/tool types, and selected tool classes/factories. It does **not** export `SessionManager`, `AuthStorage`, or `ModelRegistry`; import those three from the package root as the examples below do.
 
 The injected `api.pi` in extensions, hooks, custom commands, and custom tools resolves the host SDK on first access. Registering callbacks or loading bundled commands does not eagerly load the full SDK and interactive composer.
 
 ## Quick start (auto-discovery defaults)
 
 ```ts
-import { createAgentSession } from "@oh-my-pi/pi-coding-agent";
+import { createAgentSession } from "@swcstudio/continuum-coding-agent";
 
 const { session, modelFallbackMessage } = await createAgentSession();
 
@@ -72,7 +72,7 @@ await session.dispose();
 
 ## Process shutdown
 
-Importing the SDK installs no signal or fatal-error handlers; the host owns its process lifecycle. Continuum's registered cleanup still runs when the process exits. To run it earlier in an asynchronous shutdown, call `postmortem.cleanup()` from `@oh-my-pi/pi-utils` after disposing sessions.
+Importing the SDK installs no signal or fatal-error handlers; the host owns its process lifecycle. Continuum's registered cleanup still runs when the process exits. To run it earlier in an asynchronous shutdown, call `postmortem.cleanup()` from `@swcstudio/continuum-utils` after disposing sessions.
 
 ## What `createAgentSession()` discovers by default
 
@@ -81,7 +81,7 @@ Importing the SDK installs no signal or fatal-error handlers; the host owns its 
 If omitted, it resolves:
 
 - `cwd`: `getProjectDir()`
-- `agentDir`: `~/.omp/agent` (via `getAgentDir()`)
+- `agentDir`: `~/.continuum/agent` (via `getAgentDir()`)
 - `authStorage`: `discoverAuthStorage(agentDir, { settings, cwd })`
 - `modelRegistry`: a `ModelRegistry` using that auth store, `<agentDir>/models.yml`, effective settings, and the agent-directory model cache; background `refreshInBackground()` when the registry is not provided
 - `settings`: `await (await Settings.init({ cwd, agentDir })).cloneForCwd(cwd)`, one per session: its model preset (`/modelpreset switch`, `modelPreset`) stays with that session. Changes made later on the `Settings.init` instance itself do not reach it.
@@ -118,7 +118,7 @@ only one `"Main"` identity per generation.
 ### File-backed (default)
 
 ```ts
-import { createAgentSession, SessionManager } from "@oh-my-pi/pi-coding-agent";
+import { createAgentSession, SessionManager } from "@swcstudio/continuum-coding-agent";
 
 const { session } = await createAgentSession({
 	sessionManager: SessionManager.create(process.cwd()),
@@ -134,7 +134,7 @@ console.log(session.sessionFile); // absolute .jsonl path
 ### In-memory
 
 ```ts
-import { createAgentSession, SessionManager } from "@oh-my-pi/pi-coding-agent";
+import { createAgentSession, SessionManager } from "@swcstudio/continuum-coding-agent";
 
 const { session } = await createAgentSession({
 	sessionManager: SessionManager.inMemory(),
@@ -150,7 +150,7 @@ console.log(session.sessionFile); // undefined
 ### Resume/open/list helpers
 
 ```ts
-import { SessionManager } from "@oh-my-pi/pi-coding-agent";
+import { SessionManager } from "@swcstudio/continuum-coding-agent";
 
 const recent = await SessionManager.continueRecent(process.cwd());
 const listed = await SessionManager.list(process.cwd());
@@ -168,7 +168,7 @@ divergent stores.
 ### Explicit wiring
 
 ```ts
-import { createAgentSession, discoverAuthStorage, ModelRegistry, SessionManager } from "@oh-my-pi/pi-coding-agent";
+import { createAgentSession, discoverAuthStorage, ModelRegistry, SessionManager } from "@swcstudio/continuum-coding-agent";
 
 const authStorage = await discoverAuthStorage();
 const modelRegistry = new ModelRegistry(authStorage);
@@ -303,7 +303,7 @@ Call `await session.dispose()` when the embedder is completely done with a sessi
 `beginDispose()` is the synchronous admission barrier for wrappers that must await their own teardown before calling `dispose()`. Call it before the wrapper's first `await`; otherwise deferred work can enter the gap. It immediately marks the session disposed, cancels memory startup, title generation, and auto-learn capture, clears queued yield/asides, stops advisor runtime, detaches aside delivery, and rejects new eval executions. Deferred session work checks the disposed state and is dropped or skipped. `beginDispose()` is also idempotent, and the later `dispose()` call remains required to finish asynchronous cleanup.
 
 ```ts
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent";
 
 async function closeEmbeddedSession(session: AgentSession, closeHostInputAndUi: () => Promise<void>): Promise<void> {
 	session.beginDispose(); // no new deferred work may enter after this point
@@ -472,7 +472,7 @@ import {
 	ModelRegistry,
 	SessionManager,
 	Settings,
-} from "@oh-my-pi/pi-coding-agent";
+} from "@swcstudio/continuum-coding-agent";
 
 const authStorage = await discoverAuthStorage();
 const modelRegistry = new ModelRegistry(authStorage);

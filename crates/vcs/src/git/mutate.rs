@@ -95,7 +95,11 @@ pub(crate) fn update_reference(
 				.duration_since(std::time::UNIX_EPOCH)
 				.map_or(0, |elapsed| elapsed.as_secs())
 		);
-		gix::actor::SignatureRef { name: "omp".into(), email: "omp@localhost".into(), time: &now }
+		gix::actor::SignatureRef {
+			name:  "continuum".into(),
+			email: "continuum@localhost".into(),
+			time:  &now,
+		}
 	};
 	repo
 		.edit_references_as(Some(edit), Some(committer))
@@ -1019,22 +1023,23 @@ impl GitRepo {
 		};
 		let mut clone_error = None;
 		if let Some(preferred) = preferred {
-			let cloned = IntoIterator::into_iter(omp_iso::clone_candidates(preferred)).find(|&kind| {
-				match self.worktree_add_cloned(path, id, &head, kind, options.keep_changes) {
-					Ok(()) => return true,
-					Err(CloneAttemptError::Unavailable(reason)) => {
-						cleanup_worktree_add(path, &self.info().common_dir);
-						if matches!(options.clone, WorktreeClone::Prefer(_)) {
-							clone_error = Some(reason);
-						}
-					},
-					Err(CloneAttemptError::Other(err)) => {
-						clone_error = Some(err.to_string());
-						cleanup_worktree_add(path, &self.info().common_dir);
-					},
-				}
-				false
-			});
+			let cloned =
+				IntoIterator::into_iter(continuum_iso::clone_candidates(preferred)).find(|&kind| {
+					match self.worktree_add_cloned(path, id, &head, kind, options.keep_changes) {
+						Ok(()) => return true,
+						Err(CloneAttemptError::Unavailable(reason)) => {
+							cleanup_worktree_add(path, &self.info().common_dir);
+							if matches!(options.clone, WorktreeClone::Prefer(_)) {
+								clone_error = Some(reason);
+							}
+						},
+						Err(CloneAttemptError::Other(err)) => {
+							clone_error = Some(err.to_string());
+							cleanup_worktree_add(path, &self.info().common_dir);
+						},
+					}
+					false
+				});
 			if let Some(kind) = cloned {
 				return Ok(WorktreeAddResult { cloned_with: Some(kind), clone_error });
 			}
@@ -1132,7 +1137,7 @@ impl GitRepo {
 		path: &Path,
 		id: gix::hash::ObjectId,
 		head: &str,
-		kind: omp_iso::BackendKind,
+		kind: continuum_iso::BackendKind,
 		keep_changes: bool,
 	) -> std::result::Result<(), CloneAttemptError> {
 		let repo = self.gix()?;
@@ -1158,15 +1163,14 @@ impl GitRepo {
 		// (`.worktrees/x`): cloning them would copy the clone into itself and
 		// drag other checkouts along.
 		let holes = self.clone_holes(path)?;
-		clone_tree_with_holes(omp_iso::backend(kind), self.root(), path, &holes, true).map_err(
-			|err| {
+		clone_tree_with_holes(continuum_iso::backend(kind), self.root(), path, &holes, true)
+			.map_err(|err| {
 				if err.is_unavailable() {
 					CloneAttemptError::Unavailable(format!("git worktree add: {err}"))
 				} else {
 					CloneAttemptError::Other(Error::backend("git worktree add", err))
 				}
-			},
-		)?;
+			})?;
 		let admin = register_worktree(path, &self.info().common_dir, head)?;
 		fs::copy(&source_index, admin.join("index"))?;
 
@@ -1245,7 +1249,7 @@ impl GitRepo {
 		// a symlinked ancestor the entry may lie outside the clone: leave it,
 		// and gix replaces that ancestor with a directory on write.
 		let mut open = HashSet::new();
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			IntoIterator::into_iter(&delete),
 			|relative| -> std::result::Result<std::ops::ControlFlow<_>, CloneAttemptError> {
 				let full = path.join(relative.to_path_lossy());
@@ -1474,7 +1478,7 @@ impl CommitMessageFile {
 		let tick = std::time::SystemTime::now()
 			.duration_since(std::time::UNIX_EPOCH)
 			.map_or(0, |elapsed| elapsed.as_nanos());
-		let path = git_dir.join(format!(".omp-commit-msg-{}-{tick}-{n}", std::process::id()));
+		let path = git_dir.join(format!(".continuum-commit-msg-{}-{tick}-{n}", std::process::id()));
 		// Close before the guard exists so a failed write can unlink the
 		// partial file on Windows, where an open handle blocks removal.
 		let mut file = fs::OpenOptions::new()
@@ -1497,11 +1501,15 @@ impl Drop for CommitMessageFile {
 
 /// Environment every hook gets when the commit has a hook session: what
 /// `git commit -m` exports (`GIT_EDITOR=:`, since no editor runs; hooks such as
-/// trailer stampers test it) plus the `OMPCODE`/`CLAUDECODE` markers the shell
-/// tool sets in `buildSpawnEnv` (`packages/utils/src/procmgr.ts`). Those two
-/// keys must stay in sync with it; its other keys are not mirrored.
-const SESSION_HOOK_ENV: [(&str, &str); 3] =
-	[("GIT_EDITOR", ":"), ("OMPCODE", "1"), ("CLAUDECODE", "1")];
+/// trailer stampers test it) plus the `CONTINUUMCODE`/`CLAUDECODE` markers the
+/// shell tool sets in `buildSpawnEnv` (`packages/utils/src/procmgr.ts`). Those
+/// two keys must stay in sync with it; its other keys are not mirrored.
+const SESSION_HOOK_ENV: [(&str, &str); 4] = [
+	("GIT_EDITOR", ":"),
+	("CONTINUUMCODE", "1"),
+	("OMPCODE", "1"), // rename:keep
+	("CLAUDECODE", "1"),
+];
 
 /// Run a commit hook; `index_path` is exported as `GIT_INDEX_FILE` when the
 /// commit is built from an alternate index, as `git commit --only` does.
@@ -1548,9 +1556,12 @@ fn run_commit_hook(
 	}
 	if let Some(session) = &options.hook_session {
 		command
-			.env("PI_SESSION_ID", &session.session_id)
-			.env("PI_SESSION_FILE", &session.session_file)
-			.env("PI_TOOL_CALL_ID", &session.tool_call_id)
+			.env("CONTINUUM_SESSION_ID", &session.session_id)
+			.env("CONTINUUM_SESSION_FILE", &session.session_file)
+			.env("CONTINUUM_TOOL_CALL_ID", &session.tool_call_id)
+			.env("PI_SESSION_ID", &session.session_id) // rename:keep
+			.env("PI_SESSION_FILE", &session.session_file) // rename:keep
+			.env("PI_TOOL_CALL_ID", &session.tool_call_id) // rename:keep
 			.envs(SESSION_HOOK_ENV);
 	}
 	let (mut reader, writer) = io::pipe().map_err(io_failed)?;
@@ -1975,7 +1986,7 @@ fn collect_stage_paths(
 fn normalize_stage_path(path: &str) -> String {
 	let normalized = path.replace('\\', "/");
 	let mut relative = normalized.as_str();
-	omp_continuum::unfold(|| match relative.strip_prefix("./") {
+	continuum_kernel::unfold(|| match relative.strip_prefix("./") {
 		Some(stripped) => {
 			relative = stripped;
 			None
@@ -2010,7 +2021,7 @@ fn remap_composed_index_paths(
 			.entry(precomposed(name).into_owned())
 			.or_insert_with(|| name.to_owned());
 		let mut start = 0;
-		omp_continuum::unfold(|| match name[start..].find('/') {
+		continuum_kernel::unfold(|| match name[start..].find('/') {
 			Some(slash) => {
 				let dir = &name[..start + slash];
 				if !dir.is_empty() {
@@ -2566,7 +2577,7 @@ fn canonical_target(path: &Path) -> Result<PathBuf> {
 	let absolute = std::path::absolute(path)?;
 	let mut existing = absolute.as_path();
 	let mut rest = Vec::new();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		match fs::canonicalize(existing) {
 			Ok(canonical) => {
 				return Some(Ok(rest
@@ -2591,12 +2602,12 @@ fn canonical_target(path: &Path) -> Result<PathBuf> {
 /// to `source`) and, at the top level, `.git`. A hole's ancestors are cloned
 /// level by level so their other entries still come along.
 fn clone_tree_with_holes(
-	backend: &dyn omp_iso::IsolationBackend,
+	backend: &dyn continuum_iso::IsolationBackend,
 	source: &Path,
 	target: &Path,
 	holes: &[PathBuf],
 	top: bool,
-) -> omp_iso::IsoResult<()> {
+) -> continuum_iso::IsoResult<()> {
 	let mut skip: Vec<&OsStr> = Vec::new();
 	if top {
 		skip.push(OsStr::new(".git"));
@@ -2619,14 +2630,16 @@ fn clone_tree_with_holes(
 		}
 	});
 	backend.clone_tree(source, target, &skip)?;
-	IntoIterator::into_iter(nested).try_for_each(|(name, rest)| -> omp_iso::IsoResult<()> {
-		let src = source.join(name);
-		if whole.contains(name) || !fs::symlink_metadata(&src).is_ok_and(|meta| meta.is_dir()) {
-			return Ok(());
-		}
-		clone_tree_with_holes(backend, &src, &target.join(name), &rest, false)?;
-		Ok(())
-	})?;
+	IntoIterator::into_iter(nested).try_for_each(
+		|(name, rest)| -> continuum_iso::IsoResult<()> {
+			let src = source.join(name);
+			if whole.contains(name) || !fs::symlink_metadata(&src).is_ok_and(|meta| meta.is_dir()) {
+				return Ok(());
+			}
+			clone_tree_with_holes(backend, &src, &target.join(name), &rest, false)?;
+			Ok(())
+		},
+	)?;
 	Ok(())
 }
 
@@ -2648,7 +2661,7 @@ fn prune_nonrelocatable_clone_dirs(
 ) -> Result<BTreeSet<PathBuf>> {
 	let mut excluded = BTreeSet::new();
 	let mut pending = vec![root.to_path_buf()];
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>> {
 		match pending.pop() {
 			Some(dir) => {
 				let marked = dir.join("pyvenv.cfg").is_file() || dir.join("CMakeCache.txt").is_file();
@@ -2742,7 +2755,7 @@ fn git_metadata_path(path: &Path) -> Cow<'_, str> {
 fn with_causes(err: &dyn std::error::Error) -> String {
 	let mut message = err.to_string();
 	let mut cause = err.source();
-	omp_continuum::unfold(|| match cause {
+	continuum_kernel::unfold(|| match cause {
 		Some(err) => {
 			message.push_str(": ");
 			message.push_str(&err.to_string());
@@ -2780,7 +2793,7 @@ fn unlock_parents(root: &Path, path: &Path, open: &mut HashSet<PathBuf>) -> Resu
 		.skip(1)
 		.take_while(|dir| dir.starts_with(root) && !open.contains(*dir))
 		.collect();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		pending.into_iter().rev(),
 		|dir| -> Result<std::ops::ControlFlow<_>> {
 			if !unlock_dir(dir)? {
@@ -2886,7 +2899,7 @@ fn prune_empty_parents(
 	mut parent: Option<&Path>,
 	scope: &BTreeSet<String>,
 ) -> Result<()> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match parent {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match parent {
 		Some(dir) => {
 			if dir == root {
 				return Some(std::ops::ControlFlow::Continue(()));
@@ -2935,7 +2948,7 @@ fn worktree_admin_name(common: &Path, path: &Path) -> String {
 		.unwrap_or("worktree");
 	let mut name = base.to_owned();
 	let mut n = 1;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(common.join("worktrees").join(&name).exists()) {
 			return Some(());
 		}
@@ -2971,7 +2984,7 @@ fn tracked_worktree_dirty(repo: &GitRepo) -> Result<bool> {
 	let gix = repo.gix()?;
 	let index = load_index_or_head(&gix, "git worktree remove")?;
 	let mut filter = WorktreeFilter::staging(&gix, "git worktree remove")?;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(index.entries()),
 		|entry| -> Result<std::ops::ControlFlow<_>> {
 			let path = entry.path(&index).to_str_lossy();
@@ -3346,8 +3359,8 @@ mod tests {
 		assert_eq!(git(temp.path(), &["rev-parse", "HEAD"]), head);
 	}
 
-	/// A trailer stamper keyed on `GIT_EDITOR=:` and `PI_SESSION_ID` gets its
-	/// trailer into the committed message.
+	/// A trailer stamper keyed on `GIT_EDITOR=:` and `CONTINUUM_SESSION_ID` gets
+	/// its trailer into the committed message.
 	#[cfg(unix)]
 	#[test]
 	fn session_commit_gets_trailer_from_editor_keyed_hook() {
@@ -3355,8 +3368,8 @@ mod tests {
 		install_hook(
 			&temp,
 			"prepare-commit-msg",
-			"[ \"$GIT_EDITOR\" = : ] && [ -n \"$PI_SESSION_ID\" ] && printf '\\nAgent-Session: x\\n' \
-			 >> \"$1\"\nexit 0",
+			"[ \"$GIT_EDITOR\" = : ] && [ -n \"$CONTINUUM_SESSION_ID\" ] && printf \
+			 '\\nAgent-Session: x\\n' >> \"$1\"\nexit 0",
 		);
 		repo
 			.commit_create("subject\n", &CommitOptions {
@@ -3422,11 +3435,11 @@ mod tests {
 	#[test]
 	fn commit_hooks_see_hook_session_env() {
 		const TEST: &str = "git::mutate::tests::commit_hooks_see_hook_session_env";
-		if std::env::var_os("OMP_VCS_HOOK_ENV_CHILD").is_none() {
+		if std::env::var_os("CONTINUUM_VCS_HOOK_ENV_CHILD").is_none() {
 			let output = Command::new(std::env::current_exe().unwrap())
 				.args(["--exact", TEST])
-				.env("OMP_VCS_HOOK_ENV_CHILD", "1")
-				.env("OMPCODE", "parent")
+				.env("CONTINUUM_VCS_HOOK_ENV_CHILD", "1")
+				.env("CONTINUUMCODE", "parent")
 				.env("CLAUDECODE", "parent")
 				.env("GIT_EDITOR", "parent")
 				.output()
@@ -3448,7 +3461,8 @@ mod tests {
 				&temp,
 				name,
 				&format!(
-					"echo \"{name} $PI_SESSION_ID $GIT_EDITOR $OMPCODE $CLAUDECODE\" >> '{}'",
+					"echo \"{name} $CONTINUUM_SESSION_ID $GIT_EDITOR $CONTINUUMCODE $CLAUDECODE\" >> \
+					 '{}'",
 					log.display()
 				),
 			);
@@ -3475,14 +3489,14 @@ mod tests {
 	fn commit_hooks_see_git_exec_path_like_git_commit() {
 		use std::os::unix::ffi::OsStrExt;
 		const TEST: &str = "git::mutate::tests::commit_hooks_see_git_exec_path_like_git_commit";
-		if std::env::var_os("OMP_VCS_HOOK_EXEC_PATH_CHILD").is_none() {
+		if std::env::var_os("CONTINUUM_VCS_HOOK_EXEC_PATH_CHILD").is_none() {
 			let relative = OsStr::new("relative-git-exec");
 			let non_utf8 = OsStr::from_bytes(b"/tmp/git-exec-\xff");
 			for exec_path in [None, Some(relative), Some(non_utf8)] {
 				let mut command = Command::new(std::env::current_exe().unwrap());
 				command
 					.args(["--exact", TEST])
-					.env("OMP_VCS_HOOK_EXEC_PATH_CHILD", "1")
+					.env("CONTINUUM_VCS_HOOK_EXEC_PATH_CHILD", "1")
 					.env_remove("GIT_EXEC_PATH");
 				if let Some(exec_path) = exec_path {
 					command.env("GIT_EXEC_PATH", exec_path);
@@ -3562,11 +3576,11 @@ mod tests {
 	#[test]
 	fn commit_hooks_path_expands_home() {
 		const TEST: &str = "git::mutate::tests::commit_hooks_path_expands_home";
-		if std::env::var_os("OMP_VCS_HOOKS_PATH_HOME_CHILD").is_none() {
+		if std::env::var_os("CONTINUUM_VCS_HOOKS_PATH_HOME_CHILD").is_none() {
 			let home = tempfile::tempdir().unwrap();
 			let output = Command::new(std::env::current_exe().unwrap())
 				.args(["--exact", TEST])
-				.env("OMP_VCS_HOOKS_PATH_HOME_CHILD", "1")
+				.env("CONTINUUM_VCS_HOOKS_PATH_HOME_CHILD", "1")
 				.env("HOME", home.path())
 				.output()
 				.unwrap();
@@ -4721,7 +4735,7 @@ mod tests {
 	}
 
 	/// Whether any host-available clone backend can actually clone a tree
-	/// on `dir`'s filesystem. `omp_iso::clone_candidates` is a host-level
+	/// on `dir`'s filesystem. `continuum_iso::clone_candidates` is a host-level
 	/// probe only: Linux reports reflink support even when the temp dir
 	/// sits on ext4, where `FICLONE` fails with `EOPNOTSUPP`.
 	fn clone_works_on(dir: &Path) -> bool {
@@ -4729,12 +4743,14 @@ mod tests {
 		let target = dir.join("clone-probe-dst");
 		fs::create_dir_all(&source).unwrap();
 		fs::write(source.join("file"), b"probe\n").unwrap();
-		let works = omp_iso::clone_candidates(None).into_iter().any(|kind| {
-			let _ = fs::remove_dir_all(&target);
-			omp_iso::backend(kind)
-				.clone_tree(&source, &target, &[])
-				.is_ok()
-		});
+		let works = continuum_iso::clone_candidates(None)
+			.into_iter()
+			.any(|kind| {
+				let _ = fs::remove_dir_all(&target);
+				continuum_iso::backend(kind)
+					.clone_tree(&source, &target, &[])
+					.is_ok()
+			});
 		let _ = fs::remove_dir_all(&source);
 		let _ = fs::remove_dir_all(&target);
 		works
@@ -4809,7 +4825,7 @@ mod tests {
 
 	#[test]
 	fn automatic_worktree_clone_reports_sparse_checkout_failure() {
-		if omp_iso::clone_candidates(None).is_empty() {
+		if continuum_iso::clone_candidates(None).is_empty() {
 			return;
 		}
 		let (temp, repo) = fixture();
@@ -4834,7 +4850,7 @@ mod tests {
 
 	#[test]
 	fn preferred_worktree_clone_reports_unsupported_filesystem() {
-		let Some(kind) = omp_iso::clone_candidates(None).into_iter().next() else {
+		let Some(kind) = continuum_iso::clone_candidates(None).into_iter().next() else {
 			return;
 		};
 		let (temp, repo) = fixture();

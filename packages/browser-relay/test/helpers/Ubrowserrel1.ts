@@ -1,4 +1,4 @@
-import type { AssistantMessage, MessageEntry } from "@oh-my-pi/pi-wire";
+import type { AssistantMessage, MessageEntry } from "@swcstudio/continuum-wire";
 
 export function assistant(
 	content: AssistantMessage["content"],

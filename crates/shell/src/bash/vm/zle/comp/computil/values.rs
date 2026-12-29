@@ -84,7 +84,7 @@ struct Record {
 fn parse_cvdef(args: &[BString]) -> Result<Cvdef, String> {
 	let mut i = 0;
 	let (mut sep, mut asep, mut hassep, mut words) = (0u8, b'=', false, false);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i + 1 < args.len()
 			&& args[i].len() == 2
 			&& args[i][0] == b'-'
@@ -138,7 +138,7 @@ fn parse_cvdef(args: &[BString]) -> Result<Cvdef, String> {
 			}
 			// The name.
 			let name_start = k;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(k < p.len() && p[k] != b':' && p[k] != b'[') {
 					return Some(());
 				}
@@ -161,7 +161,7 @@ fn parse_cvdef(args: &[BString]) -> Result<Cvdef, String> {
 			if c == b'[' {
 				k += 1;
 				let d = k;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(k < p.len() && p[k] != b']') {
 						return Some(());
 					}
@@ -236,7 +236,7 @@ fn dollar_quotes(v: Vec<u8>) -> Vec<u8> {
 	}
 	let mut out = Vec::with_capacity(v.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= v.len() {
 			return Some(());
 		}
@@ -281,7 +281,7 @@ fn cv_next(d: &Cvdef, s: &[u8], from: usize) -> (Option<usize>, Option<usize>, O
 			d.argsep
 		};
 		let mut i = from;
-		let r = omp_continuum::unfold(|| {
+		let r = continuum_kernel::unfold(|| {
 			i += 1;
 			let r = cv_quote_get_val(d, &s[from..i]);
 			if r.is_some() || at(s, i) == 0 || s[i] == ec {
@@ -362,7 +362,7 @@ fn cv_parse_word(ctx: &mut Ctx<'_, '_>, failed: &mut bool, mut d: Cvdef) -> Resu
 				return;
 			}
 			let mut str = Some(0);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if let Some(si) = str
 					&& si < w.len()
 				{
@@ -391,7 +391,7 @@ fn cv_parse_word(ctx: &mut Ctx<'_, '_>, failed: &mut bool, mut d: Cvdef) -> Resu
 	let mut arg = None;
 	let mut str = Some(0);
 	let mut pign = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if let Some(si) = str
 			&& si < prefix.len()
 		{
@@ -457,7 +457,7 @@ fn cv_parse_word(ctx: &mut Ctx<'_, '_>, failed: &mut bool, mut d: Cvdef) -> Resu
 		let rest = &suffix[..suffix.len().saturating_sub(ign)];
 		if let Some(more) = more {
 			let mut m = Some(0);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if let Some(mi) = m
 					&& mi < more.len()
 				{

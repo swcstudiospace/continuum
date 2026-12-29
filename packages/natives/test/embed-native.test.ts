@@ -16,33 +16,36 @@ const tempDir = useTempDirs();
 
 /** A native dir holding `addons` (filename → contents). */
 async function nativeDirWith(addons: Record<string, string>): Promise<string> {
-	const nativeDir = tempDir("pi-natives-embed-");
+	const nativeDir = tempDir("continuum-natives-embed-");
 	for (const name in addons) await Bun.write(path.join(nativeDir, name), addons[name]);
 	return nativeDir;
 }
 
 describe("native addon embedding", () => {
 	it.each([
-		["a longer release stamp that starts with the expected version", `binaryPI_NATIVES_VERSION_STAMP:18.1.10\0\0`],
+		[
+			"a longer release stamp that starts with the expected version",
+			`binaryCONTINUUM_NATIVES_VERSION_STAMP:18.1.10\0\0`,
+		],
 		["a longer legacy sentinel export that starts with the expected version", "binary__piNativesV18_1_10\0"],
-		["an unstamped addon", `binaryPI_NATIVES_VERSION_STAMP:${"\0".repeat(39)}`],
+		["an unstamped addon", `binaryCONTINUUM_NATIVES_VERSION_STAMP:${"\0".repeat(32)}`],
 	])("rejects %s", async (_label, contents) => {
-		const nativeDir = await nativeDirWith({ "pi_natives.win32-arm64.node": contents });
+		const nativeDir = await nativeDirWith({ "continuum_natives.win32-arm64.node": contents });
 		await expect(
 			embeddedAddonFiles({ platform: "win32", arch: "arm64", nativeDir, version: "18.1.1" }),
-		).rejects.toThrow("does not carry the @oh-my-pi/pi-natives@18.1.1 version stamp");
+		).rejects.toThrow("does not carry the @swcstudio/continuum-natives@18.1.1 version stamp");
 	});
 
 	it("embeds identical addon bytes identically", async () => {
-		const stamp = "PI_NATIVES_VERSION_STAMP:18.1.1\0";
-		const addon = "pi_natives.linux-x64.node";
+		const stamp = "CONTINUUM_NATIVES_VERSION_STAMP:18.1.1\0";
+		const addon = "continuum_natives.linux-x64.node";
 		const nativeDir = await nativeDirWith({ [addon]: `addon ${stamp}`.repeat(64) });
 		const embed = () => embeddedAddonFiles({ platform: "linux", arch: "x64", nativeDir, version: "18.1.1" });
 		const first = await embed();
 		// Distinct mtimes must not leak into the embedded bytes.
 		await fs.utimes(path.join(nativeDir, addon), 1, 1);
 		expect(Object.keys(first).map(key => path.basename(key))).toEqual([
-			"pi_natives.linux-x64.node.zst",
+			"continuum_natives.linux-x64.node.zst",
 			"embedded-addon.js",
 		]);
 		expect(await embed()).toEqual(first);
@@ -51,9 +54,9 @@ describe("native addon embedding", () => {
 	it("emits a manifest whose zstd frames the loader extracts back to the addon", async () => {
 		// A pre-stamp addon whose legacy sentinel matches the version (the loader accepts it).
 		const addon = "binary__piNativesV18_1_1\0";
-		const nativeDir = await nativeDirWith({ "pi_natives.win32-arm64.node": addon });
-		const outDir = tempDir("pi-natives-embed-out-");
-		const cacheDir = tempDir("pi-natives-embed-cache-");
+		const nativeDir = await nativeDirWith({ "continuum_natives.win32-arm64.node": addon });
+		const outDir = tempDir("continuum-natives-embed-out-");
+		const cacheDir = tempDir("continuum-natives-embed-cache-");
 		const files = await embeddedAddonFiles({ platform: "win32", arch: "arm64", nativeDir, version: "18.1.1" });
 		for (const filePath in files) await Bun.write(path.join(outDir, path.basename(filePath)), files[filePath]);
 
@@ -63,10 +66,10 @@ describe("native addon embedding", () => {
 			platformTag: "win32-arm64",
 			version: "18.1.1",
 			file: {
-				filename: "pi_natives.win32-arm64.node",
+				filename: "continuum_natives.win32-arm64.node",
 				size: addon.length,
 				hash: Bun.hash.xxHash64(addon).toString(16).padStart(16, "0"),
-				zstdPath: path.join(await fs.realpath(outDir), "pi_natives.win32-arm64.node.zst"),
+				zstdPath: path.join(await fs.realpath(outDir), "continuum_natives.win32-arm64.node.zst"),
 			},
 		});
 		const extracted = embeddedAddonPath(cacheDir, embeddedAddon.file);
@@ -94,7 +97,7 @@ describe("embedded addon extraction", () => {
 	});
 
 	it("extracts the bundled addon to its build's path and skips a build already extracted", async () => {
-		const file = await embeddedFile("pi_natives.linux-x64.node", "bb02", "native addon");
+		const file = await embeddedFile("continuum_natives.linux-x64.node", "bb02", "native addon");
 		expect(extract(file)).toBe(embeddedAddonPath(testDir, file));
 		expect(await readExtracted(file)).toBe("native addon");
 		expect(extract(file)).toBeNull();
@@ -102,7 +105,7 @@ describe("embedded addon extraction", () => {
 
 	it("keeps same-size builds of one version apart, so neither ever loads the other's addon", async () => {
 		// What a rebuild routinely produces, and what a shared cache path could not tell apart.
-		const filename = "pi_natives.win32-x64.node";
+		const filename = "continuum_natives.win32-x64.node";
 		const buildA = await embeddedFile(filename, "aaaa", "addon from build A");
 		const buildB = await embeddedFile(filename, "bbbb", "addon from build B");
 		extract(buildA);
@@ -113,7 +116,7 @@ describe("embedded addon extraction", () => {
 	});
 
 	it("replaces an interrupted extraction instead of trusting it", async () => {
-		const file = await embeddedFile("pi_natives.linux-arm64.node", "c0de", "complete addon");
+		const file = await embeddedFile("continuum_natives.linux-arm64.node", "c0de", "complete addon");
 		const targetPath = embeddedAddonPath(testDir, file);
 		// A truncated copy at the build's own path, plus a temp file left by a process that died before its rename.
 		await Bun.write(targetPath, "complete");
@@ -124,7 +127,7 @@ describe("embedded addon extraction", () => {
 
 	it("accepts the same build published by another process first", async () => {
 		// On Windows the rename fails when a concurrent process already published and loaded the same build.
-		const file = await embeddedFile("pi_natives.win32-x64.node", "d00d", "shared addon");
+		const file = await embeddedFile("continuum_natives.win32-x64.node", "d00d", "shared addon");
 		const targetPath = embeddedAddonPath(testDir, file);
 		vi.spyOn(nodeFs, "renameSync").mockImplementation(() => {
 			nodeFs.writeFileSync(targetPath, "shared addon");
@@ -136,8 +139,8 @@ describe("embedded addon extraction", () => {
 
 	it("uses an addon already extracted into a version directory it cannot touch, and fails only when extraction is needed", async () => {
 		// Read-only natives dir (container image, immutable system) pre-provisioned with this build's addon.
-		const present = await embeddedFile("pi_natives.linux-x64.node", "f00d", "provisioned addon");
-		const missing = await embeddedFile("pi_natives.linux-x64.node", "beef", "another build's addon");
+		const present = await embeddedFile("continuum_natives.linux-x64.node", "f00d", "provisioned addon");
+		const missing = await embeddedFile("continuum_natives.linux-x64.node", "beef", "another build's addon");
 		extract(present);
 		vi.spyOn(nodeFs, "utimesSync").mockImplementation(() => {
 			throw Object.assign(new Error(`EROFS: read-only file system, utime '${testDir}'`), { code: "EROFS" });
@@ -148,22 +151,22 @@ describe("embedded addon extraction", () => {
 	});
 
 	it("rejects a zstd frame whose size disagrees with the manifest", async () => {
-		const file = { ...(await embeddedFile("pi_natives.linux-arm64.node", "e1", "addon")), size: 6 };
+		const file = { ...(await embeddedFile("continuum_natives.linux-arm64.node", "e1", "addon")), size: 6 };
 		expect(() => extract(file)).toThrow(
-			"Embedded addon size mismatch for pi_natives.linux-arm64.node: expected 6, got 5",
+			"Embedded addon size mismatch for continuum_natives.linux-arm64.node: expected 6, got 5",
 		);
 		expect(await fs.exists(embeddedAddonPath(testDir, file))).toBe(false);
 	});
 
 	it("prunes idle builds' extractions and leaves everything else in the version directory", async () => {
-		const current = await embeddedFile("pi_natives.win32-x64.node", "aaaa", "current");
-		const older = await embeddedFile("pi_natives.win32-x64.node", "bbbb", "older");
+		const current = await embeddedFile("continuum_natives.win32-x64.node", "aaaa", "current");
+		const older = await embeddedFile("continuum_natives.win32-x64.node", "bbbb", "older");
 		extract(current);
 		extract(older);
 		const longAgo = new Date(Date.now() - 60 * 60_000);
 		nodeFs.utimesSync(path.dirname(embeddedAddonPath(testDir, older)), longAgo, longAgo);
 		// Unhashed files belong to node_modules staging, not to extraction.
-		const staged = path.join(testDir, "pi_natives.win32-x64.node");
+		const staged = path.join(testDir, "continuum_natives.win32-x64.node");
 		await Bun.write(staged, "staged");
 		expect(pruneStaleEmbeddedAddons({ targetDir: testDir, keepHash: "aaaa", inUse: () => false })).toEqual([
 			path.dirname(embeddedAddonPath(testDir, older)),
@@ -175,8 +178,8 @@ describe("embedded addon extraction", () => {
 	it("keeps another build's addon while that build is starting, even when it was extracted long ago", async () => {
 		// Issue #20438: two builds of one version share the version directory;
 		// one build's prune deleted the addon the other was about to dlopen.
-		const x = await embeddedFile("pi_natives.darwin-arm64.node", "c506", "build x");
-		const y = await embeddedFile("pi_natives.darwin-arm64.node", "22bc", "build y");
+		const x = await embeddedFile("continuum_natives.darwin-arm64.node", "c506", "build x");
+		const y = await embeddedFile("continuum_natives.darwin-arm64.node", "22bc", "build y");
 		extract(y);
 		const longAgo = new Date(Date.now() - 60 * 60_000);
 		nodeFs.utimesSync(path.dirname(embeddedAddonPath(testDir, y)), longAgo, longAgo);

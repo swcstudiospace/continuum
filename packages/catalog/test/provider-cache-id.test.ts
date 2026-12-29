@@ -3,9 +3,12 @@ import {
 	isCredentialScopedModelCacheProvider,
 	PROVIDER_DESCRIPTORS,
 	resolveModelCacheProviderId,
-} from "@oh-my-pi/pi-catalog/provider-models";
-import { openaiCodexModelManagerOptions, subqModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/special";
-import { getCodexClientVersion } from "@oh-my-pi/pi-catalog/wire/codex-version";
+} from "@swcstudio/continuum-catalog/provider-models";
+import {
+	openaiCodexModelManagerOptions,
+	subqModelManagerOptions,
+} from "@swcstudio/continuum-catalog/provider-models/special";
+import { getCodexClientVersion } from "@swcstudio/continuum-catalog/wire/codex-version";
 
 const scope = (providerId: string, apiKey?: string, baseUrl?: string) =>
 	resolveModelCacheProviderId(providerId, { apiKey, baseUrl });

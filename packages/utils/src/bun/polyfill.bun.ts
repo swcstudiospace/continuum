@@ -1,5 +1,5 @@
 /**
- * Bun-target no-op for `@oh-my-pi/pi-utils/bun/polyfill`.
+ * Bun-target no-op for `@swcstudio/continuum-utils/bun/polyfill`.
  * Selected via the `"bun"` export condition so actual Bun clients package zero polyfill bytes.
  */
 import type { BunPolyfillOptions } from "./types";

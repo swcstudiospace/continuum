@@ -8,10 +8,10 @@
  * result pairs collapsed to single lines, thinking elided, custom messages
  * as one-liners. No system prompt, no tool catalog, no config sections.
  */
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, ToolResultMessage, UserContentBlock } from "@oh-my-pi/pi-ai";
-import { countNewlines, escapeXmlText, isRecord } from "@oh-my-pi/pi-utils";
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, ToolResultMessage, UserContentBlock } from "@swcstudio/continuum-ai";
+import { countNewlines, escapeXmlText, isRecord } from "@swcstudio/continuum-utils";
+import { INTENT_FIELD } from "@swcstudio/continuum-wire";
 import type {
 	BashExecutionMessage,
 	BranchSummaryMessage,
@@ -26,7 +26,7 @@ import { compactionLabel, compactionSummaryLabel, IDLE_COMPACTION_MARKER_MESSAGE
 import { compactionMarkerLabel } from "./compaction/transcript-label";
 import { portableCompactionSymbols } from "./compaction/portable-symbols";
 import { truncateMiddle } from "../tools/streaming-output";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export interface HistoryFormatOptions {
 	/** Human histories show portable action labels and display-only maintenance events; advisor input defaults to model text. */

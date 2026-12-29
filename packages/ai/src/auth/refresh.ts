@@ -1,6 +1,6 @@
 import { scheduler } from "node:timers/promises";
-import { authPolicyFor } from "@oh-my-pi/pi-catalog/compat/auth";
-import { isSqliteBusyError, logger, postmortem } from "@oh-my-pi/pi-utils";
+import { authPolicyFor } from "@swcstudio/continuum-catalog/compat/auth";
+import { isSqliteBusyError, logger, postmortem } from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
 import { normalizeOAuthCredentialExpiry, refreshProviderOAuthToken } from "../registry/oauth";
 import type { OAuthCredentials } from "../registry/oauth/types";
@@ -25,7 +25,7 @@ import {
 	type StoredOAuthRefreshOptions,
 	type StoredOAuthRefreshResult,
 } from "./types";
-import { type Returned, BREAK, each, first, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, first, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Refresh OAuth access tokens this many ms before their stated expiry unless the

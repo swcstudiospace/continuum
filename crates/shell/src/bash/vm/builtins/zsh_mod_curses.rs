@@ -335,7 +335,7 @@ fn flush(ctx: &mut Ctx<'_, '_>, c: &mut Curses) {
 fn flush_now(ctx: &Ctx<'_, '_>, c: &mut Curses) -> Result<(), Need> {
 	let h = ctx.vp.fds.handle(1);
 	let mut tcx = Context::from_waker(&ctx.k.waker);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if c.pending.is_empty() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -1031,7 +1031,7 @@ fn read_key(
 	{
 		let mut seq = vec![b0];
 		let name =
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Option<_>>, Need> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<Option<_>>, Need> {
 				let exact = keys.iter().find(|k| k.0 == seq).map(|k| k.1.clone());
 				let longer = keys
 					.iter()
@@ -1057,7 +1057,7 @@ fn read_key(
 		_ => 1,
 	};
 	let mut bytes = vec![b0];
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
 		if bytes.len() >= need {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
@@ -1241,10 +1241,10 @@ fn mouse_run(
 	let mask = mouse::BUTTONS | if moves { mouse::POSITION } else { 0 };
 	let mut pressed = 0;
 	let mut events: Vec<MouseEvent> = Vec::new();
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
 		let mut report = [0u8; 3];
 		let mut complete = true;
-		let _ = omp_continuum::try_each(
+		let _ = continuum_kernel::try_each(
 			IntoIterator::into_iter(&mut report),
 			|b| -> Result<std::ops::ControlFlow<_>, Need> {
 				if let Some(v) = r.byte(ctx, escdelay)? {

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as http2 from "node:http2";
-import { type CursorOptions, streamCursor } from "@oh-my-pi/pi-ai/providers/cursor";
-import type { AssistantMessage, Context, Model } from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import { type CursorOptions, streamCursor } from "@swcstudio/continuum-ai/providers/cursor";
+import type { AssistantMessage, Context, Model } from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import {
 	AgentClientMessageSchema,
 	type AgentRunRequest,
@@ -16,9 +16,9 @@ import {
 	ReadArgsSchema,
 	TextDeltaUpdateSchema,
 	TurnEndedUpdateSchema,
-} from "@oh-my-pi/pi-catalog/discovery/cursor-proto";
-import { create, fromBinary, type InferMessage, toBinary } from "@oh-my-pi/pi-catalog/discovery/protobuf";
-import type { ModelSpec } from "@oh-my-pi/pi-catalog/types";
+} from "@swcstudio/continuum-catalog/discovery/cursor-proto";
+import { create, fromBinary, type InferMessage, toBinary } from "@swcstudio/continuum-catalog/discovery/protobuf";
+import type { ModelSpec } from "@swcstudio/continuum-catalog/types";
 
 const CONNECT_END_STREAM_FLAG = 0b00000010;
 

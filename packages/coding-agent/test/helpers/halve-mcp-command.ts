@@ -3,16 +3,16 @@ import { afterEach, beforeAll, beforeEach, type Mock, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { clearCache as clearFsCache } from "@oh-my-pi/pi-coding-agent/capability/fs";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { reset as resetDiscoveryCache } from "@oh-my-pi/pi-coding-agent/discovery";
-import * as mcpClient from "@oh-my-pi/pi-coding-agent/mcp/client";
-import * as oauthFlow from "@oh-my-pi/pi-coding-agent/mcp/oauth-flow";
-import type { MCPStoredOAuthCredential } from "@oh-my-pi/pi-coding-agent/mcp/oauth-flow";
-import type { MCPConfigFile, MCPHttpServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { handleMcpAcp } from "@oh-my-pi/pi-coding-agent/slash-commands/helpers/mcp";
-import type { SlashCommandResult, SlashCommandRuntime } from "@oh-my-pi/pi-coding-agent/slash-commands/types";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import { clearCache as clearFsCache } from "@swcstudio/continuum-coding-agent/capability/fs";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { reset as resetDiscoveryCache } from "@swcstudio/continuum-coding-agent/discovery";
+import * as mcpClient from "@swcstudio/continuum-coding-agent/mcp/client";
+import * as oauthFlow from "@swcstudio/continuum-coding-agent/mcp/oauth-flow";
+import type { MCPStoredOAuthCredential } from "@swcstudio/continuum-coding-agent/mcp/oauth-flow";
+import type { MCPConfigFile, MCPHttpServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { handleMcpAcp } from "@swcstudio/continuum-coding-agent/slash-commands/helpers/mcp";
+import type { SlashCommandResult, SlashCommandRuntime } from "@swcstudio/continuum-coding-agent/slash-commands/types";
 import {
 	getConfigRootDir,
 	getMCPConfigPath,
@@ -20,7 +20,7 @@ import {
 	removeWithRetries,
 	setAgentDir,
 	setProjectDir,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { initTheme } from "../../src/ui/theme/service";
 import { restoreEnvValue } from "./settings-test-state";
 
@@ -57,12 +57,12 @@ export interface McpTestEnv {
 export function useMcpTestEnv(): McpTestEnv {
 	const env: McpTestEnv = { projectDir: "", agentDir: "" };
 	const originalProjectDir = getProjectDir();
-	const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
+	const originalAgentDir = process.env.CONTINUUM_CODING_AGENT_DIR;
 	let originalMcpHost: string | undefined;
 	beforeAll(() => initTheme());
 	beforeEach(async () => {
-		env.projectDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-mcp-project-"));
-		env.agentDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-mcp-agent-"));
+		env.projectDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-mcp-project-"));
+		env.agentDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-mcp-agent-"));
 		originalMcpHost = Bun.env.MCP_HOST;
 		Bun.env.MCP_HOST = process.env.MCP_HOST = "mcp.example.com";
 		setProjectDir(env.projectDir);
@@ -80,7 +80,7 @@ export function useMcpTestEnv(): McpTestEnv {
 			setAgentDir(originalAgentDir);
 		} else {
 			setAgentDir(path.join(getConfigRootDir(), "agent"));
-			delete process.env.PI_CODING_AGENT_DIR;
+			delete process.env.CONTINUUM_CODING_AGENT_DIR;
 		}
 		await removeWithRetries(env.projectDir);
 		await removeWithRetries(env.agentDir);

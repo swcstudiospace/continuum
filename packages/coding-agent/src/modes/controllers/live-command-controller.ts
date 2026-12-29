@@ -1,5 +1,5 @@
-import { batch, type JSXNode } from "@oh-my-pi/pi-tui";
-import { logger, toError } from "@oh-my-pi/pi-utils";
+import { batch, type JSXNode } from "@swcstudio/continuum-tui";
+import { logger, toError } from "@swcstudio/continuum-utils";
 import { LiveSessionController, type LiveSessionControllerOptions, type LiveTranscript } from "../../live/controller";
 import { spokenAssistantMessage } from "../../session/transcript/transcript-render-helpers";
 import { vocalizer } from "../../tts/vocalizer";
@@ -381,7 +381,7 @@ export class LiveCommandController {
 		);
 	}
 
-	/** Continues the call on `model`; later calls of this omp session start on it, the saved settings staying. */
+	/** Continues the call on `model`; later calls of this continuum session start on it, the saved settings staying. */
 	async #switchModel(session: LiveSessionController, model: LiveVoiceModel): Promise<void> {
 		if (session.voiceModel === model) return;
 		try {

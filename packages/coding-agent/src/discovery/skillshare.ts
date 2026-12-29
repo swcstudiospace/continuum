@@ -2,14 +2,14 @@
  * Skillshare Provider
  *
  * Loads registry skills pinned by `skills.lock.json` from the unpacked store
- * (`~/.omp/skillshare/@scope/name/<version>/`). Project locks are found by
- * walking up from cwd like native `.omp/skills` (closest first); the user lock
+ * (`~/.continuum/skillshare/@scope/name/<version>/`). Project locks are found by
+ * walking up from cwd like native `.continuum/skills` (closest first); the user lock
  * lives in the agent dir. Priority 95 sits just below native (100) so authored
  * skills win name collisions.
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getAgentDir, isEnoent, logger, parseFrontmatter } from "@oh-my-pi/pi-utils";
+import { getAgentDir, getProjectAgentDir, isEnoent, logger, parseFrontmatter } from "@swcstudio/continuum-utils";
 import { registerProvider } from "../capability";
 import { type Skill, type SkillFrontmatter, skillCapability } from "../capability/skill";
 import type { LoadContext, LoadResult } from "../capability/types";
@@ -22,8 +22,8 @@ import {
 	type SkillsLock,
 } from "../skillshare/manifest";
 import { getProjectAncestorDirs } from "./builtin";
-import { createSourceMeta, SOURCE_PATHS } from "./helpers";
-import { forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { createSourceMeta } from "./helpers";
+import { forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 export const SKILLSHARE_PROVIDER_ID = "skillshare";
 const PRIORITY = 95;
@@ -48,7 +48,7 @@ async function loadLockedSkill(
 		return null;
 	}
 	// Canonical so `skill://` containment (checked against the realpathed root) holds when the store
-	// sits behind a symlink, e.g. a dotfiles-managed ~/.omp.
+	// sits behind a symlink, e.g. a dotfiles-managed ~/.continuum.
 	const realStoreDir = await fs.realpath(storeDir);
 	const skillPath = path.join(realStoreDir, "SKILL.md");
 	let text: string;
@@ -93,9 +93,7 @@ export async function loadSkillshareSkills(ctx: LoadContext): Promise<LoadResult
 	const warnings: string[] = [];
 	const projectLocks: Promise<Skill[]>[] = [];
 	await forAwait(getProjectAncestorDirs(ctx), async ({ dir }) => {
-		projectLocks.push(
-			loadLock(path.join(dir, SOURCE_PATHS.native.projectDir, SKILLS_LOCK_FILE), "project", warnings),
-		);
+		projectLocks.push(loadLock(path.join(getProjectAgentDir(dir), SKILLS_LOCK_FILE), "project", warnings));
 	});
 	const userLock = loadLock(path.join(getAgentDir(), SKILLS_LOCK_FILE), "user", warnings);
 	const results = await Promise.all([...projectLocks, userLock]);

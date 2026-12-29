@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as pythonKernel from "@oh-my-pi/pi-coding-agent/eval/py/kernel";
-import { toolCommandNames } from "@oh-my-pi/pi-coding-agent/exec/tool-command-host";
-import { createTools, resolveBuiltinToolPlan, type ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as pythonKernel from "@swcstudio/continuum-coding-agent/eval/py/kernel";
+import { toolCommandNames } from "@swcstudio/continuum-coding-agent/exec/tool-command-host";
+import { createTools, resolveBuiltinToolPlan, type ToolSession } from "@swcstudio/continuum-coding-agent/tools";
 
-Bun.env.PI_PYTHON_SKIP_CHECK = "1";
+Bun.env.CONTINUUM_PYTHON_SKIP_CHECK = "1";
 
 function createTestSession(overrides: Partial<ToolSession> = {}, settings: Record<string, unknown> = {}): ToolSession {
 	return {

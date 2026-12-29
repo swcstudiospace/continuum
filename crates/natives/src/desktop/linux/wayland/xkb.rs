@@ -261,7 +261,7 @@ fn extract_section<'a>(source: &'a str, name: &str) -> Option<&'a str> {
 
 fn matching_brace(source: &str, open: usize) -> Option<usize> {
 	let mut depth = 0_u32;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		source.as_bytes()[open..].iter().enumerate(),
 		|(offset, byte)| -> Option<std::ops::ControlFlow<_>> {
 			match byte {
@@ -297,7 +297,7 @@ fn parse_keycodes(section: &str) -> HashMap<String, u32> {
 fn parse_keys(section: &str, keycodes: &HashMap<String, u32>) -> Vec<ParsedKey> {
 	let mut keys = Vec::new();
 	let mut offset = 0;
-	omp_continuum::unfold(|| match section[offset..].find("key <") {
+	continuum_kernel::unfold(|| match section[offset..].find("key <") {
 		Some(relative) => {
 			let start = offset + relative;
 			let Some(name_end) = section[start + 5..].find('>') else {
@@ -346,7 +346,7 @@ fn next_group_label(body: &str, label: &str, from: usize) -> Option<(usize, usiz
 fn parse_group_types(body: &str) -> HashMap<usize, String> {
 	let mut types = HashMap::new();
 	let mut offset = 0;
-	omp_continuum::unfold(|| match next_group_label(body, "type[", offset) {
+	continuum_kernel::unfold(|| match next_group_label(body, "type[", offset) {
 		Some((group, end)) => {
 			let remainder = &body[end..];
 			if let Some(first_quote) = remainder.find('"')
@@ -376,7 +376,7 @@ fn parse_group_types(body: &str) -> HashMap<usize, String> {
 fn parse_group_symbols(body: &str) -> HashMap<usize, Vec<String>> {
 	let mut symbols = HashMap::new();
 	let mut offset = 0;
-	omp_continuum::unfold(|| match next_group_label(body, "symbols[", offset) {
+	continuum_kernel::unfold(|| match next_group_label(body, "symbols[", offset) {
 		Some((group, end)) => {
 			let Some(open_relative) = body[end..].find('[') else {
 				return Some(());
@@ -433,7 +433,7 @@ fn parse_virtual_modifiers(section: &str) -> HashMap<String, u32> {
 fn parse_types(section: &str, virtuals: &HashMap<String, u32>) -> HashMap<String, Arc<TypeDef>> {
 	let mut types = HashMap::new();
 	let mut offset = 0;
-	omp_continuum::unfold(|| match section[offset..].find("type \"") {
+	continuum_kernel::unfold(|| match section[offset..].find("type \"") {
 		Some(relative) => {
 			let start = offset + relative + "type \"".len();
 			let Some(name_end) = section[start..].find('"') else {

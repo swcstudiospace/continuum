@@ -64,9 +64,9 @@ pub fn detect_tokens(tokens: &[String]) -> Option<CommandIdentity> {
 fn strip_launch_prefix(tokens: &[String]) -> Option<&[String]> {
 	let mut index = 0;
 
-	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 		let before = index;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(tokens
 				.get(index)
 				.is_some_and(|token| is_env_assignment(token)))
@@ -151,7 +151,7 @@ fn normalize_program(name: &str) -> Option<String> {
 }
 
 fn skip_env_options(tokens: &[String], mut index: usize) -> Option<usize> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			match tokens.get(index) {
 				Some(token) => {
@@ -186,7 +186,7 @@ fn skip_env_options(tokens: &[String], mut index: usize) -> Option<usize> {
 }
 
 fn skip_sudo_options(tokens: &[String], mut index: usize) -> Option<usize> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			match tokens.get(index) {
 				Some(token) => {
@@ -231,26 +231,27 @@ fn skip_sudo_options(tokens: &[String], mut index: usize) -> Option<usize> {
 }
 
 fn skip_command_options(tokens: &[String], mut index: usize) -> Option<usize> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match tokens.get(index) {
-		Some(token) => {
-			match token.as_str() {
-				"--" => return Some(std::ops::ControlFlow::Break(Some(index + 1))),
-				"-p" => index += 1,
-				"-v" | "-V" => return Some(std::ops::ControlFlow::Break(None)),
-				_ if token.starts_with('-') => return Some(std::ops::ControlFlow::Break(None)),
-				_ => return Some(std::ops::ControlFlow::Continue(())),
-			}
-			None
-		},
-		_ => Some(std::ops::ControlFlow::Continue(())),
-	}) {
+	if let std::ops::ControlFlow::Break(value) =
+		continuum_kernel::unfold(|| match tokens.get(index) {
+			Some(token) => {
+				match token.as_str() {
+					"--" => return Some(std::ops::ControlFlow::Break(Some(index + 1))),
+					"-p" => index += 1,
+					"-v" | "-V" => return Some(std::ops::ControlFlow::Break(None)),
+					_ if token.starts_with('-') => return Some(std::ops::ControlFlow::Break(None)),
+					_ => return Some(std::ops::ControlFlow::Continue(())),
+				}
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
 		return value;
 	}
 	Some(index)
 }
 
 fn skip_exec_options(tokens: &[String], mut index: usize) -> Option<usize> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			match tokens.get(index) {
 				Some(token) => {
@@ -283,7 +284,7 @@ fn skip_exec_options(tokens: &[String], mut index: usize) -> Option<usize> {
 }
 
 fn skip_time_options(tokens: &[String], mut index: usize) -> Option<usize> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			match tokens.get(index) {
 				Some(token) => {
@@ -346,7 +347,7 @@ fn skip_aws_global_options(args: &[String]) -> Option<usize> {
 	];
 
 	let mut index = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.get(index) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match args.get(index) {
 		Some(arg) => {
 			if arg == "--" {
 				return Some(std::ops::ControlFlow::Break(args.get(index + 1).map(|_| index + 1)));
@@ -601,7 +602,7 @@ fn first_non_global_arg(
 	bare_prefixes: &[&str],
 ) -> Option<String> {
 	let mut index = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.get(index) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match args.get(index) {
 		Some(arg) => {
 			if arg == "--" {
 				return Some(std::ops::ControlFlow::Break(
@@ -657,7 +658,7 @@ fn tokenize(command: &str) -> Vec<String> {
 	let mut current = String::new();
 	let mut chars = command.chars();
 	let mut quote: Option<char> = None;
-	omp_continuum::unfold(|| match chars.next() {
+	continuum_kernel::unfold(|| match chars.next() {
 		Some(ch) => {
 			match (quote, ch) {
 				(None, '\'' | '"') => quote = Some(ch),

@@ -5,12 +5,12 @@
  * it, and the suggestions key lists replacement guesses for the word at the
  * caret in the completion popup. Chips are not prose: none of the three touches one.
  */
-import type { KeyEvent } from "@oh-my-pi/pi-tui";
-import { signal } from "@oh-my-pi/pi-tui";
+import type { KeyEvent } from "@swcstudio/continuum-tui";
+import { signal } from "@swcstudio/continuum-tui";
 import type { MacOSSpellingFeatures, MacOSSpellingProvider } from "../../modes/view-model/prompt/macos-spelling";
 import type { TypingWord } from "../../modes/view-model/prompt/typing-word";
 import type { Composer, ComposerDecoration } from "./composer";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** What the composer needs of the spelling service. */
 export type SpellingService = Pick<

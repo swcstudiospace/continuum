@@ -9,11 +9,11 @@
  *
  * Notices queue until {@link PythonMemoryGuard.takeNotice} hands them to the agent loop.
  */
-import { formatBytes, logger, prompt } from "@oh-my-pi/pi-utils";
+import { formatBytes, logger, prompt } from "@swcstudio/continuum-utils";
 import noticePrompt from "../../prompts/system/python-memory-notice.md" with { type: "text" };
 import type { CustomMessage } from "../../session/messages";
 import type { PythonKernelMemory } from "./kernel";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Footprint above which an idle kernel releases memory. */
 export const RELEASE_BYTES = 2 * 1024 ** 3;

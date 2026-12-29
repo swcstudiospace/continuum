@@ -1,5 +1,5 @@
 /**
- * Panel session over a worker-owned `omp --mode rpc` process behind the native host.
+ * Panel session over a worker-owned `continuum --mode rpc` process behind the native host.
  *
  * The worker relays rpc JSON lines both ways (`rpcSend` request, `rpcLine` events); this adapter turns them into
  * the same {@link PanelSnapshot} collab-web's `GuestClient` builds from collab frames, so the panel renders either
@@ -10,8 +10,8 @@
  * High-rate events (`message_update`, `tool_execution_update`) are published at most once per animation frame;
  * everything else publishes synchronously.
  */
-import type { ActiveTool, ConnectionPhase, Notice } from "@oh-my-pi/collab-web/src/lib/client";
-import { compactionNotice } from "@oh-my-pi/collab-web/src/lib/compaction";
+import type { ActiveTool, ConnectionPhase, Notice } from "@swcstudio/continuum-collab-web/src/lib/client";
+import { compactionNotice } from "@swcstudio/continuum-collab-web/src/lib/compaction";
 import type {
 	AgentSnapshot,
 	AssistantMessage,
@@ -25,7 +25,7 @@ import type {
 	SubagentLifecyclePayload,
 	SubagentProgressPayload,
 	WireMessage,
-} from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-wire";
 import type {
 	AbortAndRestoreQueueResult,
 	AgentEndEvent,
@@ -58,10 +58,10 @@ import type {
 	ToolExecutionUpdateEvent,
 } from "../../../../coding-agent/src/modes/rpc/wire/rpc-wire.generated";
 import { shakeDeltaMarker } from "../../../../coding-agent/src/session/compaction/transcript-label";
-import { errorMessage, isRecord } from "@oh-my-pi/pi-utils/type-guards";
+import { errorMessage, isRecord } from "@swcstudio/continuum-utils/type-guards";
 import type { RpcSessionInfo } from "../../messages";
 import type { PanelModel, PanelSession, PanelSnapshot, PanelThinking, PanelWorker, QueuedDraft } from "../session";
-import { each, drain } from "@oh-my-pi/pi-continuum/unfold";
+import { each, drain } from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_NOTICES = 50;
 /** Coalescing window for high-rate events: about one display frame. */
@@ -592,7 +592,7 @@ export class RpcPanelSession implements PanelSession {
 		try {
 			this.#applyFrame(frame);
 		} catch (error) {
-			console.warn("omp panel: failed to apply rpc frame", frame.type, error);
+			console.warn("continuum panel: failed to apply rpc frame", frame.type, error);
 		}
 	}
 

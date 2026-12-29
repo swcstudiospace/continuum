@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import type { BunPlugin } from "bun";
 import { resolveBundledChangelogPath } from "../../src/utils/changelog";
 
@@ -23,14 +23,14 @@ async function runProbe(command: string[], cwd?: string): Promise<unknown> {
 }
 
 /**
- * Swaps `@oh-my-pi/pi-utils` and the changelog module's `../config` import for a dependency-free
+ * Swaps `@swcstudio/continuum-utils` and the changelog module's `../config` import for a dependency-free
  * stub: both pull in the native addon loader, which cannot start outside the repo. The subject
  * is emitted-asset resolution, not native loading.
  */
 const changelogUtilsStubPlugin: BunPlugin = {
 	name: "changelog-utils-stub",
 	setup(build) {
-		build.onResolve({ filter: /^@oh-my-pi\/pi-utils$/ }, () => ({ path: utilsStubPath }));
+		build.onResolve({ filter: /^@swcstudio\/continuum-utils$/ }, () => ({ path: utilsStubPath }));
 		build.onResolve({ filter: /^\.\.\/config$/ }, args =>
 			args.importer.replaceAll("\\", "/").endsWith("/utils/changelog.ts") ? { path: utilsStubPath } : undefined,
 		);
@@ -38,12 +38,12 @@ const changelogUtilsStubPlugin: BunPlugin = {
 };
 
 describe("bundled changelog asset path resolution", () => {
-	const moduleUrl = new URL("file:///opt/omp/dist/cli.js");
+	const moduleUrl = new URL("file:///opt/continuum/dist/cli.js");
 
 	test.each([
-		["Windows drive-letter", String.raw`C:\omp\dist\CHANGELOG.md`],
-		["Windows UNC", String.raw`\\server\share\omp\CHANGELOG.md`],
-		["POSIX", "/opt/omp/dist/CHANGELOG.md"],
+		["Windows drive-letter", String.raw`C:\continuum\dist\CHANGELOG.md`],
+		["Windows UNC", String.raw`\\server\share\continuum\CHANGELOG.md`],
+		["POSIX", "/opt/continuum/dist/CHANGELOG.md"],
 	])("preserves an absolute %s path", (_kind, nativePath) => {
 		expect(resolveBundledChangelogPath(nativePath, moduleUrl)).toBe(nativePath);
 	});
@@ -72,7 +72,7 @@ describe("changelog static import resources", () => {
 	])(
 		"reads the emitted changelog asset from %s",
 		async (_name, compile) => {
-			const dir = TempDir.createSync("omp-changelog-bundle-");
+			const dir = TempDir.createSync("continuum-changelog-bundle-");
 			dirs.push(dir);
 			const cwd = dir.join("cwd");
 			await fs.mkdir(cwd);
@@ -83,7 +83,7 @@ describe("changelog static import resources", () => {
 
 			const build = await Bun.build({
 				entrypoints: [bundleProbePath],
-				external: ["omp-legacy-pi-modules"],
+				external: ["continuum-legacy-pi-modules"],
 				plugins: [changelogUtilsStubPlugin],
 				...(compile
 					? {

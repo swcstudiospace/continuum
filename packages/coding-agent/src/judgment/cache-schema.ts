@@ -4,12 +4,12 @@
  * while older builds keep writing them; the migration drains them.
  */
 import type { Database } from "bun:sqlite";
-import { initializeSqliteSchema } from "@oh-my-pi/pi-utils";
+import { initializeSqliteSchema } from "@swcstudio/continuum-utils";
 
 /** Additive maintenance index; older clients can read and write v2 with or without it. */
 export const JUDGMENT_SAMPLE_INDEX_SQL =
 	"CREATE INDEX IF NOT EXISTS judgment_answer_samples ON judgment_answer(question, id)";
-// Keep these names distinct from v1: an older omp opening this file still creates its own tables.
+// Keep these names distinct from v1: an older continuum opening this file still creates its own tables.
 const SCHEMA = `
 CREATE TABLE judgment_state (id INTEGER PRIMARY KEY, hash BLOB NOT NULL UNIQUE, content BLOB NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE judgment_model (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);

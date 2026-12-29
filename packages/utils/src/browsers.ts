@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { type ArchiveLimits, extractArchive } from "./ar";
 import { withFileLock } from "./file-lock";
 import { isEnoent, pathExists } from "./fs-error";
-import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const CHROME_FOR_TESTING_BASE_URL = "https://storage.googleapis.com/chrome-for-testing-public";
 // Installation is outside browser/Eval operation deadlines, but a stalled CDN
@@ -13,7 +13,7 @@ const CHROME_FOR_TESTING_BASE_URL = "https://storage.googleapis.com/chrome-for-t
 const DOWNLOAD_TIMEOUT_MS = 5 * 60_000;
 
 /**
- * Archive ceilings for managed browser downloads (Chrome for Testing, omp's
+ * Archive ceilings for managed browser downloads (Chrome for Testing, continuum's
  * WebKit engine). The default archive limits (64 MiB per member / 256 MiB in
  * memory) guard against attacker-controlled archives, but these are trusted
  * first-party, digest-checked downloads whose engine binaries already exceed
@@ -140,7 +140,7 @@ export async function install(options: InstallOptions): Promise<InstalledBrowser
 	return withFileLock(
 		`${installPath}.install`,
 		async () => {
-			// The in-process launch promise cannot serialize separate OMP sessions.
+			// The in-process launch promise cannot serialize separate CONTINUUM sessions.
 			// Recheck under the OS lock: never replace a winner's running Chrome.
 			if (!(await pathExists(executablePath))) {
 				// One partial archive per build, written only under this lock: an interrupted download

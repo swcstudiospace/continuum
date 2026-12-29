@@ -7,7 +7,7 @@
  * mid, high) by the band's intensity over it; the caller styles the tiers.
  */
 import { pieces } from "./width";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** How a tier styles its run of text. */
 export type TierStyle = (text: string) => string;

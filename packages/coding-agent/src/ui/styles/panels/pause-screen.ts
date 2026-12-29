@@ -7,14 +7,14 @@
  * - when even that does not fit, the most important lines first (status,
  *   keys, session, title, clock), and on one row `Paused · ⎋ to resume`.
  */
-import { type Block, defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
-import { formatDuration } from "@oh-my-pi/pi-tui/term/painters/elapsed";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+import { type Block, defineRolePainter } from "@swcstudio/continuum-tui/term/paint";
+import { formatDuration } from "@swcstudio/continuum-tui/term/painters/elapsed";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
 import { keyLabel } from "../../keys/hints";
 import { termOf } from "./common";
 import { appInterruptKeys } from "../../../config/keybindings/matchers";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 interface PauseTerm {
 	readonly since: number;
@@ -49,7 +49,7 @@ function settlementLines(theme: Theme, term: Partial<PauseTerm>): string[] {
 	];
 }
 
-defineRolePainter("col", "omp.pause", (node, cx): Block => {
+defineRolePainter("col", "continuum.pause", (node, cx): Block => {
 	const theme = cx.theme;
 	const width = cx.width;
 	const height = cx.height ?? 24;

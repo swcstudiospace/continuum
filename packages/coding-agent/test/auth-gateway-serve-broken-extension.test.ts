@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { startAuthBroker } from "@oh-my-pi/pi-ai/auth-broker";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import { startAuthBroker } from "@swcstudio/continuum-ai/auth-broker";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { isolatedCliEnv } from "./helpers/Ucodingagen29";
 
 const cliEntry = path.resolve(import.meta.dir, "../src/cli.ts");
@@ -25,7 +25,7 @@ async function listeningUrl(stream: ReadableStream<Uint8Array>): Promise<string>
 }
 
 /**
- * Runs `omp auth-gateway serve` with the extension `source` against a broker that holds one `acme` login. `run` gets a
+ * Runs `continuum auth-gateway serve` with the extension `source` against a broker that holds one `acme` login. `run` gets a
  * function that lists the models of a provider, `acme` by default, that the gateway serves.
  */
 async function withGateway(
@@ -54,7 +54,7 @@ async function withGateway(
 		"GOOGLE_VERTEX_LOCATION",
 		"GOOGLE_CLOUD_LOCATION",
 		"VERTEX_LOCATION",
-		"OMP_AUTH_BROKER_ACCOUNT_POOL_FILE",
+		"CONTINUUM_AUTH_BROKER_ACCOUNT_POOL_FILE",
 	);
 	const proc = Bun.spawn(
 		[
@@ -70,7 +70,7 @@ async function withGateway(
 		],
 		{
 			cwd: dir.path(),
-			env: { ...env, OMP_AUTH_BROKER_URL: broker.url, OMP_AUTH_BROKER_TOKEN: BEARER },
+			env: { ...env, CONTINUUM_AUTH_BROKER_URL: broker.url, CONTINUUM_AUTH_BROKER_TOKEN: BEARER },
 			stdin: "ignore",
 			stdout: "pipe",
 			stderr: "ignore",
@@ -106,7 +106,7 @@ async function serves(models: () => Promise<string[]>, expected: string[]): Prom
 }
 
 test("auth-gateway serve starts without an extension that breaks once the broker holds a login for it", async () => {
-	using dir = TempDir.createSync("omp-gateway-broken-ext-");
+	using dir = TempDir.createSync("continuum-gateway-broken-ext-");
 	const source = `export default pi => pi.registerProvider("acme", {
 	baseUrl: "http://127.0.0.1:9/v1",
 	api: "openai-completions",
@@ -124,7 +124,7 @@ test("auth-gateway serve starts without an extension that breaks once the broker
 }, 30_000);
 
 test("auth-gateway serve follows a second login lent to and withdrawn from a provider that has one", async () => {
-	using dir = TempDir.createSync("omp-gateway-second-login-");
+	using dir = TempDir.createSync("continuum-gateway-second-login-");
 	const lent = dir.join("lent");
 	// The extension shortens the gateway's 10 s credential check, so the test need not wait for it.
 	const source = `import * as fs from "node:fs";
@@ -189,7 +189,7 @@ test.each([
 ])(
 	"auth-gateway serve lists the models of an account that replaces another under the same lent $provider key",
 	async ({ provider, email }) => {
-		using dir = TempDir.createSync("omp-gateway-replaced-account-");
+		using dir = TempDir.createSync("continuum-gateway-replaced-account-");
 		const login = dir.join("login");
 		fs.writeFileSync(login, "a token-a");
 		await withGateway(dir, lendingSource(login, dir.join("discovered"), provider, email), async models => {
@@ -206,7 +206,7 @@ test.each([
 );
 
 test("auth-gateway serve does not discover models again when a lent login only gets a new token", async () => {
-	using dir = TempDir.createSync("omp-gateway-new-token-");
+	using dir = TempDir.createSync("continuum-gateway-new-token-");
 	const [login, discovered] = [dir.join("login"), dir.join("discovered")];
 	fs.writeFileSync(login, "a token-1");
 	await withGateway(dir, lendingSource(login, discovered), async acmeModels => {

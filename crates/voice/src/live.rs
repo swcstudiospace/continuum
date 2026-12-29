@@ -1,9 +1,9 @@
 //! Native WebRTC media transport for Codex live conversations.
 //!
-//! The host (omp's TypeScript, or Tern) owns signaling and the sideband
+//! The host (continuum's TypeScript, or Tern) owns signaling and the sideband
 //! protocol; this module owns the realtime WebRTC peer, the microphone and
 //! its voice processing ([`AudioProcessing`]), Opus media, and speaker
-//! playback. The N-API class in omp-natives is a thin adapter over
+//! playback. The N-API class in continuum-natives is a thin adapter over
 //! [`LivePeerCore`].
 //!
 //! The `webrtc` peer runs its own driver task and reports connection and
@@ -99,7 +99,7 @@ const OPUS_CHANNELS: u16 = 2;
 /// Wildcards expand to one UDP socket per usable local IPv4 and IPv6
 /// interface, so the offer carries a host candidate for each.
 const UDP_BIND_ADDRS: [&str; 2] = ["0.0.0.0:0", "[::]:0"];
-const TRACK_STREAM_ID: &str = "omp-live";
+const TRACK_STREAM_ID: &str = "continuum-live";
 const TRACK_ID: &str = "audio";
 
 #[derive(Clone, Debug)]
@@ -758,7 +758,7 @@ impl LivePeerCore {
 		opening: oneshot::Receiver<VoiceResult<(CaptureStream, SampleSource)>>,
 	) -> VoiceResult<(CaptureStream, SampleSource)> {
 		let mut signal_rx = self.signal_tx.subscribe();
-		let closed = omp_continuum::drive(&mut signal_rx, |signal_rx| async move {
+		let closed = continuum_kernel::drive(&mut signal_rx, |signal_rx| async move {
 			if matches!(*signal_rx.borrow_and_update(), PeerSignal::Closed) {
 				return std::ops::ControlFlow::Break(());
 			}
@@ -796,7 +796,7 @@ impl LivePeerCore {
 	/// failure, close, or timeout.
 	pub async fn wait_for_open(&self, timeout_ms: u32) -> VoiceResult<()> {
 		let mut signal_rx = self.signal_tx.subscribe();
-		let wait = omp_continuum::drive(&mut signal_rx, |signal_rx| async move {
+		let wait = continuum_kernel::drive(&mut signal_rx, |signal_rx| async move {
 			let signal = signal_rx.borrow().clone();
 			match signal {
 				PeerSignal::Open => return std::ops::ControlFlow::Break(Ok(())),
@@ -862,7 +862,7 @@ impl LivePeerCore {
 	pub async fn close(&self) {
 		if self.closing.swap(true, Ordering::AcqRel) {
 			let mut signal_rx = self.signal_tx.subscribe();
-			omp_continuum::drive(&mut signal_rx, |signal_rx| async move {
+			continuum_kernel::drive(&mut signal_rx, |signal_rx| async move {
 				if matches!(*signal_rx.borrow(), PeerSignal::Closed) {
 					return std::ops::ControlFlow::Break(());
 				}
@@ -1000,7 +1000,7 @@ impl PeerConnectionEventHandler for PeerEvents {
 
 async fn run_data_channel(data_channel: Arc<dyn DataChannel>, core: Weak<LivePeerCore>) {
 	let (channel, peer) = (&data_channel, &core);
-	omp_continuum::drive((), |()| async move {
+	continuum_kernel::drive((), |()| async move {
 		let Some(event) = channel.poll().await else {
 			return std::ops::ControlFlow::Break(());
 		};
@@ -1044,7 +1044,7 @@ async fn run_input_audio(
 ) {
 	let (track, sender, core, stats) = (&track, &sender, &core, &stats);
 	let (commands, packets) = (&commands, &packets);
-	omp_continuum::drive(None, |mut payload_type: Option<PayloadType>| async move {
+	continuum_kernel::drive(None, |mut payload_type: Option<PayloadType>| async move {
 		tokio::select! {
 			biased;
 			command = commands.recv_async() => match command {
@@ -1141,7 +1141,7 @@ async fn receive_output_audio(
 	let mut output = output;
 	let (track, core, stats) = (&track, &core, &stats);
 	let state = (&mut decoder, &mut depth, &mut output);
-	omp_continuum::drive(state, |(decoder, depth, output)| async move {
+	continuum_kernel::drive(state, |(decoder, depth, output)| async move {
 		let packet = match track.poll().await {
 			Some(TrackRemoteEvent::OnRtpPacket(packet)) => packet,
 			Some(TrackRemoteEvent::OnError) => {

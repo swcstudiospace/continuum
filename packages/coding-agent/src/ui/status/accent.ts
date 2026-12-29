@@ -11,10 +11,10 @@
  * themes clamp lightness into a visible band, light themes darken until the
  * color has 3:1 contrast against the status surface.
  */
-import { oklchCusp, relativeLuminance } from "@oh-my-pi/pi-utils";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import { oklchCusp, relativeLuminance } from "@swcstudio/continuum-utils";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { accentAtHue, DARK_MAX_LIGHTNESS, isHueClear, majorThemeHues } from "../theme/accent-hue";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 type Arc = readonly (readonly [number, number])[];
 

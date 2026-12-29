@@ -1,8 +1,8 @@
-import { type } from "@oh-my-pi/omptype";
-import type { Tool } from "@oh-my-pi/pi-ai";
+import { type } from "@swcstudio/continuum-schema";
+import type { Tool } from "@swcstudio/continuum-ai";
 import { fileLines, numberedLines } from "./magic-view";
 import { normalizeToLF } from "./normalize";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_READ_LINES = 160;
 const MAX_TEXT_CHARS = 8_000;

@@ -29,7 +29,7 @@ packages/snapcompact/research/results/
 .wt/
 .opencode/
 .pi_config/
-.omp/plugins/
+.continuum/plugins/
 
 # VCS, editors, IDEs.
 .git/
@@ -62,7 +62,7 @@ changes/
 
 # Generated, regenerated in-image.
 packages/ai/test/.temp-images/
-sdk/python/omp-rpc/src/omp_rpc.egg-info/
+sdk/python/continuum-rpc/src/continuum_rpc.egg-info/
 
 # Scratch files the repo creates ad-hoc.
 syntax.jsonl

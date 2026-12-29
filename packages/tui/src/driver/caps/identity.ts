@@ -6,7 +6,7 @@ import type { JamoWidth } from "../../text/width";
 import type { EmojiSupport } from "../../theme/contract";
 import type { TerminalIdentity } from "../io";
 import { classifyMultiplexer, type Env, insideMultiplexer, isSsh } from "../mux/detect";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Static facts about one emulator. */
 export interface TerminalProfile {
@@ -279,7 +279,7 @@ export function isTernPane(env: Env): boolean {
  * Whether replayed history may carry OSC 133 prompt marks again. VS Code keeps the commands of
  * marks that a scrollback clear erased, so each replay would add another set to its prompt list.
  * VS Code is excluded even with a tmux session marker, since `TMUX` can be inherited from the shell
- * that started VS Code while no tmux sits between omp and VS Code. SSH is excluded too, because
+ * that started VS Code while no tmux sits between continuum and VS Code. SSH is excluded too, because
  * the terminal at the other end is unknown when SSH does not forward its markers.
  */
 export function replaysPromptMarks(identity: Pick<TerminalIdentity, "id" | "ssh">): boolean {

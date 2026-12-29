@@ -10,11 +10,11 @@ import type {
 	AgentToolExecFn,
 	AgentToolResult,
 	AgentToolUpdateCallback,
-} from "@oh-my-pi/pi-agent-core";
-import type { UserContentBlock } from "@oh-my-pi/pi-ai";
-import { joinTextContent } from "@oh-my-pi/pi-ai/utils/text-content";
-import type { EditStore } from "@oh-my-pi/pi-natives";
-import { countNewlines, isRecord, logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-agent-core";
+import type { UserContentBlock } from "@swcstudio/continuum-ai";
+import { joinTextContent } from "@swcstudio/continuum-ai/utils/text-content";
+import type { EditStore } from "@swcstudio/continuum-natives";
+import { countNewlines, isRecord, logger } from "@swcstudio/continuum-utils";
 import type { Setting } from "../config/registry";
 import type { Settings } from "../config/settings";
 import { type OutputRows, recordOutputRows } from "../edit/store";
@@ -44,7 +44,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** The sink's middle-elision marker line (`formatMiddleElisionMarker`): head lines above it, tail lines below. */
 const MIDDLE_ELISION_MARKER = /^\[…\d+(?:ln|B) elided…\]$/;

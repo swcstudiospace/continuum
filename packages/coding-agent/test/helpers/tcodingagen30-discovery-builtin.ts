@@ -2,18 +2,24 @@ import { afterEach, beforeEach, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getCapability } from "@oh-my-pi/pi-coding-agent/capability";
-import { clearCache as clearFsCache } from "@oh-my-pi/pi-coding-agent/capability/fs";
-import type { LoadContext } from "@oh-my-pi/pi-coding-agent/capability/types";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { initializeWithSettings } from "@oh-my-pi/pi-coding-agent/discovery";
-import { clearClaudePluginRootsCache } from "@oh-my-pi/pi-coding-agent/discovery/helpers";
-import { __closeExtensionParseCacheForTests } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/legacy-pi-compat";
-import { __resetDirsFromEnvForTests, removeSyncWithRetries, setAgentDir } from "@oh-my-pi/pi-utils";
+import { getCapability } from "@swcstudio/continuum-coding-agent/capability";
+import { clearCache as clearFsCache } from "@swcstudio/continuum-coding-agent/capability/fs";
+import type { LoadContext } from "@swcstudio/continuum-coding-agent/capability/types";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { initializeWithSettings } from "@swcstudio/continuum-coding-agent/discovery";
+import { clearClaudePluginRootsCache } from "@swcstudio/continuum-coding-agent/discovery/helpers";
+import { __closeExtensionParseCacheForTests } from "@swcstudio/continuum-coding-agent/extensibility/plugins/legacy-pi-compat";
+import { __resetDirsFromEnvForTests, removeSyncWithRetries, setAgentDir } from "@swcstudio/continuum-utils";
 import { restoreEnvValue } from "./settings-test-state";
 
 // setAgentDir() rewrites the agent/profile keys; restore them all so later test files see the original resolver.
-const ENV_KEYS = ["HOME", "PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE", "PI_CONFIG_DIR"] as const;
+const ENV_KEYS = [
+	"HOME",
+	"CONTINUUM_CODING_AGENT_DIR",
+	"CONTINUUM_PROFILE",
+	"CONTINUUM_PROFILE",
+	"CONTINUUM_CONFIG_DIR",
+] as const;
 
 export function writeFile(filePath: string, content: string): void {
 	fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -35,7 +41,7 @@ export interface DiscoveryDirs {
 }
 
 /**
- * Per-test temp root holding `home/` (agent dir `home/.omp/agent`) and a git `project/`.
+ * Per-test temp root holding `home/` (agent dir `home/.continuum/agent`) and a git `project/`.
  * `isolateHome` points HOME and os.homedir() at `home/`; `settings` binds in-memory settings for `project/`.
  */
 export function useDiscoveryDirs(prefix: string, { isolateHome = true, settings = true } = {}): DiscoveryDirs {
@@ -55,7 +61,7 @@ export function useDiscoveryDirs(prefix: string, { isolateHome = true, settings 
 			process.env.HOME = dirs.home;
 			vi.spyOn(os, "homedir").mockReturnValue(dirs.home);
 		}
-		setAgentDir(path.join(dirs.home, ".omp", "agent"));
+		setAgentDir(path.join(dirs.home, ".continuum", "agent"));
 		if (settings)
 			releaseSettings = initializeWithSettings(await Settings.init({ inMemory: true, cwd: dirs.project }));
 		// Settings init probes the project; drop what it cached so files written by the test are seen.

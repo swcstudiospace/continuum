@@ -471,8 +471,8 @@ pub(super) fn after_cleanup<T>(result: CoreResult<T>, cleanup: CoreResult<()>) -
 /// How many presses of `event_type` the HID system has counted. Hardware
 /// mouse presses ([`control::POINTER_PRESS_TYPES`]) are how a user picks a
 /// window, while typing in their own window is not. Presses posted to the HID
-/// event tap advance these counters, omp's own included; events posted to a
-/// pid do not.
+/// event tap advance these counters, continuum's own included; events posted to
+/// a pid do not.
 pub(super) fn hid_counter(event_type: u32) -> u32 {
 	// SAFETY: HIDSystemState (1) and these public CGEventType values are
 	// defined by CGEventSource.h / CGEventTypes.h; this is a read-only query.
@@ -489,8 +489,8 @@ fn activation_activity() -> [u32; 5] {
 }
 
 /// `WindowServer`'s HID counters for the types the takeover monitor watches,
-/// next to how many of each the monitor has seen. Both count omp's own HID
-/// posts too.
+/// next to how many of each the monitor has seen. Both count continuum's own
+/// HID posts too.
 #[derive(Clone, Copy, Debug)]
 struct MonitorProgress {
 	counted: [u32; 5],
@@ -525,7 +525,7 @@ const MONITOR_CATCH_UP: Duration = Duration::from_millis(50);
 /// every event `WindowServer` counted since `baseline`.
 fn monitor_settled(baseline: MonitorProgress) -> bool {
 	let deadline = Instant::now() + MONITOR_CATCH_UP;
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		if MonitorProgress::now().caught_up_since(baseline) {
 			return Some(true);
 		}
@@ -552,8 +552,8 @@ enum UserChoice {
 /// or a shortcut the monitor classified as a choice. With Input Monitoring
 /// the monitor sees every key and press, and its count is complete once it
 /// has caught up with all `WindowServer` counted (`settled`), whichever of
-/// omp's own presses are still on their way. Without it the tap sees nothing,
-/// which leaves the HID press counters net of omp's own presses
+/// continuum's own presses are still on their way. Without it the tap sees
+/// nothing, which leaves the HID press counters net of continuum's own presses
 /// (`counters_show_press`); keys are then known only to `WindowServer`, which
 /// refuses the hand-back for those after its timestamp.
 fn takeover_user_choice(
@@ -577,11 +577,11 @@ fn takeover_user_choice(
 	}
 }
 
-/// Pointer presses omp posted to the HID event tap ([`note_hid_post`]).
+/// Pointer presses continuum posted to the HID event tap ([`note_hid_post`]).
 static OWN_POINTER_PRESSES: AtomicU32 = AtomicU32::new(0);
 
-/// Counts `event_type` as omp's own pointer press when it is one; called just
-/// before the event is posted to the HID event tap, so a reader never sees
+/// Counts `event_type` as continuum's own pointer press when it is one; called
+/// just before the event is posted to the HID event tap, so a reader never sees
 /// the HID counter move ahead of this count.
 pub(super) fn note_hid_post(event_type: CGEventType) {
 	if control::is_pointer_press(event_type.0) {
@@ -589,9 +589,9 @@ pub(super) fn note_hid_post(event_type: CGEventType) {
 	}
 }
 
-/// The HID pointer-press counters next to omp's own presses posted to the HID
-/// event tap, so a baseline taken before omp's own clicks still tells the
-/// user's presses apart from them.
+/// The HID pointer-press counters next to continuum's own presses posted to the
+/// HID event tap, so a baseline taken before continuum's own clicks still tells
+/// the user's presses apart from them.
 #[derive(Clone, Copy, Debug)]
 struct PointerPresses {
 	hid: [u32; 3],
@@ -600,14 +600,14 @@ struct PointerPresses {
 
 impl PointerPresses {
 	fn now() -> Self {
-		// Own first: a press of omp's posted between the two reads then looks
-		// like the user's, which only stands the hand-back down.
+		// Own first: a press of continuum's posted between the two reads then
+		// looks like the user's, which only stands the hand-back down.
 		let own = OWN_POINTER_PRESSES.load(Ordering::Acquire);
 		Self { hid: control::POINTER_PRESS_TYPES.map(hid_counter), own }
 	}
 
-	/// Whether the HID counters show more presses since `baseline` than omp
-	/// posted: one of them, at least, is the user's.
+	/// Whether the HID counters show more presses since `baseline` than
+	/// continuum posted: one of them, at least, is the user's.
 	fn user_pressed_since(self, baseline: Self) -> bool {
 		let hid =
 			(0..3).fold(0u32, |sum, i| sum.wrapping_add(self.hid[i].wrapping_sub(baseline.hid[i])));
@@ -634,7 +634,7 @@ const CLICK_PLACE: Duration = Duration::from_millis(30);
 const OPTION_MODIFIER: u64 = 0x0008_0000;
 /// How long after [`front_app`] reads the user's app the [`PickLog`] keeps
 /// watching for the user picking an app: the relay holds the app in front
-/// only for a window that omp's input opens within a second.
+/// only for a window that continuum's input opens within a second.
 const PICK_WATCH: Duration = Duration::from_secs(1);
 /// How often [`FrontApp::keep_in_front`] checks the front app; a keystroke
 /// typed between an activation and the next check goes to the activated app.
@@ -1371,7 +1371,7 @@ pub(super) fn with_background_watch<T>(
 	// The tap of the session this input belongs to places each click as it
 	// delivers it, and a click it has not delivered counts as outside the
 	// user's app. Without one that sees input, as when Input Monitoring is
-	// off for the app that launched omp, a click just before the action is
+	// off for the app that launched continuum, a click just before the action is
 	// placed before the guard starts, and later ones on the placer's thread.
 	let clicks = control::intervention::clicks();
 	let placer = ClickPlacer::new(previous.pid);
@@ -1442,7 +1442,7 @@ pub(super) fn with_background_watch<T>(
 		thread::Builder::new()
 			.name("desktop-switch-sampler".to_string())
 			.spawn_scoped(scope, move || {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(!stopped.load(Ordering::Acquire)) {
 						return Some(());
 					}
@@ -1464,7 +1464,7 @@ pub(super) fn with_background_watch<T>(
 			thread::Builder::new()
 				.name("desktop-click-placer".to_string())
 				.spawn_scoped(scope, move || {
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(!stopped.load(Ordering::Acquire)) {
 							return Some(());
 						}
@@ -1686,7 +1686,7 @@ fn guard_focus(
 	};
 	// A key window still to put back after `WindowServer` refused it.
 	let mut owed = None;
-	return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		// Once disarmed, nothing is sent back any more, but the lease keeps
 		// watching for the user coming to the target.
 		let disarmed = lease.lock().disarmed;
@@ -2047,7 +2047,7 @@ fn watch_picks(spi: &'static ForegroundSpi, picks: Picks, now: Instant) {
 	let sampler = thread::Builder::new()
 		.name("desktop-pick-log".to_string())
 		.spawn(move || {
-			return omp_continuum::unfold(|| {
+			return continuum_kernel::unfold(|| {
 				thread::sleep(SWITCH_SAMPLE);
 				let now = Instant::now();
 				let picks = Picks::read(spi);
@@ -2207,7 +2207,7 @@ trait HoldDesktop {
 /// then makes the request busy.
 fn hold_front(hold: &mut FrontHold, desktop: &impl HoldDesktop) -> CoreResult<u32> {
 	let mut handed_back = 0;
-	omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		if !(!desktop.over()) {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
@@ -2353,7 +2353,7 @@ fn hand_back_through_typing(
 		asked = since;
 		request(since)
 	})?;
-	let _ = omp_continuum::try_each(
+	let _ = continuum_kernel::try_each(
 		1..TAKEOVER_HAND_BACK_TRIES,
 		|_| -> CoreResult<std::ops::ControlFlow<_>> {
 			if handed != Some(FrontRequest::UserActed) || !(settled() && typed_since(asked)) {
@@ -2393,7 +2393,7 @@ fn rekey_unless_chosen(
 ) -> CoreResult<Option<FrontRequest>> {
 	let mut chosen = false;
 	let mut handed = None;
-	let _ = omp_continuum::try_each(
+	let _ = continuum_kernel::try_each(
 		0..TAKEOVER_HAND_BACK_TRIES,
 		|_| -> CoreResult<std::ops::ControlFlow<_>> {
 			let undisturbed = || {
@@ -2947,7 +2947,7 @@ pub(super) fn window_parent(wid: u32) -> Option<u32> {
 	// SAFETY: `query` is a live window query; the result is create-rule or null.
 	let iterator = retained(unsafe { (spi.windows)(&query) })?;
 	// SAFETY: `iterator` stays retained across every iterator call.
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(unsafe { (spi.advance)(&iterator) }) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -3114,25 +3114,26 @@ fn await_window_focused(
 ) -> CoreResult<()> {
 	let deadline = Instant::now() + ACTIVATION_TIMEOUT;
 	// Breaks with what was seen instead of the focused window, if it never was.
-	let missed = omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<Option<_>>> {
-		let focused = ax::focused_window_id(pid);
-		let front = front_process(spi.get_front);
-		let target_front = front.is_some_and(|front| front.psn == target);
-		if focused == Some(wid) && target_front {
-			return Ok(std::ops::ControlFlow::Break(None));
-		}
-		if Instant::now() >= deadline {
-			let seen = if target_front {
-				KeyWindowSeen::Focused(ax::focused_window_label(pid))
-			} else {
-				let pid = front.and_then(|front| front.pid);
-				KeyWindowSeen::Front { pid, name: pid.and_then(process::application_name) }
-			};
-			return Ok(std::ops::ControlFlow::Break(Some(seen)));
-		}
-		control::wait(ACTIVATION_POLL)?;
-		Ok(std::ops::ControlFlow::Continue(()))
-	})?;
+	let missed =
+		continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<Option<_>>> {
+			let focused = ax::focused_window_id(pid);
+			let front = front_process(spi.get_front);
+			let target_front = front.is_some_and(|front| front.psn == target);
+			if focused == Some(wid) && target_front {
+				return Ok(std::ops::ControlFlow::Break(None));
+			}
+			if Instant::now() >= deadline {
+				let seen = if target_front {
+					KeyWindowSeen::Focused(ax::focused_window_label(pid))
+				} else {
+					let pid = front.and_then(|front| front.pid);
+					KeyWindowSeen::Front { pid, name: pid.and_then(process::application_name) }
+				};
+				return Ok(std::ops::ControlFlow::Break(Some(seen)));
+			}
+			control::wait(ACTIVATION_POLL)?;
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	match missed {
 		None => Ok(()),
 		Some(seen) => {
@@ -4583,7 +4584,7 @@ mod tests {
 	}
 
 	#[test]
-	fn only_pointer_presses_posted_to_the_hid_tap_count_as_omps() {
+	fn only_pointer_presses_posted_to_the_hid_tap_count_as_continuums() {
 		let before = OWN_POINTER_PRESSES.load(Ordering::Acquire);
 		for kind in [
 			CGEventType::LeftMouseDown,
@@ -4738,8 +4739,8 @@ mod tests {
 		let behind = MonitorProgress { counted: [5, 0, 0, 93, 31], seen: [3, 0, 0, 1, 8] };
 		assert!(!behind.caught_up_since(baseline));
 		// Takeover's own press and the user's click: the HID counters show one
-		// more press, the user's, counted ahead of omp's still pending press,
-		// and the monitor has not classified it yet.
+		// more press, the user's, counted ahead of continuum's still pending
+		// press, and the monitor has not classified it yet.
 		let click = MonitorProgress { counted: [5, 0, 0, 92, 31], seen: [2, 0, 0, 1, 8] };
 		assert!(!click.caught_up_since(baseline));
 		// Events only the tap sees (posted to the session) never hold it back.
@@ -4756,8 +4757,8 @@ mod tests {
 		assert_eq!(takeover_user_choice(true, || false, || panic!(), || panic!()), Pending);
 		assert_eq!(takeover_user_choice(true, || true, || true, || panic!()), Made);
 		assert_eq!(takeover_user_choice(true, || true, || false, || panic!()), None);
-		// Without it the tap sees nothing; the HID counters net of omp's own
-		// presses are all there is.
+		// Without it the tap sees nothing; the HID counters net of continuum's
+		// own presses are all there is.
 		assert_eq!(takeover_user_choice(false, || panic!(), || panic!(), || false), None);
 		assert_eq!(takeover_user_choice(false, || panic!(), || panic!(), || true), Made);
 	}
@@ -5108,8 +5109,8 @@ mod tests {
 
 	#[test]
 	fn an_app_picked_from_a_launcher_panel_stays_in_front() {
-		// Spotlight held the keyboard over the user's app when omp's input read
-		// it; the user picks the browser from it with Return.
+		// Spotlight held the keyboard over the user's app when continuum's input
+		// read it; the user picks the browser from it with Return.
 		let before = PickEvidence { panels: [Some(HOLD_THIRD), None], ..PickEvidence::default() };
 		let mut hold = FrontHold::new(HOLD_USER, before);
 		assert_eq!(hold.observe(HOLD_BROWSER, &reading(HOLD_BROWSER, 0)), HoldStep::Stop);

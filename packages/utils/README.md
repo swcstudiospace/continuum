@@ -1,6 +1,6 @@
 <p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
 
-# @oh-my-pi/pi-utils
+# @swcstudio/continuum-utils
 
 Shared utilities for [Continuum](https://github.com/swcstudiospace/continuum) packages. Zero ceremony, Bun-first.
 
@@ -8,9 +8,9 @@ Shared utilities for [Continuum](https://github.com/swcstudiospace/continuum) pa
 
 | Module                                                                                                             | Purpose                                                                                      |
 | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| `logger`                                                                                                           | Centralized logger writing to `~/.omp/logs/` (`bun test`: temp dir), rotating, never stdout  |
+| `logger`                                                                                                           | Centralized logger writing to `~/.continuum/logs/` (`bun test`: temp dir), rotating, never stdout  |
 | `prompt`                                                                                                           | Jinja-style prompt templating and formatting helpers                                         |
-| `dirs`                                                                                                             | Path helpers for Continuum config directories (`~/.omp`, XDG-aware on Linux)                       |
+| `dirs`                                                                                                             | Path helpers for Continuum config directories (`~/.continuum`, XDG-aware on Linux)                       |
 | `stream`                                                                                                           | `readStream` / `readLines` helpers over `ReadableStream`                                     |
 | `ptree` / `procmgr`                                                                                                | Process trees, `ChildProcess` wrapper, process lifecycle management                          |
 | `postmortem`                                                                                                       | Cleanup callbacks on exit, signals, and fatal exceptions                                     |
@@ -23,16 +23,16 @@ Shared utilities for [Continuum](https://github.com/swcstudiospace/continuum) pa
 | `peek-file`                                                                                                        | Read the first N bytes of a file with pooled buffers                                         |
 | `frontmatter`, `glob`, `mime`, `temp`, `format`, `color`, `snowflake`, `tab-spacing`, `path-tree`, `sanitize-text` | Smaller single-purpose helpers                                                               |
 
-Import from the root barrel or per-module subpaths (`@oh-my-pi/pi-utils/<module>`).
+Import from the root barrel or per-module subpaths (`@swcstudio/continuum-utils/<module>`).
 
 ## Install
 
-Continuum does not publish to npm: `@oh-my-pi/pi-utils` on the npm registry is upstream Oh My Pi's. Use this package from a Continuum checkout (see the [install steps](https://github.com/swcstudiospace/continuum#readme), ending in `bun setup`), where a workspace package under `packages/` depends on it through the root catalog:
+Continuum does not publish to npm. Use this package from a Continuum checkout (see the [install steps](https://github.com/swcstudiospace/continuum#readme), ending in `bun setup`), where a workspace package under `packages/` depends on it through the root catalog:
 
 ```json
 {
 	"dependencies": {
-		"@oh-my-pi/pi-utils": "catalog:"
+		"@swcstudio/continuum-utils": "catalog:"
 	}
 }
 ```

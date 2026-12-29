@@ -1,14 +1,14 @@
-import { createSurface, type HostOptions, type SurfaceTemplate, startHost } from "@oh-my-pi/pi-tui";
+import { createSurface, type HostOptions, type SurfaceTemplate, startHost } from "@swcstudio/continuum-tui";
 import type {
 	FramePlan,
 	InputEvent,
 	ReplayListener,
 	TerminalCapabilities,
 	TerminalDriver,
-} from "@oh-my-pi/pi-tui/driver/contract";
-import { type MemoryTerminalInit, memoryTerminal } from "@oh-my-pi/pi-tui/testing/memory-terminal";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+} from "@swcstudio/continuum-tui/driver/contract";
+import { type MemoryTerminalInit, memoryTerminal } from "@swcstudio/continuum-tui/testing/memory-terminal";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 
 const theme = loadThemeSync("dark");
 

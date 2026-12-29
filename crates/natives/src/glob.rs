@@ -2,11 +2,11 @@
 //! directory-listing reuse.
 //!
 //! # Overview
-//! Resolves a search root, runs `omp_xfs::glob`, and optionally streams each
-//! returned match through a callback.
+//! Resolves a search root, runs `continuum_xfs::glob`, and optionally streams
+//! each returned match through a callback.
 //!
-//! `omp_xfs::glob` yields `.git` only when a pattern segment names it, and
-//! skips `node_modules` unless the pattern or options request it.
+//! `continuum_xfs::glob` yields `.git` only when a pattern segment names it,
+//! and skips `node_modules` unless the pattern or options request it.
 //!
 //! # Example
 //! ```ignore
@@ -47,17 +47,17 @@ pub struct GlobMatch {
 	pub size:      Option<f64>,
 }
 
-impl From<omp_xfs::FileType> for FileType {
-	fn from(file_type: omp_xfs::FileType) -> Self {
+impl From<continuum_xfs::FileType> for FileType {
+	fn from(file_type: continuum_xfs::FileType) -> Self {
 		match file_type {
-			omp_xfs::FileType::File => Self::File,
-			omp_xfs::FileType::Dir => Self::Dir,
-			omp_xfs::FileType::Symlink => Self::Symlink,
+			continuum_xfs::FileType::File => Self::File,
+			continuum_xfs::FileType::Dir => Self::Dir,
+			continuum_xfs::FileType::Symlink => Self::Symlink,
 		}
 	}
 }
 
-impl From<FileType> for omp_xfs::FileType {
+impl From<FileType> for continuum_xfs::FileType {
 	fn from(file_type: FileType) -> Self {
 		match file_type {
 			FileType::File => Self::File,
@@ -118,8 +118,8 @@ pub struct GlobResult {
 	pub total_matches: u32,
 }
 
-impl From<omp_xfs::glob::GlobMatch> for GlobMatch {
-	fn from(entry: omp_xfs::glob::GlobMatch) -> Self {
+impl From<continuum_xfs::glob::GlobMatch> for GlobMatch {
+	fn from(entry: continuum_xfs::glob::GlobMatch) -> Self {
 		Self {
 			path:      entry.path,
 			file_type: entry.file_type.into(),
@@ -171,7 +171,7 @@ pub fn glob<'env>(
 	} = options;
 
 	let filesystem = ShellFilesystem::resolve(filesystem);
-	let opts = omp_xfs::glob::GlobOptions {
+	let opts = continuum_xfs::glob::GlobOptions {
 		pattern,
 		recursive: recursive.unwrap_or(true),
 		file_type: file_type.map(Into::into),
@@ -179,7 +179,7 @@ pub fn glob<'env>(
 		sort_by_mtime: sort_by_mtime.unwrap_or(false),
 		include_node_modules,
 		exclude: exclude.unwrap_or_default(),
-		walk: omp_xfs::walk::Options {
+		walk: continuum_xfs::walk::Options {
 			hidden: hidden.unwrap_or(false),
 			gitignore: gitignore.unwrap_or(true),
 			follow_links: follow_links.unwrap_or(false),
@@ -190,15 +190,15 @@ pub fn glob<'env>(
 
 	let ct = task::CancelToken::new(timeout_ms, signal);
 	task::filesystem_future(env, "glob", ct, filesystem, move |filesystem| async move {
-		let root = omp_xfs::fs::resolve_dir(&filesystem, std::path::Path::new(&path))
+		let root = continuum_xfs::fs::resolve_dir(&filesystem, std::path::Path::new(&path))
 			.await
 			.map_err(task::walk_failure)?;
-		let fs = omp_xfs::Fs::new(&filesystem, &root);
-		let matches: Vec<GlobMatch> = omp_xfs::glob::glob(&fs, &root, &opts)
+		let fs = continuum_xfs::Fs::new(&filesystem, &root);
+		let matches: Vec<GlobMatch> = continuum_xfs::glob::glob(&fs, &root, &opts)
 			.await
 			.map_err(|err| match err {
-				omp_xfs::glob::GlobError::Walk(err) => task::walk_failure(err),
-				err @ omp_xfs::glob::GlobError::Pattern(_) => Error::from_reason(err.to_string()),
+				continuum_xfs::glob::GlobError::Walk(err) => task::walk_failure(err),
+				err @ continuum_xfs::glob::GlobError::Pattern(_) => Error::from_reason(err.to_string()),
 			})?
 			.into_iter()
 			.map(GlobMatch::from)

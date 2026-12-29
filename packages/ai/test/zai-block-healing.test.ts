@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { AuthStorage, type StoredAuthCredential } from "@oh-my-pi/pi-ai/auth-storage";
-import type { UsageLimit, UsageProvider, UsageReport } from "@oh-my-pi/pi-ai/usage";
-import { zaiRankingStrategy } from "@oh-my-pi/pi-ai/usage/zai";
+import { AuthStorage, type StoredAuthCredential } from "@swcstudio/continuum-ai/auth-storage";
+import type { UsageLimit, UsageProvider, UsageReport } from "@swcstudio/continuum-ai/usage";
+import { zaiRankingStrategy } from "@swcstudio/continuum-ai/usage/zai";
 import { seededAuthStore } from "./helpers/uai1";
 
 function creditLimit(windowId: string, fraction: number): UsageLimit {

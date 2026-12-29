@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Move the session to another directory: a path field over filtered directory suggestions. ↑/↓ choose, Tab
  * accepts the highlighted one into the field, Enter confirms it (the typed path when none match), ctrl+g cancels.
  */
-import { type JSXNode, signal, untrack } from "@oh-my-pi/pi-tui";
+import { type JSXNode, signal, untrack } from "@swcstudio/continuum-tui";
 import type {
 	MoveDirectoryEntry,
 	MoveDirectorySource,
@@ -64,7 +64,7 @@ export function MoveOverlay(props: MoveOverlayProps): JSXNode {
 	const keys: Record<string, () => void> = { up: () => move(-1), down: () => move(1), tab: accept, enter: confirm };
 	return (
 		<card
-			role="omp.dialog.move"
+			role="continuum.dialog.move"
 			head="Move to directory"
 			onKey={key => {
 				if (matchesSelectCancel(key) || key.id === "ctrl+g") {
@@ -90,7 +90,7 @@ export function MoveOverlay(props: MoveOverlayProps): JSXNode {
 				else if (act === "cancel") props.onDone(undefined);
 			}}
 		>
-			<col role="omp.form.field" gap="sm">
+			<col role="continuum.form.field" gap="sm">
 				<input
 					prompt="Path: "
 					sendable={false}
@@ -119,7 +119,7 @@ export function MoveOverlay(props: MoveOverlayProps): JSXNode {
 			</list>
 			<row align="center" gap="md" wrap>
 				<text spans={[{ s: "dim", t: "Type to filter" }]} />
-				<row key="hints" role="omp.overlay.hints" gap="md" wrap>
+				<row key="hints" role="continuum.overlay.hints" gap="md" wrap>
 					<row align="center" gap="xs">
 						<kbd keys={actionKbd("tui.select.up", "up")} />
 						<kbd keys={actionKbd("tui.select.down", "down")} />
@@ -127,7 +127,7 @@ export function MoveOverlay(props: MoveOverlayProps): JSXNode {
 					</row>
 				</row>
 			</row>
-			<row key="actions" role="omp.actions" align="center" gap="sm">
+			<row key="actions" role="continuum.actions" align="center" gap="sm">
 				<ActionButton id="accept" label="Accept" title="Accept  ⇥" keys={["tab"]} />
 				<spacer grow={1} />
 				<ActionButton

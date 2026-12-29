@@ -2,40 +2,44 @@ import { afterAll, afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { Judge, JudgmentRequest, JudgmentResult, NoulAnswer, Questions } from "@oh-my-pi/pi-ai";
-import { tokenUsage } from "@oh-my-pi/pi-ai";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { InternalUrlRouter } from "@oh-my-pi/pi-coding-agent/internal-urls/router";
-import { InternalUrlFilesystem } from "@oh-my-pi/pi-coding-agent/internal-urls/url-filesystem";
-import { ChainJudge } from "@oh-my-pi/pi-coding-agent/judgment";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import type { Judge, JudgmentRequest, JudgmentResult, NoulAnswer, Questions } from "@swcstudio/continuum-ai";
+import { tokenUsage } from "@swcstudio/continuum-ai";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { InternalUrlRouter } from "@swcstudio/continuum-coding-agent/internal-urls/router";
+import { InternalUrlFilesystem } from "@swcstudio/continuum-coding-agent/internal-urls/url-filesystem";
+import { ChainJudge } from "@swcstudio/continuum-coding-agent/judgment";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import {
 	type SpotlightClient,
 	SpotlightError,
 	type SpotlightRequest,
-} from "@oh-my-pi/pi-coding-agent/spotlight/client";
-import { standaloneFindSpotlight, startSpotlightExperiment } from "@oh-my-pi/pi-coding-agent/spotlight/session";
-import { SPOTLIGHT_ENTRY } from "@oh-my-pi/pi-coding-agent/spotlight/types";
-import { FindTool } from "@oh-my-pi/pi-coding-agent/tools/jfind";
-import { type CascadeOptions, type CascadeSpotlight, runCascade } from "@oh-my-pi/pi-coding-agent/tools/jfind/cascade";
-import { keywordsFromQuery } from "@oh-my-pi/pi-coding-agent/tools/jfind/keywords";
-import { grepIndex } from "@oh-my-pi/pi-coding-agent/tools/jfind/lexical";
+} from "@swcstudio/continuum-coding-agent/spotlight/client";
+import { standaloneFindSpotlight, startSpotlightExperiment } from "@swcstudio/continuum-coding-agent/spotlight/session";
+import { SPOTLIGHT_ENTRY } from "@swcstudio/continuum-coding-agent/spotlight/types";
+import { FindTool } from "@swcstudio/continuum-coding-agent/tools/jfind";
+import {
+	type CascadeOptions,
+	type CascadeSpotlight,
+	runCascade,
+} from "@swcstudio/continuum-coding-agent/tools/jfind/cascade";
+import { keywordsFromQuery } from "@swcstudio/continuum-coding-agent/tools/jfind/keywords";
+import { grepIndex } from "@swcstudio/continuum-coding-agent/tools/jfind/lexical";
 import {
 	mergeHeat,
 	type Passage,
 	selectWindows,
 	sketch,
 	windows,
-} from "@oh-my-pi/pi-coding-agent/tools/jfind/passages";
-import { ReadTextError, readText } from "@oh-my-pi/pi-coding-agent/tools/jfind/text";
-import * as jfindTree from "@oh-my-pi/pi-coding-agent/tools/jfind/tree";
-import { resolveSearchResultPath } from "@oh-my-pi/pi-coding-agent/tools/path-utils";
-import { cfgFindTimeoutMs } from "@oh-my-pi/pi-coding-agent/tools/settings";
-import { ToolAbortError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
-import { Semaphore } from "@oh-my-pi/pi-coding-agent/task/parallel";
-import * as natives from "@oh-my-pi/pi-natives";
-import { formatDuration, removeWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/jfind/passages";
+import { ReadTextError, readText } from "@swcstudio/continuum-coding-agent/tools/jfind/text";
+import * as jfindTree from "@swcstudio/continuum-coding-agent/tools/jfind/tree";
+import { resolveSearchResultPath } from "@swcstudio/continuum-coding-agent/tools/path-utils";
+import { cfgFindTimeoutMs } from "@swcstudio/continuum-coding-agent/tools/settings";
+import { ToolAbortError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
+import { Semaphore } from "@swcstudio/continuum-coding-agent/task/parallel";
+import * as natives from "@swcstudio/continuum-natives";
+import { formatDuration, removeWithRetries } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { rejectionOf } from "../helpers/rejection";
 
@@ -512,11 +516,14 @@ describe("jfind cascade", () => {
 	it("resolves URL scopes in place and rejects unknown docs, range selectors, http URLs, and lists", async () => {
 		const filesystem = urlFs(process.cwd());
 		const resolve = (scope: string) => jfindTree.resolveSearchRoot(filesystem, scope, process.cwd());
-		expect(await resolve("omp://")).toEqual({ path: "omp://", type: "directory" });
-		expect(await resolve("omp://tools/read.md")).toMatchObject({ path: "omp://tools/read.md", type: "file" });
+		expect(await resolve("continuum://")).toEqual({ path: "continuum://", type: "directory" });
+		expect(await resolve("continuum://tools/read.md")).toMatchObject({
+			path: "continuum://tools/read.md",
+			type: "file",
+		});
 		for (const [scope, error] of [
-			["omp://nope.md", "Path not found: omp://nope.md"],
-			["omp://tools/read.md:1-10", "line-range selectors are not supported"],
+			["continuum://nope.md", "Path not found: continuum://nope.md"],
+			["continuum://tools/read.md:1-10", "line-range selectors are not supported"],
 			["https://github.com/a/b", "not http(s) URLs: https://github.com/a/b"],
 			["src;test", "find takes one path, not a `;` list: src;test"],
 		] as const) {
@@ -524,11 +531,11 @@ describe("jfind cascade", () => {
 		}
 	});
 
-	it("searches a single omp doc, or the whole omp root, in place and reports hits as doc URLs", async () => {
+	it("searches a single continuum doc, or the whole continuum root, in place and reports hits as doc URLs", async () => {
 		const filesystem = urlFs(process.cwd());
 		const query = { query: "read the contents of a file by path", extraKeywords: ["read"] };
 
-		const single = await jfindTree.resolveSearchRoot(filesystem, "omp://tools/read.md", process.cwd());
+		const single = await jfindTree.resolveSearchRoot(filesystem, "continuum://tools/read.md", process.cwd());
 		const one = await runCascade({
 			root: single,
 			filesystem,
@@ -537,10 +544,12 @@ describe("jfind cascade", () => {
 			includeHidden: false,
 		});
 		expect(one.stats.listed).toBe(1);
-		expect(one.hits.map(hit => resolveSearchResultPath(single.path, hit.rel))).toEqual(["omp://tools/read.md"]);
+		expect(one.hits.map(hit => resolveSearchResultPath(single.path, hit.rel))).toEqual(["continuum://tools/read.md"]);
 
-		const docs = new Set(((await InternalUrlRouter.instance().complete("omp", "")) ?? []).map(entry => entry.value));
-		const root = await jfindTree.resolveSearchRoot(filesystem, "omp://", process.cwd());
+		const docs = new Set(
+			((await InternalUrlRouter.instance().complete("continuum", "")) ?? []).map(entry => entry.value),
+		);
+		const root = await jfindTree.resolveSearchRoot(filesystem, "continuum://", process.cwd());
 		const judge = new FakeJudge((request, key) => {
 			const state = stateOf(request);
 			if ("tree" in state) return String(state.tree).includes(`${key} read.md`) ? 0.9 : 0.1;
@@ -552,7 +561,7 @@ describe("jfind cascade", () => {
 		});
 		const all = await runCascade({ root, filesystem, ...query, judge, includeHidden: false });
 		expect(all.stats.listed).toBe(docs.size);
-		expect(all.hits.map(hit => resolveSearchResultPath(root.path, hit.rel))).toEqual(["omp://tools/read.md"]);
+		expect(all.hits.map(hit => resolveSearchResultPath(root.path, hit.rel))).toEqual(["continuum://tools/read.md"]);
 	});
 
 	it("rejects a missing scope path or a line selector before spending any judgment", async () => {
@@ -561,7 +570,7 @@ describe("jfind cascade", () => {
 			"Path not found: nope",
 		);
 		await expect(
-			tool.execute("x", { query: "anything", grep_keywords: [], path: "omp://tools/read.md:1-10" }),
+			tool.execute("x", { query: "anything", grep_keywords: [], path: "continuum://tools/read.md:1-10" }),
 		).rejects.toThrow("line-range selectors are not supported");
 	});
 
@@ -908,7 +917,7 @@ describe("jfind cascade", () => {
 		}
 	});
 
-	it("omits the Spotlight ranker from omp find when only Spotlight filename ranking is disabled", async () => {
+	it("omits the Spotlight ranker from continuum find when only Spotlight filename ranking is disabled", async () => {
 		const spotlight = standaloneFindSpotlight(await spotlightFindSettings(await tree({}), false));
 		spotlight?.client.close();
 		expect(spotlight).toBeUndefined();

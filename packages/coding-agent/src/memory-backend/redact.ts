@@ -8,7 +8,7 @@
 
 // Fixed-prefix provider tokens. Each is anchored on a literal, so it matches in one
 // pass with no backtracking.
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const PATTERNS = [
 	/(?:AKIA|ASIA)[A-Z0-9]{16}/g,

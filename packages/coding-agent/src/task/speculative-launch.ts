@@ -23,10 +23,10 @@ import {
 	type SpeculativeToolReference,
 	type ToolSpeculationFinalizeContext,
 	type ToolSpeculationStreamSession,
-} from "@oh-my-pi/pi-agent-core";
+} from "@swcstudio/continuum-agent-core";
 import type { TaskParams } from "./task-details";
 import type { SpawnRun } from "./spawn-run";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Incremental scanner over streamed batch-task argument JSON. Extracts the

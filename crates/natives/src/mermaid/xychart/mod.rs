@@ -849,7 +849,7 @@ fn canvas_to_string(
 				hex_canvas.get(column, row).copied().flatten(),
 			));
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if cells.last().is_none_or(|(text, ..)| *text != " ") {
 				return Some(());
 			}
@@ -858,7 +858,7 @@ fn canvas_to_string(
 		});
 		lines.push(colorize_row(&cells, theme, mode));
 	});
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(lines.last().is_some_and(String::is_empty)) {
 			return Some(());
 		}
@@ -973,7 +973,7 @@ fn nice_tick_values(minimum: f64, maximum: f64) -> Vec<f64> {
 	};
 	let mut value = (minimum / interval).ceil() * interval;
 	let mut ticks = Vec::new();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if value <= maximum + interval * 0.001 {
 			ticks.push((value * 1e10).round() / 1e10);
 			// Past 2^53 an interval below the value's ULP no longer moves it; the

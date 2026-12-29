@@ -1,7 +1,7 @@
-export * from "@oh-my-pi/pi-catalog/effort";
-export * from "@oh-my-pi/pi-catalog/types";
+export * from "@swcstudio/continuum-catalog/effort";
+export * from "@swcstudio/continuum-catalog/types";
 
-import type { Type } from "@oh-my-pi/omptype";
+import type { Type } from "@swcstudio/continuum-schema";
 import type { ToolEffect } from "./tool-effects";
 import type { AnthropicSlowModeHooks } from "./providers/anthropic-slow-mode";
 import type {
@@ -34,10 +34,18 @@ import type {
 	ShellResult,
 	WriteArgs,
 	WriteResult,
-} from "@oh-my-pi/pi-catalog/discovery/cursor-proto";
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
-import type { Api, FetchImpl, KnownApi, Model, Provider, ThinkingBudgets, Usage } from "@oh-my-pi/pi-catalog/types";
-import type { RichTextPart } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-catalog/discovery/cursor-proto";
+import type { Effort } from "@swcstudio/continuum-catalog/effort";
+import type {
+	Api,
+	FetchImpl,
+	KnownApi,
+	Model,
+	Provider,
+	ThinkingBudgets,
+	Usage,
+} from "@swcstudio/continuum-catalog/types";
+import type { RichTextPart } from "@swcstudio/continuum-wire";
 import type { ApiKey } from "./auth-retry";
 import type { OAuthRequestIdentity } from "./auth/types";
 import type { BedrockOptions } from "./providers/amazon-bedrock";
@@ -59,14 +67,14 @@ import type { OpenAICompletionsOptions } from "./providers/openai-completions";
 import type { OpenAIResponsesOptions } from "./providers/openai-responses";
 import type { kStreamingPartialJson } from "./utils/block-symbols";
 import type { AssistantMessageEventStream } from "./utils/event-stream";
-import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { flatMapLazy } from "@swcstudio/continuum-kernel/generate";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 export type { StopDetails } from "./providers/anthropic-wire";
 export type { AssistantMessageEventStream } from "./utils/event-stream";
 
 /**
- * Ceiling on the output-token count omp requests from any OpenAI-family endpoint
+ * Ceiling on the output-token count continuum requests from any OpenAI-family endpoint
  * (openai-responses, azure/xai responses, and openai-completions).
  *
  * Catalog `maxTokens` frequently reflects a model's context window rather than a
@@ -747,7 +755,7 @@ export interface StreamOptions {
 	omitDemotedReasoning?: boolean;
 	/**
 	 * Save each refused request, with the reply streamed before the refusal, to
-	 * the rejected-request dumps (`~/.omp/logs/http-400-requests/`). Also attach
+	 * the rejected-request dumps (`~/.continuum/logs/http-400-requests/`). Also attach
 	 * the payload-free refusalTimeline to that reply. Anthropic Messages only.
 	 */
 	dumpRefusals?: boolean;
@@ -842,7 +850,7 @@ export interface StreamOptions {
 	 * (`compat.storeResponses`, e.g. Muse Code), so a stream that drops
 	 * mid-turn resumes from `GET /responses/{id}` instead of re-running the
 	 * turn. Privacy: stored runs retain prompts and outputs on the provider.
-	 * Unset falls back to `PI_MUSE_STORE_RESPONSES`, then the host's
+	 * Unset falls back to `CONTINUUM_MUSE_STORE_RESPONSES`, then the host's
 	 * `configureProviderStoreResponses` default, else off. Ignored on hosts
 	 * without the capability.
 	 */
@@ -922,7 +930,7 @@ export interface StreamOptions {
 	/**
 	 * Optional per-provider concurrent request cap for LLM stream calls. Keys are
 	 * provider ids (`model.provider`); positive numeric values cap in-flight
-	 * requests across local OMP processes that share the same config root. Omitted
+	 * requests across local CONTINUUM processes that share the same config root. Omitted
 	 * providers are unlimited. Non-chat provider APIs that bypass stream helpers
 	 * are not covered.
 	 */
@@ -966,11 +974,11 @@ export interface StreamOptions {
 	 * in the iterator while waiting for the first semantic stream event. Set to
 	 * `0` to disable both layers for this request. After the first semantic
 	 * event arrives, `streamIdleTimeoutMs` governs inter-event stalls. Falls
-	 * back to `PI_STREAM_FIRST_EVENT_TIMEOUT_MS` and then to a 900s default.
+	 * back to `CONTINUUM_STREAM_FIRST_EVENT_TIMEOUT_MS` and then to a 900s default.
 	 * OpenAI-family transports additionally honor
-	 * `PI_OPENAI_STREAM_FIRST_EVENT_TIMEOUT_MS` as the most-specific override and
+	 * `CONTINUUM_OPENAI_STREAM_FIRST_EVENT_TIMEOUT_MS` as the most-specific override and
 	 * floor the first-event budget at the resolved idle (per-call
-	 * `streamIdleTimeoutMs` or `PI_OPENAI_STREAM_IDLE_TIMEOUT_MS`) so slow local
+	 * `streamIdleTimeoutMs` or `CONTINUUM_OPENAI_STREAM_IDLE_TIMEOUT_MS`) so slow local
 	 * OpenAI-compatible servers are not undercut during prompt processing.
 	 *
 	 * Iterator-level honored by: every built-in provider (via the lazy-stream
@@ -984,7 +992,7 @@ export interface StreamOptions {
 	 * milliseconds. Once the first event arrives, this guards against silent
 	 * mid-stream stalls (broker dies, half-open socket, model produces no real
 	 * progress for too long). Set to `0` to disable. Falls back to
-	 * `PI_STREAM_IDLE_TIMEOUT_MS` (alias: `PI_OPENAI_STREAM_IDLE_TIMEOUT_MS`)
+	 * `CONTINUUM_STREAM_IDLE_TIMEOUT_MS` (alias: `CONTINUUM_OPENAI_STREAM_IDLE_TIMEOUT_MS`)
 	 * and then to a 900s default.
 	 */
 	streamIdleTimeoutMs?: number;
@@ -2407,7 +2415,7 @@ export interface Tool<TParameters extends TSchema = TSchema> {
 	native?: NativeToolMarker;
 	/**
 	 * The tool's string arguments are an edit payload whose parser reads `@@:open`, `@@:find`,
-	 * `@@:rep` … rows as headers (omp's sloppy edit). A request offering such a tool shows every
+	 * `@@:rep` … rows as headers (continuum's sloppy edit). A request offering such a tool shows every
 	 * model those headers defused, and what the model copies into this tool's arguments stays
 	 * defused: the payload's parser takes a copied header as text, never as another file or
 	 * operation. Other tools get the original bytes. The parser takes one zero-width space out of

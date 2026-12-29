@@ -1,12 +1,12 @@
-/** Advisor notes (`card` `omp.advisor`): a header, then each note on a severity-tinted rail, capped while collapsed. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { replaceTabs, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+/** Advisor notes (`card` `continuum.advisor`): a header, then each note on a severity-tinted rail, capped while collapsed. */
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { replaceTabs, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import type { AdvisorNote } from "../../../session/transcript/messages";
 import { COLLAPSED_ADVISOR_NOTES, noteSource } from "../../transcript/messages/advisor-message";
 import { termOf } from "./fill";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Widest a note's text runs. */
 const NOTE_LINE_WIDTH = 110;
@@ -79,4 +79,4 @@ function paintAdvisor(node: UiNode, cx: PaintContext): Block {
 	return { rows: rows.map(row => ` ${row}`) };
 }
 
-defineRolePainter("card", "omp.advisor", paintAdvisor);
+defineRolePainter("card", "continuum.advisor", paintAdvisor);

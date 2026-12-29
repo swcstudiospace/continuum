@@ -1,6 +1,6 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { isRecord, stringifyJsonLine } from "@oh-my-pi/pi-utils";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { isRecord, stringifyJsonLine } from "@swcstudio/continuum-utils";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_RPC_MESSAGE_PAGE_LIMIT = 100;
 const MAX_RPC_MESSAGE_PAGE_LIMIT = 256;

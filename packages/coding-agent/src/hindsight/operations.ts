@@ -1,9 +1,9 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEnoent, logger, withFileLock } from "@oh-my-pi/pi-utils";
+import { isEnoent, logger, withFileLock } from "@swcstudio/continuum-utils";
 import { writeFileAtomically } from "../utils/atomic-file";
 import { type HindsightClientApi, HindsightError, type OperationStatusResponse, type RetainResponse } from "./client";
-import { type Break, type Returned, BREAK, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const OPERATIONS_FILE = "operations.json";
 const OPERATIONS_LOCK = "operations";

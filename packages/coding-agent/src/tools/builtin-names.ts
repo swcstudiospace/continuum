@@ -1,4 +1,4 @@
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
 
 export const BUILTIN_TOOL_NAMES = [
 	"read",
@@ -91,7 +91,7 @@ export function normalizeToolName(name: string): string {
 	return CANONICAL_TOOL_NAMES.has(lower) ? lower : name;
 }
 
-/** Lowercased Claude Code tool names with an omp equivalent; Claude-only tools (`ExitPlanMode`, `KillShell`) have none. */
+/** Lowercased Claude Code tool names with an continuum equivalent; Claude-only tools (`ExitPlanMode`, `KillShell`) have none. */
 const CLAUDE_CODE_TOOL_NAMES: ReadonlyMap<string, BuiltinToolName> = new Map([
 	["task", "task"],
 	["agent", "task"],

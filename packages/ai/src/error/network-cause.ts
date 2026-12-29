@@ -11,7 +11,7 @@
  */
 
 /** Transport-level failure families that get their own user-visible wording. */
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export type NetworkFailureKind = "offline" | "unreachable" | "refused" | "tls";
 

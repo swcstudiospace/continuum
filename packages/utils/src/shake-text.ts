@@ -1,6 +1,6 @@
 /** Fenced and XML regions that `/shake` can replace with recovery placeholders. */
 import { parseSpillUrl, spillUrl } from "./spill-url";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 // Match prompt formatting: XML tags start at column zero and use lowercase names.
 const OPENING_XML = /^<([a-z_-]+)(?:\s+[^>]*)?>$/;

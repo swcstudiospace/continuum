@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import type { ServerWebSocket } from "bun";
-import { ThinkingLevel, Tokenizer } from "@oh-my-pi/pi-agent-core";
+import { ThinkingLevel, Tokenizer } from "@swcstudio/continuum-agent-core";
 import {
 	type CompactionPreparation,
 	compact,
@@ -11,8 +11,8 @@ import {
 	prepareCompaction,
 	type SessionEntry,
 	type SummaryOptions,
-} from "@oh-my-pi/pi-agent-core/compaction";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+} from "@swcstudio/continuum-agent-core/compaction";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import {
 	buildCompactionV2Request,
 	buildOpenAiNativeHistory,
@@ -25,19 +25,25 @@ import {
 	shouldUseCompactionV2Streaming,
 	shouldUseOpenAiRemoteCompaction,
 	trimRemoteCompactionInputToContextWindow,
-} from "@oh-my-pi/pi-agent-core/compaction/openai";
-import * as ai from "@oh-my-pi/pi-ai";
-import { NO_AUTH_SENTINEL } from "@oh-my-pi/pi-ai/auth-retry";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { clearAwsCredentialCache } from "@oh-my-pi/pi-ai/providers/aws-credentials";
+} from "@swcstudio/continuum-agent-core/compaction/openai";
+import * as ai from "@swcstudio/continuum-ai";
+import { NO_AUTH_SENTINEL } from "@swcstudio/continuum-ai/auth-retry";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { clearAwsCredentialCache } from "@swcstudio/continuum-ai/providers/aws-credentials";
 import {
 	buildTransformedCodexRequestBody,
 	type OpenAICodexCompactionBody,
-} from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
-import { buildParams, getOpenAIResponsesProviderSessionState } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { extractOpenAIWireCacheRoot, freezeOpenAIWirePrefix } from "@oh-my-pi/pi-ai/providers/openai-wire-prefix";
-import { getOpenAIPromptCacheKey } from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { getOpenAICodexTransportDetails } from "@oh-my-pi/pi-ai/providers/openai-codex-state";
+} from "@swcstudio/continuum-ai/providers/openai-codex-responses";
+import {
+	buildParams,
+	getOpenAIResponsesProviderSessionState,
+} from "@swcstudio/continuum-ai/providers/openai-responses";
+import {
+	extractOpenAIWireCacheRoot,
+	freezeOpenAIWirePrefix,
+} from "@swcstudio/continuum-ai/providers/openai-wire-prefix";
+import { getOpenAIPromptCacheKey } from "@swcstudio/continuum-ai/providers/openai-shared";
+import { getOpenAICodexTransportDetails } from "@swcstudio/continuum-ai/providers/openai-codex-state";
 import type {
 	AssistantMessage,
 	CodexCompactionContext,
@@ -47,12 +53,12 @@ import type {
 	SimpleStreamOptions,
 	ToolResultMessage,
 	UserMessage,
-} from "@oh-my-pi/pi-ai/types";
-import { __resetProxyCache } from "@oh-my-pi/pi-ai/utils/proxy";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import type { Api, ModelSpec } from "@oh-my-pi/pi-catalog/types";
-import * as piUtils from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/types";
+import { __resetProxyCache } from "@swcstudio/continuum-ai/utils/proxy";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { resolveCatalogPolicy } from "@swcstudio/continuum-catalog/compat/catalog-policy";
+import type { Api, ModelSpec } from "@swcstudio/continuum-catalog/types";
+import * as piUtils from "@swcstudio/continuum-utils";
 
 const { isRecord } = piUtils;
 const TEST_INSTALLATION_ID = "00000000-0000-4000-8000-000000000001";
@@ -1255,8 +1261,8 @@ describe("requestCompactionV2Streaming", () => {
 	});
 
 	test("Codex V2 compaction inherits live turn's frozen root and responsesLite via ai.streamSimple", async () => {
-		const previous = Bun.env.PI_CODEX_RESPONSES_LITE;
-		Bun.env.PI_CODEX_RESPONSES_LITE = "1";
+		const previous = Bun.env.CONTINUUM_CODEX_RESPONSES_LITE;
+		Bun.env.CONTINUUM_CODEX_RESPONSES_LITE = "1";
 		const providerSessionState = new Map<string, ProviderSessionState>();
 		const sessionId = "codex-live-root-stream-simple";
 		const { fetch, requests } = recordFetch();
@@ -1288,7 +1294,7 @@ describe("requestCompactionV2Streaming", () => {
 
 			// Toggle env after the live turn and pass mismatched options to compact():
 			// compaction must inherit the live turn's frozen root AND responsesLite=true.
-			Bun.env.PI_CODEX_RESPONSES_LITE = "0";
+			Bun.env.CONTINUUM_CODEX_RESPONSES_LITE = "0";
 			await compact(v2Preparation({ messagesToSummarize: messages }), model, "test-key", undefined, undefined, {
 				fetch,
 				sessionId,
@@ -1337,8 +1343,8 @@ describe("requestCompactionV2Streaming", () => {
 			expect(v2AfterFailure.body.text).toEqual(main.text);
 			expect(v2AfterFailure.headers.get("x-openai-internal-codex-responses-lite")).toBe("true");
 		} finally {
-			if (previous === undefined) delete Bun.env.PI_CODEX_RESPONSES_LITE;
-			else Bun.env.PI_CODEX_RESPONSES_LITE = previous;
+			if (previous === undefined) delete Bun.env.CONTINUUM_CODEX_RESPONSES_LITE;
+			else Bun.env.CONTINUUM_CODEX_RESPONSES_LITE = previous;
 			for (const state of providerSessionState.values()) state.close?.();
 		}
 	});
@@ -2762,12 +2768,12 @@ describe("Responses Lite remote compaction", () => {
 	// Lite is a session transport choice: normal turns and compaction both read it here.
 	let previousLite: string | undefined;
 	beforeEach(() => {
-		previousLite = Bun.env.PI_CODEX_RESPONSES_LITE;
-		Bun.env.PI_CODEX_RESPONSES_LITE = "1";
+		previousLite = Bun.env.CONTINUUM_CODEX_RESPONSES_LITE;
+		Bun.env.CONTINUUM_CODEX_RESPONSES_LITE = "1";
 	});
 	afterEach(() => {
-		if (previousLite === undefined) delete Bun.env.PI_CODEX_RESPONSES_LITE;
-		else Bun.env.PI_CODEX_RESPONSES_LITE = previousLite;
+		if (previousLite === undefined) delete Bun.env.CONTINUUM_CODEX_RESPONSES_LITE;
+		else Bun.env.CONTINUUM_CODEX_RESPONSES_LITE = previousLite;
 	});
 
 	function makeCodexLiteModel(
@@ -2893,7 +2899,7 @@ describe("Responses Lite remote compaction", () => {
 	test.each([false, true])(
 		"V2 compaction matches the normal turn's shape on a Lite-flagged model (Lite session: %s)",
 		async responsesLite => {
-			Bun.env.PI_CODEX_RESPONSES_LITE = responsesLite ? "1" : "0";
+			Bun.env.CONTINUUM_CODEX_RESPONSES_LITE = responsesLite ? "1" : "0";
 			const model = makeCodexLiteModel();
 			const systemPrompt = ["base instructions", "workspace instructions"];
 			const sessionId = "codex-cache-session";
@@ -2928,7 +2934,7 @@ describe("Responses Lite remote compaction", () => {
 	);
 
 	test("V2 compaction replays native Codex calls with a normal turn's statuses", async () => {
-		Bun.env.PI_CODEX_RESPONSES_LITE = "0";
+		Bun.env.CONTINUUM_CODEX_RESPONSES_LITE = "0";
 		const model = makeCodexLiteModel();
 		const systemPrompt = ["base instructions"];
 		const sessionId = "codex-status-session";
@@ -2978,7 +2984,7 @@ describe("Responses Lite remote compaction", () => {
 	});
 
 	test("V2 compaction sends the normal turn's text verbosity so the cached prefix matches", async () => {
-		Bun.env.PI_CODEX_RESPONSES_LITE = "0";
+		Bun.env.CONTINUUM_CODEX_RESPONSES_LITE = "0";
 		const model = makeCodexLiteModel();
 		const systemPrompt = ["base instructions"];
 		const sessionId = "codex-verbosity-session";
@@ -3010,7 +3016,7 @@ describe("Responses Lite remote compaction", () => {
 	});
 
 	test("V2 compaction replays a mid-session effort change and leaves the session's controls alone", async () => {
-		Bun.env.PI_CODEX_RESPONSES_LITE = "0";
+		Bun.env.CONTINUUM_CODEX_RESPONSES_LITE = "0";
 		const model = makeCodexLiteModel({ id: "gpt-6-astra" });
 		const systemPrompt = ["base instructions"];
 		const live = { sessionId: "codex-effort-session", providerSessionState: new Map<string, ProviderSessionState>() };
@@ -3344,8 +3350,8 @@ describe("Responses Lite remote compaction", () => {
 	});
 
 	test("Codex transport stamps do not mutate request.prefix.root and honor construction-time responsesLite even if env toggles before send", async () => {
-		const previous = Bun.env.PI_CODEX_RESPONSES_LITE;
-		Bun.env.PI_CODEX_RESPONSES_LITE = "1";
+		const previous = Bun.env.CONTINUUM_CODEX_RESPONSES_LITE;
+		Bun.env.CONTINUUM_CODEX_RESPONSES_LITE = "1";
 		const upgradeHeaders: Record<string, string>[] = [];
 		const sentPayloads: Record<string, unknown>[] = [];
 		const server = Bun.serve({
@@ -3375,7 +3381,7 @@ describe("Responses Lite remote compaction", () => {
 			const rootBefore = structuredClone(req.prefix.root);
 
 			// Toggle env AFTER construction, BEFORE dispatch: both WS and HTTP transport must honor `req.responsesLite`.
-			Bun.env.PI_CODEX_RESPONSES_LITE = "0";
+			Bun.env.CONTINUUM_CODEX_RESPONSES_LITE = "0";
 			const result = await requestCompactionV2Streaming(model, "test-key", req, undefined, {
 				preferWebsockets: true,
 				providerSessionState,
@@ -3404,8 +3410,8 @@ describe("Responses Lite remote compaction", () => {
 			expect(req.prefix.root).toEqual(rootBefore);
 			expect("client_metadata" in req.prefix.root).toBe(false);
 		} finally {
-			if (previous === undefined) delete Bun.env.PI_CODEX_RESPONSES_LITE;
-			else Bun.env.PI_CODEX_RESPONSES_LITE = previous;
+			if (previous === undefined) delete Bun.env.CONTINUUM_CODEX_RESPONSES_LITE;
+			else Bun.env.CONTINUUM_CODEX_RESPONSES_LITE = previous;
 			for (const state of providerSessionState.values()) state.close?.();
 			await server.stop(true);
 		}
@@ -3986,7 +3992,7 @@ describe("requestRemoteCompaction wire formats", () => {
 		});
 	});
 
-	test("keeps the generic omp summarizer format for other endpoints", async () => {
+	test("keeps the generic continuum summarizer format for other endpoints", async () => {
 		const { fetch, requests } = recordFetch(() =>
 			Response.json({ summary: "generic summary", shortSummary: "generic" }),
 		);
@@ -4857,7 +4863,7 @@ describe("Amazon Bedrock OpenAI routes", () => {
 		const { fetch, requests } = recordFetch();
 
 		await withEnv(
-			{ PI_PROXY_COMPACTION_PROXY_TEST: "http://proxy.example.test:8080" },
+			{ CONTINUUM_PROXY_COMPACTION_PROXY_TEST: "http://proxy.example.test:8080" },
 			() => compactBothProtocols(model, "test-key", fetch),
 			__resetProxyCache,
 		);

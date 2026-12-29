@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Framed extension and hook messages: a card headed by the message's type
  * with its text as Markdown, or whatever the extension's renderer returns.
@@ -11,11 +11,11 @@
  * - `/live` delegations show as a compact callout; the user's finished spoken
  *   turn ({@link SpokenTurnBlock}) reads as a right-aligned bubble.
  *
- * Terminal look: `omp.custom*` / `omp.hook` (`src/ui/styles/messages/frame.ts`).
+ * Terminal look: `continuum.custom*` / `continuum.hook` (`src/ui/styles/messages/frame.ts`).
  */
-import { computed, type JSXNode, type Reactive, untrack } from "@oh-my-pi/pi-tui";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
-import type { TspTone } from "@oh-my-pi/pi-wire";
+import { computed, type JSXNode, type Reactive, untrack } from "@swcstudio/continuum-tui";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
+import type { TspTone } from "@swcstudio/continuum-wire";
 import { LIVE_DELEGATION_MESSAGE_TYPE } from "../../../session/transcript/messages";
 import type { SecretObfuscator } from "../../../secrets/obfuscator";
 import { cardExpansion } from "../expansion";
@@ -45,7 +45,7 @@ export interface MessageFrameProps {
 	/** Clamp the body to this many lines while collapsed (and make the card collapsible). */
 	readonly collapseAfterLines?: number;
 	readonly renderer?: FrameRenderer;
-	/** Names the secrets of the text omp draws itself; a renderer's nodes stay as they are. */
+	/** Names the secrets of the text continuum draws itself; a renderer's nodes stay as they are. */
 	readonly obfuscator?: () => SecretObfuscator | undefined;
 	readonly expanded: Reactive<boolean>;
 	readonly onToggle?: (expanded: boolean) => void;
@@ -133,7 +133,7 @@ export function CustomMessageBlock(props: {
 	if (props.message.customType === LIVE_DELEGATION_MESSAGE_TYPE) {
 		const text = providerDisplayText(replaceTabs(messageText(props.message.content)), props.obfuscator?.());
 		return (
-			<col role="omp.custom.delegation">
+			<col role="continuum.custom.delegation">
 				<text
 					key="request"
 					wrap="word"
@@ -149,7 +149,7 @@ export function CustomMessageBlock(props: {
 	return (
 		<MessageFrame
 			message={props.message}
-			role={hook ? "omp.hook" : "omp.custom"}
+			role={hook ? "continuum.hook" : "continuum.custom"}
 			icon={hook ? "icon.extensionHook" : "icon.package"}
 			renderer={props.renderer}
 			obfuscator={props.obfuscator}
@@ -162,7 +162,7 @@ export function CustomMessageBlock(props: {
 /** What the user said in a `/live` call, shown in a right-aligned bubble once final. */
 export function SpokenTurnBlock(props: { text: string }): JSXNode {
 	return (
-		<row role="omp.user.spoken" justify="end">
+		<row role="continuum.user.spoken" justify="end">
 			<text wrap="word" spans={[{ t: replaceTabs(props.text), s: "customMessageLabel em" }]} />
 		</row>
 	);
@@ -182,7 +182,7 @@ export function HookMessageBlock(props: {
 	return (
 		<MessageFrame
 			message={props.message}
-			role="omp.hook"
+			role="continuum.hook"
 			collapseAfterLines={HOOK_COLLAPSED_LINES}
 			renderer={props.renderer}
 			obfuscator={props.obfuscator}

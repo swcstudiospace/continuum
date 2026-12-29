@@ -1,7 +1,7 @@
-import { formatBytes, spillUrl } from "@oh-my-pi/pi-utils";
+import { formatBytes, spillUrl } from "@swcstudio/continuum-utils";
 import { formatGroupedFiles } from "./grouped-file-output";
 import type { OutputArtifactError } from "./streaming-output";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 type LineRange = { start: number; end: number };
 

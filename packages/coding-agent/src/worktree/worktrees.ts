@@ -1,12 +1,12 @@
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { $which, logger, pathIsWithin, resolveEquivalentPath } from "@oh-my-pi/pi-utils";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { $which, logger, pathIsWithin, resolveEquivalentPath } from "@swcstudio/continuum-utils";
 import { Settings } from "../config/settings";
 import { cfgIsolationBackend, ovnfsCommand } from "../task/settings";
 import type { ManagedWorktree, SessionWorktree, WorktreeBackend, WorktreeLocation } from "./backend";
 import { gitWorktree } from "./git";
 import { ovnfsWorktree } from "./ovnfs";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Choose one creation backend; an unavailable ovnfs daemon is not a fallback to Git. */
 export function creationBackend(settings: Settings): WorktreeBackend {
@@ -23,7 +23,7 @@ async function ovnfsBackend(settings?: Settings): Promise<WorktreeBackend> {
 	return ovnfsWorktree(ovnfsCommand(settings ?? (await Settings.current) ?? undefined));
 }
 
-/** List all OMP-owned entries, including the backend that tears each one down. */
+/** List all CONTINUUM-owned entries, including the backend that tears each one down. */
 export async function managedWorktrees(): Promise<ManagedWorktree[]> {
 	const [git, ovnfs] = await Promise.all([gitWorktree.managed(), (await ovnfsBackend()).managed()]);
 	return [...git, ...ovnfs];

@@ -93,6 +93,20 @@ export function last(values: number[]): number {
 		expect(scriptLoops(FILE, merged)).toEqual([]);
 	}, 60_000);
 
+	it("renames upstream's names before merging and leaves removed files removed", async () => {
+		const installer = path.join(repo, "scripts/install.sh");
+		await Bun.write(installer, "echo one\n");
+		const before = await commit(upstream("omp", ""));
+		await Bun.write(installer, "echo two\n");
+		const after = await commit(upstream("omp!", ""));
+		await fs.rm(installer);
+		await Bun.write(path.join(repo, FILE), await fork(upstream("continuum", ""), text => text));
+
+		expect(await merge(before, after)).toMatchObject({ code: 0 });
+		expect(await Bun.file(path.join(repo, FILE)).text()).toContain('"continuum!"');
+		expect(await Bun.file(installer).exists()).toBe(false);
+	}, 60_000);
+
 	it("applies a mode-only upstream change to the codemodded file", async () => {
 		const original = upstream("hello", "");
 		const before = await commit(original);

@@ -1,6 +1,6 @@
-import { isRecord, readLines } from "@oh-my-pi/pi-utils";
-import { forAwait } from "@oh-my-pi/pi-continuum/unfold";
-import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
+import { isRecord, readLines } from "@swcstudio/continuum-utils";
+import { forAwait } from "@swcstudio/continuum-kernel/unfold";
+import { emit, end, generateAsync } from "@swcstudio/continuum-kernel/generate";
 
 /** A non-empty string field of a foreign record. */
 export function stringField(record: Record<string, unknown>, key: string): string | undefined {

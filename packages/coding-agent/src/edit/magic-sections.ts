@@ -12,7 +12,7 @@
  */
 
 /** One file's run of described changes, in payload order; runs naming the same path stay apart. */
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export interface MagicRun {
 	path: string;

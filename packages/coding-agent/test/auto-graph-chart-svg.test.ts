@@ -1,7 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import { buildChart, guessNaming, planChart, tableTakeaways } from "@oh-my-pi/pi-coding-agent/auto-graph/chart-plan";
-import { renderChartSvg } from "@oh-my-pi/pi-coding-agent/auto-graph/chart-svg";
-import { analyzeTable } from "@oh-my-pi/pi-coding-agent/auto-graph/table-data";
+import {
+	buildChart,
+	guessNaming,
+	planChart,
+	tableTakeaways,
+} from "@swcstudio/continuum-coding-agent/auto-graph/chart-plan";
+import { renderChartSvg } from "@swcstudio/continuum-coding-agent/auto-graph/chart-svg";
+import { analyzeTable } from "@swcstudio/continuum-coding-agent/auto-graph/table-data";
 
 /** Widths at 13px of the labels below, read from DejaVu Sans' (and, for bold, DejaVu Sans Bold's) hmtx tables. */
 const DEJAVU_WIDTH: Record<string, number> = {
@@ -441,12 +446,12 @@ describe("treemap", () => {
 		const table = analyzeTable(
 			["Location", "Size"],
 			[
-				["~/.omp/agent/sessions", "64 GB"],
+				["~/.continuum/agent/sessions", "64 GB"],
 				["OrbStack data", "44 GB"],
 				["~/.cey/db/blob", "31 GB"],
 				["~/.cache/dandy/vcpkg", "20 GB"],
-				["~/.omp/agent/cache", "18 GB"],
-				["~/.omp/agent/idbs", "14 GB"],
+				["~/.continuum/agent/cache", "18 GB"],
+				["~/.continuum/agent/idbs", "14 GB"],
 				["~/Library/Caches/bazel", "9 GB"],
 				["~/Library/Developer/CoreSimulator", "9 GB"],
 				["~/.cache/dandy/build-sim", "7 GB"],

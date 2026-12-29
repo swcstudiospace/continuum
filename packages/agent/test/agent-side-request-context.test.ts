@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { Context, Model } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import { type } from "@swcstudio/continuum-schema";
+import type { Context, Model } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import { Agent, type AgentOptions } from "../src/agent";
 import type { AgentTool } from "../src/types";
 import { textReply } from "./helpers/tagent2";
@@ -53,12 +53,12 @@ describe("Agent — buildSideRequestContext", () => {
 	describe("native dialect", () => {
 		let previous: string | undefined;
 		beforeEach(() => {
-			previous = Bun.env.PI_DIALECT;
-			delete Bun.env.PI_DIALECT;
+			previous = Bun.env.CONTINUUM_DIALECT;
+			delete Bun.env.CONTINUUM_DIALECT;
 		});
 		afterEach(() => {
-			if (previous === undefined) delete Bun.env.PI_DIALECT;
-			else Bun.env.PI_DIALECT = previous;
+			if (previous === undefined) delete Bun.env.CONTINUUM_DIALECT;
+			else Bun.env.CONTINUUM_DIALECT = previous;
 		});
 
 		it("matches the main loop's native stable prefix", async () => {

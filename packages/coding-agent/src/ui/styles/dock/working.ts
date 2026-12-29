@@ -1,26 +1,26 @@
 /**
  * Terminal looks of the dock's status rows.
  *
- * - `row` `omp.working`: a blank row, then the inset interrupt key
+ * - `row` `continuum.working`: a blank row, then the inset interrupt key
  *   (muted, or the accent's dim hue) and the label shimmering — or, for a
  *   maintenance run, a spinner frame (accent; warning for a retry) and the
  *   muted line. A trailer docks right when two cells stay free.
- * - `row` `omp.hint.retry`: a blank row, then `F5` (dim) ` to retry`
+ * - `row` `continuum.hint.retry`: a blank row, then `F5` (dim) ` to retry`
  *   (muted) where the working row's interrupt key stood.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { shimmerTiers } from "@oh-my-pi/pi-tui/term/painters/shimmer";
-import { spinnerIndex } from "@oh-my-pi/pi-tui/term/painters/spinner";
-import { type ShimmerMode, type ShimmerTiers, shimmerText } from "@oh-my-pi/pi-tui/text/shimmer";
-import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { keyHintPlatform } from "@oh-my-pi/pi-tui/theme/keys";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { shimmerTiers } from "@swcstudio/continuum-tui/term/painters/shimmer";
+import { spinnerIndex } from "@swcstudio/continuum-tui/term/painters/spinner";
+import { type ShimmerMode, type ShimmerTiers, shimmerText } from "@swcstudio/continuum-tui/text/shimmer";
+import { truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { keyHintPlatform } from "@swcstudio/continuum-tui/theme/keys";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { terminalPaddingX } from "../terminal-padding";
 import { keyLabel } from "../../keys/hints";
 import { termOf } from "../messages/fill";
 
-/** What the working row's terminal look reads (`term` of the `omp.working` row). */
+/** What the working row's terminal look reads (`term` of the `continuum.working` row). */
 export type WorkingTerm = {
 	readonly look: "working" | "maintenance";
 	/** The interrupt key: the working row's glyph. */
@@ -162,5 +162,5 @@ function paintRetryHint(node: UiNode, cx: PaintContext): Block {
 	};
 }
 
-defineRolePainter("row", "omp.working", paintWorking);
-defineRolePainter("row", "omp.hint.retry", paintRetryHint);
+defineRolePainter("row", "continuum.working", paintWorking);
+defineRolePainter("row", "continuum.hint.retry", paintRetryHint);

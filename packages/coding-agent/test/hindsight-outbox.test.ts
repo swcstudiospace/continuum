@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { Settings } from "../src/config/settings";
 import { hindsightBackend } from "../src/hindsight/backend";
 import { HindsightApi } from "../src/hindsight/client";
@@ -145,7 +145,7 @@ async function eventFiles(): Promise<string[]> {
 	try {
 		const names = await fs.readdir(outboxDir(), { recursive: true });
 		return names
-			.filter(name => /omp-retain-[a-f0-9]{32}\.json$/.test(name) && !name.startsWith("quarantine"))
+			.filter(name => /continuum-retain-[a-f0-9]{32}\.json$/.test(name) && !name.startsWith("quarantine"))
 			.map(name => path.join(outboxDir(), name));
 	} catch {
 		return [];
@@ -186,7 +186,7 @@ const snapshot = (documentId: string, content: string) => ({
 	sessionId: "session-a",
 	documentId,
 	content,
-	context: "omp",
+	context: "continuum",
 	tags: [],
 	timestamp: new Date(),
 });
@@ -593,7 +593,7 @@ describe("Hindsight retain outbox", () => {
 		const first = (await Bun.file(file).json()) as OutboxEvent;
 		// That release numbers each call one past the pending events and leaves the sequence record alone.
 		for (const [index, content] of ["older release one", "older release two"].entries()) {
-			const id = `omp-retain-${String(index).repeat(32)}`;
+			const id = `continuum-retain-${String(index).repeat(32)}`;
 			const older = { ...first, id, content, sequence: first.sequence! + 1 + index };
 			await Bun.write(path.join(path.dirname(file), `${id}.json`), JSON.stringify(older));
 		}
@@ -615,7 +615,7 @@ describe("Hindsight retain outbox", () => {
 		const dir = path.dirname((await eventFiles())[0]);
 		await Promise.all(
 			Array.from({ length: 998 }, (_, index) =>
-				Bun.write(path.join(dir, `omp-retain-${index.toString(16).padStart(32, "0")}.json`), "{}"),
+				Bun.write(path.join(dir, `continuum-retain-${index.toString(16).padStart(32, "0")}.json`), "{}"),
 			),
 		);
 		await expect(retain("overflow", "extra", "too many")).rejects.toThrow(/outbox full/);
@@ -883,7 +883,7 @@ describe("Hindsight retain outbox", () => {
 		const foreignFile = path.join(foreignDir, path.basename(ownFile));
 		await fs.mkdir(foreignDir);
 		await fs.rename(ownFile, foreignFile);
-		const malformed = path.join(path.dirname(ownFile), `omp-retain-${"f".repeat(32)}.json`);
+		const malformed = path.join(path.dirname(ownFile), `continuum-retain-${"f".repeat(32)}.json`);
 		await Bun.write(malformed, "{");
 
 		await drain();

@@ -2,17 +2,20 @@ import { afterEach, describe, expect, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as transcription from "@oh-my-pi/pi-ai/transcription";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { RpcClient } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-client";
-import { RpcDictationBridge, type RpcDictationController } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-dictation";
-import type { RpcDictationFrame } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-types";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { STTController, type SttCallbacks, type SttState, type SttTarget } from "@oh-my-pi/pi-coding-agent/stt";
-import * as asr from "@oh-my-pi/pi-coding-agent/stt/asr-client";
-import * as downloader from "@oh-my-pi/pi-coding-agent/stt/downloader";
-import { readLines, removeWithRetries } from "@oh-my-pi/pi-utils";
+import * as transcription from "@swcstudio/continuum-ai/transcription";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { RpcClient } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-client";
+import {
+	RpcDictationBridge,
+	type RpcDictationController,
+} from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-dictation";
+import type { RpcDictationFrame } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-types";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { STTController, type SttCallbacks, type SttState, type SttTarget } from "@swcstudio/continuum-coding-agent/stt";
+import * as asr from "@swcstudio/continuum-coding-agent/stt/asr-client";
+import * as downloader from "@swcstudio/continuum-coding-agent/stt/downloader";
+import { readLines, removeWithRetries } from "@swcstudio/continuum-utils";
 
 class FakeController implements RpcDictationController {
 	state: SttState = "idle";
@@ -356,13 +359,13 @@ const LIVE_AGENT = path.join(import.meta.dir, "fixtures", "live-rpc-agent.ts");
 
 /** Spawns the live RPC agent fixture; `await using` kills it and removes its directory. */
 async function rpcHarness(options: { slow?: boolean; fail?: boolean; failDispose?: boolean; disabled?: boolean } = {}) {
-	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-rpc-dictation-"));
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-rpc-dictation-"));
 	const child = Bun.spawn([process.execPath, LIVE_AGENT], {
 		cwd: dir,
 		env: {
 			...process.env,
-			PI_CODING_AGENT_DIR: dir,
-			PI_NO_TITLE: "1",
+			CONTINUUM_CODING_AGENT_DIR: dir,
+			CONTINUUM_NO_TITLE: "1",
 			RPC_SLOW_DICTATION: options.slow ? "1" : "",
 			RPC_FAIL_DICTATION: options.fail ? "1" : "",
 			RPC_FAIL_DICTATION_DISPOSE: options.failDispose ? "1" : "",
@@ -580,11 +583,11 @@ describe("dictation over RPC", () => {
 	}, 60_000);
 
 	test("typed client sends commands and dispatches subscribed frames", async () => {
-		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-rpc-dictation-client-"));
+		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-rpc-dictation-client-"));
 		using client = new RpcClient({
 			command: [process.execPath, LIVE_AGENT],
 			cwd: dir,
-			env: { PI_CODING_AGENT_DIR: dir, PI_NO_TITLE: "1", RPC_SLOW_DICTATION: "" },
+			env: { CONTINUUM_CODING_AGENT_DIR: dir, CONTINUUM_NO_TITLE: "1", RPC_SLOW_DICTATION: "" },
 		});
 		try {
 			const frames: RpcDictationFrame[] = [];

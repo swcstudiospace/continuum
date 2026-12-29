@@ -63,7 +63,7 @@ fn ztat(ctx: &Ctx<'_, '_>, nam: &[u8], ls: bool) -> Result<Option<Stat>, Need> {
 	}
 	let mut p = Vec::with_capacity(raw.len());
 	let mut q = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if q >= raw.len() {
 			return Some(());
 		}
@@ -123,7 +123,7 @@ fn cfp_test_exact(
 		if accept.len() > 1 || !is(&accept[0], ["true", "yes", "on", "1"]) {
 			let mut l = Vec::new();
 			let mut any = false;
-			let _ = omp_continuum::try_each(
+			let _ = continuum_kernel::try_each(
 				IntoIterator::into_iter(accept),
 				|p| -> Result<std::ops::ControlFlow<_>, Need> {
 					if p == "*" {
@@ -157,7 +157,7 @@ fn cfp_test_exact(
 		}
 		if let Some(al) = &alist {
 			let mut hit = false;
-			let _ = omp_continuum::try_each(
+			let _ = continuum_kernel::try_each(
 				IntoIterator::into_iter(al),
 				|prog| -> Result<std::ops::ControlFlow<_>, Need> {
 					if pattry(ctx, failed, prog, &buf)? {
@@ -195,7 +195,7 @@ fn metachar(s: &[u8], i: usize, utf8: bool) -> (usize, char) {
 	let mut raw = vec![b0];
 	let mut lens = vec![l0];
 	let mut j = i + l0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(raw.len() < 4 && j < s.len()) {
 			return Some(());
 		}
@@ -224,7 +224,7 @@ fn cfp_matcher_range(ms: &[Option<Arc<Cmatcher>>], add: &[u8], utf8: bool) -> Ve
 	let mut out = Vec::new();
 	let mut i = 0;
 	let mut mp = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= add.len() {
 			return Some(());
 		}
@@ -303,13 +303,13 @@ fn cfp_matcher_pats(matcher: &[u8], add: &[u8], utf8: bool, warns: &mut Vec<Vec<
 	let step = |s: &[u8], i: usize| metachar(s, i, utf8).0;
 	let mut m = Some(first);
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::unfold(|| match m.take().filter(|_| !add.is_empty()) {
+		continuum_kernel::unfold(|| match m.take().filter(|_| !add.is_empty()) {
 			Some(cm) => {
 				let mut stopp: Option<(Vec<Cpattern>, i32)> = None;
 				if cm.flags & (cmf::LEFT | cmf::RIGHT) == 0 {
 					if cm.llen == 1 && cm.wlen == 1 {
 						let (mut t, mut k) = (0, 0);
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if t >= add.len() {
 								return Some(());
 							}
@@ -330,7 +330,7 @@ fn cfp_matcher_pats(matcher: &[u8], add: &[u8], utf8: bool, warns: &mut Vec<Vec<
 				} else if cm.flags & cmf::RIGHT != 0 {
 					if cm.wlen < 0 && cm.llen == 0 && cm.ralen == 1 {
 						let (mut t, mut k) = (0, 0);
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if t >= add.len() {
 								return Some(());
 							}
@@ -359,7 +359,7 @@ fn cfp_matcher_pats(matcher: &[u8], add: &[u8], utf8: bool, warns: &mut Vec<Vec<
 				if let Some((pat, stopl)) = stopp {
 					let stopl = usize::try_from(stopl).unwrap_or(0);
 					let mut t = 0;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if add.len() - t < stopl {
 							return Some(());
 						}
@@ -449,7 +449,7 @@ fn cfp_opt_pats(
 		// Cut glob qualifiers `(…)` at the end.
 		if q.last() == Some(&b')') {
 			let mut t = q.len() as isize - 2;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if t <= 0 {
 					return Some(());
 				}
@@ -464,7 +464,7 @@ fn cfp_opt_pats(
 			}
 		}
 		let mut k = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if k >= q.len() || add.is_empty() {
 				return Some(());
 			}
@@ -484,7 +484,7 @@ fn cfp_opt_pats(
 					if matches!(q.get(x), Some(b'!' | b'^')) {
 						x += 1;
 					}
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if x >= q.len() {
 							return Some(());
 						}
@@ -582,7 +582,7 @@ fn cfp_add_sdirs(
 		// The name up to the first unquoted `:`.
 		let mut name = Vec::new();
 		let mut p = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if p >= f.len() {
 				return Some(());
 			}
@@ -621,11 +621,11 @@ fn cfp_add_sdirs(
 			}
 			// zsh walks the words with one pointer: only the first
 			// matching name gets them.
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if p >= f.len() {
 					return Some(());
 				}
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(p < f.len() && matches!(f[p], b' ' | b'\t' | b'\n')) {
 						return Some(());
 					}
@@ -636,7 +636,7 @@ fn cfp_add_sdirs(
 					return Some(());
 				}
 				let mut w = Vec::new();
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if p >= f.len() || matches!(f[p], b' ' | b'\t' | b'\n') {
 						return Some(());
 					}
@@ -724,7 +724,7 @@ fn cf_ignore(
 		if tpar && n.starts_with(&path) {
 			let mut c = n.clone();
 			let mut found = false;
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
 				match c.rfind_byte(b'/').filter(|&e| e > pl) {
 					Some(e) => {
 						c.truncate(e);

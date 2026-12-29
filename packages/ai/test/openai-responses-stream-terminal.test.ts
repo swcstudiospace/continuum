@@ -8,12 +8,12 @@
 //    input on the stored content block and drop the transient `partialJson`
 //    accumulation buffer, mirroring the function_call branch.
 import { describe, expect, test } from "bun:test";
-import type { ResponseStreamEvent } from "@oh-my-pi/pi-ai/providers/openai-responses-wire";
-import { encodeStream } from "@oh-my-pi/pi-ai/providers/openai-responses-server";
-import { processResponsesStream } from "@oh-my-pi/pi-ai/providers/openai-shared";
-import type { AssistantMessage, AssistantMessageEvent, Model, ToolCall } from "@oh-my-pi/pi-ai/types";
-import { validateToolArguments } from "@oh-my-pi/pi-ai/utils/validation";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import type { ResponseStreamEvent } from "@swcstudio/continuum-ai/providers/openai-responses-wire";
+import { encodeStream } from "@swcstudio/continuum-ai/providers/openai-responses-server";
+import { processResponsesStream } from "@swcstudio/continuum-ai/providers/openai-shared";
+import type { AssistantMessage, AssistantMessageEvent, Model, ToolCall } from "@swcstudio/continuum-ai/types";
+import { validateToolArguments } from "@swcstudio/continuum-ai/utils/validation";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import { readSse, streamOf } from "./helpers/tai7";
 
 type Ev = Record<string, unknown>;

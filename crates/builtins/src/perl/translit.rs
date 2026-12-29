@@ -178,7 +178,7 @@ fn identity_mapping(search: &[RankedRange], replace: &[RankedRange]) -> bool {
 		let end = s.rank + u64::from(s.range.last - s.range.first) + 1;
 		let mut rank = s.rank;
 		let mut ix = replace.partition_point(|r| r.rank <= rank).saturating_sub(1);
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(rank < end.min(replace_end)) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -275,7 +275,7 @@ fn parse_list(list: &PStr, literal: bool) -> Result<Vec<Range>, String> {
 	let mut input = list.chars().peekable();
 	if literal {
 		let mut ranges = Vec::new();
-		omp_continuum::unfold(|| match input.next() {
+		continuum_kernel::unfold(|| match input.next() {
 			Some(cp) => {
 			if cp == u32::from(b'\\') { input.next_if_eq(&cp); }
 			ranges.push(Range { first: cp, last: cp });
@@ -286,7 +286,7 @@ fn parse_list(list: &PStr, literal: bool) -> Result<Vec<Range>, String> {
 		return Ok(ranges);
 	}
 	let mut chars = Vec::new();
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> { match input.next() {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> { match input.next() {
 		Some(cp) => {
 		chars.push(if cp == u32::from(b'\\') {
 			Character { cp: escape(&mut input)?, hyphen: false }
@@ -300,7 +300,7 @@ fn parse_list(list: &PStr, literal: bool) -> Result<Vec<Range>, String> {
 
 	let mut ranges = Vec::new();
 	let mut chars = chars.into_iter().peekable();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match chars.next() {
 		Some(first) => {
 		let mut last = first.cp;
 		if chars.next_if(|c| c.hyphen).is_some() {
@@ -383,7 +383,7 @@ fn escape(input: &mut std::iter::Peekable<impl Iterator<Item = u32>>) -> Result<
 			}
 			if kind == 'N' {
 				let mut name = String::new();
-				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
+				continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
 					let c = input.next().ok_or("Missing right brace on \\N{}")?;
 					if c == u32::from(b'}') { return Ok(std::ops::ControlFlow::Break(())); }
 					name.push(char::from_u32(c).unwrap_or(char::REPLACEMENT_CHARACTER));
@@ -401,13 +401,13 @@ fn escape(input: &mut std::iter::Peekable<impl Iterator<Item = u32>>) -> Result<
 			}
 			let mut n = 0u32;
 			let mut invalid = false;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(input.next_if(|&c| u8::try_from(c).is_ok_and(|b| b.is_ascii_whitespace())).is_some()) {
 					return Some(());
 				}
 				None
 			});
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
 				let c = input.next().ok_or_else(|| format!("Missing right brace on \\{kind}{{}}"))?;
 				if c == u32::from(b'}') { return Ok(std::ops::ControlFlow::Break(())); }
 				if invalid { return Ok(std::ops::ControlFlow::Continue(())); }

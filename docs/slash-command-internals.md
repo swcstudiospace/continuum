@@ -9,14 +9,14 @@ This document describes how slash commands are discovered, deduplicated, surface
 - [`src/extensibility/slash-commands.ts`](../packages/coding-agent/src/extensibility/slash-commands.ts)
 - [`src/capability/slash-command.ts`](../packages/coding-agent/src/capability/slash-command.ts)
 - [`src/discovery/builtin.ts`](../packages/coding-agent/src/discovery/builtin.ts)
-- [`src/discovery/omp-plugins.ts`](../packages/coding-agent/src/discovery/omp-plugins.ts)
+- [`src/discovery/continuum-plugins.ts`](../packages/coding-agent/src/discovery/continuum-plugins.ts)
 - [`src/discovery/claude.ts`](../packages/coding-agent/src/discovery/claude.ts)
 - [`src/discovery/claude-plugins.ts`](../packages/coding-agent/src/discovery/claude-plugins.ts)
 - [`src/discovery/agents.ts`](../packages/coding-agent/src/discovery/agents.ts)
 - [`src/discovery/opencode.ts`](../packages/coding-agent/src/discovery/opencode.ts)
 - [`src/capability/index.ts`](../packages/coding-agent/src/capability/index.ts)
 - [`src/discovery/helpers.ts`](../packages/coding-agent/src/discovery/helpers.ts)
-- [`src/discovery/omp-extension-roots.ts`](../packages/coding-agent/src/discovery/omp-extension-roots.ts)
+- [`src/discovery/continuum-extension-roots.ts`](../packages/coding-agent/src/discovery/continuum-extension-roots.ts)
 - [`src/utils/command-args.ts`](../packages/coding-agent/src/utils/command-args.ts)
 - [`src/slash-commands/builtin-registry.ts`](../packages/coding-agent/src/slash-commands/builtin-registry.ts)
 - [`src/slash-commands/acp-builtins.ts`](../packages/coding-agent/src/slash-commands/acp-builtins.ts)
@@ -74,15 +74,15 @@ So hidden files/directories are not loaded, ignored paths are skipped, and file 
 
 ## `native` provider (`builtin.ts`)
 
-Search roots come from `.omp` directories:
+Search roots come from `.continuum` directories:
 
-- project: `<cwd>/.omp/commands/*.md`
-- user: active profile agent directory `commands/*.md` (`~/.omp/agent/commands/*.md` for the default profile; `~/.omp/profiles/<name>/agent/commands/*.md` for a named profile)
+- project: `<cwd>/.continuum/commands/*.md`
+- user: active profile agent directory `commands/*.md` (`~/.continuum/agent/commands/*.md` for the default profile; `~/.continuum/profiles/<name>/agent/commands/*.md` for a named profile)
 
 `getConfigDirs()` returns project first, then user, so **project native commands beat user native commands** when names collide.
-The default paths above can be relocated by `PI_CONFIG_DIR`, the default-profile `PI_CODING_AGENT_DIR`, or an SDK discovery `agentDir`; the project directory remains `.omp`.
+The default paths above can be relocated by `CONTINUUM_CONFIG_DIR`, the default-profile `CONTINUUM_CODING_AGENT_DIR`, or an SDK discovery `agentDir`; the project directory remains `.continuum`.
 
-## `omp-plugins` provider (`omp-plugins.ts`)
+## `omp-plugins` provider (`continuum-plugins.ts`)
 
 Scans `commands/*.md` in explicit extension-package directories, the effective `extensions` setting, and enabled npm/link plugins, in that order. The configured array follows settings replacement precedence; project and user arrays are not concatenated. Session-supplied effective roots are reused on reload. Explicit-only discovery omits configured and installed roots, and file entrypoints contribute no subdirectory resources. Marketplace roots are excluded here to avoid duplicate discovery and are handled by `claude-plugins`.
 
@@ -98,7 +98,7 @@ Controlled by `commands.enableOpencodeProject` (default `true`). Loads `<cwd>/.o
 
 ## `claude-plugins` provider (`claude-plugins.ts`)
 
-Loads roots via `listClaudePluginRoots(...)`, which reads the active Continuum plugins directory's `installed_plugins.json` (profile/XDG-aware), and the nearest project `.omp/plugins/installed_plugins.json`. Disabled registry entries are excluded.
+Loads roots via `listClaudePluginRoots(...)`, which reads the active Continuum plugins directory's `installed_plugins.json` (profile/XDG-aware), and the nearest project `.continuum/plugins/installed_plugins.json`. Disabled registry entries are excluded.
 
 For each root it normally scans `<pluginRoot>/commands/*.md`. Manifest `commands`/`slash-commands` entries can instead select directories or individual Markdown files; the first populated key wins. Command names are prefixed with the plugin name when one is present: `<plugin>:<command>`.
 
@@ -389,7 +389,7 @@ than a byte-for-byte native provider transcript.
   Narrow terminals show one pane at a time.
 - In Tern, the answer is a note in the transcript, after what was on screen when it was
   asked, instead of the inline panel; it is display-only, never a session message. Clicking
-  the note's head or its Follow up tool points the composer at it (role `omp.editor.btw`, a
+  the note's head or its Follow up tool points the composer at it (role `continuum.editor.btw`, a
   `btw` chip, the note ringed):
   plain drafts go to its topic as follow-ups, which answer in the same note, while `/`
   commands and `!`/`$` shell drafts run as usual. `Esc`, the chip, or another click on the
@@ -553,8 +553,8 @@ The schema applies only to structured runs: `task.structured` on, or `structured
 
 **Replacing the reviewer.** `/review` looks the agent up by name, so any task agent whose frontmatter has `name: reviewer` replaces the bundled one. The first match wins in this order:
 
-1. nearest project `.omp/agents/*.md`
-2. user `~/.omp/agent/agents/*.md`
+1. nearest project `.continuum/agents/*.md`
+2. user `~/.continuum/agent/agents/*.md`
 3. `agents/` of enabled Continuum extension packages
 4. Claude marketplace plugin agents
 5. the bundled `reviewer`

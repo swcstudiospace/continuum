@@ -1,10 +1,10 @@
 import { expect, it, vi } from "bun:test";
-import { type AssistantMessage, Effort, type FetchImpl, streamSimple } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import type { InteractionsRequest } from "@oh-my-pi/pi-ai/providers/google-interactions";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createSettingsAwareStreamFn } from "@oh-my-pi/pi-coding-agent/session/settings-stream-fn";
+import { type AssistantMessage, Effort, type FetchImpl, streamSimple } from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import type { InteractionsRequest } from "@swcstudio/continuum-ai/providers/google-interactions";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createSettingsAwareStreamFn } from "@swcstudio/continuum-coding-agent/session/settings-stream-fn";
 import { stubTool, useSessionHarness } from "./helpers/agent-session-9";
 import { until } from "./helpers/fake-clock";
 

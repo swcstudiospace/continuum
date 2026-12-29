@@ -2,10 +2,10 @@
  * A draft is addressed by leading local agent mentions. A ` + ` between mentions
  * addresses one draft to all of them without confusing a mention in its message for a recipient.
  */
-import { flattenRichText, type RichTextPart, type TspTrayStatus } from "@oh-my-pi/pi-wire";
+import { flattenRichText, type RichTextPart, type TspTrayStatus } from "@swcstudio/continuum-wire";
 import { trimTokenPunctuation } from "../../session/model-mention-syntax";
 import type { PositionedAtom } from "./atom-doc";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A draft's leading agent address. */
 export interface DraftAddress {
@@ -15,7 +15,7 @@ export interface DraftAddress {
 	readonly bodyFrom: number;
 }
 
-/** What the composer shows of an addressee (`omp.composer.to`). */
+/** What the composer shows of an addressee (`continuum.composer.to`). */
 export interface Addressee {
 	readonly status?: TspTrayStatus;
 	/** `running · Edit dialog.css`; empty when nothing is known. */

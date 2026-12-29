@@ -1,7 +1,7 @@
 def _make_commit():
     import os
     async def _call(action, params):
-        response = await _omp_prelude(
+        response = await _continuum_prelude(
             "commit",
             {
                 **{key: value for key, value in params.items() if value is not None},
@@ -29,7 +29,7 @@ def _make_commit():
     def _quiet(value):
         """`value`, left out of the cell's trailing-expression echo: each method prints its own output
         unless silent. `print(d)` and later cells still show it."""
-        return __omp_skip_echo__(value)
+        return __continuum_skip_echo__(value)
 
     class _Draft:
         __slots__ = ("id", "_details", "_summary")

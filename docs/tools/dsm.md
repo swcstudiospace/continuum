@@ -17,7 +17,7 @@
    - `packages/coding-agent/src/disasm/backend.ts` — per-backend contract (`DISASM_BACKENDS`): store dir, database naming, worker script, interrupt mechanism
    - `packages/coding-agent/src/disasm/store.ts` — executable sniffing, universal Mach-O slice selection, database location
    - `packages/coding-agent/src/disasm/metadata.ts` — on-disk Mach-O/ELF/PE metadata for bare `read`
-   - `packages/coding-agent/src/disasm/client.ts` — omp-side access: opens/attaches daemon units, forwards NDJSON requests
+   - `packages/coding-agent/src/disasm/client.ts` — continuum-side access: opens/attaches daemon units, forwards NDJSON requests
    - `packages/coding-agent/src/daemon/modules/disasm.ts` — `disasm` daemon module: one unit per open database, reference leases, LRU eviction, idle close
    - `packages/coding-agent/src/disasm/supervisor.ts` — `DisasmWorker`: the backend Python worker, request queue, interrupts, autosave
    - `packages/coding-agent/src/ida/` — IDA install detection, interpreter discovery, `ida.python` / `ida.installDir`, `worker.py`
@@ -69,7 +69,7 @@ Handles expose `id`, `backend`, `ref`, `path`, and `info`. Targets accept a symb
 ## Flow
 
 1. `dsm.open` resolves the path (or parses a handle), locates the database, and calls `acquireDatabase`. It attaches to a running `disasm` daemon unit keyed `<backend>:<id>` or asks the daemon to start one, then waits for the open. Opens are not cancellable once analysis starts; an open that outlasts the wait fails with `<Backend> is still analyzing … Retry later`, and a Ghidra install in progress fails with `Ghidra is still being installed (…); it continues in the background. Retry later.`
-2. Each open database is a global-scope daemon unit listed by `continuum ps` as `omp.ida.<id>` / `omp.ghidra.<id>`, hosting one long-lived Python worker. All Continuum processes share it.
+2. Each open database is a global-scope daemon unit listed by `continuum ps` as `continuum.ida.<id>` / `continuum.ghidra.<id>`, hosting one long-lived Python worker. All Continuum processes share it.
 3. Every `open` or `get` takes an independent reference lease. `close()` releases only that lease; the final release closes the database. Retained references pin the database against idle close and LRU eviction.
 4. Opening beyond `disassembler.maxOpen` (default 4, across all backends) evicts the least recently used unreferenced idle database.
 5. Requests are serialized per database. Structured edits, views, and `save` use a 120 s request timeout; `exec` defaults to 120 s, clamped by `clampTimeout("dsm", …)` (positive `tools.maxTimeout` cap, then `1..3600`). A timeout or abort interrupts the running request (SIGINT for IDA and Binary Ninja on Unix, an interrupt frame for Ghidra and on Windows); a worker that does not answer within 5 s is killed.

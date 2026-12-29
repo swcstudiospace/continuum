@@ -108,7 +108,7 @@ const extractFixture = async (name: string, format: "zip" | "tar", dest: string)
 
 describe("extractArchive symlink handling", () => {
 	test("refuses to overwrite an occupied symlink-copy destination", async () => {
-		const dest = tempDir("omp-ar-copy-collision-");
+		const dest = tempDir("continuum-ar-copy-collision-");
 		const occupied = path.join(dest, "current");
 		try {
 			await Bun.write(occupied, "existing user content");
@@ -122,7 +122,7 @@ describe("extractArchive symlink handling", () => {
 	});
 
 	test.skipIf(onWindows)("refuses to follow an occupied symlink-copy destination", async () => {
-		const root = tempDir("omp-ar-copy-link-collision-");
+		const root = tempDir("continuum-ar-copy-link-collision-");
 		const dest = path.join(root, "extract");
 		const target = path.join(root, "outside.txt");
 		const occupied = path.join(dest, "current");
@@ -140,12 +140,12 @@ describe("extractArchive symlink handling", () => {
 	});
 
 	test.skipIf(onWindows)("materializes zip symlinks and tar directory aliases as real symlinks", async () => {
-		const zipDest = tempDir("omp-ar-link-");
+		const zipDest = tempDir("continuum-ar-link-");
 		expect(await extractArchive({ bytes: symlinkedZip(), format: "zip" }, zipDest)).toBe(4);
 		expect(fsSync.statSync(path.join(zipDest, "alias")).isDirectory()).toBe(true);
 		expect(fsSync.readFileSync(path.join(zipDest, "link.txt"), "utf8")).toBe("hello through a link\n");
 		// Entries that are both a directory and a link used to drop out of the link queue entirely.
-		const tarDest = tempDir("omp-ar-alias-");
+		const tarDest = tempDir("continuum-ar-alias-");
 		expect(await extractFixture("tar-links.tar", "tar", tarDest)).toBeGreaterThan(0);
 		expect(fsSync.statSync(path.join(tarDest, "pkg/current")).isDirectory()).toBe(true);
 		expect(fsSync.lstatSync(path.join(tarDest, "pkg/current")).isSymbolicLink()).toBe(true);
@@ -153,7 +153,7 @@ describe("extractArchive symlink handling", () => {
 
 	test("extracts directory aliases and skips dangling links on Windows EPERM", async () => {
 		windowsWithoutSymlinkPrivilege("except-junctions");
-		const dest = tempDir("omp-ar-dangling-");
+		const dest = tempDir("continuum-ar-dangling-");
 		// 3 directories + 4 files + the junction; the skipped dangling link is not counted.
 		expect(await extractFixture("tar-links.tar", "tar", dest)).toBe(8);
 		expect(fsSync.readFileSync(path.join(dest, "pkg/hard.txt"), "utf8")).toBe("shared content\n");
@@ -164,7 +164,7 @@ describe("extractArchive symlink handling", () => {
 	test("degrades directory symlinks to junctions and file symlinks to copies on Windows EPERM", async () => {
 		// One refused link used to fail the whole extraction.
 		const symlink = windowsWithoutSymlinkPrivilege("except-junctions");
-		const dest = tempDir("omp-ar-eprem-");
+		const dest = tempDir("continuum-ar-eprem-");
 		expect(await extractArchive({ bytes: symlinkedZip(), format: "zip" }, dest)).toBe(4);
 		expect(symlink).toHaveBeenCalledWith(expect.any(String), path.join(dest, "alias"), "junction");
 		expect(fsSync.statSync(path.join(dest, "alias")).isDirectory()).toBe(true);

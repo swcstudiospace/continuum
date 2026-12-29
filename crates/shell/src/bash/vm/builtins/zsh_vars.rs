@@ -83,7 +83,7 @@ pub fn set(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut arrayname: Option<BString> = None;
 	let mut failed = false;
 	if let Some(out) =
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Option<R>>, Need> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<Option<R>>, Need> {
 			let Some(word) = args.get(i) else {
 				return Ok(std::ops::ControlFlow::Break(None));
 			};
@@ -95,7 +95,7 @@ pub fn set(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			hadplus |= !action;
 			let w: &[u8] = if word.len() == 1 { b"--" } else { word };
 			let mut j = 1;
-			if let std::ops::ControlFlow::Break(out) = omp_continuum::try_unfold(
+			if let std::ops::ControlFlow::Break(out) = continuum_kernel::try_unfold(
 				|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<Option<R>>>, Need> {
 					if j >= w.len() {
 						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -372,7 +372,7 @@ pub fn shift(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	}
 	let mut ret = 0;
 	if let std::ops::ControlFlow::Break(out) =
-		omp_continuum::try_each(args, |a| -> Result<std::ops::ControlFlow<R>, Need> {
+		continuum_kernel::try_each(args, |a| -> Result<std::ops::ControlFlow<R>, Need> {
 			let name = a.clone();
 			let Ok(Some(v)) = zx(ctx, |ex| params::getaparam(ex, &name))? else {
 				return Ok(std::ops::ControlFlow::Continue(()));
@@ -631,7 +631,7 @@ fn bytes_wanted(data: &[u8], n: usize, utf8: bool) -> usize {
 	let mut count = 0;
 	let mut short = 0;
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= data.len() {
 			return Some(());
 		}
@@ -672,7 +672,7 @@ fn read_input(
 	// The probe stops at the delimiter's last byte; the whole sequence
 	// must end the data.
 	let stop = delim.and_then(|d| d.last().copied());
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<(Vec<u8>, bool, bool)>, Need> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<(Vec<u8>, bool, bool)>, Need> {
 		let want = nchars.map(|n| bytes_wanted(&data, n, utf8));
 		let probe = Probe::Input {
 			fd,
@@ -733,7 +733,7 @@ fn read_input(
 fn chars(s: &[u8], utf8: bool) -> Vec<&[u8]> {
 	let mut out = Vec::with_capacity(s.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
@@ -837,7 +837,7 @@ fn read_zle(
 	let enough = |acc: &[u8]| -> bool {
 		let mut count = 0;
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= acc.len() {
 				return Some(());
 			}
@@ -1049,14 +1049,14 @@ pub fn read(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	let mut list: Vec<BString> = Vec::new();
 	let mut echoed: Vec<u8> = Vec::new();
 	let mut names = args.iter();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(!names.as_slice().is_empty() || (array && !gotnl)) {
 			return Some(());
 		}
 		let mut buf: Vec<u8> = Vec::new();
 		let mut bslash = false;
 		if !gotnl {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				// `c`: the last character read; `None` is EOF.
 				let c = cv.get(pos).copied();
 				pos += 1;
@@ -1131,7 +1131,7 @@ pub fn read(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	let mut buf: Vec<u8> = Vec::new();
 	let mut bslash = false;
 	if !gotnl {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let c = cv.get(pos).copied();
 			pos += 1;
 			last = c;
@@ -1162,7 +1162,7 @@ pub fn read(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 		});
 	}
 	// Trailing IFS whitespace goes.
-	omp_continuum::unfold(|| match buf.last() {
+	continuum_kernel::unfold(|| match buf.last() {
 		Some(&b) => {
 			if ifs.wsep(&[b]) {
 				buf.pop();

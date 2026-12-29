@@ -1,9 +1,9 @@
 import { Database, type Statement } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type AgentTelemetry, instrumentedCompleteSimple } from "@oh-my-pi/pi-agent-core";
-import type { Api, AssistantMessage, Model } from "@oh-my-pi/pi-ai";
-import { transportFetch } from "@oh-my-pi/pi-ai/utils/transport-fetch";
+import { type AgentTelemetry, instrumentedCompleteSimple } from "@swcstudio/continuum-agent-core";
+import type { Api, AssistantMessage, Model } from "@swcstudio/continuum-ai";
+import { transportFetch } from "@swcstudio/continuum-ai/utils/transport-fetch";
 import {
 	getAgentDir,
 	getSkillDescriptionsDbPath,
@@ -13,7 +13,7 @@ import {
 	postmortem,
 	toError,
 	withFileLockSync,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { ModelRegistry } from "../config/model-registry";
 import {
@@ -28,7 +28,7 @@ import { CostCapError, type CostGateApi } from "../session/cost-gate";
 import { journalCompletion, type ModelUsageLedger } from "../session/model-usage-journal";
 import { Semaphore } from "../task/parallel";
 import type { Skill } from "./skills";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const MAX_PREVIEW_CHARS = 100;
 // A sentence or word cut shorter than this discards too much; cut at the budget instead.
@@ -270,7 +270,7 @@ function resolveSkillDescriptionsDbPath(agentDir?: string): string {
  * atomically and never clobbers a database another process adopted or created
  * first. Where hard links are unsupported (some FUSE, exFAT, or network
  * mounts) an exclusive copy keeps the no-clobber guarantee. The legacy file
- * stays for older omp versions sharing the profile.
+ * stays for older continuum versions sharing the profile.
  */
 function adoptLegacyDatabase(legacyPath: string, dbPath: string): void {
 	if (legacyPath === dbPath || fs.existsSync(dbPath) || !fs.existsSync(legacyPath)) return;
@@ -419,7 +419,7 @@ export interface RoutingHintRequest {
 
 /**
  * Takes the machine-wide lock of one compression job (`<store path>:<hint key>`) and resolves with
- * its release, so one omp process asks the model for a hint and the others read its answer from
+ * its release, so one continuum process asks the model for a hint and the others read its answer from
  * the store.
  */
 export type RoutingHintLock = (job: string) => Promise<() => void>;
@@ -438,7 +438,7 @@ export interface RoutingHintCatalogOptions {
 	 * cost gate exists, and off a startup path (resolving the compression model composes the catalog).
 	 */
 	deferCompression?: boolean;
-	/** Without one, every omp process compresses its own misses. */
+	/** Without one, every continuum process compresses its own misses. */
 	lock?: RoutingHintLock;
 }
 
@@ -560,7 +560,7 @@ export function renderSkillDescriptions(skills: readonly Skill[]): Skill[] {
 /**
  * Compress one routing hint into `store`. `batchModel` filters out requests that model already
  * answered unusably (and everything when no model is available) before taking a slot. `lock` makes
- * the request wait its turn among omp processes; a hint one of them stored meanwhile is not requested.
+ * the request wait its turn among continuum processes; a hint one of them stored meanwhile is not requested.
  */
 async function compressHint(
 	store: SkillDescriptionStore,

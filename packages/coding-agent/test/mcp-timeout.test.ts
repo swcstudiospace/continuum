@@ -3,22 +3,22 @@ import {
 	isMCPTimeoutEnabled,
 	resolveMCPRequestDeadline,
 	resolveMCPTimeoutMs,
-} from "@oh-my-pi/pi-coding-agent/mcp/timeout";
-import { logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/mcp/timeout";
+import { logger } from "@swcstudio/continuum-utils";
 
-const ORIGINAL_TIMEOUT = process.env.OMP_MCP_TIMEOUT_MS;
+const ORIGINAL_TIMEOUT = process.env.CONTINUUM_MCP_TIMEOUT_MS;
 
 afterEach(() => {
 	if (ORIGINAL_TIMEOUT === undefined) {
-		delete process.env.OMP_MCP_TIMEOUT_MS;
+		delete process.env.CONTINUUM_MCP_TIMEOUT_MS;
 	} else {
-		process.env.OMP_MCP_TIMEOUT_MS = ORIGINAL_TIMEOUT;
+		process.env.CONTINUUM_MCP_TIMEOUT_MS = ORIGINAL_TIMEOUT;
 	}
 });
 
 function setTimeoutOverride(value: string | undefined): void {
-	if (value === undefined) delete process.env.OMP_MCP_TIMEOUT_MS;
-	else process.env.OMP_MCP_TIMEOUT_MS = value;
+	if (value === undefined) delete process.env.CONTINUUM_MCP_TIMEOUT_MS;
+	else process.env.CONTINUUM_MCP_TIMEOUT_MS = value;
 }
 
 describe("MCP timeout configuration", () => {
@@ -43,7 +43,7 @@ describe("MCP timeout configuration", () => {
 		try {
 			expect(resolveMCPTimeoutMs(config)).toBe(expected);
 			expect(warn).toHaveBeenCalledTimes(1);
-			expect(warn.mock.calls[0]?.[0]).toContain("OMP_MCP_TIMEOUT_MS");
+			expect(warn.mock.calls[0]?.[0]).toContain("CONTINUUM_MCP_TIMEOUT_MS");
 		} finally {
 			warn.mockRestore();
 		}
@@ -52,7 +52,7 @@ describe("MCP timeout configuration", () => {
 
 describe("MCP per-request timeout", () => {
 	test("gives tool calls a long progress-extended default and keeps configured timeouts hard", () => {
-		delete process.env.OMP_MCP_TIMEOUT_MS;
+		delete process.env.CONTINUUM_MCP_TIMEOUT_MS;
 		expect(resolveMCPRequestDeadline(undefined, "tools/list")).toEqual({ timeoutMs: 30_000, maxTotalMs: 30_000 });
 		expect(resolveMCPRequestDeadline(undefined, "tools/call", { name: "x", arguments: {} })).toEqual({
 			timeoutMs: 600_000,
@@ -65,7 +65,7 @@ describe("MCP per-request timeout", () => {
 	});
 
 	test("raises a tool call's deadline to the wait its arguments request", () => {
-		delete process.env.OMP_MCP_TIMEOUT_MS;
+		delete process.env.CONTINUUM_MCP_TIMEOUT_MS;
 		const call = (args: Record<string, unknown>) =>
 			resolveMCPRequestDeadline(30_000, "tools/call", { arguments: args }).timeoutMs;
 		expect(call({ timeout: 1_500_000 })).toBe(1_530_000);

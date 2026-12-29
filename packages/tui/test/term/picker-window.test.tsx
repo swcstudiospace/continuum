@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Picker list windows: {@link scrollWindow} centres a list that opens and
  * scrolls at the edge from a previous window.

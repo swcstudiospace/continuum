@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEexist, isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { isEexist, isEnoent, logger } from "@swcstudio/continuum-utils";
 import { type FileSnapshot, readSnapshot } from "../commit/selective/journal";
 import { formatPathRelativeToCwd } from "../tools/path-utils";
 import type { FileChangeReport } from "../tools/registry";
@@ -20,7 +20,7 @@ import type {
 } from "./types";
 import { uriToFile } from "./uri";
 import { readTextFromDisk } from "./utils";
-import { type Break, BREAK, each, eachAsync, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, eachAsync, forInKeys, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 // =============================================================================
 // Text Edit Application
@@ -487,7 +487,7 @@ export async function applyWorkspaceEdit(
 						const sourceStat = await fs.lstat(oldPath);
 						if (sourceStat.dev !== targetStat.dev || sourceStat.ino !== targetStat.ino) {
 							if (recordFileChange) overwritten = await snapshotFiles(newPath);
-							const holdDir = await fs.mkdtemp(path.join(path.dirname(newPath), ".omp-displaced-"));
+							const holdDir = await fs.mkdtemp(path.join(path.dirname(newPath), ".continuum-displaced-"));
 							const holdFile = path.join(holdDir, path.basename(newPath));
 							try {
 								await fs.rename(newPath, holdFile);

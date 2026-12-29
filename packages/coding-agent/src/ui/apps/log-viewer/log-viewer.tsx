@@ -1,20 +1,20 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * `/debug logs`: recent log entries as a picker sheet. The filter is its
  * query, one row per entry (message, fields, time, pid, level dot) with the
  * session boundary as a group head, the range selection checked, the entry
  * under the cursor pretty-printed below, and the keys' actions in the bar.
  *
- * The terminal shows the classic framed viewer instead (the `omp.app.logs`
+ * The terminal shows the classic framed viewer instead (the `continuum.app.logs`
  * look): raw lines with fold markers, a summary and filter line above, the
  * status and key hints below. Keys behave the same on both.
  */
-import { computed, type JSXNode } from "@oh-my-pi/pi-tui";
-import type { TspPickerGroup, TspPickerItem, TspPickerProps, TspTone } from "@oh-my-pi/pi-wire";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { computed, type JSXNode } from "@swcstudio/continuum-tui";
+import type { TspPickerGroup, TspPickerItem, TspPickerProps, TspTone } from "@swcstudio/continuum-wire";
+import { isRecord } from "@swcstudio/continuum-utils";
 import "../../styles/apps/log-viewer/look";
 import { displayLine, type LogViewerModel } from "./model";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const OLDER_ITEM = "older";
 
@@ -196,7 +196,7 @@ export function LogViewer(props: { readonly model: LogViewerModel }): JSXNode {
 			empty={() => p().empty}
 			message={() => p().message}
 			actions={() => p().actions}
-			term={{ role: "omp.app.logs", viewer: model }}
+			term={{ role: "continuum.app.logs", viewer: model }}
 			onKey={key => model.key(key.id, key.text)}
 			onSelect={item => model.select(item, false)}
 			onActivate={item => model.select(item, true)}

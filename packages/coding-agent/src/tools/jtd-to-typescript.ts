@@ -9,7 +9,7 @@ import {
 	isJTDValues,
 	type JTDPrimitive,
 } from "./jtd-utils.js";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const primitiveMap: Record<JTDPrimitive, string> = {
 	boolean: "boolean",

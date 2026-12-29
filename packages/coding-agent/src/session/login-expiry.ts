@@ -1,12 +1,12 @@
 /**
  * When an OAuth login with a fixed lifetime (KDL `grant-ttl-ms`) ends and the
- * user has to sign in again. Shared by `omp usage` and the TUI's daily warning.
+ * user has to sign in again. Shared by `continuum usage` and the TUI's daily warning.
  */
-import { authPolicyFor, loginIdForScope, providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
-import { formatDuration } from "@oh-my-pi/pi-utils";
+import { authPolicyFor, loginIdForScope, providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
+import { formatDuration } from "@swcstudio/continuum-utils";
 import type { UsageAccountIdentity } from "../slash-commands/helpers/usage-accounts";
 import { noticeAccountLabel } from "./reset-expiry";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const DAY_MS = 24 * 3_600_000;
 /** The TUI warns once in each of a login's last this many days. */

@@ -2,12 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type AuthStorage, type Context, type SimpleStreamOptions, streamSimple } from "@oh-my-pi/pi-ai";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { writeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { resolveModelCacheProviderId } from "@oh-my-pi/pi-catalog/provider-models";
-import { removeSyncWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
+import { type AuthStorage, type Context, type SimpleStreamOptions, streamSimple } from "@swcstudio/continuum-ai";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { writeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { resolveModelCacheProviderId } from "@swcstudio/continuum-catalog/provider-models";
+import { removeSyncWithRetries, Snowflake } from "@swcstudio/continuum-utils";
 import { ModelRegistry, type ProviderConfigInput } from "../../src/config/model-registry";
 import { authService, prewarmModelRegistryMirror } from "../../src/thread/services/auth";
 import { type FetchSeen, scriptedFetch } from "../fixtures/model-registry-mirror-fetch";
@@ -164,7 +164,7 @@ describe("worker model registry mirror", () => {
 	let probe: MirrorProbe;
 
 	beforeEach(async () => {
-		dir = path.join(os.tmpdir(), `omp-registry-mirror-${Snowflake.next()}`);
+		dir = path.join(os.tmpdir(), `continuum-registry-mirror-${Snowflake.next()}`);
 		fs.mkdirSync(dir, { recursive: true });
 		authStorage = createInMemoryAuthStorage();
 		const modelsPath = path.join(dir, "models.yml");

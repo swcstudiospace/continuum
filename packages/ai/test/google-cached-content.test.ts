@@ -1,11 +1,18 @@
 import { describe, expect, it } from "bun:test";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { streamGoogle } from "@oh-my-pi/pi-ai/providers/google";
-import { buildGoogleGenerateContentParams, mapGoogleUsage } from "@oh-my-pi/pi-ai/providers/google-shared";
-import { streamGoogleVertex } from "@oh-my-pi/pi-ai/providers/google-vertex";
-import { parseRequest as parsePiNativeRequest } from "@oh-my-pi/pi-ai/providers/pi-native-server";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
-import type { ApiOptionsMap, AssistantMessageEvent, Context, FetchImpl, Model, Tool } from "@oh-my-pi/pi-ai/types";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { streamGoogle } from "@swcstudio/continuum-ai/providers/google";
+import { buildGoogleGenerateContentParams, mapGoogleUsage } from "@swcstudio/continuum-ai/providers/google-shared";
+import { streamGoogleVertex } from "@swcstudio/continuum-ai/providers/google-vertex";
+import { parseRequest as parsePiNativeRequest } from "@swcstudio/continuum-ai/providers/pi-native-server";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
+import type {
+	ApiOptionsMap,
+	AssistantMessageEvent,
+	Context,
+	FetchImpl,
+	Model,
+	Tool,
+} from "@swcstudio/continuum-ai/types";
 import { assistantMessage, testModel } from "./helpers/uai2";
 
 const CACHE_NAME = "cachedContents/caller-owned-corpus-abc";

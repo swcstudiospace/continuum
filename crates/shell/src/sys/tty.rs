@@ -305,7 +305,7 @@ mod unix {
 			SetWhen::Drain => libc::TCSADRAIN,
 			SetWhen::Flush => libc::TCSAFLUSH,
 		};
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			// SAFETY: `t` is a valid termios.
 			match check(unsafe { libc::tcsetattr(fd, how, t) }) {
 				Err(e) if e.kind() == io::ErrorKind::Interrupted => {},

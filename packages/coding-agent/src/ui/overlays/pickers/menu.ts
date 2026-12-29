@@ -1,7 +1,7 @@
 /** Cursor movement over a filtered option list where some rows are disabled (skipped by moves). */
 
 /** The index `delta` enabled rows from `index` (`wrap`: past an edge to the other end); `index` when nothing moves. */
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export function menuMove(
 	total: number,

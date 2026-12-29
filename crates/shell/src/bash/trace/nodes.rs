@@ -8,7 +8,7 @@ pub(super) fn parents(nodes: &[NodeInfo]) -> Vec<Option<u32>> {
 	let mut parents = Vec::with_capacity(nodes.len());
 	let mut stack: Vec<u32> = Vec::new();
 	nodes.iter().enumerate().for_each(|(index, node)| {
-		omp_continuum::unfold(|| match stack.last() {
+		continuum_kernel::unfold(|| match stack.last() {
 			Some(&ancestor) => {
 				let parent = &nodes[ancestor as usize];
 				if parent.lo <= node.lo && node.hi <= parent.hi {

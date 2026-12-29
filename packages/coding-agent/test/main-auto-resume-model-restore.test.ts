@@ -1,7 +1,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import * as path from "node:path";
-import { isRecord, TempDir } from "@oh-my-pi/pi-utils";
-import { Terminal as VirtualTerminal } from "@oh-my-pi/pi-utils/vterm";
+import { isRecord, TempDir } from "@swcstudio/continuum-utils";
+import { Terminal as VirtualTerminal } from "@swcstudio/continuum-utils/vterm";
 
 setDefaultTimeout(30_000);
 
@@ -22,9 +22,9 @@ function fixtureEnv(home: string, extra: Record<string, string | undefined> = {}
 		PATH: process.env.PATH,
 		HOME: home,
 		USERPROFILE: home,
-		PI_CODING_AGENT_DIR: path.join(home, ".omp", "agent"),
+		CONTINUUM_CODING_AGENT_DIR: path.join(home, ".continuum", "agent"),
 		TZ: "Asia/Tokyo",
-		PI_TEST_RUNTIME: "1",
+		CONTINUUM_TEST_RUNTIME: "1",
 		...extra,
 	};
 }
@@ -50,12 +50,12 @@ interface Observation {
 
 /** Run real CLI/SDK startup in a process whose config, leases and registries cannot escape the fixture. */
 async function runScenario(scenario: Scenario): Promise<Observation> {
-	using temp = TempDir.createSync("omp-auto-resume-model-");
+	using temp = TempDir.createSync("continuum-auto-resume-model-");
 	const extension = temp.join("provider.ts");
 	await Bun.write(
 		extension,
 		`export default pi => pi.registerProvider("resume-fixture", {
-			baseUrl: process.env.OMP_TEST_BASE_URL, api: "openai-completions", apiKey: "fixture-only",
+			baseUrl: process.env.CONTINUUM_TEST_BASE_URL, api: "openai-completions", apiKey: "fixture-only",
 			models: [${JSON.stringify(FRESH_MODEL)}]
 		});`,
 	);
@@ -81,7 +81,7 @@ async function runScenario(scenario: Scenario): Promise<Observation> {
 					{ headers: { "Content-Type": "text/event-stream" } });
 			}
 		});
-		process.env.OMP_TEST_BASE_URL = providerServer.url.origin + "/v1";
+		process.env.CONTINUUM_TEST_BASE_URL = providerServer.url.origin + "/v1";
 		const readClock = Date.now;
 		const savedModel = scenario === "restorable" ? "resume-fixture/fresh" : "lost/missing";
 		const stamp = "2026-10-22T09:00:00+09:00";
@@ -265,14 +265,13 @@ describe("implicit auto-resume model restoration", () => {
 	test.skipIf(process.platform === "win32")(
 		"keeps saved model controls and oversized names out of the startup terminal",
 		async () => {
-			using temp = TempDir.createSync("omp-auto-resume-warning-");
+			using temp = TempDir.createSync("continuum-auto-resume-warning-");
 			const env = fixtureEnv(temp.join("home"), {
 				TERM: "xterm-256color",
-				OMP_TUI_NATIVE: "0",
-				PI_TUI_NATIVE: "0",
+				CONTINUUM_TUI_NATIVE: "0",
 				AWS_EC2_METADATA_DISABLED: "true",
 			});
-			const agentDir = env.PI_CODING_AGENT_DIR;
+			const agentDir = env.CONTINUUM_CODING_AGENT_DIR;
 			await Bun.write(
 				path.join(agentDir, "config.yml"),
 				JSON.stringify({

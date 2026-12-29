@@ -701,7 +701,7 @@ fn parse_untagged(rest: &[u8], chosen: Algorithm) -> Option<(Algorithm, &[u8], M
 fn unescape(name: &[u8]) -> Vec<u8> {
 	let mut plain = Vec::with_capacity(name.len());
 	let mut bytes = name.iter();
-	omp_continuum::unfold(|| match bytes.next() {
+	continuum_kernel::unfold(|| match bytes.next() {
 		Some(&byte) => {
 		if byte == b'\\' {
 			match bytes.as_slice().first() {

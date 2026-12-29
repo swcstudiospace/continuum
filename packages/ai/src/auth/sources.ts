@@ -28,7 +28,7 @@
  * 	fetch: async key => ({ access, expires, email }),
  * });
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
 import { refreshProviderOAuthToken } from "../registry/oauth";
 import type { OAuthCredentials } from "../registry/oauth/types";
@@ -56,7 +56,7 @@ import {
 	type StoredAuthCredential,
 	type StoredCredentialBlock,
 } from "./types";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_POLL_MS = 60_000;
 const LENT_ID_BASE = 2 ** 52;

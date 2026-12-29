@@ -42,10 +42,10 @@
  *   state and never reaches the model.
  */
 
-import type { SessionEntry as WireSessionEntry } from "@oh-my-pi/pi-wire";
+import type { SessionEntry as WireSessionEntry } from "@swcstudio/continuum-wire";
 import type { AgentSessionEvent } from "../session/agent-session";
 import type { SessionEntry } from "../session/session-entries";
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Per-payload ceiling for host→guest frames. Bun's default WebSocket

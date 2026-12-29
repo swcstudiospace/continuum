@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import * as os from "node:os";
-import { RunOutput } from "@oh-my-pi/pi-coding-agent/tools/browser/run-output";
-import { type DomQuery, domQueryFor } from "@oh-my-pi/pi-coding-agent/tools/browser/tern/dom";
-import { parseTernSelector, type TernSelector } from "@oh-my-pi/pi-coding-agent/tools/browser/tern/selectors";
-import { TernTab } from "@oh-my-pi/pi-coding-agent/tools/browser/tern/tern-tab";
-import { TernSocketClient } from "@oh-my-pi/pi-coding-agent/tools/browser/tern/wire";
+import { RunOutput } from "@swcstudio/continuum-coding-agent/tools/browser/run-output";
+import { type DomQuery, domQueryFor } from "@swcstudio/continuum-coding-agent/tools/browser/tern/dom";
+import { parseTernSelector, type TernSelector } from "@swcstudio/continuum-coding-agent/tools/browser/tern/selectors";
+import { TernTab } from "@swcstudio/continuum-coding-agent/tools/browser/tern/tern-tab";
+import { TernSocketClient } from "@swcstudio/continuum-coding-agent/tools/browser/tern/wire";
 import { type FakeAnswer, type FakeDaemon, startFakeDaemon } from "./tern-fake-daemon";
 
 type Fields = Record<string, unknown>;
@@ -342,7 +342,7 @@ describe("TernTab on native DOM reads", () => {
 				if (request.read === "snapshot") return { ...SNAPSHOT, nodes: [select] };
 				if (request.read === "resolve") return { ...OK, node: select };
 				const attributes: Record<string, string> = { name: "state", class: 'a "b"' };
-				if (marked) attributes["data-omp-tern-handle"] = "other t2";
+				if (marked) attributes["data-continuum-tern-handle"] = "other t2";
 				return { nodes: [{ ...select, attributes }], total: 1 };
 			},
 			{

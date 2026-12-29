@@ -11,14 +11,20 @@
  * the agent rows, the run footer and trailing notices; a result without
  * details shows its text.
  *
- * Also `omp.task.nested` (a `text` node's terminal role): settled child task
+ * Also `continuum.task.nested` (a `text` node's terminal role): settled child task
  * snapshots as tree rows.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { renderMarkdown } from "@oh-my-pi/pi-tui/text/markdown/index";
-import { truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import {
+	type Block,
+	defineRolePainter,
+	EMPTY_BLOCK,
+	type Hit,
+	type PaintContext,
+} from "@swcstudio/continuum-tui/term/paint";
+import { renderMarkdown } from "@swcstudio/continuum-tui/text/markdown/index";
+import { truncate, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { isTaskToolDetails, type TaskToolDetails } from "../../../task/task-details";
 import { expandKeyLabel } from "../../keys/hints";
 import { agentColored } from "../../tools/agent-identity";
@@ -29,7 +35,7 @@ import { assignmentSource, contextSource, flatAgentLabel, noticeLines, runTally 
 import { agentLines, callLines, type Line, nestedResultLines, type RowContext } from "../../tools/task/rows";
 import { type FrameSection, frameInner, frameRows, outcomeBg, statusLine } from "./frame";
 import { defineToolLook, isExpanded, toolProps } from "./look";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Markdown sections render this many cells narrower than the card. */
 const MARKDOWN_INSET = 3;
@@ -192,4 +198,4 @@ function paintNested(node: UiNode, cx: PaintContext): Block {
 	return { rows: out };
 }
 
-defineRolePainter("text", "omp.task.nested", paintNested);
+defineRolePainter("text", "continuum.task.nested", paintNested);

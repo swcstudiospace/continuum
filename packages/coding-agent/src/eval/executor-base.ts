@@ -1,4 +1,4 @@
-import { logger, toError } from "@oh-my-pi/pi-utils";
+import { logger, toError } from "@swcstudio/continuum-utils";
 import { Settings } from "../config/settings";
 import {
 	type ArtifactAllocator,
@@ -20,7 +20,7 @@ import { registerPyToolBridge } from "./py/tool-bridge";
 import type { CellTouchLog } from "./touch-log";
 import type { EvalDisplayOutput } from "./types";
 import type { FileChange } from "../tools/file-changes";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Constructor for a language executor's cancellation error. Each backend
@@ -421,15 +421,16 @@ export function createCancelledKernelResult(output: string): KernelExecutionResu
 // ---------------------------------------------------------------------------
 
 export const MANAGED_KERNEL_ENV_KEYS = [
-	"PI_SESSION_FILE",
-	"PI_ARTIFACTS_DIR",
-	"PI_TOOL_BRIDGE_URL",
-	"PI_TOOL_BRIDGE_TOKEN",
-	"PI_TOOL_BRIDGE_SESSION",
-	"PI_EVAL_LOCAL_ROOTS",
-	"PI_TOUCH_SOCK",
-	"PI_TOUCH_ID",
-	"PI_TOUCH_SYNC",
+	"CONTINUUM_SESSION_FILE",
+	"PI_SESSION_FILE", // rename:keep
+	"CONTINUUM_ARTIFACTS_DIR",
+	"CONTINUUM_TOOL_BRIDGE_URL",
+	"CONTINUUM_TOOL_BRIDGE_TOKEN",
+	"CONTINUUM_TOOL_BRIDGE_SESSION",
+	"CONTINUUM_EVAL_LOCAL_ROOTS",
+	"CONTINUUM_TOUCH_SOCK",
+	"CONTINUUM_TOUCH_ID",
+	"CONTINUUM_TOUCH_SYNC",
 ] as const;
 
 interface ManagedKernelEnvOptions {
@@ -458,31 +459,35 @@ export function buildManagedKernelEnvPatch(
 	const route = options.touchLog;
 	if (policy?.sparse) {
 		const patch: Record<string, string | undefined> = {};
-		if (options.sessionFile) patch.PI_SESSION_FILE = options.sessionFile;
-		if (options.artifactsDir) patch.PI_ARTIFACTS_DIR = options.artifactsDir;
-		if (options.bridge) {
-			patch.PI_TOOL_BRIDGE_URL = options.bridge.url;
-			patch.PI_TOOL_BRIDGE_TOKEN = options.bridge.token;
-			patch.PI_TOOL_BRIDGE_SESSION = options.bridgeSessionId ?? "";
+		if (options.sessionFile) {
+			patch.CONTINUUM_SESSION_FILE = options.sessionFile;
+			patch.PI_SESSION_FILE = options.sessionFile; // rename:keep
 		}
-		if (localRoots) patch.PI_EVAL_LOCAL_ROOTS = JSON.stringify(localRoots);
+		if (options.artifactsDir) patch.CONTINUUM_ARTIFACTS_DIR = options.artifactsDir;
+		if (options.bridge) {
+			patch.CONTINUUM_TOOL_BRIDGE_URL = options.bridge.url;
+			patch.CONTINUUM_TOOL_BRIDGE_TOKEN = options.bridge.token;
+			patch.CONTINUUM_TOOL_BRIDGE_SESSION = options.bridgeSessionId ?? "";
+		}
+		if (localRoots) patch.CONTINUUM_EVAL_LOCAL_ROOTS = JSON.stringify(localRoots);
 		if (route) {
-			patch.PI_TOUCH_SOCK = route.sock;
-			patch.PI_TOUCH_ID = route.id;
-			patch.PI_TOUCH_SYNC = "1";
+			patch.CONTINUUM_TOUCH_SOCK = route.sock;
+			patch.CONTINUUM_TOUCH_ID = route.id;
+			patch.CONTINUUM_TOUCH_SYNC = "1";
 		}
 		return patch;
 	}
 	return {
-		PI_SESSION_FILE: options.sessionFile ?? null,
-		PI_ARTIFACTS_DIR: options.artifactsDir ?? null,
-		PI_TOOL_BRIDGE_URL: options.bridge?.url ?? null,
-		PI_TOOL_BRIDGE_TOKEN: options.bridge?.token ?? null,
-		PI_TOOL_BRIDGE_SESSION: options.bridge && options.bridgeSessionId ? options.bridgeSessionId : null,
-		PI_EVAL_LOCAL_ROOTS: localRoots && Object.keys(localRoots).length > 0 ? JSON.stringify(localRoots) : null,
-		PI_TOUCH_SOCK: route?.sock ?? null,
-		PI_TOUCH_ID: route?.id ?? null,
-		PI_TOUCH_SYNC: route ? "1" : null,
+		CONTINUUM_SESSION_FILE: options.sessionFile ?? null,
+		PI_SESSION_FILE: options.sessionFile ?? null, // rename:keep
+		CONTINUUM_ARTIFACTS_DIR: options.artifactsDir ?? null,
+		CONTINUUM_TOOL_BRIDGE_URL: options.bridge?.url ?? null,
+		CONTINUUM_TOOL_BRIDGE_TOKEN: options.bridge?.token ?? null,
+		CONTINUUM_TOOL_BRIDGE_SESSION: options.bridge && options.bridgeSessionId ? options.bridgeSessionId : null,
+		CONTINUUM_EVAL_LOCAL_ROOTS: localRoots && Object.keys(localRoots).length > 0 ? JSON.stringify(localRoots) : null,
+		CONTINUUM_TOUCH_SOCK: route?.sock ?? null,
+		CONTINUUM_TOUCH_ID: route?.id ?? null,
+		CONTINUUM_TOUCH_SYNC: route ? "1" : null,
 	};
 }
 

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { streamAnthropic } from "@oh-my-pi/pi-ai/providers/anthropic";
-import type { AssistantMessage, Context, Message } from "@oh-my-pi/pi-ai/types";
-import { requestBodyText } from "@oh-my-pi/pi-ai/utils/request-body";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
+import { streamAnthropic } from "@swcstudio/continuum-ai/providers/anthropic";
+import type { AssistantMessage, Context, Message } from "@swcstudio/continuum-ai/types";
+import { requestBodyText } from "@swcstudio/continuum-ai/utils/request-body";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
 import { assistantMessage, testModel, toolResultMessage } from "./helpers/uai2";
 
 const MODEL = testModel("anthropic-messages", "anthropic", "claude-fable-5-1", {

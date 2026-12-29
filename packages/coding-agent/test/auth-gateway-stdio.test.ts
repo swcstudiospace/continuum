@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { type ModelKind, modelKind } from "@oh-my-pi/pi-catalog/types";
-import { selectorCandidates, stdioModelResolver } from "@oh-my-pi/pi-coding-agent/cli/auth-gateway-stdio";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { type ModelKind, modelKind } from "@swcstudio/continuum-catalog/types";
+import { selectorCandidates, stdioModelResolver } from "@swcstudio/continuum-coding-agent/cli/auth-gateway-stdio";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const cliEntry = path.resolve(import.meta.dir, "../src/cli.ts");
 
@@ -99,7 +99,7 @@ describe("auth-gateway stdio model resolver", () => {
 describe.skipIf(process.platform === "win32")("auth-gateway stdio process", () => {
 	// Responses used to be cut off at 128 KiB when stdin ended before the reader caught up.
 	it("delivers a response larger than the pipe buffer whole after its input ends", async () => {
-		using agentDir = TempDir.createSync("omp-gw-stdio-");
+		using agentDir = TempDir.createSync("continuum-gw-stdio-");
 		const id = "x".repeat(300_000);
 		const requestPath = agentDir.join("request.jsonl");
 		await Bun.write(requestPath, `${JSON.stringify({ id, path: "/v1/unknown" })}\n`);
@@ -107,7 +107,7 @@ describe.skipIf(process.platform === "win32")("auth-gateway stdio process", () =
 		const script = `"${process.execPath}" "${cliEntry}" auth-gateway stdio < "${requestPath}" | (sleep 3; cat)`;
 		const proc = Bun.spawn(["bash", "-c", script], {
 			cwd: agentDir.path(),
-			env: { ...process.env, PI_CODING_AGENT_DIR: agentDir.path() },
+			env: { ...process.env, CONTINUUM_CODING_AGENT_DIR: agentDir.path() },
 			stdin: "ignore",
 			stdout: "pipe",
 			stderr: "ignore",

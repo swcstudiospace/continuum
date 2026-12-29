@@ -1,13 +1,13 @@
 import { describe, expect, it } from "bun:test";
-import { toolWireSchema } from "@oh-my-pi/pi-ai/utils/schema";
-import { Type as TypeBoxShimType } from "@oh-my-pi/pi-coding-agent/extensibility/legacy-typebox";
-import { installLegacyPiSpecifierShim } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/legacy-pi-compat";
+import { toolWireSchema } from "@swcstudio/continuum-ai/utils/schema";
+import { Type as TypeBoxShimType } from "@swcstudio/continuum-coding-agent/extensibility/legacy-typebox";
+import { installLegacyPiSpecifierShim } from "@swcstudio/continuum-coding-agent/extensibility/plugins/legacy-pi-compat";
 import { loadLegacy, useFixtureDirs } from "../helpers/tcodingagen27";
 
-// Bare `@sinclair/typebox` / `typebox` specifiers redirect to the omptype-backed shim, so legacy
+// Bare `@sinclair/typebox` / `typebox` specifiers redirect to the continuum-schema-backed shim, so legacy
 // extensions work without TypeBox installed.
 installLegacyPiSpecifierShim();
-const writeDir = useFixtureDirs("omp-typebox-remap-");
+const writeDir = useFixtureDirs("continuum-typebox-remap-");
 type Schema = Record<string, unknown> & { safeParse(input: unknown): { success: boolean } };
 const loadSource = async (source: string) =>
 	loadLegacy<{ probe?: unknown; schema: Schema }>(await writeDir({ "index.ts": source }));
@@ -29,7 +29,7 @@ describe("legacy-pi TypeBox remap", () => {
 		expect(loaded.schema.safeParse({ name: "ok", extra: 1 }).success).toBe(false);
 	});
 
-	// `Type.Unsafe` is a first-class omptype schema, so a top-level Unsafe param is closed like any other.
+	// `Type.Unsafe` is a first-class continuum-schema schema, so a top-level Unsafe param is closed like any other.
 	it("redirects bare typebox imports and closes a top-level Type.Unsafe tool param", async () => {
 		const loaded = await loadSource(
 			[

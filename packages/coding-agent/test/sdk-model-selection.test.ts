@@ -2,61 +2,61 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type Api, Effort, type FetchImpl, type Model } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { writeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { resolveModelCacheProviderId } from "@oh-my-pi/pi-catalog/provider-models";
-import { DEFAULT_MODEL_PER_PROVIDER } from "@oh-my-pi/pi-catalog/provider-models/descriptors";
-import { type Args, parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { applyModelPreset, defaultSessionModelPreset } from "@oh-my-pi/pi-coding-agent/config/model-presets";
-import { ModelRegistry, type ProviderConfigInput } from "@oh-my-pi/pi-coding-agent/config/model-registry";
+import { type Api, Effort, type FetchImpl, type Model } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { writeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { resolveModelCacheProviderId } from "@swcstudio/continuum-catalog/provider-models";
+import { DEFAULT_MODEL_PER_PROVIDER } from "@swcstudio/continuum-catalog/provider-models/descriptors";
+import { type Args, parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { applyModelPreset, defaultSessionModelPreset } from "@swcstudio/continuum-coding-agent/config/model-presets";
+import { ModelRegistry, type ProviderConfigInput } from "@swcstudio/continuum-coding-agent/config/model-registry";
 import {
 	formatModelStringWithRouting,
 	getModelMatchPreferences,
 	resolveModelScope,
 	type ScopedModel,
-} from "@oh-my-pi/pi-coding-agent/config/model-resolver";
+} from "@swcstudio/continuum-coding-agent/config/model-resolver";
 import {
 	cfgDisabledProviders,
 	cfgEnabledModels,
 	cfgModelPreset,
 	cfgModelRoleStorage,
-} from "@oh-my-pi/pi-coding-agent/config/model-settings";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+} from "@swcstudio/continuum-coding-agent/config/model-settings";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import {
 	buildSessionOptions as buildCliSessionOptions,
 	rebuildScopedModels,
 	resolveScopedModels,
-} from "@oh-my-pi/pi-coding-agent/main";
+} from "@swcstudio/continuum-coding-agent/main";
 import {
 	type CreateAgentSessionOptions,
 	createAgentSession,
 	type ExtensionFactory,
 	loadSessionExtensions,
-} from "@oh-my-pi/pi-coding-agent/sdk";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
+} from "@swcstudio/continuum-coding-agent/sdk";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
 import {
 	cfgCompactionModelThresholds,
 	cfgCompactionModelThresholdsEnabled,
-} from "@oh-my-pi/pi-coding-agent/session/context-settings";
+} from "@swcstudio/continuum-coding-agent/session/context-settings";
 import {
 	getRetryFallbackRole,
 	installRetryFallbackRole,
-} from "@oh-my-pi/pi-coding-agent/session/retry-fallback-chains";
-import { getRestorableSessionModels } from "@oh-my-pi/pi-coding-agent/session/session-context";
-import { EPHEMERAL_MODEL_CHANGE_ROLE } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { cfgRetryFallbackChains } from "@oh-my-pi/pi-coding-agent/session/settings";
-import { TurnRecovery, type TurnRecoveryHost } from "@oh-my-pi/pi-coding-agent/session/turn-recovery";
-import { getBundledAgent } from "@oh-my-pi/pi-coding-agent/task/agents";
-import * as discoveryModule from "@oh-my-pi/pi-coding-agent/task/discovery";
-import * as executorModule from "@oh-my-pi/pi-coding-agent/task/executor";
-import type { AgentDefinition } from "@oh-my-pi/pi-coding-agent/task/types";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { removeSyncWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/retry-fallback-chains";
+import { getRestorableSessionModels } from "@swcstudio/continuum-coding-agent/session/session-context";
+import { EPHEMERAL_MODEL_CHANGE_ROLE } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { cfgRetryFallbackChains } from "@swcstudio/continuum-coding-agent/session/settings";
+import { TurnRecovery, type TurnRecoveryHost } from "@swcstudio/continuum-coding-agent/session/turn-recovery";
+import { getBundledAgent } from "@swcstudio/continuum-coding-agent/task/agents";
+import * as discoveryModule from "@swcstudio/continuum-coding-agent/task/discovery";
+import * as executorModule from "@swcstudio/continuum-coding-agent/task/executor";
+import type { AgentDefinition } from "@swcstudio/continuum-coding-agent/task/types";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { removeSyncWithRetries, Snowflake } from "@swcstudio/continuum-utils";
 import { YAML } from "bun";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { bareSessionOptions } from "./helpers/sdk-bare-session";
@@ -1451,7 +1451,7 @@ describe("createAgentSession deferred model pattern resolution", () => {
 	});
 
 	test("restores a discovery-backed session model instead of falling back to the default role", async () => {
-		// Regression: `omp --resume` probed saved models only against the static+cached catalog, so a
+		// Regression: `continuum --resume` probed saved models only against the static+cached catalog, so a
 		// not-yet-fetched discovery provider's model silently downgraded to modelRoles.default. The
 		// unrelated discovery provider must never be fetched by the scoped resume refresh.
 		const { fetch, calls } = await discoveryProviders({

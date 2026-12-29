@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { __resetProxyCache } from "@oh-my-pi/pi-ai/utils/proxy";
-import { requestBodyText } from "@oh-my-pi/pi-ai/utils/request-body";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import type { ExtensionFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { __resetProxyCache } from "@swcstudio/continuum-ai/utils/proxy";
+import { requestBodyText } from "@swcstudio/continuum-ai/utils/request-body";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import type { ExtensionFactory } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { assistantMessage, userMessage } from "./helpers/agent-session-8";
 import { asGlobalFetch } from "./helpers/fetch-mock";
 
@@ -87,9 +87,9 @@ function expectPrefix(compaction: MessagesRequest, live: MessagesRequest): void 
 
 const ENV = {
 	// A provider proxy moves first-party requests off the Cowork transport onto `globalThis.fetch`.
-	PI_PROXY_ANTHROPIC: "http://proxy.example.test:8080",
+	CONTINUUM_PROXY_ANTHROPIC: "http://proxy.example.test:8080",
 	// A message-thread turn sends only its new messages; these compare full replays.
-	PI_ANTHROPIC_MESSAGE_THREADS: "0",
+	CONTINUUM_ANTHROPIC_MESSAGE_THREADS: "0",
 };
 
 interface Ctx {

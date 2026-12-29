@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { createRoot, isUiNode, signal, type UiNode } from "@oh-my-pi/pi-tui";
-import type { TerminalCapabilities } from "@oh-my-pi/pi-tui/driver/contract";
-import { TerminalImages } from "@oh-my-pi/pi-tui/driver/images/store";
-import { driverImages } from "@oh-my-pi/pi-tui/term/backend";
-import { type Block, paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { CONSERVATIVE_EMOJI } from "@oh-my-pi/pi-tui/theme/contract";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { createRoot, isUiNode, signal, type UiNode } from "@swcstudio/continuum-tui";
+import type { TerminalCapabilities } from "@swcstudio/continuum-tui/driver/contract";
+import { TerminalImages } from "@swcstudio/continuum-tui/driver/images/store";
+import { driverImages } from "@swcstudio/continuum-tui/term/backend";
+import { type Block, paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { CONSERVATIVE_EMOJI } from "@swcstudio/continuum-tui/theme/contract";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import "../../../src/ui/styles/messages/user";
 import { UserMessage, type UserMessageModel } from "../../../src/ui/transcript/messages/user-message";
 

@@ -1,12 +1,12 @@
 /**
  * Hyperlink targets for local files: a plain `file:` URI, VS Code's
  * `vscode://file/<path>:<line>:<col>` form, or a remote handler configured with
- * `PI_LINK_SCHEME`/`PI_LINK_HOST` (a desktop app opening files on this host).
+ * `CONTINUUM_LINK_SCHEME`/`CONTINUUM_LINK_HOST` (a desktop app opening files on this host).
  */
 import * as os from "node:os";
 import * as url from "node:url";
-import type { TerminalId } from "@oh-my-pi/pi-tui/driver/caps/identity";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { TerminalId } from "@swcstudio/continuum-tui/driver/caps/identity";
+import { logger } from "@swcstudio/continuum-utils";
 
 /** A remote file-link handler: links become `<scheme>://<host><path>?line=&col=`. */
 export interface FileLinkConfig {
@@ -37,22 +37,22 @@ let fileLinkTarget: { scheme: string; host: string } | undefined | null = null;
  */
 export function applyFileLinkSetting(
 	config: FileLinkConfig = {
-		scheme: Bun.env.PI_LINK_SCHEME,
-		host: Bun.env.PI_LINK_HOST,
+		scheme: Bun.env.CONTINUUM_LINK_SCHEME,
+		host: Bun.env.CONTINUUM_LINK_HOST,
 	},
 ): void {
 	fileLinkTarget = undefined;
 	if (!config.scheme) return;
 	const scheme = config.scheme.toLowerCase();
 	if (!FILE_LINK_SCHEME.test(scheme)) {
-		logger.warn("Invalid PI_LINK_SCHEME; using ordinary file links", {
+		logger.warn("Invalid CONTINUUM_LINK_SCHEME; using ordinary file links", {
 			scheme: config.scheme,
 		});
 		return;
 	}
 	const host = config.host || os.hostname();
 	if (!FILE_LINK_HOST.test(host)) {
-		logger.warn("Invalid PI_LINK_HOST; using ordinary file links", { host });
+		logger.warn("Invalid CONTINUUM_LINK_HOST; using ordinary file links", { host });
 		return;
 	}
 	fileLinkTarget = { scheme, host };

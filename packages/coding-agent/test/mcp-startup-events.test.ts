@@ -4,7 +4,7 @@ import {
 	formatMCPConnectingMessage,
 	formatMCPConnectionStatusMessage,
 	isMcpConnectionStatusEvent,
-} from "@oh-my-pi/pi-coding-agent/mcp/startup-events";
+} from "@swcstudio/continuum-coding-agent/mcp/startup-events";
 
 describe("MCP startup status", () => {
 	const format = formatMCPConnectionStatusMessage;
@@ -31,7 +31,7 @@ describe("MCP startup status", () => {
 			failedServers: [
 				{
 					serverName: `${home}/broken\nserver`,
-					sourcePath: `${home}/.omp/agent/mcp.json`,
+					sourcePath: `${home}/.continuum/agent/mcp.json`,
 					error: `ENOENT\tPYTHONPATH=${home}:/opt/lib; config \`${home}/cfg\`\n${"x".repeat(120)}`,
 				},
 			],
@@ -42,7 +42,7 @@ describe("MCP startup status", () => {
 			"~/pending",
 			"~/connected",
 			"~/broken server",
-			"[config: ~/.omp/agent/mcp.json]: ENOENT",
+			"[config: ~/.continuum/agent/mcp.json]: ENOENT",
 			"PYTHONPATH=~:/opt/lib",
 			"`~/cfg`",
 			"…",
@@ -52,12 +52,12 @@ describe("MCP startup status", () => {
 	});
 
 	it("shortens config sources when the home directory contains spaces", () => {
-		const homeDir = "/tmp/OMP User";
+		const homeDir = "/tmp/CONTINUUM User";
 		const moduleUrl = new URL("../src/mcp/startup-events.ts", import.meta.url).href;
 		const script = `
 			import os from "node:os";
 			import { formatMCPConnectionStatusMessage } from ${JSON.stringify(moduleUrl)};
-			const sourcePath = os.homedir() + "/.omp/agent/mcp.json";
+			const sourcePath = os.homedir() + "/.continuum/agent/mcp.json";
 			process.stdout.write(formatMCPConnectionStatusMessage({
 				pendingServers: [],
 				connectedServers: [],
@@ -72,7 +72,7 @@ describe("MCP startup status", () => {
 
 		expect(result.exitCode).toBe(0);
 		expect(message).not.toContain(homeDir);
-		expect(message).toContain("broken [config: ~/.omp/agent/mcp.json]: ENOENT");
+		expect(message).toContain("broken [config: ~/.continuum/agent/mcp.json]: ENOENT");
 	});
 
 	it("accepts only valid payloads on the status channel", () => {

@@ -1,9 +1,9 @@
 /** Per-user discovery for terminal clients; sidebar chats never publish an endpoint. */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getBrowserRelayInstallRegistryFile } from "@oh-my-pi/pi-utils/dirs";
+import { getBrowserRelayInstallRegistryFile } from "@swcstudio/continuum-utils/dirs";
 import { getWslNetworkingMode } from "./wsl-networking";
-import { type Returned, each, eachAsync, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, eachAsync, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 function discoveryDir(): string {
 	return path.join(path.dirname(getBrowserRelayInstallRegistryFile()), "endpoints");
@@ -103,7 +103,7 @@ function loopbackRelayPort(cdpUrl: string): number | null {
 
 /**
  * The relay `cdpUrl` names, spelled as discovery lists it: the configured `browser.relayUrl`, or a live local host
- * (each Chrome profile running the omp extension serves one), where `localhost` and `127.0.0.1` for the same port
+ * (each Chrome profile running the continuum extension serves one), where `localhost` and `127.0.0.1` for the same port
  * are the same relay. Undefined for any other URL, a browser to attach to.
  */
 export async function relayEndpointFor(cdpUrl: string, configuredUrl?: string): Promise<string | undefined> {

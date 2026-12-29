@@ -1,14 +1,14 @@
 /**
- * ONNX tiny-model worker: one process per local model, a child of the omp
+ * ONNX tiny-model worker: one process per local model, a child of the continuum
  * daemon's `infer` module (`daemon/modules/infer.ts`). Entered from `cli.ts`
  * via {@link TINY_WORKER_ARG} with {@link TINY_WORKER_MODEL_ENV} set; speaks
  * LF-delimited JSON over stdin/stdout (logs go to stderr) and serializes its
- * work. Runs `onnxruntime-node` outside every omp process; the daemon
+ * work. Runs `onnxruntime-node` outside every continuum process; the daemon
  * SIGKILLs it, and it SIGKILLs itself when stdin closes, so the NAPI finalizer
  * never runs (issue #1606).
  */
 import * as path from "node:path";
-import { CLI_NAME, errorMessage, getTinyModelsCacheDir, logger, setProcessName } from "@oh-my-pi/pi-utils";
+import { CLI_NAME, errorMessage, getTinyModelsCacheDir, logger, setProcessName } from "@swcstudio/continuum-utils";
 import { claimWorkerStdout } from "../daemon/modules/speech-frames";
 import { startParentWatchdog } from "../subprocess/parent-watchdog";
 import { lineReader } from "../utils/line-reader";
@@ -42,7 +42,7 @@ import {
 	type TinyTitleLocalModelSpec,
 } from "./models";
 import { TINY_WORKER_MODEL_ENV, type TinyWorkerRequest, type TinyWorkerResponse } from "./title-protocol";
-import { type Returned, forAwait, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, forAwait, iterateAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const STOP_DECODE_WINDOW_TOKENS = 32;
 

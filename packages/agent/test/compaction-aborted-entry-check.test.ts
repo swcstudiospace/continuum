@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "bun:test";
-import { compact } from "@oh-my-pi/pi-agent-core/compaction";
-import * as AIError from "@oh-my-pi/pi-ai/error";
+import { compact } from "@swcstudio/continuum-agent-core/compaction";
+import * as AIError from "@swcstudio/continuum-ai/error";
 import { makePreparation, SPLIT_TURN, sonnet, textReply } from "./helpers/tagent2";
 
 const textReplySummary = textReply("unreachable");

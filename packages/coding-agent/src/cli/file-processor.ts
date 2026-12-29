@@ -3,11 +3,11 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { AudioContent, ImageContent } from "@oh-my-pi/pi-ai";
-import { getProjectDir, isEnoent, readImageMetadata } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import type { AudioContent, ImageContent } from "@swcstudio/continuum-ai";
+import { getProjectDir, isEnoent, readImageMetadata } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import { resolveReadPath } from "../tools/path-utils";
-import { formatBytes } from "@oh-my-pi/pi-utils";
+import { formatBytes } from "@swcstudio/continuum-utils";
 import { formatDimensionNote, resizeImage } from "../utils/image-resize";
 import { CONVERTIBLE_EXTENSIONS, convertFileWithMarkit } from "../utils/markit";
 import {
@@ -20,7 +20,7 @@ import {
 import { AudioError, formatAudioDetails, prepareAudioContent } from "../utils/audio";
 import { audioMimeForPath, isAudioPath } from "../utils/audio-preview";
 import { createVideoPreviewImage, isVideoPath } from "../utils/video-preview";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 // Keep CLI startup responsive and avoid OOM when users pass huge files.
 // If a file exceeds these limits, we include it as a path-only <file/> block.

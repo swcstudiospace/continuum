@@ -1,18 +1,18 @@
 import { afterEach, describe, expect, it, type Mock, setSystemTime, vi } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { Agent, type AgentTool } from "@oh-my-pi/pi-agent-core";
-import { calculatePromptTokens } from "@oh-my-pi/pi-agent-core/compaction";
-import type { Message, Model } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgApplyToolChangesImmediately } from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import type { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionMaintenance } from "@oh-my-pi/pi-coding-agent/session/session-maintenance";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { type } from "@swcstudio/continuum-schema";
+import { Agent, type AgentTool } from "@swcstudio/continuum-agent-core";
+import { calculatePromptTokens } from "@swcstudio/continuum-agent-core/compaction";
+import type { Message, Model } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgApplyToolChangesImmediately } from "@swcstudio/continuum-coding-agent/session/context-settings";
+import type { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionMaintenance } from "@swcstudio/continuum-coding-agent/session/session-maintenance";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 
 const ADDED_NOTICE = "Enabled, callable once the next context refresh declares them: bash.";
 const REMOVED_NOTICE = "No longer available; calls are refused: bash.";
@@ -313,7 +313,7 @@ describe("tool roster changes against a warm prompt cache", () => {
 			},
 		);
 
-		/** A transcript whose committed heads another omp version wrote. */
+		/** A transcript whose committed heads another continuum version wrote. */
 		async function upgradedTranscript() {
 			const transcript = await liveTranscript(READ);
 			for (const entry of transcript.sessionManager.getEntries()) {
@@ -323,7 +323,7 @@ describe("tool roster changes against a warm prompt cache", () => {
 			return transcript;
 		}
 
-		it("folds a head a different omp version persisted when this version renders other bytes", async () => {
+		it("folds a head a different continuum version persisted when this version renders other bytes", async () => {
 			const transcript = await upgradedTranscript();
 			const resumed = await resume(transcript.sessionManager);
 			await roster(resumed);
@@ -334,7 +334,7 @@ describe("tool roster changes against a warm prompt cache", () => {
 			expect(requestText(resumed, 0)).not.toContain(NOTICE_HEADER);
 		});
 
-		it("keeps the cache of a head a different omp version persisted when the render is identical", async () => {
+		it("keeps the cache of a head a different continuum version persisted when the render is identical", async () => {
 			const transcript = await upgradedTranscript();
 			const resumed = await resume(transcript.sessionManager, { forkPromptCacheKey: "parent-cache-key" });
 			await resumed.session.prompt("second");

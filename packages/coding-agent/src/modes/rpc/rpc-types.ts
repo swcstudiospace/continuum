@@ -4,8 +4,8 @@
  * Commands are sent as JSON lines on stdin.
  * Responses and events are emitted as JSON lines on stdout.
  */
-import type { AgentMessage, AgentToolResult, ThinkingLevel, ToolLoadMode } from "@oh-my-pi/pi-agent-core";
-import type { CompactionResult } from "@oh-my-pi/pi-agent-core/compaction";
+import type { AgentMessage, AgentToolResult, ThinkingLevel, ToolLoadMode } from "@swcstudio/continuum-agent-core";
+import type { CompactionResult } from "@swcstudio/continuum-agent-core/compaction";
 import type {
 	AssistantMessage,
 	AssistantMessageEvent,
@@ -15,7 +15,7 @@ import type {
 	TextContent,
 	ThinkingContent,
 	ToolExample,
-} from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-ai";
 import type { BashResult } from "../../exec/bash-executor";
 import type { ContextUsage } from "../../extensibility/extensions/types";
 import type { AdvisorStatusOverviewEntry, AgentSessionEvent, SessionStats } from "../../session/agent-session";
@@ -290,7 +290,7 @@ export type RpcPromptStatus = "completed" | "aborted" | "error";
 
 /**
  * Failure detail for a `prompt_result` with `status: "error"`. `message` is the
- * provider's error text without OMP-local diagnostics (e.g. request dump paths).
+ * provider's error text without CONTINUUM-local diagnostics (e.g. request dump paths).
  */
 export interface RpcPromptError {
 	message: string;

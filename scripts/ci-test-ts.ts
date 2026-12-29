@@ -3,7 +3,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { isEnoent } from "@oh-my-pi/pi-utils/fs-error";
+import { isEnoent } from "@swcstudio/continuum-utils/fs-error";
 import {
 	type Break,
 	BREAK,
@@ -13,7 +13,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 type Mode =
 	| "all"
@@ -105,7 +105,7 @@ const codingAgentBucketPlans: Record<CodingAgentBucket, { label: string; paralle
 // their short TS suites can run together. CI still downloads the Linux x64 native
 // addon before this bucket: shared utility barrels may load native-backed modules.
 const fastWorkspacePackages = [
-	"packages/omptype",
+	"packages/schema",
 	"packages/utils",
 	"packages/catalog",
 	"packages/ai",
@@ -125,9 +125,9 @@ const nativeAndIntegrationPackages = [
 ];
 
 const projectToolTestCommand: TestCommand = {
-	label: ".omp/tests (project-local TUI debug tool)",
+	label: ".continuum/tests (project-local TUI debug tool)",
 	cwd: ".",
-	command: ["bun", "test", ...onlyFailuresArgs, "./.omp/tests/tui.test.ts"],
+	command: ["bun", "test", ...onlyFailuresArgs, "./.continuum/tests/tui.test.ts"],
 	parallel: 1,
 };
 
@@ -166,8 +166,8 @@ const codingAgentRuntimePathPatterns = [
 ];
 
 const codingAgentNativeContentMarkers = [
-	"@oh-my-pi/pi-natives",
-	"pi-natives",
+	"@swcstudio/continuum-natives",
+	"continuum-natives",
 	"native",
 	"readImageMetadata",
 	"Bun.spawn",
@@ -202,7 +202,7 @@ const codingAgentSingletonContentPatterns = [
 ];
 
 const codingAgentUiContentMarkers = [
-	"@oh-my-pi/pi-tui",
+	"@swcstudio/continuum-tui",
 	"InteractiveMode",
 	"InputController",
 	"StatusLine",
@@ -232,7 +232,7 @@ interface TimingHistory {
 	commands: Record<string, number>;
 }
 
-const timingHistoryPath = path.join(repoRoot, "node_modules/.cache/omp-test-timings.json");
+const timingHistoryPath = path.join(repoRoot, "node_modules/.cache/continuum-test-timings.json");
 const codingAgentCwd = "packages/coding-agent";
 const TEST_FILE_ARG_RE = /\.test\.[cm]?[jt]sx?$/;
 
@@ -752,7 +752,7 @@ async function runTestCommand(testCommand: TestCommand, junitPath: string, runs:
 // private test-runtime marker set, all CI credential / cloud-config variables
 // scrubbed (see SCRUBBED_ENV_* above), and GITHUB_ACTIONS cleared. Clearing it
 // would also clear run-rs-task.ts's "always run in GitHub Actions" rule for the
-// Rust child, so under GitHub Actions OMP_FORCE_RUST_TASKS carries it instead.
+// Rust child, so under GitHub Actions CONTINUUM_FORCE_RUST_TASKS carries it instead.
 //
 // GC knobs (both needed — they gate different JSC mechanisms):
 // - `BUN_JSC_useConcurrentGC=0` stops the collector from marking concurrently
@@ -776,8 +776,8 @@ function buildChildEnv(): Record<string, string | undefined> {
 	const env: Record<string, string | undefined> = {
 		...Bun.env,
 		GITHUB_ACTIONS: "",
-		...(Bun.env.GITHUB_ACTIONS === "true" ? { OMP_FORCE_RUST_TASKS: "1" } : {}),
-		PI_TEST_RUNTIME: "1",
+		...(Bun.env.GITHUB_ACTIONS === "true" ? { CONTINUUM_FORCE_RUST_TASKS: "1" } : {}),
+		CONTINUUM_TEST_RUNTIME: "1",
 		BUN_JSC_useConcurrentGC: "0",
 		BUN_JSC_numberOfGCMarkers: "1",
 	};
@@ -794,9 +794,9 @@ function buildChildEnv(): Record<string, string | undefined> {
 // parallel path awaits the child's stdout/stderr pipes, which stay open as
 // long as the wedged process — or any grandchild that inherited them — lives.
 // After this many seconds the child is SIGKILLed and reported as a failure.
-// Override with OMP_TEST_CHUNK_TIMEOUT (seconds).
+// Override with CONTINUUM_TEST_CHUNK_TIMEOUT (seconds).
 function chunkTimeoutMs(): number {
-	const raw = Number(Bun.env.OMP_TEST_CHUNK_TIMEOUT?.trim());
+	const raw = Number(Bun.env.CONTINUUM_TEST_CHUNK_TIMEOUT?.trim());
 	if (Number.isFinite(raw) && raw >= 1) return raw * 1000;
 	return 600_000;
 }
@@ -898,10 +898,10 @@ const MAX_CHUNK_ATTEMPTS = 3;
 // two very different ways -- the per-chunk watchdog firing, or the kernel OOM
 // killer reaping a chunk that outgrew the runner -- and the bare exit code
 // cannot tell them apart. Which one it was is the difference between "raise
-// OMP_TEST_CHUNK_TIMEOUT" and "lower this bucket's chunkSize", so say it.
+// CONTINUUM_TEST_CHUNK_TIMEOUT" and "lower this bucket's chunkSize", so say it.
 function describeChunkFailure(exitCode: number, timedOut: boolean): string {
 	if (timedOut) {
-		return `exceeded the ${Math.round(chunkTimeoutMs() / 1000)}s chunk watchdog and was killed (exit ${exitCode}; OMP_TEST_CHUNK_TIMEOUT to change)`;
+		return `exceeded the ${Math.round(chunkTimeoutMs() / 1000)}s chunk watchdog and was killed (exit ${exitCode}; CONTINUUM_TEST_CHUNK_TIMEOUT to change)`;
 	}
 	if (exitCode === 137) {
 		return "was SIGKILLed (exit 137) without reaching the chunk watchdog, which on a CI runner means the OOM killer; lower this bucket's chunkSize";
@@ -921,7 +921,7 @@ function isCI(): boolean {
 }
 
 // Fan-out width for the local parallel path, clamped to the command count and
-// to `cores`. Defaults to `cores`; `OMP_TEST_CONCURRENCY` (`spec`) dials it down
+// to `cores`. Defaults to `cores`; `CONTINUUM_TEST_CONCURRENCY` (`spec`) dials it down
 // on a memory-constrained machine, and `all`/`max` name the cap explicitly.
 // Never wider than `cores`: every chunk is a full `bun test` process (~1 GB
 // resident on coding-agent), so launching all ~190 at once only trades a
@@ -934,7 +934,9 @@ function testConcurrency(total: number, spec: string | undefined, cores: number)
 	if (Number.isFinite(override) && override >= 1) {
 		return Math.min(Math.floor(override), cap);
 	}
-	throw new Error(`Invalid OMP_TEST_CONCURRENCY=${JSON.stringify(raw)}; expected a positive integer, all, or max`);
+	throw new Error(
+		`Invalid CONTINUUM_TEST_CONCURRENCY=${JSON.stringify(raw)}; expected a positive integer, all, or max`,
+	);
 }
 
 // Test files interleave real IO — sqlite writes, temp dirs, spawned CLIs — with
@@ -964,9 +966,9 @@ function budgetedParallel(requested: number, poolWidth: number): number {
 // timeout that says nothing about the code. Timing out is still worth catching,
 // so keep a ceiling — just one loose enough to only fire on a real hang. The
 // per-chunk watchdog (chunkTimeoutMs) remains the backstop for a wedged process.
-// Override with OMP_TEST_TIMEOUT (seconds); per-test `it(name, fn, ms)` still wins.
+// Override with CONTINUUM_TEST_TIMEOUT (seconds); per-test `it(name, fn, ms)` still wins.
 function testTimeoutMs(): number {
-	const raw = Number(Bun.env.OMP_TEST_TIMEOUT?.trim());
+	const raw = Number(Bun.env.CONTINUUM_TEST_TIMEOUT?.trim());
 	if (Number.isFinite(raw) && raw >= 1) return raw * 1000;
 	return 30_000;
 }
@@ -1179,7 +1181,7 @@ async function runTestCommandsInParallel(
 	const fileWidths = [...new Set(commands.map(c => c.parallel).filter(p => p !== undefined))].sort((a, b) => a - b);
 	console.log(
 		`Running ${commands.length} test command(s), up to ${concurrency} in parallel ` +
-			`(OMP_TEST_CONCURRENCY=<n> to lower); ${os.availableParallelism()} cores, ` +
+			`(CONTINUUM_TEST_CONCURRENCY=<n> to lower); ${os.availableParallelism()} cores, ` +
 			`--parallel=${fileWidths.join("/") || "n/a"} per chunk.`,
 	);
 
@@ -1264,7 +1266,7 @@ async function runTestCommandsInParallel(
 		return {
 			exitCode,
 			timedOut,
-			output: `${stdout.text}${stderr.text}${timedOut ? `\n${stuckTree}[watchdog] chunk exceeded ${Math.round(chunkTimeoutMs() / 1000)}s; killed with SIGKILL (OMP_TEST_CHUNK_TIMEOUT to change)\n` : ""}`,
+			output: `${stdout.text}${stderr.text}${timedOut ? `\n${stuckTree}[watchdog] chunk exceeded ${Math.round(chunkTimeoutMs() / 1000)}s; killed with SIGKILL (CONTINUUM_TEST_CHUNK_TIMEOUT to change)\n` : ""}`,
 		};
 	}
 
@@ -1360,7 +1362,7 @@ function dispatchOrder(commands: TestCommand[], history: TimingHistory): TestCom
 		.map(entry => entry.testCommand);
 }
 
-// `OMP_TEST_SHARD=i/n` splits a mode's chunk commands across n CI jobs; job i
+// `CONTINUUM_TEST_SHARD=i/n` splits a mode's chunk commands across n CI jobs; job i
 // runs every chunk whose index ≡ i-1 (mod n). Round-robin rather than
 // contiguous ranges because neighbouring chunks are alike in cost (weighted
 // plans list a bucket's chunks heaviest-first; consecutive ones keep similar
@@ -1373,11 +1375,11 @@ function selectShard<T>(commands: T[], spec: string | undefined): T[] {
 	const index = match ? Number(match[1]) : 0;
 	const count = match ? Number(match[2]) : 0;
 	if (!match || count < 1 || index < 1 || index > count) {
-		throw new Error(`Invalid OMP_TEST_SHARD=${JSON.stringify(trimmed)}; expected i/n with 1 <= i <= n`);
+		throw new Error(`Invalid CONTINUUM_TEST_SHARD=${JSON.stringify(trimmed)}; expected i/n with 1 <= i <= n`);
 	}
 	const selected = commands.filter((_, i) => i % count === index - 1);
 	if (selected.length === 0) {
-		throw new Error(`OMP_TEST_SHARD=${trimmed} selects no chunks (${commands.length} available)`);
+		throw new Error(`CONTINUUM_TEST_SHARD=${trimmed} selects no chunks (${commands.length} available)`);
 	}
 	return selected;
 }
@@ -1386,8 +1388,8 @@ if (!(requestedMode in validModes)) {
 	throw new Error(`Unknown mode ${shellQuote(requestedMode)}. Expected one of: ${Object.keys(validModes).join(", ")}`);
 }
 
-const requestedCommands = selectShard(await commandsForMode(requestedMode as Mode), Bun.env.OMP_TEST_SHARD);
-const explicitConcurrency = Boolean(Bun.env.OMP_TEST_CONCURRENCY?.trim());
+const requestedCommands = selectShard(await commandsForMode(requestedMode as Mode), Bun.env.CONTINUUM_TEST_SHARD);
+const explicitConcurrency = Boolean(Bun.env.CONTINUUM_TEST_CONCURRENCY?.trim());
 // CI defaults to one process at a time, but memory-sized workflow buckets
 // explicitly opt into bounded process concurrency. Local runs fan out by
 // default and may use the same override. Resolved before the dry-run check so
@@ -1395,7 +1397,7 @@ const explicitConcurrency = Boolean(Bun.env.OMP_TEST_CONCURRENCY?.trim());
 const pooled = requestedCommands.length > 1 && (!isCI() || explicitConcurrency);
 // The sequential path is a pool of one, so a lone chunk keeps the whole budget.
 const poolWidth = pooled
-	? testConcurrency(requestedCommands.length, Bun.env.OMP_TEST_CONCURRENCY, os.availableParallelism())
+	? testConcurrency(requestedCommands.length, Bun.env.CONTINUUM_TEST_CONCURRENCY, os.availableParallelism())
 	: 1;
 const testCommands = applyChunkBudget(requestedCommands, poolWidth);
 if (isDryRun) {
@@ -1405,7 +1407,7 @@ if (isDryRun) {
 } else {
 	// Per-command junit reports (see spawnArgv) live only for this run; what they
 	// say is folded into the timing history before they are removed.
-	const junitDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-test-junit-"));
+	const junitDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-test-junit-"));
 	const runs: CommandRun[] = [];
 	try {
 		if (pooled) {

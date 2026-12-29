@@ -46,7 +46,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use omp_vfs::Metadata;
+use continuum_vfs::Metadata;
 
 use crate::rsync::{
 	flists::lock,
@@ -800,7 +800,7 @@ impl<'a> Gen<'a> {
 	/// Moves every batch the receiver has delivered into the inbox (no waiting).
 	fn pull_input(&mut self) {
 		self.inbox.append(&mut self.delivered);
-		omp_continuum::unfold(|| match self.sib.try_recv() {
+		continuum_kernel::unfold(|| match self.sib.try_recv() {
 			Ok(batch) => {
 			self.inbox.extend(batch);
 			None
@@ -878,7 +878,7 @@ impl<'a> Gen<'a> {
 		// unwritten when input arrives waits for the next pass, as upstream's.
 		let _grant = self.inbox.is_empty().then(|| self.out.grant());
 		let mut last_idle = Instant::now();
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 			if !(self.inbox.is_empty()) {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
@@ -936,7 +936,7 @@ impl<'a> Gen<'a> {
 			return Ok(());
 		}
 		let mut last_idle = Instant::now();
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 			if !(self.delivered.is_empty()) {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
@@ -1046,7 +1046,7 @@ impl<'a> Gen<'a> {
 
 	/// increment_active_files: throttles --remove-source-files bookkeeping.
 	fn increment_active_files(&mut self, file: &FileEntry) -> Result<(), RsyncError> {
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			let limit = if self.active_bytes >= 128 * 1024 { 10 } else { 50 };
 			if self.active_files < limit {
 				return Ok(std::ops::ControlFlow::Break(()));
@@ -1066,7 +1066,7 @@ impl<'a> Gen<'a> {
 	// ----- phases --------------------------------------------------------------------
 
 	fn check_for_finished_files(&mut self, check_redo: bool) -> Result<(), RsyncError> {
-		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
+		match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, RsyncError> {
 			if self.hard_links()
 				&& let Some(mut ndx) = self.hlink_list.pop_front()
 			{
@@ -1180,10 +1180,10 @@ impl<'a> Gen<'a> {
 
 		let mut next_loopchk = 0i32;
 		self.cur_seg = 0;
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, RsyncError> {
 			// Upstream's cur_flist always exists here; this only guards an empty view.
 			let exhausted =
-				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<bool>, RsyncError> {
+				continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<bool>, RsyncError> {
 					if self.cur_seg < self.seen_segments {
 						return Ok(std::ops::ControlFlow::Break(false));
 					}
@@ -1198,7 +1198,7 @@ impl<'a> Gen<'a> {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			if self.hard_links() && self.inc() {
-				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+				continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 					if !(!self.seen_eof && (self.view_file_total() as i32) < MIN_FILECNT_LOOKAHEAD / 2) {
 						return Ok(std::ops::ControlFlow::Break(()));
 					}
@@ -1246,7 +1246,7 @@ impl<'a> Gen<'a> {
 				self.write_ndx(NDX_DONE)?;
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 				self.check_for_finished_files(true)?;
 				if self.seen_segments > self.cur_seg + 1 || self.seen_eof {
 					return Ok(std::ops::ControlFlow::Break(()));
@@ -1269,7 +1269,7 @@ impl<'a> Gen<'a> {
 		}
 		self.next_phase()?;
 
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			self.check_for_finished_files(true)?;
 			if self.msgdone > 0 {
 				return Ok(std::ops::ControlFlow::Break(()));
@@ -1297,7 +1297,7 @@ impl<'a> Gen<'a> {
 			}
 		}
 
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			self.check_for_finished_files(false)?;
 			if self.msgdone > 1 {
 				return Ok(std::ops::ControlFlow::Break(()));
@@ -1313,7 +1313,7 @@ impl<'a> Gen<'a> {
 				self.write_ndx(NDX_DONE)?;
 			}
 		}
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			if !(self.msgdone == 2) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -1341,7 +1341,7 @@ impl<'a> Gen<'a> {
 				}
 				self.write_ndx(NDX_DONE)?;
 			}
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 				if !(self.msgdone == 3) {
 					return Ok(std::ops::ControlFlow::Break(()));
 				}
@@ -1435,7 +1435,7 @@ impl<'a> Gen<'a> {
 				&& !meta::same_mtime(&file, &st, &self.meta)
 			{
 				let mtime =
-					system_time(file.mtime, i64::from(file.mtime_nsec)).map(omp_vfs::FileTime::At);
+					system_time(file.mtime, i64::from(file.mtime_nsec)).map(continuum_vfs::FileTime::At);
 				if let Err(err) = self.trees.dest.set_times(&rel, None, mtime, false) {
 					let text = [&b"failed to set times on "[..], &meta::full_fname(&self.trees.dest, &rel)].concat();
 					self.log.rsyserr(LogCode::ErrorXfer, &err, &text);

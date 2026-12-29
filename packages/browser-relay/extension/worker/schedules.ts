@@ -1,4 +1,4 @@
-import { errorMessage, isRecord } from "@oh-my-pi/pi-utils/type-guards";
+import { errorMessage, isRecord } from "@swcstudio/continuum-utils/type-guards";
 import type { PromptParams, SetModelParams } from "../../../coding-agent/src/modes/rpc/wire/rpc-wire.generated";
 import {
 	type PanelSettings,
@@ -11,7 +11,7 @@ import {
 } from "../messages";
 import { composePrompt, tabContextBlock, tabViewport } from "../panel/tab-context";
 import { enqueueGroupOp, groupPanelTabs } from "./groups";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const ALARM_PREFIX = "omp-shortcut:";
 const NOTICE_PREFIX = "omp-shortcut-result:";
@@ -171,7 +171,7 @@ export function installSchedules(ctx: WorkerContext): void {
 				}),
 				chrome.notifications.create(`${NOTICE_PREFIX}${tab?.id ?? "none"}:${crypto.randomUUID()}`, {
 					type: "basic",
-					iconUrl: "icons/omp-128.png",
+					iconUrl: "icons/continuum-128.png",
 					title: failure === undefined ? `Continuum · /${shortcut.name} finished` : `Continuum · /${shortcut.name} failed`,
 					message: failure === undefined ? "Click to open the session." : failure.slice(0, 250),
 				}),
@@ -181,7 +181,7 @@ export function installSchedules(ctx: WorkerContext): void {
 
 	function report(error: unknown): void {
 		// Browser diagnostics are isolated from the CLI's stdout protocol.
-		console.error("omp shortcut:", error);
+		console.error("continuum shortcut:", error);
 	}
 
 	async function run(shortcut: Shortcut): Promise<RpcSessionInfo> {

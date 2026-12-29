@@ -102,7 +102,7 @@ impl Native {
 		{
 			if !regular_file
 				&& let Ok(fd) = handle.try_borrow_as_fd()
-				&& omp_vfs::fd_reads_can_block(fd)
+				&& continuum_vfs::fd_reads_can_block(fd)
 				&& let Ok(owned) = fd.try_clone_to_owned()
 				&& let Ok(descriptor) = descriptor::Descriptor::gated(owned)
 			{
@@ -153,7 +153,7 @@ impl Native {
 
 impl AsyncOut {
 	/// Output delivered to a provider file through its async API.
-	pub fn provider(file: Arc<omp_vfs::File>, gate: OutputGate) -> Self {
+	pub fn provider(file: Arc<continuum_vfs::File>, gate: OutputGate) -> Self {
 		Self::new(Sink::Provider(tokio::sync::Mutex::new(())), OpenFile::Vfs(file), false, gate)
 	}
 
@@ -299,13 +299,13 @@ impl Write for AsyncOut {
 /// Dropping the future of a pending read cancels it; nothing is left running.
 pub(crate) struct Source {
 	repr:     Repr,
-	metadata: Option<omp_vfs::Metadata>,
+	metadata: Option<continuum_vfs::Metadata>,
 }
 
 enum Repr {
 	/// A provider file, or a native regular file, read through the file's
 	/// async API.
-	File(omp_vfs::File),
+	File(continuum_vfs::File),
 	/// A never-blocking native descriptor or an in-process stream, read
 	/// inline.
 	Inline(OpenFile),
@@ -318,7 +318,7 @@ enum Repr {
 }
 
 impl Source {
-	fn new(repr: Repr, metadata: Option<omp_vfs::Metadata>) -> Self {
+	fn new(repr: Repr, metadata: Option<continuum_vfs::Metadata>) -> Self {
 		Self { repr, metadata }
 	}
 
@@ -327,7 +327,7 @@ impl Source {
 	/// # Errors
 	///
 	/// The open error.
-	pub async fn open(fs: &omp_vfs::Fs, path: &Path) -> io::Result<Self> {
+	pub async fn open(fs: &continuum_vfs::Fs, path: &Path) -> io::Result<Self> {
 		if !fs.is_native_local(path) {
 			let file = fs.open(path).await?;
 			let metadata = file.metadata_async().await.ok();
@@ -336,7 +336,7 @@ impl Source {
 		let metadata = fs.metadata(path).await.ok();
 		let special = metadata
 			.as_ref()
-			.map(omp_vfs::Metadata::file_type)
+			.map(continuum_vfs::Metadata::file_type)
 			.filter(|kind| !kind.is_file() && !kind.is_dir());
 		match special {
 			Some(kind) => Self::open_special(fs, path, kind.is_fifo(), metadata).await,
@@ -346,10 +346,10 @@ impl Source {
 
 	/// Opens a native path that is neither a regular file nor a directory.
 	async fn open_special(
-		fs: &omp_vfs::Fs,
+		fs: &continuum_vfs::Fs,
 		path: &Path,
 		fifo: bool,
-		metadata: Option<omp_vfs::Metadata>,
+		metadata: Option<continuum_vfs::Metadata>,
 	) -> io::Result<Self> {
 		#[cfg(unix)]
 		{
@@ -359,7 +359,7 @@ impl Source {
 			// and `O_NONBLOCK` would leak to the shell.
 			let owned_description = fifo && !aliases_descriptor(path);
 			let file = if owned_description {
-				let mut options = omp_vfs::OpenOptions::new();
+				let mut options = continuum_vfs::OpenOptions::new();
 				options.read(true).custom_flags(libc::O_NONBLOCK);
 				fs.open_with(path, &options).await?
 			} else {
@@ -371,7 +371,7 @@ impl Source {
 			let fd = OwnedFd::from(file);
 			let descriptor = if owned_description {
 				descriptor::Descriptor::nonblocking(fd)
-			} else if omp_vfs::fd_reads_can_block(fd.as_fd()) {
+			} else if continuum_vfs::fd_reads_can_block(fd.as_fd()) {
 				descriptor::Descriptor::gated(fd)
 			} else {
 				Err(fd)
@@ -415,7 +415,7 @@ impl Source {
 		}
 		#[cfg(unix)]
 		if let Ok(fd) = file.try_borrow_as_fd()
-			&& omp_vfs::fd_reads_can_block(fd)
+			&& continuum_vfs::fd_reads_can_block(fd)
 			&& let Ok(descriptor) = descriptor::Descriptor::gated(fd.try_clone_to_owned()?)
 		{
 			return Ok(Self::new(Repr::Descriptor(descriptor), None));
@@ -443,7 +443,7 @@ impl Source {
 		tokio::task::coop::consume_budget().await;
 		match &mut self.repr {
 			Repr::File(file) => file.read_async(buf).await,
-			Repr::Inline(file) => return omp_continuum::unfold(|| {
+			Repr::Inline(file) => return continuum_kernel::unfold(|| {
 				match file.read(buf) {
 					Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
 					result => return Some(result),
@@ -474,7 +474,7 @@ impl Source {
 		buf.try_reserve(hint)
 			.map_err(|_| io::Error::from(io::ErrorKind::OutOfMemory))?;
 		let chunk = vec![0; READ_CHUNK.min(limit.saturating_add(1))];
-		omp_continuum::drive(
+		continuum_kernel::drive(
 			(self, buf, chunk, 0),
 			move |(source, buf, mut chunk, total)| async move {
 				let count = match source.read(&mut chunk).await {
@@ -500,7 +500,7 @@ impl Source {
 	}
 
 	/// Size and type reported at open, when known.
-	pub fn metadata(&self) -> Option<&omp_vfs::Metadata> {
+	pub fn metadata(&self) -> Option<&continuum_vfs::Metadata> {
 		self.metadata.as_ref()
 	}
 
@@ -511,7 +511,7 @@ impl Source {
 	/// replaced in between makes stale; this one names the file that was
 	/// actually opened. A descriptor or an in-process stream has no identity
 	/// beyond the one recorded at open, and is reported from that.
-	pub async fn handle_metadata(&self) -> Option<omp_vfs::Metadata> {
+	pub async fn handle_metadata(&self) -> Option<continuum_vfs::Metadata> {
 		match &self.repr {
 			Repr::File(file) => file.metadata_async().await.ok(),
 			_ => self.metadata.clone(),
@@ -623,7 +623,7 @@ mod descriptor {
 
 		/// Reads up to `buf.len()` bytes, waiting for readiness.
 		pub async fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
-			omp_continuum::drive(buf, move |buf| async move {
+			continuum_kernel::drive(buf, move |buf| async move {
 				// `None` asks for another round.
 				let step: io::Result<Option<usize>> = async {
 					let mut guard = if self.eof_unreported {
@@ -685,7 +685,7 @@ mod descriptor {
 		/// Writes all of `buf`, waiting for room: at most the free space of a
 		/// pipe at a time, so a gated write never blocks.
 		pub async fn write_all(&self, buf: &[u8]) -> io::Result<()> {
-			omp_continuum::drive(buf, move |mut buf| async move {
+			continuum_kernel::drive(buf, move |mut buf| async move {
 				if buf.is_empty() {
 					return std::ops::ControlFlow::Break(Ok(()));
 				}
@@ -758,8 +758,8 @@ mod descriptor {
 	/// Whether a read of `fd` would not block (data, end of input or an error
 	/// is pending), checked without waiting.
 	fn readable_now(fd: BorrowedFd<'_>) -> io::Result<bool> {
-		return omp_continuum::unfold(|| {
-			match omp_vfs::readable_within(fd, Duration::ZERO) {
+		return continuum_kernel::unfold(|| {
+			match continuum_vfs::readable_within(fd, Duration::ZERO) {
 				Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
 				result => return Some(result),
 			}
@@ -770,7 +770,7 @@ mod descriptor {
 	/// Whether a write to `fd` would not block, checked without waiting.
 	fn writable_now(fd: BorrowedFd<'_>) -> io::Result<bool> {
 		let mut pollfd = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			// SAFETY: one `pollfd` valid for the call; `fd` is borrowed from a
 			// live descriptor for the whole call.
 			match unsafe { libc::poll(&raw mut pollfd, 1, 0) } {
@@ -868,8 +868,8 @@ mod tests {
 	async fn fifo_opens_without_waiting_for_a_writer() {
 		let dir = tempfile::tempdir().unwrap();
 		let path = dir.path().join("fifo");
-		let fs = omp_vfs::Fs::native();
-		fs.make_node(&path, omp_vfs::NodeKind::Fifo, 0o600).await.unwrap();
+		let fs = continuum_vfs::Fs::native();
+		fs.make_node(&path, continuum_vfs::NodeKind::Fifo, 0o600).await.unwrap();
 		let mut source = Source::open(&fs, &path).await.unwrap();
 		let mut bytes = Vec::new();
 		let read = source.read_to_end(&mut bytes, usize::MAX);

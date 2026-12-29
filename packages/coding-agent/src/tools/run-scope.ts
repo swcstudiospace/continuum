@@ -1,11 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { untilAborted } from "@oh-my-pi/pi-utils/abortable";
-import * as postmortem from "@oh-my-pi/pi-utils/postmortem";
+import { untilAborted } from "@swcstudio/continuum-utils/abortable";
+import * as postmortem from "@swcstudio/continuum-utils/postmortem";
 import { isThenable } from "../utils/ipc";
 import { throwIfAborted } from "./tool-errors";
 import { ToolError } from "./tool-errors";
-import { type Returned, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
-import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+import { type Returned, each, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
+import { emit, end, generate } from "@swcstudio/continuum-kernel/generate";
 
 const browserRunRejections = new WeakMap<object, object>();
 

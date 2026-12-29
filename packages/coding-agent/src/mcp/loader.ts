@@ -6,7 +6,7 @@
 import type { LoadedCustomTool } from "../extensibility/custom-tools/types";
 import type { AuthStorage } from "../session/auth-storage";
 import { type MCPDiscoverOptions, type MCPLoadResult, MCPManager } from "./manager";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Result from loading MCP tools */
 export interface MCPToolsLoadResult {

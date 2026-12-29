@@ -1,11 +1,11 @@
 import { afterEach, expect, it, vi } from "bun:test";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { runCommitAgentSession } from "@oh-my-pi/pi-coding-agent/commit/agentic/agent";
-import type { CommitAgentState } from "@oh-my-pi/pi-coding-agent/commit/agentic/state";
-import * as tools from "@oh-my-pi/pi-coding-agent/commit/agentic/tools";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as sdk from "@oh-my-pi/pi-coding-agent/sdk";
-import type { PromptOptions } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { runCommitAgentSession } from "@swcstudio/continuum-coding-agent/commit/agentic/agent";
+import type { CommitAgentState } from "@swcstudio/continuum-coding-agent/commit/agentic/state";
+import * as tools from "@swcstudio/continuum-coding-agent/commit/agentic/tools";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as sdk from "@swcstudio/continuum-coding-agent/sdk";
+import type { PromptOptions } from "@swcstudio/continuum-coding-agent/session/agent-session";
 
 afterEach(() => vi.restoreAllMocks());
 

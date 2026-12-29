@@ -1,9 +1,9 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
-import { RpcClient } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-client";
+import { RpcClient } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-client";
 
-import { errorMessage } from "@oh-my-pi/pi-utils";
+import { errorMessage } from "@swcstudio/continuum-utils";
 import { configureAgent, installAgent } from "./agent";
 import type { AgentBinaries, AgentConfig, GatewayConfig, TbTask, TrialResult, TrialUsage, VmonConfig } from "./types";
 import { TrialVm } from "./vmon";
@@ -18,13 +18,13 @@ const EMPTY_USAGE: TrialUsage = {
 };
 
 /**
- * omp's daemon stops the services the agent started (bash `name` + `ready`) once its last client
- * has been gone for `OMP_DAEMON_IDLE_GRACE_MS` (default 3 s). The verifier runs after omp exits,
+ * continuum's daemon stops the services the agent started (bash `name` + `ready`) once its last client
+ * has been gone for `CONTINUUM_DAEMON_IDLE_GRACE_MS` (default 3 s). The verifier runs after continuum exits,
  * in the same guest, and grades those services, so keep them alive until the guest is removed.
- * Non-interactive omp runs already keep services persistent via `launch.persist`; this grace is
+ * Non-interactive continuum runs already keep services persistent via `launch.persist`; this grace is
  * the backstop for interactive runs. An explicit `--env` value wins.
  */
-const SERVICE_GRACE_ENV: Record<string, string> = { OMP_DAEMON_IDLE_GRACE_MS: String(24 * 60 * 60 * 1_000) };
+const SERVICE_GRACE_ENV: Record<string, string> = { CONTINUUM_DAEMON_IDLE_GRACE_MS: String(24 * 60 * 60 * 1_000) };
 
 function elapsedMs(startedAt: number): number {
 	return Math.round(performance.now() - startedAt);

@@ -1,5 +1,5 @@
 import { ToolError } from "../tools/tool-errors";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Normalize explicit distribution requirements without accepting package-manager flags. */
 export function normalizePackageRequirements(requirements: readonly string[]): string[] {

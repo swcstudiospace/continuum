@@ -86,8 +86,8 @@ ACP sessions forward automatic maintenance as JSON-RPC extension notifications:
 
 | Method | Params |
 | --- | --- |
-| `_omp/compaction/start` | `sessionId`, `reason`, `action` |
-| `_omp/compaction/end` | `sessionId`, `action`, `aborted`, `willRetry`, optional `skipped`, `errorMessage`, `tokensBefore` |
+| `_continuum/compaction/start` | `sessionId`, `reason`, `action` |
+| `_continuum/compaction/end` | `sessionId`, `action`, `aborted`, `willRetry`, optional `skipped`, `errorMessage`, `tokensBefore` |
 
 Clients that do not implement them can ignore them.
 
@@ -235,7 +235,7 @@ Manual and automatic shakes append edits to the current branch. Future model req
 
 ### Snapcompact method
 
-Including `snapcompact` in `compaction.methodOrder` replaces the LLM summarization call with a local, deterministic archival pass (`compact` from `@oh-my-pi/snapcompact`):
+Including `snapcompact` in `compaction.methodOrder` replaces the LLM summarization call with a local, deterministic archival pass (`compact` from `@swcstudio/continuum-snapcompact`):
 
 - The discarded history is serialized, whitespace-collapsed, and printed onto model-aware PNG frames with one installed font for the entire transcript. The reader determines the spacing and frame width, and height hugs the printed rows. Auto uses the `cjk16-bw` grid with 16×22 cells for CJK-heavy text. If no installed face covers the whole transcript, the normal compaction chain uses text instead. An explicit `/compact snapcompact` never sends history to a summarizer.
 - Serialization keeps the archive conversation-dense: tool results are truncated head+tail (default 2,000 chars at a 0.6 head ratio), tool-call argument values are capped per value (500) and per call (2,000), and tool output is printed in dim gray ink so conversation reads louder than tool noise. All budgets and the dimming are configurable via `SerializeOptions` (`toolResultMaxChars`, `toolArgMaxChars`, `toolCallMaxChars`, `truncateHeadRatio`, `dimToolResults`).

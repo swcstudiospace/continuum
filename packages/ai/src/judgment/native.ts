@@ -29,17 +29,20 @@ import {
 	type JudgmentImageInput,
 	judgmentImagePatches,
 	resolveJudgmentImageInput,
-} from "@oh-my-pi/pi-catalog/compat/judgment-images";
-import { resolveJudgmentBasePath, resolveJudgmentQuestionsMax } from "@oh-my-pi/pi-catalog/compat/judgment-questions";
-import { TYPESAFE_DEFAULT_BASE_URL } from "@oh-my-pi/pi-catalog/discovery";
-import type { Api, FetchImpl } from "@oh-my-pi/pi-catalog/types";
-import { parseGitHubCopilotApiKey } from "@oh-my-pi/pi-catalog/wire/github-copilot";
-import { $env, isRecord, parseImageMetadata, tryParseJson } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/compat/judgment-images";
+import {
+	resolveJudgmentBasePath,
+	resolveJudgmentQuestionsMax,
+} from "@swcstudio/continuum-catalog/compat/judgment-questions";
+import { TYPESAFE_DEFAULT_BASE_URL } from "@swcstudio/continuum-catalog/discovery";
+import type { Api, FetchImpl } from "@swcstudio/continuum-catalog/types";
+import { parseGitHubCopilotApiKey } from "@swcstudio/continuum-catalog/wire/github-copilot";
+import { $env, isRecord, parseImageMetadata, PARTNER_USER_AGENT, tryParseJson } from "@swcstudio/continuum-utils";
 import { type ApiKey, withAuth } from "../auth-retry";
 import * as AIError from "../error";
 import { validateImageInput } from "../images/shared";
 import { resolveCopilotRequestIdentity, resolveGitHubCopilotBaseUrl } from "../providers/github-copilot-headers";
-import { withInferenceUserAgent } from "../providers/inference-headers";
+import { setHeaderIfAbsent, withInferenceUserAgent } from "../providers/inference-headers";
 import { redactSensitiveInObject } from "../providers/transform-messages";
 import type { ImageContent, Model, Usage } from "../types";
 import { getRetryAfterMsFromHeaders } from "../utils/retry-after";
@@ -79,7 +82,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 export type { JudgmentImageAssets } from "./wire";
 
 export const TYPESAFE_PROVIDER = "typesafe";
@@ -681,6 +684,7 @@ export class NativeJudge implements Judge {
 			"Content-Type": "application/json",
 		};
 		if (this.provider === "github-copilot") applyCopilotIdentity(headers, requestHeaders);
+		if (this.provider === "stencil") setHeaderIfAbsent(headers, "User-Agent", PARTNER_USER_AGENT);
 		{
 			let attempt = 0;
 			return (

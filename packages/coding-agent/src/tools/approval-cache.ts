@@ -2,9 +2,9 @@
 import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { ToolTier } from "@oh-my-pi/pi-agent-core";
-import { getAgentDir, logger, resolveEquivalentPath } from "@oh-my-pi/pi-utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import type { ToolTier } from "@swcstudio/continuum-agent-core";
+import { getAgentDir, logger, resolveEquivalentPath } from "@swcstudio/continuum-utils";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export const APPROVAL_CACHE_FILENAME = "approval-cache.db";
 

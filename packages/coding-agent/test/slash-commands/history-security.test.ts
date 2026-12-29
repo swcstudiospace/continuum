@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { shouldSkipHistory } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
+import { shouldSkipHistory } from "@swcstudio/continuum-coding-agent/modes/controllers/input-controller";
 
 describe("shouldSkipHistory — security filter for slash command history", () => {
 	// Every /login with arguments is skipped: parseCallbackInput() accepts redirect URLs, query
@@ -9,8 +9,8 @@ describe("shouldSkipHistory — security filter for slash command history", () =
 		"/login anthropic",
 		"/login raw-auth-code-xyz",
 		"/login:?code=abc&state=xyz",
-		"/join omp://share/abc123def456...",
-		"/join omp:abc123def456...",
+		"/join continuum://share/abc123def456...",
+		"/join continuum:abc123def456...",
 		"/mcp add myserver --url http://x --token sk-secret123",
 	])("skips %j, which can carry a secret", input => {
 		expect(shouldSkipHistory(input)).toBe(true);

@@ -187,7 +187,7 @@ pub fn page(nodes: &[Node], facts: &Facts, rendered: &str) -> Verdict {
 /// attributes is text in the arena, so it never counts.
 fn has_challenge_form(nodes: &[Node]) -> bool {
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if i >= nodes.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}

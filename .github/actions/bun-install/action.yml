@@ -2,7 +2,7 @@ name: "bun install (shared cache)"
 description: >
    Ensure bun is on PATH, then run `bun install --frozen-lockfile` with a warm
    package store. bun setup is skipped when the runner already ships the exact
-   bun in `.bun-version` (the vmon `omp-ci` template), and fetched on runners
+   bun in `.bun-version` (the vmon `continuum-ci` template), and fetched on runners
    with any other bun or none (e.g. GitHub-hosted). vmon runners use the store
    baked into the template; GitHub-hosted runners use the stock actions/cache
    backend.
@@ -18,7 +18,7 @@ runs:
            # setup-bun steps read. package.json "packageManager" is only the
            # floor users need; CI never runs "whatever satisfies the floor",
            # because the type checker, codegen and test runner change between
-           # releases. The vmon omp-ci template's baked bun is reused only when
+           # releases. The vmon continuum-ci template's baked bun is reused only when
            # it is that exact build.
            want="$(tr -d '[:space:]' < .bun-version)"
            if [ -z "$want" ]; then
@@ -38,13 +38,13 @@ runs:
              echo "bun on runner: ${have:-none}; installing $want"
            fi
            # vmon runners export VMON_CI=1 (the `ci` template's runner .env).
-           # Their omp-ci template bakes the bun store, warmed from a pinned
+           # Their continuum-ci template bakes the bun store, warmed from a pinned
            # checkout, at the default cache path: a lockfile change since the
            # template build downloads only the delta. Elsewhere actions/cache
            # restores it.
            if [ "${VMON_CI:-}" = 1 ]; then
              echo "cache=baked" >> "$GITHUB_OUTPUT"
-             echo "bun cache backend: omp-ci template store (${HOME}/.bun/install/cache)"
+             echo "bun cache backend: continuum-ci template store (${HOME}/.bun/install/cache)"
            else
              echo "cache=gha" >> "$GITHUB_OUTPUT"
              echo "bun cache backend: GitHub Actions cache"

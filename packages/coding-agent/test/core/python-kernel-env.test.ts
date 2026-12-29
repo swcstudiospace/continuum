@@ -7,15 +7,15 @@ import {
 	filterEnv,
 	resolveExplicitPythonRuntime,
 	resolvePythonRuntime,
-} from "@oh-my-pi/pi-coding-agent/eval/py/runtime";
-import * as piUtils from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/eval/py/runtime";
+import * as piUtils from "@swcstudio/continuum-utils";
 
 describe("Python gateway environment filtering", () => {
 	it("keeps allowlisted and XDG/LC/PI-prefixed variables, drops secrets and unknowns", () => {
 		const kept = {
 			PATH: "/bin",
 			HOME: "/home/test",
-			PI_CUSTOM: "1",
+			CONTINUUM_CUSTOM: "1",
 			LC_ALL: "en_US.UTF-8",
 			LC_CTYPE: "UTF-8",
 			LD_LIBRARY_PATH: "/opt/conda/lib",
@@ -53,7 +53,7 @@ describe("enumeratePythonRuntimes", () => {
 	const p = (...parts: string[]) => path.join(path.sep, ...parts);
 	const work = p("work");
 	const usrBin = p("usr", "bin");
-	const managedDir = p("fake", ".omp", "python-env");
+	const managedDir = p("fake", ".continuum", "python-env");
 	const managedBin = path.join(managedDir, win ? "Scripts" : "bin");
 	const managedPy = path.join(managedBin, win ? "python.exe" : "python");
 	const systemPy = p("usr", "bin", "python3");

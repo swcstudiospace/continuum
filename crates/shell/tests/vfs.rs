@@ -12,12 +12,12 @@ use std::{
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use omp_shell::{
+use continuum_shell::{
 	Shell, ShellExecuteOptions, ShellRunOptions, StreamSinks,
 	cancel::{AbortReason, CancelToken},
 	execute_shell_streams,
 };
-use omp_vfs::{
+use continuum_vfs::{
 	DirEntry, File, FileHandle, FileSystem, FileTime, Fs, Metadata, OpenOptions, Permissions,
 	ReadDir, join_path,
 };
@@ -48,7 +48,7 @@ async fn delay() {
 #[async_trait]
 impl FileSystem for DelayedFilesystem {
 	fn is_native_local(&self, path: &Path) -> bool {
-		!omp_vfs::is_virtual_path(path)
+		!continuum_vfs::is_virtual_path(path)
 	}
 
 	async fn backing_path(&self, path: &Path) -> io::Result<Option<PathBuf>> {
@@ -58,7 +58,7 @@ impl FileSystem for DelayedFilesystem {
 			return Ok(None);
 		};
 		// `virtual://rendered/…` stands in for a scheme that aliases no file
-		// (`omp://`, `history://`): the provider serves it, but there is
+		// (`continuum://`, `history://`): the provider serves it, but there is
 		// nothing for the operating system to open.
 		if spelled.starts_with("virtual://rendered") {
 			return Ok(None);
@@ -75,7 +75,7 @@ impl FileSystem for DelayedFilesystem {
 				.to_str()
 				.is_some_and(|path| path.starts_with("virtual://frozen"))
 		{
-			return Err(omp_vfs::read_only_filesystem());
+			return Err(continuum_vfs::read_only_filesystem());
 		}
 		Fs::native()
 			.access(self.path(path)?, read, write, execute)
@@ -132,7 +132,7 @@ impl FileSystem for DelayedFilesystem {
 
 	async fn create_dir(&self, path: &Path, mode: Option<u32>) -> io::Result<()> {
 		delay().await;
-		let mut options = omp_vfs::DirOptions::new();
+		let mut options = continuum_vfs::DirOptions::new();
 		if let Some(mode) = mode {
 			options = options.mode(mode);
 		}
@@ -145,8 +145,8 @@ impl FileSystem for DelayedFilesystem {
 	/// `mv` between the two must fall back to copying.
 	async fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
 		delay().await;
-		if !omp_vfs::is_virtual_path(from) || !omp_vfs::is_virtual_path(to) {
-			return Err(omp_vfs::crosses_devices());
+		if !continuum_vfs::is_virtual_path(from) || !continuum_vfs::is_virtual_path(to) {
+			return Err(continuum_vfs::crosses_devices());
 		}
 		Fs::native().rename(self.path(from)?, self.path(to)?).await
 	}
@@ -244,7 +244,7 @@ impl FileHandle for DelayedFile {
 
 	async fn seek(&self, position: SeekFrom) -> io::Result<u64> {
 		if !self.seekable {
-			return Err(omp_vfs::unsupported("seeking"));
+			return Err(continuum_vfs::unsupported("seeking"));
 		}
 		delay().await;
 		self.file.seek_async(position).await
@@ -578,12 +578,12 @@ async fn commands_run_through_a_wrapper_receive_host_paths_for_url_arguments() {
 	assert_eq!(run.stdout.lines().collect::<Vec<_>>(), expected);
 }
 
-/// `continuum` (like upstream `omp`) resolves the URLs it is given itself,
-/// selectors included, so its arguments and environment reach it as written:
-/// run by name, by path, or through a program that execs it.
+/// `continuum` (like the upstream program) resolves the URLs it is given
+/// itself, selectors included, so its arguments and environment reach it as
+/// written: run by name, by path, or through a program that execs it.
 #[cfg(unix)]
 #[tokio::test]
-async fn omp_receives_its_url_arguments_as_written() {
+async fn continuum_receives_its_url_arguments_as_written() {
 	let directory = tempfile::tempdir().expect("isolated provider filesystem");
 	let docs = directory.path().join("docs");
 	fs::create_dir(&docs).expect("provider directory");
@@ -591,13 +591,15 @@ async fn omp_receives_its_url_arguments_as_written() {
 	let bin = tempfile::tempdir().expect("program directory");
 	let program = "#!/bin/sh\nprintf '%s\\n' \"$@\" \"ref=$REF\"\n";
 	let continuum = bin.path().join("continuum");
-	omp_shell::testkit::program::write(&continuum, program, 0o755);
-	omp_shell::testkit::program::write(&bin.path().join("omp"), program, 0o755);
+	continuum_shell::testkit::program::write(&continuum, program, 0o755);
+	let upstream = bin.path().join("omp"); // rename:keep
+	continuum_shell::testkit::program::write(&upstream, program, 0o755);
 	let script = format!(
 		"PATH='{bin}':$PATH; REF=virtual://docs/a.txt continuum read virtual://docs/a.txt:1-2 \
 		 --from=virtual://docs/a.txt; nice continuum read virtual://docs; '{continuum}' read \
-		 @virtual://docs/a.txt; omp read virtual://docs",
+		 @virtual://docs/a.txt; {upstream} read virtual://docs",
 		bin = bin.path().display(),
+		upstream = "omp", // rename:keep
 		continuum = continuum.display(),
 	);
 	let run = run_virtual(directory.path(), &script).await;
@@ -675,7 +677,7 @@ async fn external_commands_start_in_backed_working_directories_only() {
 async fn an_executable_url_runs_as_the_file_it_aliases() {
 	let directory = tempfile::tempdir().expect("isolated provider filesystem");
 	let tool = directory.path().join("tool");
-	omp_shell::testkit::program::write(&tool, "#!/bin/sh\nprintf tool-ran\n", 0o755);
+	continuum_shell::testkit::program::write(&tool, "#!/bin/sh\nprintf tool-ran\n", 0o755);
 	let run = run_virtual(directory.path(), "virtual://tool").await;
 	assert_eq!(run.status, Some(0), "{}", run.stderr);
 	assert_eq!(run.stdout, "tool-ran");
@@ -1045,11 +1047,11 @@ impl FileHandle for StalledFile {
 	}
 
 	async fn seek(&self, _position: SeekFrom) -> io::Result<u64> {
-		Err(omp_vfs::unsupported("seeking"))
+		Err(continuum_vfs::unsupported("seeking"))
 	}
 
 	async fn metadata(&self) -> io::Result<Metadata> {
-		Err(omp_vfs::unsupported("metadata"))
+		Err(continuum_vfs::unsupported("metadata"))
 	}
 }
 

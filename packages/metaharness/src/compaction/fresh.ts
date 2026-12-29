@@ -17,9 +17,9 @@
  * Example (not runnable here):
  *   const fresh = new FreshStart({ threshold: 300_000, tailChars: 80_000, index: false });
  *   const build = await fresh.rebuild(await Bun.file(sessionPath).text());
- *   // write build.sessionJsonl + build.files, then `omp --resume <new file>`
+ *   // write build.sessionJsonl + build.files, then `continuum --resume <new file>`
  */
-import { prompt } from "@oh-my-pi/pi-utils";
+import { prompt } from "@swcstudio/continuum-utils";
 import pointerPrompt from "./prompts/fresh-pointer.md" with { type: "text" };
 import {
 	type Break,
@@ -29,7 +29,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Where the archive lives inside the task container (outside `/workspace`, so it is never packed). */
 export const HISTORY_DIR = "/home/agent/history";
@@ -59,7 +59,7 @@ interface SessionMessage {
 	isError?: boolean;
 }
 
-/** One line of an omp session JSONL file (fields this module reads or rewrites). */
+/** One line of an continuum session JSONL file (fields this module reads or rewrites). */
 interface SessionEntry {
 	type: string;
 	id?: string;
@@ -487,7 +487,7 @@ function groupTurns(items: SessionEntry[]): SessionEntry[][] {
 
 /**
  * Drop a trailing incomplete turn: an aborted/errored assistant message, or tool
- * calls without results (the runner interrupts omp between turns, which can cut
+ * calls without results (the runner interrupts continuum between turns, which can cut
  * one off).
  */
 function closedPrefix(items: SessionEntry[]): SessionEntry[] {

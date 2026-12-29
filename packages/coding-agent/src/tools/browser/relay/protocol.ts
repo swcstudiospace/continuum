@@ -70,7 +70,7 @@ export type TabNavigation = "goto" | "back" | "forward" | "reload";
 
 /** RPCs the relay may ask the extension to perform. */
 export type RelayRpcRequest =
-	/** `clearForeignFrames`: the tab is one omp drives, so another extension's frames may be emptied past a refusal. */
+	/** `clearForeignFrames`: the tab is one continuum drives, so another extension's frames may be emptied past a refusal. */
 	| { op: "attach"; tabId: number; clearForeignFrames?: boolean }
 	| { op: "detach"; tabId: number }
 	| ({ op: "send"; clearForeignFrames?: boolean } & CdpMessage)
@@ -84,9 +84,9 @@ export type RelayRpcRequest =
 	 * extensions' pages); answers `{ tab: TabSnapshot }` once the tab finished loading, or after `timeoutMs` as it is.
 	 */
 	| { op: "navigateTab"; tabId: number; action: TabNavigation; url?: string; timeoutMs: number }
-	/** Add tabs to the per-window omp group (created/reused by title), remembering prior membership. */
+	/** Add tabs to the per-window continuum group (created/reused by title), remembering prior membership. */
 	| { op: "group"; tabIds: number[]; title: string; color: string }
-	/** Return tabs to their pre-omp group (or ungroup); no-op for tabs the relay never grouped. */
+	/** Return tabs to their pre-continuum group (or ungroup); no-op for tabs the relay never grouped. */
 	| { op: "ungroup"; tabIds: number[] }
 	/** Let the site of `url` start several downloads without Chrome's prompt; answers an {@link AutomaticDownloadsSetting}. */
 	| { op: "allowDownloads"; url: string }
@@ -105,7 +105,7 @@ export type RelayRpcRequest =
 	/** Overlay lifecycle of a claimed tab: `mount` before the first input, `hide` resolves once invisible (captures). */
 	| { op: "overlay"; tabId: number; action: OverlayAction };
 
-/** Where omp releases a cancelled mouse press on both axes: a point no real pointer reports, so no overlay input is drawn. */
+/** Where continuum releases a cancelled mouse press on both axes: a point no real pointer reports, so no overlay input is drawn. */
 export const CANCELLED_RELEASE_POINT = -7919;
 
 /** What a relay `overlay` RPC asks of a tab's page overlay. */
@@ -146,7 +146,7 @@ export type OverlayInput = { driver?: string; slot?: number; appearance?: Overla
 
 /** Side-panel requests the extension forwards to the relay ({@link PANEL_PROTOCOL_VERSION}). */
 export type PanelCall =
-	/** Live local omp sessions published to the collab registry, as {@link PanelCollabHost}s. */
+	/** Live local continuum sessions published to the collab registry, as {@link PanelCollabHost}s. */
 	| { op: "collabHosts" }
 	/** A full-control browser link for the host with `instanceId`, as `{ url: string }`. */
 	| { op: "collabLink"; instanceId: string }
@@ -171,14 +171,14 @@ export interface PanelPastSession {
 	modified: number;
 }
 
-/** One registered extension install folder: `version` null before registry-aware omp, `missing` without a manifest. */
+/** One registered extension install folder: `version` null before registry-aware continuum, `missing` without a manifest. */
 export interface PanelInstall {
 	dir: string;
 	version: string | null;
 	missing: boolean;
 }
 
-/** One local omp session a panel can attach to; the relay's view of a collab registry entry, without links. */
+/** One local continuum session a panel can attach to; the relay's view of a collab registry entry, without links. */
 export interface PanelCollabHost {
 	instanceId: string;
 	generation: number;
@@ -197,7 +197,7 @@ export interface PanelCollabHost {
 export const OVERLAY_PROTOCOL_VERSION = 1;
 
 /** Tag of the overlay's host element, the only node it adds to a page; click delivery checks ignore its mutations. */
-export const OVERLAY_HOST_TAG = "omp-overlay";
+export const OVERLAY_HOST_TAG = "continuum-overlay";
 
 /** Hello capability of an extension whose side panel sends {@link PanelCall}s. */
 export const PANEL_PROTOCOL_VERSION = 1;
@@ -250,7 +250,7 @@ export function isTabWideSwitch(method: string): method is TabWideSwitch {
 	return TAB_WIDE_SWITCHES.some(known => known === method);
 }
 
-/** Another extension's frame the relay extension emptied and hid in a tab omp drives, so Chrome lets omp attach. */
+/** Another extension's frame the relay extension emptied and hid in a tab continuum drives, so Chrome lets continuum attach. */
 export interface HiddenFrame {
 	extensionId: string;
 	/** The frame URL's path, without the query or fragment, which may carry tokens. */
@@ -277,15 +277,15 @@ export function isHiddenFrame(value: unknown): value is HiddenFrame {
  * `allowDownloads`/`nameDownloads`/`nameDownload` RPCs, advertised only while the browser exposes the `downloads` API.
  */
 export const DOWNLOADS_PROTOCOL_VERSION = 2;
-/** Whether a peer reported a well-formed omp release version; stricter than `Bun.semver.order`, which ranks trailing text. */
-export function isOmpVersion(version: string): boolean {
+/** Whether a peer reported a well-formed continuum release version; stricter than `Bun.semver.order`, which ranks trailing text. */
+export function isContinuumVersion(version: string): boolean {
 	return /^(?=.{5,64}$)\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$/.test(version);
 }
 
-/** Whether a reported omp version is provably older than `than`: "" (unreported) is older than any reported one. */
-export function isOlderOmpVersion(version: string, than: string): boolean {
+/** Whether a reported continuum version is provably older than `than`: "" (unreported) is older than any reported one. */
+export function isOlderContinuumVersion(version: string, than: string): boolean {
 	if (version === "") return than !== "";
-	return isOmpVersion(version) && isOmpVersion(than) && Bun.semver.order(version, than) < 0;
+	return isContinuumVersion(version) && isContinuumVersion(than) && Bun.semver.order(version, than) < 0;
 }
 
 /** The worker script with its hello's version/build stamp declared above it (Chrome restarts keep the old worker). */
@@ -362,11 +362,11 @@ export type ExtToRelayMessage =
 	| { t: "download"; download: RelayDownloadItem; tabId?: number }
 	| ({ t: "rpcResult" } & RequestResult);
 
-/** Native messaging host name registered by `omp browser-relay install`. */
+/** Native messaging host name registered by `continuum browser-relay install`. */
 export const NATIVE_HOST = "sh.omp.browser";
 
 /**
- * Extension → native host. The first message picks the port's purpose: `open` a chat (`omp --mode rpc` in `cwd`,
+ * Extension → native host. The first message picks the port's purpose: `open` a chat (`continuum --mode rpc` in `cwd`,
  * continuing the session file `resume` via `--resume` when given, then `rpc` stdin lines) or `link` the browser relay
  * (then `relay` carries {@link ExtToRelayMessage} JSON).
  */

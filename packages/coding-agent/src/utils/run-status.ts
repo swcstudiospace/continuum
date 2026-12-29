@@ -12,15 +12,15 @@
  * outlives the session.
  */
 import { truncateLineBytes } from "../tools/streaming-output";
-import { CLI_NAME, isTerminalHeadless, sanitizeText } from "@oh-my-pi/pi-utils";
+import { CLI_NAME, isTerminalHeadless, sanitizeText } from "@swcstudio/continuum-utils";
 import {
 	setTerminalTitleState,
 	setTerminalTitleStateShownByTerminal,
 	type TerminalTitleState,
 } from "./title-generator";
-import { type Accessor, signal } from "@oh-my-pi/pi-tui";
-import { writeTerminalSequence } from "@oh-my-pi/pi-tui/driver/session";
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import { type Accessor, signal } from "@swcstudio/continuum-tui";
+import { writeTerminalSequence } from "@swcstudio/continuum-tui/driver/session";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 /** What a blocked run waits on: an approval (`permission`) or an answer (`question`). */
 export type BlockedKind = "permission" | "question";
@@ -315,7 +315,7 @@ export function setProgramStatusSupported(supported: boolean): void {
 	syncTitleState();
 }
 
-/** A confirmed receiver of omp's record shows the run state, so the title leaves it out. */
+/** A confirmed receiver of continuum's record shows the run state, so the title leaves it out. */
 function syncTitleState(): void {
 	setTerminalTitleStateShownByTerminal(runtime.supported && runtime.enabled && !runtime.disposed);
 }
@@ -371,7 +371,7 @@ export function settleStartupRun(): void {
 }
 
 /**
- * Remove omp's record and latch reporting off at UI teardown, before the
+ * Remove continuum's record and latch reporting off at UI teardown, before the
  * terminal goes back to the shell. A `done` record would otherwise survive the
  * exit and advertise a result nobody is left to show.
  */

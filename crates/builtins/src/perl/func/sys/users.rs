@@ -45,7 +45,7 @@ pub(in crate::perl) fn resolve_host(interp: &mut Interp<'_>, host: &str) -> PRes
 		let _ = tx.send(found);
 	});
 	if let Err(e) = spawned { return Ok(Err(e)); }
-	return omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 		match rx.recv_timeout(Duration::from_millis(20)) {
 			Ok(found) => return Ok(std::ops::ControlFlow::Break(Ok(found))),
 			Err(RecvTimeoutError::Timeout) => {},
@@ -88,7 +88,7 @@ pub(super) fn call(interp: &mut Interp<'_>, b: Builtin, call: &Call, cx: Cx) -> 
 				interp.sys.users.cursors[db as usize] = Some(Cursor { data, offset: 0 });
 			}
 			interp.sys.users.cursors[db as usize].as_mut().and_then(|cursor| {
-				if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match cursor.data.get(cursor.offset..).filter(|b| !b.is_empty()) {
+				if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match cursor.data.get(cursor.offset..).filter(|b| !b.is_empty()) {
 					Some(rest) => {
 					let end = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
 					cursor.offset += end + usize::from(end < rest.len());

@@ -3,16 +3,16 @@
  * and the provider has the lowest priority so same-named user/project rules override it.
  */
 import { describe, expect, it } from "bun:test";
-import { getCapability } from "@oh-my-pi/pi-coding-agent/capability";
+import { getCapability } from "@swcstudio/continuum-coding-agent/capability";
 import {
 	BUILTIN_DEFAULTS_PROVIDER_ID,
 	compileRuleCondition,
 	type Rule,
 	ruleCapability,
-} from "@oh-my-pi/pi-coding-agent/capability/rule";
+} from "@swcstudio/continuum-coding-agent/capability/rule";
 // Register all discovery providers as a side effect.
-import "@oh-my-pi/pi-coding-agent/discovery";
-import { TtsrManager, type TtsrMatchContext } from "@oh-my-pi/pi-coding-agent/export/ttsr";
+import "@swcstudio/continuum-coding-agent/discovery";
+import { TtsrManager, type TtsrMatchContext } from "@swcstudio/continuum-coding-agent/export/ttsr";
 import { loadProvider } from "../helpers/tcodingagen30-discovery-builtin";
 
 function loadBuiltinRules(): Promise<Rule[]> {
@@ -77,7 +77,7 @@ const RULE_CASES: RuleCase[] = [
 			'const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object";',
 			'const isRecord = function (value: unknown): value is Record<string, unknown> { return typeof value === "object"; };',
 		],
-		misses: ['import { isRecord } from "@oh-my-pi/pi-utils";'],
+		misses: ['import { isRecord } from "@swcstudio/continuum-utils";'],
 	},
 	{
 		rule: "ts-no-inline-cast-access",

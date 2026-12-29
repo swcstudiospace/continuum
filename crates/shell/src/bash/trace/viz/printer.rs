@@ -543,7 +543,7 @@ impl<S: VizSource> Printer<'_, S> {
 		let roots = &analysis.roots;
 		let mut position = 0usize;
 		let mut cursor = 0usize;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if position >= roots.len() {
 				return Some(());
 			}
@@ -1059,7 +1059,7 @@ impl<S: VizSource> Printer<'_, S> {
 	) {
 		let items = list.items();
 		let mut i = 0;
-		omp_continuum::unfold(|| match items.get(i) {
+		continuum_kernel::unfold(|| match items.get(i) {
 			Some(item) => {
 				if after.is_none()
 					&& self.options.layers.idioms
@@ -2711,7 +2711,7 @@ fn parse_commands(text: &[u8], from: Pos) -> Parsed {
 	let mut parser = Parser::new(text, Features::NONE, NO_ALIASES).with_pos(from);
 	let mut commands = Vec::new();
 	let mut spans = Vec::new();
-	let (rest, error) = omp_continuum::unfold(|| {
+	let (rest, error) = continuum_kernel::unfold(|| {
 		let rest = parser.pos();
 		let error = match parser.next_command() {
 			Some(Ok(command)) => {
@@ -2780,7 +2780,7 @@ impl Budget {
 /// the command.
 fn unfinished_end(text: &[u8]) -> usize {
 	let mut end = text.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let blanks = text[..end]
 			.iter()
 			.rev()
@@ -2982,7 +2982,7 @@ fn close(
 	let mut spans = Vec::new();
 	let mut last: Option<(usize, &[u8], Appended)> = None;
 	let mut document = false;
-	omp_continuum::try_each(0..=MAX_CLOSERS, |_| -> Option<std::ops::ControlFlow<Repair>> {
+	continuum_kernel::try_each(0..=MAX_CLOSERS, |_| -> Option<std::ops::ControlFlow<Repair>> {
 		budget.spend()?;
 		let tail = parse_commands(&text, from);
 		commands.extend(tail.commands);
@@ -3145,7 +3145,7 @@ fn open_substitutions(text: &[u8]) -> Vec<usize> {
 	let mut open: Vec<(Option<usize>, bool)> = Vec::new();
 	let mut double = false;
 	let mut at = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if at >= text.len() {
 			return Some(());
 		}

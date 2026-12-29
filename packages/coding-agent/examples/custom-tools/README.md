@@ -15,15 +15,15 @@ registers one tool named `hello` that takes a name and returns a greeting.
 
 ## Usage
 
-Continuum discovers custom tools in two places: `.omp/tools/` in the current project
-and `~/.omp/agent/tools/` in your home directory. Both locations pick up `.ts`
+Continuum discovers custom tools in two places: `.continuum/tools/` in the current project
+and `~/.continuum/agent/tools/` in your home directory. Both locations pick up `.ts`
 and `.js` modules, plus any immediate subdirectory that contains an `index.ts`.
 
 From this directory, install the example into one project:
 
 ```bash
-mkdir -p /path/to/your-project/.omp/tools
-cp -r hello /path/to/your-project/.omp/tools/
+mkdir -p /path/to/your-project/.continuum/tools
+cp -r hello /path/to/your-project/.continuum/tools/
 cd /path/to/your-project
 continuum --tools hello
 ```
@@ -31,12 +31,12 @@ continuum --tools hello
 Or install it for every project (default profile):
 
 ```bash
-mkdir -p ~/.omp/agent/tools
-cp -r hello ~/.omp/agent/tools/
+mkdir -p ~/.continuum/agent/tools
+cp -r hello ~/.continuum/agent/tools/
 ```
 
-With a named profile (`OMP_PROFILE` or `--profile`), use that profile's tools
-dir instead: `~/.omp/profiles/<name>/agent/tools`.
+With a named profile (`CONTINUUM_PROFILE` or `--profile`), use that profile's tools
+dir instead: `~/.continuum/profiles/<name>/agent/tools`.
 
 `--tools` selects registered tool names, never file paths. `hello` is the name
 the factory in `hello/index.ts` returns. Without the flag the tool is still
@@ -60,7 +60,7 @@ See [docs/custom-tools.md](../../../../docs/custom-tools.md) for full documentat
 **Factory pattern:**
 
 ```typescript
-import type { CustomToolFactory } from "@oh-my-pi/pi-coding-agent";
+import type { CustomToolFactory } from "@swcstudio/continuum-coding-agent";
 
 const factory: CustomToolFactory = pi => ({
 	name: "my_tool",
@@ -88,7 +88,7 @@ export default factory;
 
 **Custom rendering:**
 
-Renderers return pi-tui nodes (JSX in a `.tsx` file with `/** @jsxImportSource @oh-my-pi/pi-tui */`),
+Renderers return pi-tui nodes (JSX in a `.tsx` file with `/** @jsxImportSource @swcstudio/continuum-tui */`),
 drawn in the terminal and in Tern, or a rows object `{ render(width): string[] }`, drawn in the
 terminal only. See [Migrating from pi-tui](../../../../docs/extensions.md#migrating-from-pi-tui).
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { Effort, type FetchImpl } from "@oh-my-pi/pi-ai";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
-import type { Context, Model } from "@oh-my-pi/pi-ai/types";
+import { Effort, type FetchImpl } from "@swcstudio/continuum-ai";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
+import type { Context, Model } from "@swcstudio/continuum-ai/types";
 import { modelFixture, userContext } from "./helpers/uai9";
 
 interface CapturedPayload {

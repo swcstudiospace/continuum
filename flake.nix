@@ -1,5 +1,5 @@
 {
-  description = "OMP coding agent and development environment";
+  description = "CONTINUUM coding agent and development environment";
 
   nixConfig = {
     extra-substituters = [ "https://nix-community.cachix.org" ];
@@ -102,11 +102,11 @@
       packages = forAllSystems (
         system:
         let
-          omp = packageFor system;
+          continuum = packageFor system;
         in
         {
-          inherit omp;
-          default = omp;
+          inherit continuum;
+          default = continuum;
         }
       );
 
@@ -116,7 +116,7 @@
           program = "${self.packages.${system}.default}/bin/continuum";
           meta.description = "Run Continuum";
         };
-        omp = self.apps.${system}.default;
+        continuum = self.apps.${system}.default;
       });
 
       devShells = forAllSystems (
@@ -150,8 +150,8 @@
               }
               self.homeManagerModules.default
               {
-                programs.omp.enable = true;
-                programs.omp.settings.startup.quiet = true;
+                programs.continuum.enable = true;
+                programs.continuum.settings.startup.quiet = true;
               }
             ];
           };
@@ -165,18 +165,18 @@
                 };
               }
               self.nixosModules.default
-              { programs.omp.enable = true; }
+              { programs.continuum.enable = true; }
             ];
           };
           modulesEvaluate =
             assert builtins.elem self.packages.${system}.default homeManagerEvaluation.config.home.packages;
-            assert homeManagerEvaluation.config.home.activation ? ompConfig;
+            assert homeManagerEvaluation.config.home.activation ? continuumConfig;
             assert builtins.elem self.packages.${system}.default
               nixosEvaluation.config.environment.systemPackages;
-            pkgs.runCommand "omp-module-evaluation" { } "touch $out";
+            pkgs.runCommand "continuum-module-evaluation" { } "touch $out";
         in
         {
-          bun-lock = pkgs.runCommand "omp-bun-lock" { nativeBuildInputs = [ bun2nix ]; } ''
+          bun-lock = pkgs.runCommand "continuum-bun-lock" { nativeBuildInputs = [ bun2nix ]; } ''
             cp -R ${self.outPath} source
             chmod -R u+w source
             cd source
@@ -187,19 +187,19 @@
             touch "$out"
           '';
           modules = modulesEvaluate;
-          omp = self.packages.${system}.default;
+          continuum = self.packages.${system}.default;
         }
       );
 
       formatter = forAllSystems (system: (pkgsFor system).nixfmt);
 
       overlays.default = _final: previous: {
-        omp = self.packages.${previous.stdenv.hostPlatform.system}.default;
+        continuum = self.packages.${previous.stdenv.hostPlatform.system}.default;
       };
 
       homeManagerModules.default = import ./nix/home-manager.nix { inherit self; };
-      homeManagerModules.omp = self.homeManagerModules.default;
+      homeManagerModules.continuum = self.homeManagerModules.default;
       nixosModules.default = import ./nix/nixos-module.nix { inherit self; };
-      nixosModules.omp = self.nixosModules.default;
+      nixosModules.continuum = self.nixosModules.default;
     };
 }

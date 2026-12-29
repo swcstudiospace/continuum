@@ -21,7 +21,7 @@
  */
 
 /** Syntax or render failure, positioned in the template source. */
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export class TemplateError extends Error {
 	override readonly name = "TemplateError";

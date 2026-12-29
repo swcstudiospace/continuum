@@ -92,7 +92,7 @@ impl Rules {
 	fn parse_filtered(mut data: &[u8], mut keep: impl FnMut(&str) -> bool) -> Self {
 		let mut out = Self::default();
 		let mut first = true;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if data.is_empty() {
 				return Some(());
 			}
@@ -124,11 +124,11 @@ impl Rules {
 	}
 
 	/// Reads (at most 16 MiB of) and compiles the file at `path` through `fs`.
-	pub async fn read(fs: &omp_vfs::Fs, path: &Path) -> io::Result<Self> {
+	pub async fn read(fs: &continuum_vfs::Fs, path: &Path) -> io::Result<Self> {
 		const CHUNK: usize = 64 << 10;
 		let file = fs.open(path).await?;
 		let file = &file;
-		let data = omp_continuum::drive(Vec::new(), |mut data: Vec<u8>| async move {
+		let data = continuum_kernel::drive(Vec::new(), |mut data: Vec<u8>| async move {
 			let len = data.len();
 			if len as u64 >= MAX_IGNORE_BYTES {
 				return std::ops::ControlFlow::Break(Ok::<_, io::Error>(data));
@@ -197,7 +197,7 @@ impl Rules {
 	/// `matched_path_or_any_parents`).
 	pub fn matched_path_or_parents(&self, mut path: &[u8], is_dir: bool) -> Match {
 		let mut is_dir = is_dir;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let m = self.matched(path, is_dir);
 			if m != Match::None || path.is_empty() {
 				return Some(m);
@@ -261,7 +261,7 @@ fn trim_trailing_unescaped_spaces(line: &str) -> &str {
 	let bytes = line.as_bytes();
 	let mut last_space = None;
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if i >= bytes.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -414,18 +414,18 @@ async fn open_exclude(
 /// them, from `root` and from the git dir. `None` when `.git` names no git
 /// dir. `buf` is scratch.
 async fn linked_exclude(session: &mut Session, root: &Path, buf: &mut Vec<u8>) -> Option<PathBuf> {
-	let dot_git = omp_vfs::child_path(root, OsStr::new(".git"));
+	let dot_git = continuum_vfs::child_path(root, OsStr::new(".git"));
 	read_opened(session.open_file(&dot_git).await, buf)
 		.await
 		.ok()?;
 	let git_dir = pointer_path(buf, b"gitdir: ", root)?;
-	let commondir = omp_vfs::child_path(&git_dir, OsStr::new("commondir"));
+	let commondir = continuum_vfs::child_path(&git_dir, OsStr::new("commondir"));
 	let common_dir = match read_opened(session.open_file(&commondir).await, buf).await {
 		Ok(_) => pointer_path(buf, b"", &git_dir)?,
 		Err(_) => git_dir,
 	};
-	let info = omp_vfs::child_path(&common_dir, OsStr::new("info"));
-	Some(omp_vfs::child_path(&info, OsStr::new("exclude")))
+	let info = continuum_vfs::child_path(&common_dir, OsStr::new("info"));
+	Some(continuum_vfs::child_path(&info, OsStr::new("exclude")))
 }
 
 /// The path a git pointer file (`.git`, `commondir`) holding `data` names
@@ -436,7 +436,7 @@ fn pointer_path(data: &[u8], prefix: &[u8], base: &Path) -> Option<PathBuf> {
 		.rposition(|&b| b != b'\n' && b != b'\r')
 		.map_or(0, |last| last + 1);
 	let path = std::str::from_utf8(data[..end].strip_prefix(prefix)?).ok()?;
-	(!path.is_empty()).then(|| omp_vfs::join_path(base, Path::new(path)))
+	(!path.is_empty()).then(|| continuum_vfs::join_path(base, Path::new(path)))
 }
 
 impl DirIgnores {
@@ -453,7 +453,7 @@ impl DirIgnores {
 		let mut out = Self::default();
 		let buf = Vec::new();
 		let state = (Self::source_names(names, sources), session, out, buf);
-		out = omp_continuum::drive(state, |(mut pending, session, mut out, mut buf)| async move {
+		out = continuum_kernel::drive(state, |(mut pending, session, mut out, mut buf)| async move {
 			let Some((k, name)) = pending.next() else {
 				return std::ops::ControlFlow::Break(out);
 			};
@@ -545,7 +545,7 @@ impl Drop for Frame {
 	/// cannot overflow the stack.
 	fn drop(&mut self) {
 		let mut next = self.parent.take();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let Some(parent) = next.take() else {
 				return Some(());
 			};
@@ -662,7 +662,7 @@ impl Ignorer {
 		let mut found = [Match::None; 4];
 		let mut saw_git = false;
 		let mut f = Some(frame);
-		omp_continuum::unfold(|| match f.filter(|f| f.chain_has_matchers) {
+		continuum_kernel::unfold(|| match f.filter(|f| f.chain_has_matchers) {
 			Some(cur) => {
 				found.iter_mut().enumerate().for_each(|(k, slot)| {
 					if *slot != Match::None || (k == EXCLUDE && (!frame.any_git || saw_git)) {
@@ -715,7 +715,7 @@ async fn global_excludes(session: &mut Session, buf: &mut Vec<u8>) -> Option<Rul
 	let GitConfigs { configs, home, fallback } = git_configs();
 	let home = home.as_deref();
 	let state = (configs.into_iter().flatten(), &mut *session, &mut *buf);
-	let excludes = omp_continuum::drive(state, |(mut configs, session, buf)| async move {
+	let excludes = continuum_kernel::drive(state, |(mut configs, session, buf)| async move {
 		let Some(config) = configs.next() else {
 			return std::ops::ControlFlow::Break(None);
 		};
@@ -737,7 +737,7 @@ async fn global_excludes(session: &mut Session, buf: &mut Vec<u8>) -> Option<Rul
 /// percent-decoded to raw names, Windows separators as `/`.
 fn match_spelling(path: &Path) -> Cow<'_, [u8]> {
 	let bytes = path.as_os_str().as_encoded_bytes();
-	if let Some(scheme) = omp_vfs::url_scheme(path) {
+	if let Some(scheme) = continuum_vfs::url_scheme(path) {
 		if !bytes.contains(&b'%') {
 			return Cow::Borrowed(bytes);
 		}
@@ -754,7 +754,7 @@ fn match_spelling(path: &Path) -> Cow<'_, [u8]> {
 				// `scheme://` prefix and the end) of `path`'s encoded bytes, which
 				// are valid `OsStr` split points.
 				let segment = unsafe { OsStr::from_encoded_bytes_unchecked(segment) };
-				out.extend_from_slice(omp_vfs::decode_segment(segment).as_encoded_bytes());
+				out.extend_from_slice(continuum_vfs::decode_segment(segment).as_encoded_bytes());
 			});
 		return Cow::Owned(out);
 	}
@@ -781,7 +781,7 @@ async fn ancestor_frames(
 ) -> Option<Arc<Frame>> {
 	async fn stat(session: &mut Session, dir: &Path, name: &str) -> Option<FileInfo> {
 		session
-			.stat(&omp_vfs::child_path(dir, OsStr::new(name)), true)
+			.stat(&continuum_vfs::child_path(dir, OsStr::new(name)), true)
 			.await
 			.ok()
 	}
@@ -793,13 +793,13 @@ async fn ancestor_frames(
 	let up: Vec<u8> = Vec::new();
 	// `linked`: the repository root's `.git` is a file (see `linked_exclude`).
 	let climb = (root, &mut *session, &mut ancestors, up, None::<usize>, false);
-	let (repo, linked) = omp_continuum::drive(
+	let (repo, linked) = continuum_kernel::drive(
 		climb,
 		|(cur, session, ancestors, mut up, mut repo, mut linked)| async move {
-			let Some(parent) = omp_vfs::parent_path(cur) else {
+			let Some(parent) = continuum_vfs::parent_path(cur) else {
 				return std::ops::ControlFlow::Break((repo, linked));
 			};
-			let Some(name) = omp_vfs::file_name(cur) else {
+			let Some(name) = continuum_vfs::file_name(cur) else {
 				return std::ops::ControlFlow::Break((repo, linked));
 			};
 			let mut next = name.as_encoded_bytes().to_vec();
@@ -825,7 +825,7 @@ async fn ancestor_frames(
 	)
 	.await;
 	let descend = (ancestors.iter().enumerate().rev(), session, buf, None::<Arc<Frame>>);
-	omp_continuum::drive(descend, |(mut pending, session, buf, mut frame)| async move {
+	continuum_kernel::drive(descend, |(mut pending, session, buf, mut frame)| async move {
 		let Some((i, (dir, up))) = pending.next() else {
 			return std::ops::ControlFlow::Break(frame);
 		};
@@ -833,29 +833,30 @@ async fn ancestor_frames(
 		let vcs = repo.is_some_and(|repo| i <= repo);
 		let mut files: [Option<Arc<Rules>>; 4] = Default::default();
 		if let Some(custom) = sources.custom {
-			let path = omp_vfs::join_path(dir, Path::new(custom));
+			let path = continuum_vfs::join_path(dir, Path::new(custom));
 			files[0] = load_ancestor(session, &path, up, buf).await;
 		}
 		let rest = (1..SOURCES.len(), files, &mut *session, &mut *buf);
-		let files = omp_continuum::drive(rest, |(mut kinds, mut files, session, buf)| async move {
-			let Some(k) = kinds.next() else {
-				return std::ops::ControlFlow::Break(files);
-			};
-			if !vcs || (k == EXCLUDE && !has_git) {
-				return std::ops::ControlFlow::Continue((kinds, files, session, buf));
-			}
-			let path = if k == EXCLUDE && linked {
-				let Some(path) = linked_exclude(session, dir, buf).await else {
-					return std::ops::ControlFlow::Continue((kinds, files, session, buf));
+		let files =
+			continuum_kernel::drive(rest, |(mut kinds, mut files, session, buf)| async move {
+				let Some(k) = kinds.next() else {
+					return std::ops::ControlFlow::Break(files);
 				};
-				path
-			} else {
-				omp_vfs::join_path(dir, Path::new(SOURCES[k]))
-			};
-			files[k] = load_ancestor(session, &path, up, buf).await;
-			std::ops::ControlFlow::Continue((kinds, files, session, buf))
-		})
-		.await;
+				if !vcs || (k == EXCLUDE && !has_git) {
+					return std::ops::ControlFlow::Continue((kinds, files, session, buf));
+				}
+				let path = if k == EXCLUDE && linked {
+					let Some(path) = linked_exclude(session, dir, buf).await else {
+						return std::ops::ControlFlow::Continue((kinds, files, session, buf));
+					};
+					path
+				} else {
+					continuum_vfs::join_path(dir, Path::new(SOURCES[k]))
+				};
+				files[k] = load_ancestor(session, &path, up, buf).await;
+				std::ops::ControlFlow::Continue((kinds, files, session, buf))
+			})
+			.await;
 		if has_git || files.iter().any(Option::is_some) {
 			let up = up.as_slice().into();
 			frame = Some(Arc::new(Frame::new(frame, files, has_git, Box::default(), up)));
@@ -934,7 +935,7 @@ fn parse_excludes_file(data: &[u8], home: Option<&Path>) -> Option<PathBuf> {
 	const KEY: &[u8] = b"excludesfile";
 	let is_space = |b: u8| matches!(b, b'\t' | b'\n' | 0x0b | 0x0c | b'\r' | b' ');
 	let skip_space = |mut i: usize| {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(data.get(i).is_some_and(|&b| is_space(b))) {
 				return Some(());
 			}
@@ -953,7 +954,7 @@ fn parse_excludes_file(data: &[u8], home: Option<&Path>) -> Option<PathBuf> {
 	};
 	let capture_at = |start: usize| {
 		let mut end = start;
-		if omp_continuum::unfold(|| {
+		if continuum_kernel::unfold(|| {
 			if data.get(end).is_none_or(|&b| is_space(b)) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}

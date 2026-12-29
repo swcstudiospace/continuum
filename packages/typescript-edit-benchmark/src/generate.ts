@@ -24,8 +24,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
-import { diffLines } from "@oh-my-pi/pi-natives";
-import { prompt, TempDir } from "@oh-my-pi/pi-utils";
+import { diffLines } from "@swcstudio/continuum-natives";
+import { prompt, TempDir } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
 import { formatContent } from "./formatter";
 import {
@@ -55,7 +55,7 @@ import {
 	iterateAsync,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const SUPPORTED_EXTENSIONS = new Set([".js", ".jsx", ".ts", ".tsx"]);
 using DEFAULT_SOURCE_REPO_DIR = TempDir.createSync("pi-mono-source");

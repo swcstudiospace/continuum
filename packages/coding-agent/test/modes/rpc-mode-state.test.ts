@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import * as path from "node:path";
-import { RpcClient } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-client";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { RpcClient } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-client";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 /** A client over the scripted RPC agent; `defaultOn` names the modes its settings turn on. */
 function clientFor(directory: string, defaultOn: string[] = []): RpcClient {
@@ -13,12 +13,12 @@ function clientFor(directory: string, defaultOn: string[] = []): RpcClient {
 			defaultOn.join(","),
 		],
 		cwd: directory,
-		env: { PI_CODING_AGENT_DIR: directory, PI_NO_TITLE: "1" },
+		env: { CONTINUUM_CODING_AGENT_DIR: directory, CONTINUUM_NO_TITLE: "1" },
 	});
 }
 
 it("get_state reports modes that settings turn on by default, and follows the slash commands that turn them off", async () => {
-	using dir = TempDir.createSync("omp-rpc-mode-state-");
+	using dir = TempDir.createSync("continuum-rpc-mode-state-");
 	const client = clientFor(dir.path(), ["extended-context", "computer", "stt"]);
 	try {
 		await client.start();
@@ -38,7 +38,7 @@ it("get_state reports modes that settings turn on by default, and follows the sl
 }, 30_000);
 
 it("get_state reports dictation as unavailable offline when no dictation model matches the session provider", async () => {
-	using dir = TempDir.createSync("omp-rpc-mode-state-stt-offline-");
+	using dir = TempDir.createSync("continuum-rpc-mode-state-stt-offline-");
 	const client = clientFor(dir.path(), ["stt", "offline"]);
 	try {
 		await client.start();
@@ -49,7 +49,7 @@ it("get_state reports dictation as unavailable offline when no dictation model m
 }, 30_000);
 
 it("get_state reports dictation as available offline when a dictation model matches the session provider", async () => {
-	using dir = TempDir.createSync("omp-rpc-mode-state-stt-offline-match-");
+	using dir = TempDir.createSync("continuum-rpc-mode-state-stt-offline-match-");
 	const client = clientFor(dir.path(), ["stt", "offline", "stt-session-model"]);
 	try {
 		await client.start();
@@ -60,7 +60,7 @@ it("get_state reports dictation as available offline when a dictation model matc
 }, 30_000);
 
 it("get_state reports every mode off when settings leave them off", async () => {
-	using dir = TempDir.createSync("omp-rpc-mode-state-off-");
+	using dir = TempDir.createSync("continuum-rpc-mode-state-off-");
 	const client = clientFor(dir.path());
 	try {
 		await client.start();

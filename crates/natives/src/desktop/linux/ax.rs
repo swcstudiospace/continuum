@@ -502,7 +502,7 @@ impl AtSpiAx {
 			.reply(app_proxy.get_children())
 			.await?
 			.unwrap_or_default();
-		let _ = omp_continuum::each_async(
+		let _ = continuum_kernel::each_async(
 			children,
 			async |frame| -> CoreResult<std::ops::ControlFlow<()>> {
 				let frame_proxy = self
@@ -582,7 +582,7 @@ impl AtSpiAx {
 		let mut matches = Vec::new();
 		let mut unanswered_apps = false;
 		let _ =
-			omp_continuum::each_async(apps, async |app| -> CoreResult<std::ops::ControlFlow<()>> {
+			continuum_kernel::each_async(apps, async |app| -> CoreResult<std::ops::ControlFlow<()>> {
 				if win.id.starts_with("atspi:") {
 					if app
 						.name()
@@ -662,7 +662,7 @@ impl AtSpiAx {
 			.await?
 			.map_err(|err| DesktopError::ax_failed(err.to_string()))?;
 		let mut frames = Vec::new();
-		let _ = omp_continuum::each_async(
+		let _ = continuum_kernel::each_async(
 			children,
 			async |child| -> CoreResult<std::ops::ControlFlow<()>> {
 				let child_proxy =
@@ -732,8 +732,9 @@ impl AtSpiAx {
 		alert_windows: bool,
 	) -> CoreResult<ObjectRefOwned> {
 		// Breaks with whether `object` is the top-level window.
-		let found =
-			omp_continuum::each_async(0..64, async |_| -> CoreResult<std::ops::ControlFlow<bool>> {
+		let found = continuum_kernel::each_async(
+			0..64,
+			async |_| -> CoreResult<std::ops::ControlFlow<bool>> {
 				let proxy =
 					answered("the application", reply_timeout, object.as_accessible_proxy(connection))
 						.await?
@@ -758,8 +759,9 @@ impl AtSpiAx {
 				drop(proxy);
 				object = parent;
 				Ok(std::ops::ControlFlow::Continue(()))
-			})
-			.await?;
+			},
+		)
+		.await?;
 		if found == std::ops::ControlFlow::Break(true) {
 			return Ok(object);
 		}
@@ -814,7 +816,7 @@ impl AtSpiAx {
 				.unwrap_or_default();
 		// `drive` rather than `each_async`: an async closure's future would cost
 		// this future its `Send`.
-		omp_continuum::drive(children.into_iter(), move |mut children| async move {
+		continuum_kernel::drive(children.into_iter(), move |mut children| async move {
 			let Some(child) = children.next() else {
 				return std::ops::ControlFlow::Break(Ok(None));
 			};
@@ -1036,7 +1038,7 @@ impl AtSpiAx {
 		let mut ancestors = Vec::new();
 		// Breaks once `current` is the deepest element at the point.
 		let found =
-			omp_continuum::each_async(0..64, async |_| -> CoreResult<std::ops::ControlFlow<()>> {
+			continuum_kernel::each_async(0..64, async |_| -> CoreResult<std::ops::ControlFlow<()>> {
 				let has_component = {
 					let accessible = answered(
 						"the application",
@@ -1233,7 +1235,7 @@ impl FrameCache {
 		// Index in `chain` of the outermost popup met so far.
 		let mut popup = None;
 		let mut current = object.clone();
-		let frame = omp_continuum::unfold_async(async || -> Option<std::ops::ControlFlow<_>> {
+		let frame = continuum_kernel::unfold_async(async || -> Option<std::ops::ControlFlow<_>> {
 			if let Some(frame) = self.frame_of.get(&current) {
 				return Some(std::ops::ControlFlow::Break(frame.clone()));
 			}
@@ -1358,7 +1360,7 @@ async fn write_value(
 		.map_err(failed)?;
 	proxy.set_current_value(value).await.map_err(failed)?;
 	let deadline = tokio::time::Instant::now() + VALUE_SETTLE;
-	omp_continuum::unfold_async(async || -> CoreResult<std::ops::ControlFlow<()>> {
+	continuum_kernel::unfold_async(async || -> CoreResult<std::ops::ControlFlow<()>> {
 		let Ok(actual) = proxy.current_value().await else {
 			return Err(DesktopError::ax_failed(format!(
 				"wrote {value}, but the control's value could not be read back; inspect the target \
@@ -1852,7 +1854,7 @@ impl AxBackend for AtSpiAx {
 				let frames =
 					Self::frames(&self.connection, &app, self.reply_timeout, self.alert_windows).await?;
 				let mut matches = Vec::new();
-				let found = omp_continuum::each_async(
+				let found = continuum_kernel::each_async(
 					frames,
 					async |frame| -> CoreResult<std::ops::ControlFlow<ObjectRefOwned>> {
 						let id = atspi_window_id(&frame);
@@ -1976,7 +1978,7 @@ impl AxBackend for AtSpiAx {
 			// Until when the first of `reading` may take: the limit from its
 			// start, or from the end of the one before it if that came later.
 			let mut until = Instant::now() + *reply_timeout;
-			omp_continuum::unfold_async(async || -> CoreResult<std::ops::ControlFlow<_>> {
+			continuum_kernel::unfold_async(async || -> CoreResult<std::ops::ControlFlow<_>> {
 				if listing.is_none()
 					&& asked < max_nodes
 					&& reading.len() < WALK_OVERLAP
@@ -2217,10 +2219,11 @@ impl AxBackend for AtSpiAx {
 			let apps = Self::apps(connection)
 				.await
 				.map_err(DesktopError::ax_failed)?;
-			let _ =
-				omp_continuum::each_async(apps, async |app| -> CoreResult<std::ops::ControlFlow<()>> {
+			let _ = continuum_kernel::each_async(
+				apps,
+				async |app| -> CoreResult<std::ops::ControlFlow<()>> {
 					let frames = Self::frames(connection, &app, *reply_timeout, *alert_windows).await?;
-					let _ = omp_continuum::each_async(
+					let _ = continuum_kernel::each_async(
 						frames,
 						async |frame| -> CoreResult<std::ops::ControlFlow<()>> {
 							// This probes one frame, not the traversal: retain its
@@ -2252,8 +2255,9 @@ impl AxBackend for AtSpiAx {
 					)
 					.await?;
 					Ok(std::ops::ControlFlow::Continue(()))
-				})
-				.await?;
+				},
+			)
+			.await?;
 			let Some((root, placement)) = root else {
 				return Ok(None);
 			};
@@ -2267,7 +2271,7 @@ impl AxBackend for AtSpiAx {
 			let apps = Self::apps(&self.connection)
 				.await
 				.map_err(DesktopError::ax_failed)?;
-			let found = omp_continuum::each_async(
+			let found = continuum_kernel::each_async(
 				apps,
 				async |app| -> CoreResult<std::ops::ControlFlow<AxHandle>> {
 					match Self::find_focused(&self.connection, app, 0, self.reply_timeout).await {

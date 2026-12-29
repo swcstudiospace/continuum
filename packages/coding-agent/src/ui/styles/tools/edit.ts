@@ -10,21 +10,21 @@
  *
  * Everything comes from the presenter's `term.edit` (see `EditTerm`).
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { renderDiff, wrapDiffRow } from "@oh-my-pi/pi-tui/text/diff";
-import { languageFromPath } from "@oh-my-pi/pi-tui/text/lang";
-import { shortenHome } from "@oh-my-pi/pi-tui/text/sanitize";
-import { padTo, replaceTabs, truncate, truncateMiddle, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { renderDiff, wrapDiffRow } from "@swcstudio/continuum-tui/text/diff";
+import { languageFromPath } from "@swcstudio/continuum-tui/text/lang";
+import { shortenHome } from "@swcstudio/continuum-tui/text/sanitize";
+import { padTo, replaceTabs, truncate, truncateMiddle, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { sanitizeText } from "@swcstudio/continuum-utils";
 import type { EditBodyPart, EditCard, EditTerm } from "../../tools/edit";
 import { displayPath } from "../../tools/file-common";
 import { shortenEmbeddedPaths } from "../../../utils/render-utils";
 import { diagnosticsRows, fileLink } from "./file-common";
 import { edgeRow, expandHint, PREVIEW_WINDOW_ROWS, spinnerGlyph } from "./frame";
 import { defineToolLook, toolProps } from "./look";
-import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Changed hunks a collapsed diff keeps. */
 const COLLAPSED_HUNKS = 8;

@@ -292,7 +292,7 @@ const fn is_c_space(c: u8) -> bool {
 /// `from_oct`: a tar header's octal field, -1 when invalid.
 fn from_octal(field: &[u8]) -> i32 {
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < field.len() && is_c_space(field[i])) {
 			return Some(());
 		}
@@ -303,7 +303,7 @@ fn from_octal(field: &[u8]) -> i32 {
 		return -1;
 	}
 	let mut value = 0i32;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < field.len() && (b'0'..=b'7').contains(&field[i])) {
 			return Some(());
 		}
@@ -345,7 +345,7 @@ pub(super) fn is_csv(buf: &[u8]) -> bool {
 	const LINES: usize = 10;
 	let (mut fields, mut expected, mut lines) = (0usize, 0usize, 0usize);
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(i < buf.len()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -355,7 +355,7 @@ pub(super) fn is_csv(buf: &[u8]) -> bool {
 			b'"' => {
 				// To the closing quote; a doubled quote is an escaped one.
 				let mut quote = false;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					let Some(&c) = buf.get(i) else { return Some(()) };
 					if c != b'"' {
 						if quote {
@@ -409,7 +409,7 @@ impl Json<'_> {
 	}
 
 	fn skip_space(&mut self) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(matches!(self.peek(), Some(b' ' | b'\n' | b'\r' | b'\t'))) {
 				return Some(());
 			}
@@ -419,7 +419,7 @@ impl Json<'_> {
 	}
 
 	fn string(&mut self) -> bool {
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match self.peek() {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match self.peek() {
 			Some(c) => {
 			self.at += 1;
 			match c {
@@ -461,7 +461,7 @@ impl Json<'_> {
 	}
 
 	fn array(&mut self, level: usize) -> bool {
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(self.at < self.buf.len()) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -488,7 +488,7 @@ impl Json<'_> {
 	}
 
 	fn object(&mut self, level: usize) -> bool {
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(self.at < self.buf.len()) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -532,7 +532,7 @@ impl Json<'_> {
 			self.at += 1;
 		}
 		let digits = |json: &mut Self, got: &mut bool| {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(json.peek().is_some_and(|c| c.is_ascii_digit())) {
 					return Some(());
 				}

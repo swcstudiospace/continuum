@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
-import { acquireBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createBrowserPrelude } from "@swcstudio/continuum-coding-agent/tools/browser";
+import { acquireBrowser } from "@swcstudio/continuum-coding-agent/tools/browser/registry";
 import {
 	acquireTab,
 	getTabsMapForTest,
 	releaseTab,
 	runInTab,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import { pickTernBlock, type TernBlockEntry } from "@oh-my-pi/pi-coding-agent/tools/browser/tern/blocks";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
+} from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import { pickTernBlock, type TernBlockEntry } from "@swcstudio/continuum-coding-agent/tools/browser/tern/blocks";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
 import { isolateEnv } from "../helpers/Ucodingagen6";
 import { type FakeAnswer, type FakeDaemon, startFakeDaemon } from "./tern-fake-daemon";
 
@@ -129,7 +129,7 @@ describe("pickTernBlock", () => {
 		expect(pickTernBlock([entry(8, {}), entry(9, {})], "x.example")?.block).toBe(8);
 	});
 
-	it("never matches a block another omp tab drives", () => {
+	it("never matches a block another continuum tab drives", () => {
 		const blocks = [entry(1, { shown: true }), entry(2, { shown: false })];
 		expect(pickTernBlock(blocks, "x.example", new Map([[1, "docs"]]))?.block).toBe(2);
 		expect(pickTernBlock(blocks, "1", new Map([[1, "docs"]]))).toBeUndefined();
@@ -233,8 +233,8 @@ describe("Tern open of a page that never finishes loading", () => {
 });
 
 describe("Tern open result", () => {
-	// PI_TERMINAL_OWNER_PID: a test run from an interactive omp's bash tool inherits that omp's claim on the pane.
-	isolateEnv(["TERN_PANE_SOCKET", "TERN_PANE", "PI_BROWSER_TERN", "PI_TERMINAL_OWNER_PID"]);
+	// CONTINUUM_TERMINAL_OWNER_PID: a test run from an interactive continuum's bash tool inherits that continuum's claim on the pane.
+	isolateEnv(["TERN_PANE_SOCKET", "TERN_PANE", "CONTINUUM_BROWSER_TERN", "CONTINUUM_TERMINAL_OWNER_PID"]);
 
 	async function open(fake: FakeDaemon, name: string, target?: string): Promise<string> {
 		process.env.TERN_PANE_SOCKET = fake.socketPath;

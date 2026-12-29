@@ -1,6 +1,10 @@
-import { parseStreamingJson, parseStreamingJsonThrottled, STREAMING_JSON_PARSE_MIN_GROWTH } from "@oh-my-pi/pi-utils";
+import {
+	parseStreamingJson,
+	parseStreamingJsonThrottled,
+	STREAMING_JSON_PARSE_MIN_GROWTH,
+} from "@swcstudio/continuum-utils";
 import { nextStep, STREAMING_REVEAL_FRAME_MS } from "./streaming-reveal";
-import { type Break, BREAK, each, first, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, forInKeys, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** What the reveal pushes frames into (a pending tool's handle). */
 type ToolArgsRevealComponent = {

@@ -1,17 +1,17 @@
 import { afterEach, expect, it, vi } from "bun:test";
-import { type Context, Effort, type Model, type ProviderSessionState } from "@oh-my-pi/pi-ai";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { CommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/command-controller";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import * as sdk from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import type { SessionHeader } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { TerminalLaunchRequest } from "@oh-my-pi/pi-coding-agent/subprocess/terminal-launch";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { type Context, Effort, type Model, type ProviderSessionState } from "@swcstudio/continuum-ai";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { CommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/command-controller";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import * as sdk from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import type { SessionHeader } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import type { TerminalLaunchRequest } from "@swcstudio/continuum-coding-agent/subprocess/terminal-launch";
+import { TempDir } from "@swcstudio/continuum-utils";
 import {
 	interactiveContext,
 	luna,
@@ -28,7 +28,7 @@ afterEach(() => {
 });
 
 async function fixture(settingOverrides: Record<string, unknown> = {}) {
-	const dir = TempDir.createSync("omp-task-cache-forks-");
+	const dir = TempDir.createSync("continuum-task-cache-forks-");
 	const auth = await AuthStorage.create(dir.join("auth.db"));
 	auth.keys.setRuntime("muse-code", "test-key");
 	auth.keys.setRuntime("openai-codex", "test-key");
@@ -102,7 +102,7 @@ it.each([false, true])(
 		const launches: TerminalLaunchRequest[] = [];
 		const controller = new CommandController(interactiveContext(parent), {
 			environment: () => ({ TMUX: "server,1,0", TMUX_PANE: "%1" }),
-			resolveCliEntryCmd: () => ["omp-entry"],
+			resolveCliEntryCmd: () => ["continuum-entry"],
 			getActiveProfile: () => undefined,
 			argv: () => [],
 			launchTerminal: async request => {
@@ -113,7 +113,7 @@ it.each([false, true])(
 		await controller.handleForkCommand("pane");
 		expect(launches).toHaveLength(1);
 		const command = launches[0]!.command;
-		const parsed = parseArgs(command.slice(command.indexOf("omp-entry") + 1));
+		const parsed = parseArgs(command.slice(command.indexOf("continuum-entry") + 1));
 		expect(parsed.providerPromptCacheKey).toBe(explicit ? "explicit-cache" : undefined);
 		const childManager = await SessionManager.forkFrom(
 			manager.getSessionFile()!,

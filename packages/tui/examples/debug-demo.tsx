@@ -1,12 +1,12 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * A small pi-tui app for the repository's `tui` debug tool
  * (`tui start file=packages/tui/examples/debug-demo.tsx`): a keyed title, a
  * focused `input`, and a `list`. Tab moves the focus between the input and the
  * list, Up/Down move the list's selection, Ctrl+C quits.
  */
-import { batch, createSurface, signal, startHost, type UiNode } from "@oh-my-pi/pi-tui";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { batch, createSurface, signal, startHost, type UiNode } from "@swcstudio/continuum-tui";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 
 const theme = loadThemeSync("dark");
 const name = signal({ text: "", cursor: 0 });
@@ -16,7 +16,7 @@ let input: UiNode | undefined;
 let choices: UiNode | undefined;
 
 const surface = createSurface(() => ({
-	main: <text key="title" text="OMP TUI debug demo" />,
+	main: <text key="title" text="CONTINUUM TUI debug demo" />,
 	dock: (
 		<col key="form">
 			<input

@@ -1,12 +1,12 @@
 /**
  * Plugin CLI command handlers.
  *
- * Handles `omp plugin <command>` subcommands for plugin lifecycle management.
+ * Handles `continuum plugin <command>` subcommands for plugin lifecycle management.
  */
 
 import * as path from "node:path";
-import { CLI_NAME, getPluginsNodeModules, getProjectDir, postmortem } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import { CLI_NAME, getPluginsNodeModules, getProjectDir, postmortem } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import { Settings } from "../config/settings";
 import { resolveOrDefaultProjectRegistryPath } from "../discovery/helpers";
 import { PluginManager, parseSettingValue, validateSetting } from "../extensibility/plugins";
@@ -21,7 +21,7 @@ import {
 	parsePluginId,
 } from "../extensibility/plugins/marketplace/index.js";
 import type { InstalledPlugin } from "../extensibility/plugins/types";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 
 // =============================================================================
 // Types
@@ -59,7 +59,7 @@ export interface PluginCommandArgs {
 }
 
 import { classifyInstallTarget, handleMarketplaceInstall } from "./classify-install-target";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export { classifyInstallTarget } from "./classify-install-target";
 
@@ -419,7 +419,7 @@ async function handleInstall(
 	if (packages.length === 0) {
 		console.error(chalk.red(`Usage: ${CLI_NAME} plugin install <source>[features] ...`));
 		console.error(chalk.dim("Examples:"));
-		console.error(chalk.dim(`  ${CLI_NAME} plugin install @oh-my-pi/exa`));
+		console.error(chalk.dim(`  ${CLI_NAME} plugin install @swcstudio/continuum-exa`));
 		console.error(chalk.dim(`  ${CLI_NAME} plugin install name@marketplace`));
 		console.error(chalk.dim(`  ${CLI_NAME} plugin install github:user/repo`));
 		console.error(chalk.dim(`  ${CLI_NAME} plugin install https://github.com/user/repo#v1.0`));
@@ -501,7 +501,7 @@ async function handleInstall(
 		if (target.type === "local") {
 			// Local paths route to link(): symlink the directory into the plugins
 			// node_modules tree so source edits show up without a reinstall. Matches
-			// `omp plugin link <path>` so users can use either verb interchangeably.
+			// `continuum plugin link <path>` so users can use either verb interchangeably.
 			if (flags.force) {
 				console.error(
 					chalk.yellow(

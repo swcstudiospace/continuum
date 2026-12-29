@@ -218,7 +218,7 @@ impl Layout {
 
 	fn text(&mut self, text: &str) {
 		let mut chars = text.chars().peekable();
-		omp_continuum::unfold(|| match chars.next() {
+		continuum_kernel::unfold(|| match chars.next() {
 			Some(c) => {
 				if matches!(c, ' ' | '\n' | '\t' | '\r') {
 					self.space = !self.line.is_empty();
@@ -317,7 +317,7 @@ fn selected_nodes<'a>(
 ) -> impl Iterator<Item = (usize, &'a Node)> {
 	let mut i = range.start;
 	std::iter::from_fn(move || {
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if i >= range.end {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -485,7 +485,7 @@ impl Reader<'_> {
 			std::mem::replace(&mut self.parent, parent_tag.map_or("", |tag| tag.name()));
 		let mut previous: Option<&Node> = None;
 		let mut i = range.start;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= range.end {
 				return Some(());
 			}
@@ -873,7 +873,7 @@ impl Reader<'_> {
 	fn inner(&self, tag: &Element) -> String {
 		let mut text = String::new();
 		let mut i = tag.children.start;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= tag.children.end {
 				return Some(());
 			}

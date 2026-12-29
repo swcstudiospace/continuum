@@ -12,7 +12,15 @@ import type { ByteSource } from "./source";
 import { readTarEntriesFromBuffer } from "./tar";
 import type { ArchiveIndexEntry, FormatReader, FormatReadOptions } from "./types";
 import { readUnixAr } from "./unix-ar";
-import { type Break, type Returned, BREAK, each, eachAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 const AR_SIGNATURE = "!<arch>\n";
 const AR_HEADER_SIZE = 60;

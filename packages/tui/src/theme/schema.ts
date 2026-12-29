@@ -1,11 +1,11 @@
 /**
  * The theme file format: the JSON users write under the custom themes
- * directory and the built-in palettes ship in. Unchanged from the format omp
+ * directory and the built-in palettes ship in. Unchanged from the format continuum
  * has always read, so existing custom themes keep loading.
  */
 
 /** A color as a theme file writes it: `#rrggbb` (or any CSS color), a 256-color index, a `vars` name, or `""` for the terminal default. */
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 export type ColorValue = string | number;
 

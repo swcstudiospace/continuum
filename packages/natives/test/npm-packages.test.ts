@@ -8,7 +8,10 @@ const LEAF_FILES = ["*.node", "README.md", "LICENSE", "THIRD-PARTY-NOTICES.txt"]
 const ALL_TAGS = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64"];
 
 /** A natives package dir at version 15.5.15 holding `files` (relative path → contents). */
-async function packageWith(files: Record<string, string>, packageDir = tempDir("pi-natives-npm-")): Promise<string> {
+async function packageWith(
+	files: Record<string, string>,
+	packageDir = tempDir("continuum-natives-npm-"),
+): Promise<string> {
 	await Bun.write(path.join(packageDir, "package.json"), JSON.stringify({ version: "15.5.15" }));
 	for (const name in files) await Bun.write(path.join(packageDir, name), files[name]);
 	return packageDir;
@@ -16,12 +19,12 @@ async function packageWith(files: Record<string, string>, packageDir = tempDir("
 
 describe("generated native npm leaf packages", () => {
 	it.each([
-		["linux-x64", "linux", "x64", ["pi_natives.linux-x64.node"]],
-		["darwin-arm64", "darwin", "arm64", ["pi_natives.darwin-arm64.node"]],
+		["linux-x64", "linux", "x64", ["continuum_natives.linux-x64.node"]],
+		["darwin-arm64", "darwin", "arm64", ["continuum_natives.darwin-arm64.node"]],
 	])("builds the %s leaf manifest exposing its addon files without package exports", (tag, os, cpu, files) => {
 		const manifest = buildLeafManifest({ tag, os, cpu, files, version: "15.5.15" });
 		expect(manifest).toMatchObject({
-			name: `@oh-my-pi/pi-natives-${tag}`,
+			name: `@swcstudio/continuum-natives-${tag}`,
 			version: "15.5.15",
 			os: [os],
 			cpu: [cpu],
@@ -40,12 +43,12 @@ describe("generated native npm leaf packages", () => {
 
 	it("generates every leaf package by copying present addon files", async () => {
 		const addons = [
-			"pi_natives.linux-x64.node",
-			"pi_natives.linux-arm64.node",
-			"pi_natives.darwin-x64.node",
-			"pi_natives.darwin-arm64.node",
-			"pi_natives.win32-x64.node",
-			"pi_natives.win32-arm64.node",
+			"continuum_natives.linux-x64.node",
+			"continuum_natives.linux-arm64.node",
+			"continuum_natives.darwin-x64.node",
+			"continuum_natives.darwin-arm64.node",
+			"continuum_natives.win32-x64.node",
+			"continuum_natives.win32-arm64.node",
 		];
 		const files: Record<string, string> = { LICENSE: "MIT payload\n", "THIRD-PARTY-NOTICES.txt": "Notice payload\n" };
 		for (const addon of addons) files[`native/${addon}`] = addon;
@@ -56,19 +59,19 @@ describe("generated native npm leaf packages", () => {
 
 		expect(leaves.map(leaf => leaf.tag)).toEqual(ALL_TAGS);
 		expect(leaves.find(leaf => leaf.tag === "linux-x64")?.files).toEqual(addons.slice(0, 1));
-		expect(await leafFile("pi_natives.linux-x64.node").text()).toBe("pi_natives.linux-x64.node");
+		expect(await leafFile("continuum_natives.linux-x64.node").text()).toBe("continuum_natives.linux-x64.node");
 		const manifest = await leafFile("package.json").json();
-		expect(manifest).toMatchObject({ main: "./pi_natives.linux-x64.node", files: LEAF_FILES });
+		expect(manifest).toMatchObject({ main: "./continuum_natives.linux-x64.node", files: LEAF_FILES });
 		expect("exports" in manifest).toBe(false);
 		expect(await leafFile("LICENSE").text()).toBe("MIT payload\n");
 		expect(await leafFile("THIRD-PARTY-NOTICES.txt").text()).toBe("Notice payload\n");
 	});
 
 	it("refuses to stand in another notice for the natives package's own", async () => {
-		const root = tempDir("pi-natives-npm-notice-");
+		const root = tempDir("continuum-natives-npm-notice-");
 		await Bun.write(path.join(root, "THIRD-PARTY-NOTICES.txt"), "Repository notice\n");
 		const packageDir = await packageWith(
-			{ "native/pi_natives.darwin-arm64.node": "darwin", LICENSE: "MIT payload\n" },
+			{ "native/continuum_natives.darwin-arm64.node": "darwin", LICENSE: "MIT payload\n" },
 			path.join(root, "packages/natives"),
 		);
 		await expect(generateNpmPackages({ packageDir, tags: ["darwin-arm64"] })).rejects.toThrow(
@@ -77,7 +80,7 @@ describe("generated native npm leaf packages", () => {
 	});
 
 	it("reports missing leaves during dry runs without writing generated packages", async () => {
-		const packageDir = await packageWith({ "native/pi_natives.darwin-arm64.node": "darwin" });
+		const packageDir = await packageWith({ "native/continuum_natives.darwin-arm64.node": "darwin" });
 		const logSpy = spyOn(console, "log").mockImplementation(() => {});
 		try {
 			const leaves = await generateNpmPackages({ packageDir, dryRun: true });

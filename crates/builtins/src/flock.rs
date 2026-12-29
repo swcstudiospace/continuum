@@ -387,7 +387,7 @@ fn parse(words: &[OsString]) -> Result<Parsed<'_>, UsageError> {
 		command_option:  None,
 	};
 	let mut next = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, UsageError> { match words.get(next) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, UsageError> { match words.get(next) {
 		Some(word) => {
 		let bytes = word.as_encoded_bytes();
 		if bytes == b"--" {
@@ -426,7 +426,7 @@ fn parse(words: &[OsString]) -> Result<Parsed<'_>, UsageError> {
 			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let mut cluster = &bytes[1..];
-		let done = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Option<Result<_, _>>>, UsageError> {
+		let done = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<Option<Result<_, _>>>, UsageError> {
 			let Some((&byte, rest)) = cluster.split_first() else {
 				return Ok(std::ops::ControlFlow::Break(None));
 			};
@@ -738,7 +738,7 @@ async fn execute(plan: &Plan<'_>, host: &mut Host) -> i32 {
 	let started = Instant::now();
 	let failed = {
 		let plan = &plan;
-		omp_continuum::drive((&mut *host, &mut lock, false), |(host, lock, reopened)| async move {
+		continuum_kernel::drive((&mut *host, &mut lock, false), |(host, lock, reopened)| async move {
 			let error = match acquire(lock.file(), plan.operation, plan.api, patience).await {
 				Ok(true) => return std::ops::ControlFlow::Break(None),
 				Ok(false) => {
@@ -875,7 +875,7 @@ async fn acquire(
 	api: Api,
 	patience: Patience,
 ) -> io::Result<bool> {
-	omp_continuum::drive(RETRY_FIRST, |retry| async move {
+	continuum_kernel::drive(RETRY_FIRST, |retry| async move {
 		match sys::try_lock(file, operation, api) {
 			Ok(true) => return std::ops::ControlFlow::Break(Ok(true)),
 			Ok(false) => {},
@@ -906,7 +906,7 @@ mod sys {
 		io,
 	};
 
-	use omp_vfs::OpenOptions;
+	use continuum_vfs::OpenOptions;
 
 	use super::{Access, Api, Operation, Range};
 
@@ -921,7 +921,7 @@ mod sys {
 	}
 
 	fn flock(file: &File, operation: Operation) -> io::Result<bool> {
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			let attempt = match operation {
 				Operation::Exclusive => file.try_lock(),
 				Operation::Shared => file.try_lock_shared(),
@@ -958,7 +958,7 @@ mod sys {
 		} as libc::c_short;
 		lock.l_start = offset(range.start)?;
 		lock.l_len = offset(range.length)?;
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			// SAFETY: `file` owns a live descriptor, and `lock` is a valid
 			// `flock` the call only reads.
 			if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_OFD_SETLK, &raw const lock) } == 0 {
@@ -1031,7 +1031,7 @@ mod sys {
 mod sys {
 	use std::{fs::File, io, os::windows::io::AsRawHandle as _};
 
-	use omp_vfs::OpenOptions;
+	use continuum_vfs::OpenOptions;
 	use windows_sys::Win32::{
 		Foundation::{ERROR_IO_PENDING, ERROR_LOCK_VIOLATION, ERROR_NOT_LOCKED},
 		Storage::FileSystem::{
@@ -1184,7 +1184,7 @@ mod tests {
 		let mut invocation = Invocation::new(
 			std::iter::once("flock").chain(args.iter().copied()).map(OsString::from).collect(),
 			cwd.to_path_buf(),
-			omp_vfs::Fs::native(),
+			continuum_vfs::Fs::native(),
 		);
 		invocation.commands = Some(Box::new(crate::host::TestRunner::new(
 			env.clone(),

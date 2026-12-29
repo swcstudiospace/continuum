@@ -5,13 +5,13 @@
  * those times as its steps' and runs'.
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { PendingTool } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
-import { TOOL_EXECUTION_START_CUSTOM_TYPE } from "@oh-my-pi/pi-coding-agent/session/exit-diagnostics";
-import type { SessionContext } from "@oh-my-pi/pi-coding-agent/session/session-context";
-import { isSettled, type UiNode } from "@oh-my-pi/pi-tui";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { PendingTool } from "@swcstudio/continuum-coding-agent/modes/types";
+import { UiHelpers } from "@swcstudio/continuum-coding-agent/modes/utils/ui-helpers";
+import { TOOL_EXECUTION_START_CUSTOM_TYPE } from "@swcstudio/continuum-coding-agent/session/exit-diagnostics";
+import type { SessionContext } from "@swcstudio/continuum-coding-agent/session/session-context";
+import { isSettled, type UiNode } from "@swcstudio/continuum-tui";
 import { ZERO_USAGE } from "../../helpers/agent-session-9";
 import { createInteractiveModeContext } from "../../helpers/interactive-mode-context";
 
@@ -106,7 +106,7 @@ describe("replayed thoughts", () => {
 			new UiHelpers(ctx).renderSessionContext({ messages: [message] } as SessionContext);
 			const find = (node: UiNode): UiNode | undefined => {
 				const props = node.props();
-				if ("role" in props && props.role === "omp.thinking") return node;
+				if ("role" in props && props.role === "continuum.thinking") return node;
 				return node.children().reduce<UiNode | undefined>((found, child) => found ?? find(child), undefined);
 			};
 			for (const block of ctx.shell.transcript.blocks()) {

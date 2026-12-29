@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Progress HUDs (`progress` slot), right above the working row: judgment
  * batches, downloads, and a background compaction while a turn holds the
@@ -6,8 +6,8 @@
  * when the work has a size, then the tail (`12/40 · $0.031 · 2 failed`,
  * `1.2 MB / 9.8 MB`, `ready`, the compaction's run time).
  *
- * - Natively: per kind an `omp.hud.judge` / `omp.hud.downloads` /
- *   `omp.hud.compaction` column of `omp.hud.progress` rows (`justify: end`):
+ * - Natively: per kind an `continuum.hud.judge` / `continuum.hud.downloads` /
+ *   `continuum.hud.compaction` column of `continuum.hud.progress` rows (`justify: end`):
  *   the label, a `progress` capped at 18ch, the tail.
  * - In a text terminal (`src/ui/styles/dock/progress.ts`) the same row,
  *   right-aligned; a tail that cannot fit falls back to its short form.
@@ -15,10 +15,10 @@
  * A download shows once it has run 150 ms (quick fetches never flash) and
  * stays 1.5 s once done, 10 s once failed.
  */
-import { type Accessor, For, type JSXNode, signal } from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { formatBytes } from "@oh-my-pi/pi-utils";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import { type Accessor, For, type JSXNode, signal } from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { formatBytes } from "@swcstudio/continuum-utils";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import type { DownloadActivity } from "../../downloads/activity";
 import type { JudgmentBatchProgress } from "../../eval/judgment-batch-events";
 import { sanitizeDisplaySingleLine } from "../../extensibility/inventory/display-text";
@@ -27,7 +27,7 @@ import "../styles/dock";
 import type { ProgressTerm } from "../styles/dock/progress";
 import { keyLabel } from "../keys/hints";
 import type { BackgroundCompactionModel, BackgroundRun } from "./status";
-import { each as eachKernel } from "@oh-my-pi/pi-continuum/unfold";
+import { each as eachKernel } from "@swcstudio/continuum-kernel/unfold";
 
 const DOWNLOAD_REVEAL_MS = 150;
 const DOWNLOAD_DONE_RETAIN_MS = 1500;
@@ -151,7 +151,7 @@ function HudRow(props: HudRowProps): JSXNode {
 	const bar = props.bar;
 	const tail = props.tail;
 	return (
-		<row key={props.nodeKey} justify="end" gap="sm" align="center" role="omp.hud.progress" term={props.term}>
+		<row key={props.nodeKey} justify="end" gap="sm" align="center" role="continuum.hud.progress" term={props.term}>
 			<text spans={[{ t: statusText(props.label), s: "dim" }]} wrap="none" truncate="end" shrink={1} />
 			{bar !== undefined && (
 				<progress value={bar === null ? null : Math.min(1, Math.max(0, bar))} max={{ w: "18ch" }} />
@@ -269,15 +269,15 @@ export function ProgressHud(props: { readonly model: ProgressHudModel }): JSXNod
 	const beside = (): BackgroundRun | undefined => (model.statusBusy() ? model.background.visible() : undefined);
 	return (
 		<col>
-			<col role="omp.hud.judge">
+			<col role="continuum.hud.judge">
 				<For each={model.judgments.batches}>{batch => <JudgmentRow batch={batch} />}</For>
 			</col>
-			<col role="omp.hud.downloads">
+			<col role="continuum.hud.downloads">
 				<For each={() => model.downloads.rows().filter(row => row.shown)}>
 					{row => <DownloadRowNode activity={row.activity} />}
 				</For>
 			</col>
-			<col role="omp.hud.compaction">
+			<col role="continuum.hud.compaction">
 				{() => {
 					const run = beside();
 					if (!run) return undefined;

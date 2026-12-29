@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { matchesUsageAccount } from "@oh-my-pi/pi-ai/auth/usage-report";
-import type { UsageFetchContext, UsageFetchParams, UsageReport } from "@oh-my-pi/pi-ai/usage";
-import { parseStencilRateLimitHeaders, stencilUsageProvider } from "@oh-my-pi/pi-ai/usage/stencil";
+import { matchesUsageAccount } from "@swcstudio/continuum-ai/auth/usage-report";
+import type { UsageFetchContext, UsageFetchParams, UsageReport } from "@swcstudio/continuum-ai/usage";
+import { parseStencilRateLimitHeaders, stencilUsageProvider } from "@swcstudio/continuum-ai/usage/stencil";
 
 const BASE = "https://cloud.example.test";
 
@@ -18,7 +18,7 @@ const USAGE_BODY = {
 
 function params(): UsageFetchParams {
 	// A row's `/v1` base URL resolves to the same origin.
-	return { provider: "stencil", credential: { type: "oauth", accessToken: "omp-token" }, baseUrl: `${BASE}/v1` };
+	return { provider: "stencil", credential: { type: "oauth", accessToken: "continuum-token" }, baseUrl: `${BASE}/v1` };
 }
 
 describe("Stencil Cloud usage", () => {
@@ -36,7 +36,7 @@ describe("Stencil Cloud usage", () => {
 
 		const first = await stencilUsageProvider.fetchUsage(params(), ctx);
 		expect(sent[0].url).toBe(`${BASE}/v1/usage`);
-		expect(sent[0].headers.get("authorization")).toBe("Bearer omp-token");
+		expect(sent[0].headers.get("authorization")).toBe("Bearer continuum-token");
 		expect(sent[0].headers.get("if-none-match")).toBeNull();
 		expect(first?.limits.map(limit => [limit.window?.id, limit.amount.usedFraction, limit.status])).toEqual([
 			["5h", 0.42, "ok"],
@@ -58,7 +58,7 @@ describe("Stencil Cloud usage", () => {
 	it("attributes the report to the OAuth login's sub and email, not the workspace", async () => {
 		const credential = {
 			type: "oauth" as const,
-			accessToken: "omp-token",
+			accessToken: "continuum-token",
 			accountId: "a3fb62",
 			email: "dev@example.com",
 		};

@@ -1,4 +1,4 @@
-import { CLI_NAME, errorMessage } from "@oh-my-pi/pi-utils";
+import { CLI_NAME, errorMessage } from "@swcstudio/continuum-utils";
 import { AgentRegistry } from "../registry/agent-registry";
 import type { AgentSession } from "../session/agent-session";
 import type { AgentSessionHandle } from "../session/agent-session-handle";
@@ -8,14 +8,14 @@ import { clearSubmittedText } from "./helpers/draft";
 import { shutdownHandlerTui } from "./builtin-lifecycle";
 import { commandConsumed, usage } from "./helpers/parse";
 import type { SlashCommandSpec } from "./types";
-import { agentPauseGate } from "@oh-my-pi/pi-agent-core";
-import { signal } from "@oh-my-pi/pi-tui";
+import { agentPauseGate } from "@swcstudio/continuum-agent-core";
+import { signal } from "@swcstudio/continuum-tui";
 import type { InteractiveModeContext } from "../modes/types";
 import { formatCoarseDuration } from "../modes/view-model/chrome/format";
 import type { PauseWorkStatus } from "../modes/view-model/overlays/pause-screen";
 import { presentFullscreen } from "../ui/apps/fullscreen";
 import { PAUSE_SHEET, PauseScreen } from "../ui/overlays/panels/pause-screen";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Advisors with review work they can still run (not parked, yielded, or quota-paused). */
 function advisorUnsettledCount(session: AgentSessionHandle): number {

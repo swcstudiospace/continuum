@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { createAutoresearchExtension } from "@oh-my-pi/pi-coding-agent/autoresearch";
-import { closeAllAutoresearchStorages } from "@oh-my-pi/pi-coding-agent/autoresearch/storage";
+import { createAutoresearchExtension } from "@swcstudio/continuum-coding-agent/autoresearch";
+import { closeAllAutoresearchStorages } from "@swcstudio/continuum-coding-agent/autoresearch/storage";
 import type {
 	BeforeAgentStartEvent,
 	BeforeAgentStartEventResult,
@@ -8,10 +8,10 @@ import type {
 	ExtensionContext,
 	ExtensionHandler,
 	SessionStartEvent,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import type { VcsGitRepo } from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import type { VcsGitRepo } from "@swcstudio/continuum-natives";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 /** Registers the autoresearch extension against a stub API and starts its session in `cwd`. */
 async function startedHandler(cwd: string) {
@@ -72,7 +72,7 @@ describe("autoresearch before_agent_start handler", () => {
 
 	beforeEach(() => {
 		dbDir = TempDir.createSync("pi-autoresearch-bas-test-");
-		process.env.OMP_AUTORESEARCH_DB_DIR = dbDir.path();
+		process.env.CONTINUUM_AUTORESEARCH_DB_DIR = dbDir.path();
 		cwdDir = TempDir.createSync("pi-autoresearch-bas-cwd-");
 		const gitDir = `${cwdDir.path()}/.git`;
 		vi.spyOn(vcs, "git").mockReturnValue({ currentBranch: async () => "autoresearch/test" } as unknown as VcsGitRepo);
@@ -87,7 +87,7 @@ describe("autoresearch before_agent_start handler", () => {
 	});
 
 	afterEach(() => {
-		delete process.env.OMP_AUTORESEARCH_DB_DIR;
+		delete process.env.CONTINUUM_AUTORESEARCH_DB_DIR;
 		closeAllAutoresearchStorages();
 		cwdDir.removeSync();
 		dbDir.removeSync();

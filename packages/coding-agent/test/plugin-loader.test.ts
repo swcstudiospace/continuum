@@ -2,10 +2,10 @@ import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { clearClaudePluginRootsCache } from "@oh-my-pi/pi-coding-agent/discovery/helpers";
-import { getEnabledPlugins, getPluginSettings } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/loader";
-import * as piUtils from "@oh-my-pi/pi-utils";
-import { logger, removeWithRetries } from "@oh-my-pi/pi-utils";
+import { clearClaudePluginRootsCache } from "@swcstudio/continuum-coding-agent/discovery/helpers";
+import { getEnabledPlugins, getPluginSettings } from "@swcstudio/continuum-coding-agent/extensibility/plugins/loader";
+import * as piUtils from "@swcstudio/continuum-utils";
+import { logger, removeWithRetries } from "@swcstudio/continuum-utils";
 
 const tempRoots: string[] = [];
 
@@ -29,7 +29,7 @@ async function plantRoot(
 	tempRoots.push(root);
 	const home = path.join(root, "home");
 	const cwd = path.join(root, "project");
-	const pluginsDir = path.join(home, ".omp", "plugins");
+	const pluginsDir = path.join(home, ".continuum", "plugins");
 	await fs.mkdir(cwd, { recursive: true });
 
 	const declaredDir = path.join(pluginsDir, "node_modules", "declared-plugin");
@@ -38,10 +38,11 @@ async function plantRoot(
 	await writeJson(pluginManifest, {
 		name: "declared-plugin",
 		version: "1.0.0",
-		omp: { extensions: ["ext.ts"] },
+		continuum: { extensions: ["ext.ts"] },
 	});
 	await writeJson(path.join(pluginsDir, "package.json"), { dependencies: { "declared-plugin": "1.0.0" } });
 	await writeJson(path.join(pluginsDir, "omp-plugins.lock.json"), {
+		// rename:keep
 		plugins: { "declared-plugin": { version: "1.0.0", enabled: true, enabledFeatures: null } },
 		settings: {},
 	});
@@ -50,13 +51,13 @@ async function plantRoot(
 
 describe("getEnabledPlugins cache", () => {
 	test("caches repeated discovery for the same cwd and home until plugin caches clear", async () => {
-		const { home, cwd, pluginManifest } = await plantRoot("omp-plugin-cache-");
+		const { home, cwd, pluginManifest } = await plantRoot("continuum-plugin-cache-");
 
 		const [firstPlugin] = await getEnabledPlugins(cwd, { home });
 		await writeJson(pluginManifest, {
 			name: "declared-plugin",
 			version: "2.0.0",
-			omp: { extensions: ["ext.ts"] },
+			continuum: { extensions: ["ext.ts"] },
 		});
 		const [cachedPlugin] = await getEnabledPlugins(cwd, { home });
 
@@ -76,8 +77,8 @@ describe("project plugin overrides", () => {
 		["malformed", "{ not valid json", ["declared-plugin"]],
 		["disabled", JSON.stringify({ disabled: ["declared-plugin"] }), []],
 	] as const)("handles %s overrides during discovery", async (scenario, contents, names) => {
-		const { home, cwd } = await plantRoot("omp-plugin-overrides-");
-		const overrides = path.join(cwd, ".omp", "plugin-overrides.json");
+		const { home, cwd } = await plantRoot("continuum-plugin-overrides-");
+		const overrides = path.join(cwd, ".continuum", "plugin-overrides.json");
 		if (contents !== undefined) await Bun.write(overrides, contents);
 		const warn = spyOn(logger, "warn").mockImplementation(() => {});
 		expect((await getEnabledPlugins(cwd, { home })).map(plugin => plugin.name)).toEqual([...names]);
@@ -90,10 +91,10 @@ describe("project plugin overrides", () => {
 	});
 
 	test("diagnoses a malformed override when reading settings directly", async () => {
-		const { cwd, pluginsDir } = await plantRoot("omp-plugin-overrides-settings-");
-		const overrides = path.join(cwd, ".omp", "plugin-overrides.json");
+		const { cwd, pluginsDir } = await plantRoot("continuum-plugin-overrides-settings-");
+		const overrides = path.join(cwd, ".continuum", "plugin-overrides.json");
 		await Bun.write(overrides, "{ not valid json");
-		spyOn(piUtils, "getPluginsLockfile").mockReturnValue(path.join(pluginsDir, "omp-plugins.lock.json"));
+		spyOn(piUtils, "getPluginsLockfile").mockReturnValue(path.join(pluginsDir, "omp-plugins.lock.json")); // rename:keep
 		const warn = spyOn(logger, "warn").mockImplementation(() => {});
 		expect(await getPluginSettings("declared-plugin", cwd)).toEqual({});
 		expect(warn).toHaveBeenCalledWith(

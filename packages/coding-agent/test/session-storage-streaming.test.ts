@@ -1,14 +1,14 @@
 import { afterEach, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { FileSessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { FileSessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 afterEach(() => {
 	vi.restoreAllMocks();
 });
 
 it("streamed rewrite preserves the saved transcript when a pending write later fails with ENOSPC", async () => {
-	using tempDir = TempDir.createSync("omp-streamed-rewrite-");
+	using tempDir = TempDir.createSync("continuum-streamed-rewrite-");
 	const sessionPath = path.join(tempDir.path(), "session.jsonl");
 	const storage = new FileSessionStorage();
 	const saved = '{"type":"session","id":"saved"}\n';

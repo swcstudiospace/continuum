@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { emit, end, flatMapLazy, generate, generateAsync } from "@oh-my-pi/pi-continuum/generate";
-import { first } from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, flatMapLazy, generate, generateAsync } from "@swcstudio/continuum-kernel/generate";
+import { first } from "@swcstudio/continuum-kernel/unfold";
 
 describe("generate", () => {
 	it("yields step by step, finishes with a return value and disposes once", () => {

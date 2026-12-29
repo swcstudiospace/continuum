@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Handoff hook - transfer context to a new focused session
  *
@@ -12,12 +12,12 @@
  *
  * The generated prompt appears as a draft in the editor for review/editing.
  */
-import { serializeConversation } from "@oh-my-pi/pi-agent-core/compaction";
-import { complete, type Message } from "@oh-my-pi/pi-ai";
-import { joinTextContent } from "@oh-my-pi/pi-ai/utils/text-content";
-import type { SessionEntry } from "@oh-my-pi/pi-coding-agent";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent";
-import type { HookAPI } from "@oh-my-pi/pi-coding-agent/extensibility/hooks";
+import { serializeConversation } from "@swcstudio/continuum-agent-core/compaction";
+import { complete, type Message } from "@swcstudio/continuum-ai";
+import { joinTextContent } from "@swcstudio/continuum-ai/utils/text-content";
+import type { SessionEntry } from "@swcstudio/continuum-coding-agent";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent";
+import type { HookAPI } from "@swcstudio/continuum-coding-agent/extensibility/hooks";
 
 const SYSTEM_PROMPT = `You are a context transfer assistant. Given a conversation history and the user's goal for a new thread, generate a focused prompt that:
 

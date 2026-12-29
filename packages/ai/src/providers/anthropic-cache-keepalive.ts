@@ -18,9 +18,9 @@
  * // …the stream finishes:
  * settleClaudeCacheKeepalive(sessionId, requestId);
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Response header naming the request's keepalive record live. */
 export const CACHE_KEEPALIVE_HEADER = "anthropic-cache-keepalive";

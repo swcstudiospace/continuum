@@ -10,7 +10,7 @@ import {
 	resolveClientIdentity,
 } from "../http";
 import { gatewayFailureResponse, logGatewayRequest, resolveRouteCredential } from "./gateway-request";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 export async function handleSpeech(bootOpts: AuthGatewayRouteOptions, req: Request, peer: string): Promise<Response> {
 	const startedAt = performance.now();

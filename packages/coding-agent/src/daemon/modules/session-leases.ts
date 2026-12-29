@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { errorMessage, isEnoent, isRecord, logger } from "@oh-my-pi/pi-utils";
+import { errorMessage, isEnoent, isRecord, logger } from "@swcstudio/continuum-utils";
 import {
 	type MoveControl,
 	type ProjectPathMove,
@@ -17,7 +17,7 @@ import {
 	graceMsFromEnv,
 	type UnitPolicy,
 } from "../protocol";
-import { each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const POLICY: UnitPolicy = { hold: "leases", idleMs: 0, onIdle: "stop", restart: "no", survive: "none" };
 const ACK_TIMEOUT_MS = 30_000;

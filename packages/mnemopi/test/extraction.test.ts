@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { heuristicExtractFacts, parseExtractedFactCategories } from "@oh-my-pi/pi-mnemopi/core/extraction";
-import { resetExtractionStats } from "@oh-my-pi/pi-mnemopi/core/extraction/diagnostics";
-import { resetHostLlmBackendForTests } from "@oh-my-pi/pi-mnemopi/core/llm-backends";
+import { heuristicExtractFacts, parseExtractedFactCategories } from "@swcstudio/continuum-mnemopi/core/extraction";
+import { resetExtractionStats } from "@swcstudio/continuum-mnemopi/core/extraction/diagnostics";
+import { resetHostLlmBackendForTests } from "@swcstudio/continuum-mnemopi/core/llm-backends";
 
 afterEach(() => {
 	resetHostLlmBackendForTests();

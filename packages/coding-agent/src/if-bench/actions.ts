@@ -1,5 +1,5 @@
 /**
- * The character-array machine `omp if-bench` drives.
+ * The character-array machine `continuum if-bench` drives.
  *
  * Every action is generated from its absolute index, so a run is fully
  * reproducible: turn N of a run with array length L always issues the same
@@ -9,7 +9,7 @@
  * so the model cannot lean on natural-language paraphrase.
  */
 
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 

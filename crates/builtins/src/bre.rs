@@ -221,7 +221,7 @@ pub(crate) fn bre_to_ere_with_bar(
 	let mut anchored = false;
 	// Whether the previous token was a repetition operator, for `stacked`.
 	let mut after_repeat = false;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, BreError> { match chars.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, BreError> { match chars.next() {
 		Some(c) => {
 		let mut token_start = result.len();
 		let was_repeat = after_repeat;
@@ -527,7 +527,7 @@ fn push_literal(result: &mut String, c: char, encoding: Encoding) -> usize {
 /// and anything but `n`, `n,`, `,m` or `n,m` (with `n <= m`) as invalid.
 fn push_bre_interval(result: &mut String, chars: &mut Peekable<Chars<'_>>) -> Result<(), BreError> {
 	let mut content = String::new();
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		match chars.next() {
 			None => return Some(std::ops::ControlFlow::Break(Err(BreError::UnmatchedBrace))),
 			Some('\\') if chars.peek() == Some(&'}') => {
@@ -641,7 +641,7 @@ fn push_bracket_expression(
 	let mut range_from = leading_close.then_some(']');
 	let mut from_at = members;
 	let mut any = leading_close;
-	let closed = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<bool>, BreError> {
+	let closed = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<bool>, BreError> {
 		let Some(c) = probe.next() else {
 			return Ok(std::ops::ControlFlow::Break(false));
 		};
@@ -682,7 +682,7 @@ fn push_bracket_expression(
 			let body_start = result.len();
 			result.push('[');
 			result.push(marker);
-			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, BreError> {
+			continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, BreError> {
 				let next = probe.next().ok_or(BreError::UnmatchedBracket)?;
 				if next == marker && probe.next_if_eq(&']').is_some() {
 					return Ok(std::ops::ControlFlow::Break(()));
@@ -819,13 +819,13 @@ fn upper(c: char, utf8: bool) -> char {
 /// `held` holds.
 fn push_ascii_members(result: &mut String, held: impl Fn(u8) -> bool) {
 	let mut c = 0u8;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(c.is_ascii()) {
 			return Some(());
 		}
 		if held(c) {
 			let first = c;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !((c + 1).is_ascii() && held(c + 1)) {
 					return Some(());
 				}
@@ -847,14 +847,14 @@ fn push_ascii_members(result: &mut String, held: impl Fn(u8) -> bool) {
 /// `^`, holds an equivalence class or a collating symbol.
 fn holds_collating_element(mut chars: Peekable<Chars<'_>>) -> bool {
 	chars.next_if_eq(&']');
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match chars.next() {
 		Some(c) => {
 		match c {
 			']' => return Some(std::ops::ControlFlow::Break(false)),
 			'[' if chars.next_if(|&marker| marker == '.' || marker == '=').is_some() => return Some(std::ops::ControlFlow::Break(true)),
 			'[' if chars.next_if_eq(&':').is_some() => {
 				// Past the class name, which `:]` closes.
-				omp_continuum::unfold(|| match chars.next() {
+				continuum_kernel::unfold(|| match chars.next() {
 					Some(c) => {
 					if c == ':' && chars.next_if_eq(&']').is_some() {
 						return Some(());
@@ -973,7 +973,7 @@ pub(crate) fn fold_dotless_i(pattern: Cow<'_, str>, fold: bool) -> Cow<'_, str> 
 	}
 	let mut written = String::with_capacity(pattern.len() + 8);
 	let mut chars = pattern.chars().peekable();
-	if let std::ops::ControlFlow::Break(()) = omp_continuum::unfold(|| match chars.next() {
+	if let std::ops::ControlFlow::Break(()) = continuum_kernel::unfold(|| match chars.next() {
 		Some(c) => {
 		match c {
 			'\\' => {
@@ -1021,7 +1021,7 @@ fn push_bracket_folding_dotless_i(written: &mut String, chars: &mut Peekable<Cha
 	}
 	// Whether the list holds one of `CASES_OF_I`, which then needs them all.
 	let mut holds_i = false;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match chars.next() {
 		Some(c) => {
 		let low = match c {
 			']' => {
@@ -1109,7 +1109,7 @@ pub(crate) fn ere_to_rust(
 	let mut group_starts = Vec::new();
 	let mut piece_start = 0usize;
 	let mut after_repeat = false;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, BreError> { match chars.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, BreError> { match chars.next() {
 		Some(c) => {
 		let token_start = result.len();
 		let was_repeat = std::mem::take(&mut after_repeat);
@@ -1232,7 +1232,7 @@ enum Brace {
 fn classify_brace(mut chars: Peekable<Chars<'_>>) -> Brace {
 	let number = |chars: &mut Peekable<Chars<'_>>| {
 		let mut value = None;
-		omp_continuum::unfold(|| match chars.peek().and_then(|c| c.to_digit(10)) {
+		continuum_kernel::unfold(|| match chars.peek().and_then(|c| c.to_digit(10)) {
 			Some(digit) => {
 			chars.next();
 			value = Some((value.unwrap_or(0) * 10 + digit).min(DUP_MAX + 1));
@@ -1289,7 +1289,7 @@ pub(crate) fn utf8_letter_classes(pattern: Cow<'_, str>, ignore_case: bool) -> C
 	let mut written = String::with_capacity(pattern.len() + 64);
 	let mut in_bracket = false;
 	let mut rest = &*pattern;
-	omp_continuum::unfold(|| match rest.chars().next() {
+	continuum_kernel::unfold(|| match rest.chars().next() {
 		Some(c) => {
 		let mut taken = c.len_utf8();
 		if c == '\\' {

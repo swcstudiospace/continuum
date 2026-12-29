@@ -1,38 +1,42 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Agent, AgentBusyError, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import * as registry from "@oh-my-pi/pi-coding-agent/collab/registry";
-import { MAX_REPLICATED_PAYLOAD_BYTES } from "@oh-my-pi/pi-coding-agent/collab/replication-shrink";
-import { KeybindingsManager, setKeybindings } from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { Agent, AgentBusyError, ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import * as registry from "@swcstudio/continuum-coding-agent/collab/registry";
+import { MAX_REPLICATED_PAYLOAD_BYTES } from "@swcstudio/continuum-coding-agent/collab/replication-shrink";
+import { KeybindingsManager, setKeybindings } from "@swcstudio/continuum-coding-agent/config/keybindings/keybindings";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import type {
 	Extension,
 	ExtensionContext,
 	ExtensionEvent,
 	PlanReviewRequestedEvent,
 	PlanReviewResolvedEvent,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { ExtensionRuntime } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import { resolveLocalUrlToPath } from "@oh-my-pi/pi-coding-agent/internal-urls";
-import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
-import type { SubmittedUserInput } from "@oh-my-pi/pi-coding-agent/modes/types";
-import type { HookSelectorSlider } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/hook-selector";
-import type { PlanReviewAnnotationState } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/plan-review-overlay";
-import { planSaveFileName } from "@oh-my-pi/pi-coding-agent/plan-mode/plan-autosave";
-import { cfgPlanAutosave, cfgPlanAutosaveDir } from "@oh-my-pi/pi-coding-agent/plan-mode/settings";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { convertToLlm, SILENT_ABORT_MARKER, USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { AUTO_THINKING } from "@oh-my-pi/pi-coding-agent/thinking/levels";
-import * as clipboard from "@oh-my-pi/pi-coding-agent/utils/clipboard";
-import { formatNumber, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import { ExtensionRuntime } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import { resolveLocalUrlToPath } from "@swcstudio/continuum-coding-agent/internal-urls";
+import { InteractiveMode } from "@swcstudio/continuum-coding-agent/modes/interactive-mode";
+import type { SubmittedUserInput } from "@swcstudio/continuum-coding-agent/modes/types";
+import type { HookSelectorSlider } from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/hook-selector";
+import type { PlanReviewAnnotationState } from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/plan-review-overlay";
+import { planSaveFileName } from "@swcstudio/continuum-coding-agent/plan-mode/plan-autosave";
+import { cfgPlanAutosave, cfgPlanAutosaveDir } from "@swcstudio/continuum-coding-agent/plan-mode/settings";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import {
+	convertToLlm,
+	SILENT_ABORT_MARKER,
+	USER_INTERRUPT_LABEL,
+} from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { AUTO_THINKING } from "@swcstudio/continuum-coding-agent/thinking/levels";
+import * as clipboard from "@swcstudio/continuum-coding-agent/utils/clipboard";
+import { formatNumber, TempDir } from "@swcstudio/continuum-utils";
 import { PlanReviewModel } from "../src/ui/overlays/panels/plan-review-model";
 import { initTheme } from "../src/ui/theme/service";
 import { installInMemoryRelay, uninstallInMemoryRelay } from "./collab/helpers/in-memory-relay";
@@ -1633,9 +1637,9 @@ describe("InteractiveMode plan review rendering", () => {
 		{ noTitle: undefined, expected: "Release notes cleanup" },
 		{ noTitle: "1", expected: undefined },
 	])(
-		"seeds the session name from the approved plan title only when titling is enabled (PI_NO_TITLE=$noTitle)",
+		"seeds the session name from the approved plan title only when titling is enabled (CONTINUUM_NO_TITLE=$noTitle)",
 		async ({ noTitle, expected }) => {
-			await withEnv({ PI_NO_TITLE: noTitle }, async () => {
+			await withEnv({ CONTINUUM_NO_TITLE: noTitle }, async () => {
 				await enterPlanMode();
 				pick("execute");
 				stubClear();
@@ -1669,7 +1673,7 @@ describe("InteractiveMode plan review rendering", () => {
 		if (blocked) {
 			expect(warning).toHaveBeenCalledWith(expect.stringContaining("Failed to autosave plan"));
 		} else {
-			const saved = path.join(tempDir.path(), ".omp", "plans", "AUTOSAVE_PLAN.md");
+			const saved = path.join(tempDir.path(), ".continuum", "plans", "AUTOSAVE_PLAN.md");
 			expect(await Bun.file(saved).text()).toBe("# Plan\n\nAutosave me.");
 		}
 	});

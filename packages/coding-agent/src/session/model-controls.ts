@@ -1,5 +1,11 @@
-import { type Agent, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Model, ProviderSessionState, ServiceTier, ServiceTierByFamily, ServiceTierFamily } from "@oh-my-pi/pi-ai";
+import { type Agent, ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type {
+	Model,
+	ProviderSessionState,
+	ServiceTier,
+	ServiceTierByFamily,
+	ServiceTierFamily,
+} from "@swcstudio/continuum-ai";
 import {
 	Effort,
 	anthropicForcesFastMode,
@@ -7,16 +13,16 @@ import {
 	resolveModelServiceTier,
 	serviceTierFamily,
 	shouldSendServiceTier,
-} from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-ai";
 import {
 	clearAnthropicFastModeFallback,
 	isAnthropicFastModeFallbackDisabled,
-} from "@oh-my-pi/pi-ai/providers/anthropic-state";
-import { isFireworksFastModelId } from "@oh-my-pi/pi-catalog/fireworks-model-id";
-import { THINKING_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
-import { getSupportedEfforts, minimumSupportedEffort } from "@oh-my-pi/pi-catalog/model-thinking";
-import { modelsAreEqual, routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
-import { logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/providers/anthropic-state";
+import { isFireworksFastModelId } from "@swcstudio/continuum-catalog/fireworks-model-id";
+import { THINKING_EFFORTS } from "@swcstudio/continuum-catalog/effort";
+import { getSupportedEfforts, minimumSupportedEffort } from "@swcstudio/continuum-catalog/model-thinking";
+import { modelsAreEqual, routedModelsAreEqual } from "@swcstudio/continuum-catalog/models";
+import { logger } from "@swcstudio/continuum-utils";
 import { classifyDifficulty } from "../auto-thinking/classifier";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { ModelRegistry } from "../config/model-registry";
@@ -70,7 +76,7 @@ import type { SessionManager } from "./session-manager";
 
 import { cfgDefaultThinkingLevel, cfgProvidersFireworksTier, cfgTiers } from "./settings";
 import { cfgDisabledProviders, cfgEnabledModels } from "../config/model-settings";
-import { each, eachAsync, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Role-model cycle in `roleOrder` for a session running `currentModel` whose

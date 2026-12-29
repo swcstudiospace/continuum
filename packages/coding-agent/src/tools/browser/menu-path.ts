@@ -7,7 +7,7 @@
  */
 
 /** Attribute `tab.act()` tags hidden menu items (`hN`) and the menu items revealing them (`tN`) with. */
-export const MENU_TAG_ATTRIBUTE = "data-omp-act";
+export const MENU_TAG_ATTRIBUTE = "data-continuum-act";
 
 /** Most hidden menu items one scan lists. */
 export const HIDDEN_MENU_ITEMS = 200;

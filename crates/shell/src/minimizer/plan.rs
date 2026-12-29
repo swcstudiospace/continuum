@@ -150,7 +150,7 @@ fn classify(program: &Program, src: &str) -> CommandPlan {
 fn classify_chain(items: &[ListItem<'_>], src: &str) -> Option<CommandPlan> {
 	let mut segments = Vec::new();
 
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(items),
 		|item| -> Option<std::ops::ControlFlow<_>> {
 			if is_async(item.sep()) {
@@ -161,7 +161,7 @@ fn classify_chain(items: &[ListItem<'_>], src: &str) -> Option<CommandPlan> {
 			let mut pipeline = item.and_or().first();
 			let mut rest = item.and_or().rest().peekable();
 
-			match omp_continuum::try_unfold(
+			match continuum_kernel::try_unfold(
 				|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 					let (command, program) = simple_segment(pipeline, src)?;
 

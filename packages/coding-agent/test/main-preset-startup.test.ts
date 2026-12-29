@@ -1,6 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 setDefaultTimeout(30_000);
 
@@ -13,7 +13,7 @@ const OPUS = "anthropic/claude-opus-4-5";
  * the session: the fixture's session factory records `options.model` and stops before any turn.
  */
 async function startupModel(args: string[]): Promise<string | undefined> {
-	using temp = TempDir.createSync("omp-preset-startup-");
+	using temp = TempDir.createSync("continuum-preset-startup-");
 	const script = `
 		import { parseArgs } from ${JSON.stringify(path.join(sourceDir, "cli/args.ts"))};
 		import { runRootCommand } from ${JSON.stringify(path.join(sourceDir, "main.ts"))};
@@ -56,8 +56,8 @@ async function startupModel(args: string[]): Promise<string | undefined> {
 			PATH: process.env.PATH,
 			HOME: home,
 			USERPROFILE: home,
-			PI_CODING_AGENT_DIR: path.join(home, ".omp", "agent"),
-			PI_TEST_RUNTIME: "1",
+			CONTINUUM_CODING_AGENT_DIR: path.join(home, ".continuum", "agent"),
+			CONTINUUM_TEST_RUNTIME: "1",
 			TMPDIR: process.env.TMPDIR,
 			TMP: process.env.TMP,
 			TEMP: process.env.TEMP,

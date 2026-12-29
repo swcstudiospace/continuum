@@ -8,12 +8,12 @@
  * SVG as an ```svg fence, which it draws in the palette it shows, so a chart
  * follows theme switches like the prose around it.
  */
-import { logger } from "@oh-my-pi/pi-utils";
-import { lexMarkdown, linkDefinitions, type Token, type Tokens } from "@oh-my-pi/pi-tui/text/markdown/lexer";
+import { logger } from "@swcstudio/continuum-utils";
+import { lexMarkdown, linkDefinitions, type Token, type Tokens } from "@swcstudio/continuum-tui/text/markdown/lexer";
 import { buildChart, type ChartPlan, planChart, shouldJudge, worthCharting } from "../../auto-graph/chart-plan";
 import { renderChartSvg } from "../../auto-graph/chart-svg";
 import { analyzeTable, type TableAnalysis } from "../../auto-graph/table-data";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * `smart`: a model refines the local guess where meaning decides (kind,
@@ -254,7 +254,7 @@ function drawChart(analysis: TableAnalysis, plan: ChartPlan, guessed = false): s
  * Chart `svg` as a Markdown ```svg fence, for Tern's `md` node. Its
  * figure tokens stay unresolved: the terminal draws the fence as a figure in
  * the palette it shows the prose in, so the chart cannot fall out of step with
- * the page when omp's own idea of the appearance does, and a theme switch
+ * the page when continuum's own idea of the appearance does, and a theme switch
  * recolors it without a resend.
  */
 export function chartFence(svg: string): string {

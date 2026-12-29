@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
-import * as agyBinary from "@oh-my-pi/pi-ai/providers/antigravity-cli/binary";
-import { AGY_OAUTH_CLIENT_ID } from "@oh-my-pi/pi-ai/providers/antigravity-cli/credentials";
-import { loginAntigravityCli } from "@oh-my-pi/pi-ai/registry/oauth/antigravity-cli";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import * as agyBinary from "@swcstudio/continuum-ai/providers/antigravity-cli/binary";
+import { AGY_OAUTH_CLIENT_ID } from "@swcstudio/continuum-ai/providers/antigravity-cli/credentials";
+import { loginAntigravityCli } from "@swcstudio/continuum-ai/registry/oauth/antigravity-cli";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -34,7 +34,7 @@ if (process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE) {
 `;
 
 it("returns the grant agy wrote to the isolated directory and removes that directory", async () => {
-	await using dir = await TempDir.create("@omp-agy-login-");
+	await using dir = await TempDir.create("@continuum-agy-login-");
 	const script = dir.join("agy.mjs");
 	await Bun.write(script, FAKE_AGY);
 	const windows = process.platform === "win32";

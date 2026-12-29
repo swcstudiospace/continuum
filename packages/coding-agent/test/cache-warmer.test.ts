@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, AssistantMessageEvent, SimpleStreamOptions, Usage } from "@oh-my-pi/pi-ai";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, AssistantMessageEvent, SimpleStreamOptions, Usage } from "@swcstudio/continuum-ai";
 import {
 	armClaudeCacheKeepalive,
 	resetClaudeCacheKeepaliveForTesting,
 	settleClaudeCacheKeepalive,
-} from "@oh-my-pi/pi-ai/providers/anthropic-cache-keepalive";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import type { Api, Model, ModelSpec } from "@oh-my-pi/pi-catalog/types";
+} from "@swcstudio/continuum-ai/providers/anthropic-cache-keepalive";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import type { Api, Model, ModelSpec } from "@swcstudio/continuum-catalog/types";
 import {
 	type CacheBridgeCompactor,
 	type CacheBridgeOutcome,
@@ -258,9 +258,9 @@ describe("cache warming scheduling math", () => {
 	});
 
 	test("reads the tier matching the request retention and the OAuth default", () => {
-		// PI_CACHE_RETENTION feeds the default tier; scrub it for the undefined-options assertions.
-		const savedRetention = process.env.PI_CACHE_RETENTION;
-		delete process.env.PI_CACHE_RETENTION;
+		// CONTINUUM_CACHE_RETENTION feeds the default tier; scrub it for the undefined-options assertions.
+		const savedRetention = process.env.CONTINUUM_CACHE_RETENTION;
+		delete process.env.CONTINUUM_CACHE_RETENTION;
 		try {
 			const model = makeModel();
 			expect(lifetimeOf(model, { cacheRetention: "short" })).toBe(300_000);
@@ -273,7 +273,7 @@ describe("cache warming scheduling math", () => {
 			expect(lifetimeOf({ ...model, promptCache: undefined }, undefined)).toBe(300_000);
 			expect(lifetimeOf(model, { cacheRetention: "none" })).toBeUndefined();
 		} finally {
-			if (savedRetention !== undefined) process.env.PI_CACHE_RETENTION = savedRetention;
+			if (savedRetention !== undefined) process.env.CONTINUUM_CACHE_RETENTION = savedRetention;
 		}
 	});
 
@@ -340,7 +340,7 @@ describe("cache warming scheduling math", () => {
 describe("cache warmer lifecycle", () => {
 	beforeEach(() => {
 		vi.useFakeTimers();
-		delete process.env.PI_CACHE_RETENTION;
+		delete process.env.CONTINUUM_CACHE_RETENTION;
 	});
 
 	afterEach(() => {
@@ -817,7 +817,7 @@ const BILLED: ReplayScript = { kind: "done", usage: makeUsage({ cacheRead: PROMP
 describe("cache warmer rent and buy-out", () => {
 	beforeEach(() => {
 		vi.useFakeTimers();
-		delete process.env.PI_CACHE_RETENTION;
+		delete process.env.CONTINUUM_CACHE_RETENTION;
 	});
 
 	afterEach(async () => {

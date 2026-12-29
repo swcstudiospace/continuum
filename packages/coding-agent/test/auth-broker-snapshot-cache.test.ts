@@ -8,19 +8,19 @@ import {
 	readAuthBrokerSnapshotCache,
 	type SnapshotResponse,
 	writeAuthBrokerSnapshotCache,
-} from "@oh-my-pi/pi-ai/auth-broker";
-import { AuthBrokerError } from "@oh-my-pi/pi-ai/error";
-import { discoverAuthStorage } from "@oh-my-pi/pi-coding-agent/sdk";
-import { removeWithRetries, setInteractiveHost } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/auth-broker";
+import { AuthBrokerError } from "@swcstudio/continuum-ai/error";
+import { discoverAuthStorage } from "@swcstudio/continuum-coding-agent/sdk";
+import { removeWithRetries, setInteractiveHost } from "@swcstudio/continuum-utils";
 import { flush } from "./helpers/fake-clock";
 import { rejectionOf } from "./helpers/rejection";
 import { saveEnv, startTestBroker } from "./helpers/t-coding-agen-41";
 
 const ENV_KEYS = [
-	"OMP_AUTH_BROKER_URL",
-	"OMP_AUTH_BROKER_TOKEN",
-	"OMP_AUTH_BROKER_SNAPSHOT_CACHE",
-	"OMP_AUTH_BROKER_SNAPSHOT_TTL_MS",
+	"CONTINUUM_AUTH_BROKER_URL",
+	"CONTINUUM_AUTH_BROKER_TOKEN",
+	"CONTINUUM_AUTH_BROKER_SNAPSHOT_CACHE",
+	"CONTINUUM_AUTH_BROKER_SNAPSHOT_TTL_MS",
 ] as const;
 const PROVIDER = "unit-auth-broker-cache";
 const TOKEN = "coding-agent-cache-token";
@@ -58,10 +58,10 @@ async function waitUntil(predicate: () => Promise<boolean>, timeoutMs = 2_000): 
 
 /** Points discovery at the broker `url`; a `cachePath` enables the encrypted snapshot cache with a 1h TTL. */
 function brokerEnv(url: string, cachePath?: string): void {
-	process.env.OMP_AUTH_BROKER_URL = url;
-	process.env.OMP_AUTH_BROKER_TOKEN = TOKEN;
-	if (cachePath) process.env.OMP_AUTH_BROKER_SNAPSHOT_CACHE = cachePath;
-	process.env.OMP_AUTH_BROKER_SNAPSHOT_TTL_MS = cachePath ? "3600000" : "0";
+	process.env.CONTINUUM_AUTH_BROKER_URL = url;
+	process.env.CONTINUUM_AUTH_BROKER_TOKEN = TOKEN;
+	if (cachePath) process.env.CONTINUUM_AUTH_BROKER_SNAPSHOT_CACHE = cachePath;
+	process.env.CONTINUUM_AUTH_BROKER_SNAPSHOT_TTL_MS = cachePath ? "3600000" : "0";
 }
 
 /** A live broker serving one API key for PROVIDER. */
@@ -208,7 +208,7 @@ describe("discoverAuthStorage auth-broker snapshot cache", () => {
 		{ interactive: true, requests: 1, notice: false },
 		{ interactive: false, requests: 2, notice: true },
 	])(
-		"retries only outside interactive omp (interactive: $interactive)",
+		"retries only outside interactive continuum (interactive: $interactive)",
 		async ({ interactive, requests, notice }) => {
 			let served = 0;
 			using server = Bun.serve({

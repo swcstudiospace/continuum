@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { resolveCliArgv } from "@oh-my-pi/pi-coding-agent/cli-commands";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { resolveCliArgv } from "@swcstudio/continuum-coding-agent/cli-commands";
 
 describe("resolveCliArgv", () => {
 	test.each([

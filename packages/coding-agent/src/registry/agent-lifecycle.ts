@@ -23,7 +23,7 @@
  */
 
 import * as fs from "node:fs/promises";
-import { isEnoent, logger, postmortem, untilAborted } from "@oh-my-pi/pi-utils";
+import { isEnoent, logger, postmortem, untilAborted } from "@swcstudio/continuum-utils";
 import type { AgentSessionHandle } from "../session/agent-session-handle";
 import type { AgentSessionDisposeOptions } from "../session/agent-session-types";
 import { trackLateCleanup } from "../utils/late-cleanup";
@@ -37,7 +37,7 @@ import {
 	type RegistryEvent,
 } from "./agent-registry";
 import { getAgentTombstonePath } from "./agent-tombstone";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** `wait` aborts at the lifecycle's teardown deadline: a revive still running then stops holding a subagent worker. */
 export type AgentReviver = (expected: AgentRef, wait?: AbortSignal) => Promise<AgentSessionHandle>;
@@ -828,7 +828,7 @@ export class AgentLifecycleManager implements AgentLifecycleApi {
 		const ids = [...new Set([...this.#adopted.keys(), ...this.#parks.keys()])];
 		// A turn still running (a revived or woken agent) is cut off by this
 		// teardown, not stopped: its session records a process exit, so
-		// `omp --restore` goes on with it.
+		// `continuum --restore` goes on with it.
 		const cutOff: AgentReleaseOptions = { dispose: { reason: postmortem.Reason.EXIT } };
 		// Several disposes (two hosts closing at once): the holds go at the latest deadline any of
 		// them asked for, when that dispose's own deadline fires. The waits below end on the same

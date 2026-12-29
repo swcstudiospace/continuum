@@ -1,4 +1,4 @@
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const ALIBABA_TOKEN_PLAN_COOKIE_COPY_GUIDANCE =
 	"Use Copy as cURL in DevTools and extract only the complete Cookie value (the -b argument or cookie: header), or use Raw request headers if available. Do not copy the truncated preview.";

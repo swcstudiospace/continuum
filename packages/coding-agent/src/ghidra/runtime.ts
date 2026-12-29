@@ -7,7 +7,7 @@ import { envPassthroughKey, resolveExplicitPythonRuntime, settingsPythonEnv } fr
 import type { ToolSession } from "../tools";
 import { ensureGhidraInstall, ensureJdk, ensurePyGhidraVenv } from "./install";
 import { cfgGhidraInstallDir, cfgGhidraPython } from "./settings";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 interface GhidraInstallation {
 	javaHome: string;

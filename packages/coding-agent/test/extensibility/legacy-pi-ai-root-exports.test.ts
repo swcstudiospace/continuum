@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import type { Api, FetchImpl, ModelSpec } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
+import type { Api, FetchImpl, ModelSpec } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
 import {
 	anthropicMessagesApi,
 	collapseSystemMessages,
@@ -27,11 +27,11 @@ import {
 	streamSimpleOpenAIResponses,
 	toToolDeclaration,
 	withoutInitialSystemMessage,
-} from "@oh-my-pi/pi-coding-agent/extensibility/legacy-pi-ai-shim";
+} from "@swcstudio/continuum-coding-agent/extensibility/legacy-pi-ai-shim";
 
 import { assistant } from "../helpers/t-coding-agen-1";
 
-// Issue #6859: pi extensions import helpers from the legacy pi-ai root that omp's barrel no longer
+// Issue #6859: pi extensions import helpers from the legacy pi-ai root that continuum's barrel no longer
 // forwards (`isContextOverflow` moved to pi-ai/error, JSON repair to pi-utils).
 const errorTurn = (errorMessage: string) => assistant("", { stopReason: "error", errorMessage });
 
@@ -125,7 +125,7 @@ describe("legacy pi-ai shim root exports", () => {
 	});
 });
 
-// Upstream pi-ai 1.x root exports the transcript-replay module omp never had (consumer: pi-optchat);
+// Upstream pi-ai 1.x root exports the transcript-replay module continuum never had (consumer: pi-optchat);
 // replay, section patching, tool-state deltas, and addition anchoring must match upstream exactly.
 describe("legacy pi-ai shim transcript replay exports", () => {
 	it("contentText and getSystemMessageText match upstream pi-ai's text helpers", () => {

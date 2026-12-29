@@ -5,9 +5,9 @@
  * working directory.
  */
 import { describe, expect, it } from "bun:test";
-import type { StatusLineSettings } from "@oh-my-pi/pi-coding-agent/modes/view-model/status-line/types";
-import { effectiveStatusSettings, segmentView } from "@oh-my-pi/pi-coding-agent/ui/status/segments";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+import type { StatusLineSettings } from "@swcstudio/continuum-coding-agent/modes/view-model/status-line/types";
+import { effectiveStatusSettings, segmentView } from "@swcstudio/continuum-coding-agent/ui/status/segments";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
 import { segmentText, statusFacts, statusText } from "./helpers/session-status-line";
 import { useInMemorySettings } from "./helpers/ucodingagen13";
 
@@ -39,7 +39,7 @@ describe("status line segments under pressure", () => {
 	});
 
 	it("truncates the path with an ellipsis, narrowing monotonically down to a visible stub", () => {
-		const cwd = "/home/user/omp-overflow-very-long-directory-name-for-testing-abcdef/nested/leaf";
+		const cwd = "/home/user/continuum-overflow-very-long-directory-name-for-testing-abcdef/nested/leaf";
 		const pathText = (maxLength: number) =>
 			segmentText("path", statusFacts({ cwd, home: "/home/user" }), {
 				preset: "custom",

@@ -1,25 +1,25 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { YAML } from "bun";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { readSeenDefaults } from "@oh-my-pi/pi-coding-agent/modes/default-changes";
-import { cfgSteeringTarget } from "@oh-my-pi/pi-coding-agent/modes/settings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { readSeenDefaults } from "@swcstudio/continuum-coding-agent/modes/default-changes";
+import { cfgSteeringTarget } from "@swcstudio/continuum-coding-agent/modes/settings";
 import {
 	type CfgAppliedChange,
 	type CfgChangeRequest,
 	CfgProtocolHandler,
 	setCfgApprovalHost,
-} from "@oh-my-pi/pi-coding-agent/internal-urls/cfg-protocol";
-import { parseInternalUrl } from "@oh-my-pi/pi-coding-agent/internal-urls/parse";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+} from "@swcstudio/continuum-coding-agent/internal-urls/cfg-protocol";
+import { parseInternalUrl } from "@swcstudio/continuum-coding-agent/internal-urls/parse";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
 
-import { cfgAdvisorEnabled, cfgAdvisorSyncBacklog } from "@oh-my-pi/pi-coding-agent/advisor/settings";
-import { cfgEditFuzzyMatch } from "@oh-my-pi/pi-coding-agent/edit/settings";
-import { cfgBashPatterns } from "@oh-my-pi/pi-coding-agent/exec/settings";
-import { cfgModelRoles } from "@oh-my-pi/pi-coding-agent/config/model-settings";
-import { cfgSearxngEndpoint } from "@oh-my-pi/pi-coding-agent/web/settings";
-import type { InternalWriteResult } from "@oh-my-pi/pi-coding-agent/internal-urls/types";
+import { cfgAdvisorEnabled, cfgAdvisorSyncBacklog } from "@swcstudio/continuum-coding-agent/advisor/settings";
+import { cfgEditFuzzyMatch } from "@swcstudio/continuum-coding-agent/edit/settings";
+import { cfgBashPatterns } from "@swcstudio/continuum-coding-agent/exec/settings";
+import { cfgModelRoles } from "@swcstudio/continuum-coding-agent/config/model-settings";
+import { cfgSearxngEndpoint } from "@swcstudio/continuum-coding-agent/web/settings";
+import type { InternalWriteResult } from "@swcstudio/continuum-coding-agent/internal-urls/types";
 
 function sessionWith(settings: Settings, caller: Partial<ToolSession> = {}): ToolSession {
 	return { settings, hasUI: true, settingsApproval: true, taskDepth: 0, ...caller } as unknown as ToolSession;
@@ -155,16 +155,16 @@ describe("CfgProtocolHandler", () => {
 	it("refuses a session change an environment variable overrides without asking the user", async () => {
 		const settings = Settings.isolated();
 		const asked = captureApproval(Settings.isolated());
-		const previous = Bun.env.PI_EDIT_FUZZY;
-		Bun.env.PI_EDIT_FUZZY = "1";
+		const previous = Bun.env.CONTINUUM_EDIT_FUZZY;
+		Bun.env.CONTINUUM_EDIT_FUZZY = "1";
 		try {
-			await expect(write("cfg://edit/fuzzyMatch", "false", settings)).rejects.toThrow("PI_EDIT_FUZZY");
+			await expect(write("cfg://edit/fuzzyMatch", "false", settings)).rejects.toThrow("CONTINUUM_EDIT_FUZZY");
 			expect(asked).toEqual([]);
 			expect(cfgEditFuzzyMatch.provenance(settings)).toBe("env");
 			expect(cfgEditFuzzyMatch.get(settings)).toBe(true);
 		} finally {
-			if (previous === undefined) delete Bun.env.PI_EDIT_FUZZY;
-			else Bun.env.PI_EDIT_FUZZY = previous;
+			if (previous === undefined) delete Bun.env.CONTINUUM_EDIT_FUZZY;
+			else Bun.env.CONTINUUM_EDIT_FUZZY = previous;
 		}
 	});
 
@@ -236,15 +236,15 @@ describe("CfgProtocolHandler", () => {
 	});
 
 	it("reports a saved bash.patterns list as applied under project rules that prepend to it", async () => {
-		await using dir = TempDir.createSync("omp-cfg-merged-list-");
+		await using dir = TempDir.createSync("continuum-cfg-merged-list-");
 		const agentDir = path.join(dir.path(), "agent");
 		const projectDir = path.join(dir.path(), "project");
 		const resetDir = path.join(dir.path(), "reset");
 		await Bun.write(
-			path.join(projectDir, ".omp", "config.yml"),
+			path.join(projectDir, ".continuum", "config.yml"),
 			YAML.stringify({ bash: { patterns: [{ match: "make *", approval: "allow" }] } }),
 		);
-		await Bun.write(path.join(resetDir, ".omp", "config.yml"), YAML.stringify({ bash: { patterns: [] } }));
+		await Bun.write(path.join(resetDir, ".continuum", "config.yml"), YAML.stringify({ bash: { patterns: [] } }));
 		const asked: CfgChangeRequest[] = [];
 		const approveAll = (settings: Settings) => captureApproval(settings, "once", asked);
 

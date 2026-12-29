@@ -4,11 +4,11 @@
  * must not start a turn the assignment never reaches (#17587).
  */
 import { expect, it, vi } from "bun:test";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import type { ExtensionFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { AgentRegistry, MAIN_AGENT_ID } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { runSubprocess } from "@oh-my-pi/pi-coding-agent/task/executor";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import type { ExtensionFactory } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import { AgentRegistry, MAIN_AGENT_ID } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { runSubprocess } from "@swcstudio/continuum-coding-agent/task/executor";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { localSession } from "../helpers/local-session";
 import { quietWorkerSettings, useMockWorkspace } from "../helpers/Ucodingagen10";
@@ -17,7 +17,7 @@ const AGENT_ID = "EarlyIrc";
 const IRC_BODY = "which files do you own?";
 const ASSIGNMENT = "Target: src/gate.ts. Change: add the ownership gate.";
 const MOCK_API_SOURCE = "test/subagent-irc-before-assignment";
-const workspace = useMockWorkspace("omp-irc-before-assignment-", MOCK_API_SOURCE);
+const workspace = useMockWorkspace("continuum-irc-before-assignment-", MOCK_API_SOURCE);
 
 it.each([
 	{ label: "the parent", from: MAIN_AGENT_ID, ownTurn: false },

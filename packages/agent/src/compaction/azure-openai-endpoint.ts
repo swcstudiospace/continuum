@@ -1,5 +1,5 @@
-import type { Model } from "@oh-my-pi/pi-ai";
-import { $env } from "@oh-my-pi/pi-utils";
+import type { Model } from "@swcstudio/continuum-ai";
+import { $env } from "@swcstudio/continuum-utils";
 
 const DEFAULT_AZURE_API_VERSION = "v1";
 

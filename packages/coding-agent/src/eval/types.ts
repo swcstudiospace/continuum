@@ -1,7 +1,7 @@
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { ImageContent } from "@swcstudio/continuum-ai";
 import type { EvalLanguage, EvalStatusEvent, EvalView } from "../tools/details/eval";
-import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { isRecord } from "@swcstudio/continuum-utils/type-guards";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Kernel-defined tool metadata exposed to task subagents. */
 export interface EvalToolDescriptor {

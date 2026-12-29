@@ -1,6 +1,6 @@
 /**
  * One scope-benchmark run: copy a task's fixture into a fresh temp workspace, drive an
- * in-process omp session (default tools, no user skills/rules/context files/extensions) on
+ * in-process continuum session (default tools, no user skills/rules/context files/extensions) on
  * the task prompt, then measure where the wall time went and verify the outcome.
  */
 import * as fs from "node:fs/promises";
@@ -11,11 +11,11 @@ import {
 	createAgentSession,
 	SessionManager,
 	type SessionStats,
-} from "@oh-my-pi/pi-coding-agent";
-import { each, eachAsync, forAwait } from "@oh-my-pi/pi-continuum/unfold";
-import type { ConfiguredThinkingLevel } from "@oh-my-pi/pi-coding-agent/utils/render-utils";
-import { isEnoent, logger, TempDir } from "@oh-my-pi/pi-utils";
-import type { SharedInfra } from "@oh-my-pi/typescript-edit-benchmark/in-process-client";
+} from "@swcstudio/continuum-coding-agent";
+import { each, eachAsync, forAwait } from "@swcstudio/continuum-kernel/unfold";
+import type { ConfiguredThinkingLevel } from "@swcstudio/continuum-coding-agent/utils/render-utils";
+import { isEnoent, logger, TempDir } from "@swcstudio/continuum-utils";
+import type { SharedInfra } from "@swcstudio/continuum-typescript-edit-benchmark/in-process-client";
 import { analyzeCalls, type ToolCallRecord, verifies } from "./checks";
 import type { ScopeRun } from "./result";
 import type { ScopeTask, VerifySpec } from "./tasks";
@@ -43,7 +43,7 @@ const SCOPE_FAILURE = "changed outside scope: ";
 const NO_CHECK_FAILURE = "ran no check";
 const VERIFY_TIMEOUT_MS = 120_000;
 /** Tool installs and harness state, not the agent's edits. */
-const IGNORED_DIRS = ["node_modules/", ".git/", ".omp/"];
+const IGNORED_DIRS = ["node_modules/", ".git/", ".continuum/"];
 
 /** Content hash per workspace-relative file. */
 async function snapshot(root: string): Promise<Map<string, number | bigint>> {

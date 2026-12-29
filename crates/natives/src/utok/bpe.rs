@@ -100,7 +100,7 @@ fn pack(key: &[u8]) -> Option<ShortKey> {
 /// Per-thread memo of merge-loop counts for 2..=15-byte pieces: the dynamic
 /// piece cache of [toks](https://github.com/actual-computer/toks)
 /// (`docs/kernels.md` §6). Pieces the vocabulary misses were 6-22% of the
-/// pieces of English prose, omp's TypeScript and its Markdown docs, and
+/// pieces of English prose, continuum's TypeScript and its Markdown docs, and
 /// 64-84% of them repeated within the same text; a hit costs one probe
 /// where the merge run costs a rank lookup per pair and per merge.
 ///
@@ -349,7 +349,7 @@ impl RankTable {
 			}
 		};
 
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if min_rank.0 == u32::MAX {
 				return Some(());
 			}
@@ -408,7 +408,7 @@ impl RankTable {
 			rank_of(&piece[s..next[successor]])
 		};
 
-		omp_continuum::unfold(|| match heap.pop() {
+		continuum_kernel::unfold(|| match heap.pop() {
 			Some(Reverse((pair, s))) => {
 				if rank[s] != pair {
 					return None;
@@ -435,7 +435,7 @@ impl RankTable {
 			_ => Some(()),
 		});
 		let mut s = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if s >= len {
 				return Some(());
 			}
@@ -449,7 +449,7 @@ impl RankTable {
 fn read_token<'a>(p: &mut &'a [u8]) -> &'a [u8] {
 	let mut len = 0usize;
 	let mut shift = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let &b = p.split_off_first().unwrap();
 		len |= ((b & 0x7f) as usize) << shift;
 		if b < 0x80 {
@@ -564,7 +564,7 @@ pub(crate) fn piece_bytes<'a, U: Unit>(piece: &'a [U], buf: &'a mut Vec<u8>) -> 
 	buf.clear();
 	buf.reserve(piece.len());
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= piece.len() {
 			return Some(());
 		}

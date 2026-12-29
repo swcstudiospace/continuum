@@ -1,22 +1,22 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
-import type { Context, Model, ProviderSessionState, SimpleStreamOptions } from "@oh-my-pi/pi-ai";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { buildTransformedCodexRequestBody } from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
-import { buildParams as buildResponsesParams } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import * as sdk from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import * as settingsStream from "@oh-my-pi/pi-coding-agent/session/settings-stream-fn";
-import type { TaskTool } from "@oh-my-pi/pi-coding-agent/task";
-import * as discovery from "@oh-my-pi/pi-coding-agent/task/discovery";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { Context, Model, ProviderSessionState, SimpleStreamOptions } from "@swcstudio/continuum-ai";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { buildTransformedCodexRequestBody } from "@swcstudio/continuum-ai/providers/openai-codex-responses";
+import { buildParams as buildResponsesParams } from "@swcstudio/continuum-ai/providers/openai-responses";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import * as sdk from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import * as settingsStream from "@swcstudio/continuum-coding-agent/session/settings-stream-fn";
+import type { TaskTool } from "@swcstudio/continuum-coding-agent/task";
+import * as discovery from "@swcstudio/continuum-coding-agent/task/discovery";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { localSession } from "../helpers/local-session";
 
 interface RecordedRequest {
@@ -86,7 +86,7 @@ describe("task sibling prompt-cache routing", () => {
 	 * yield; all others answer with text.
 	 */
 	async function createHarness(options: { keys: string[]; online?: [string, string]; agentModel?: string }) {
-		const directory = TempDir.createSync("omp-task-cache-");
+		const directory = TempDir.createSync("continuum-task-cache-");
 		vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Network is disabled in this test"));
 		const authStorage = await AuthStorage.create(directory.join("auth.db"));
 		cleanups.push(() => directory.remove().catch(() => {}));

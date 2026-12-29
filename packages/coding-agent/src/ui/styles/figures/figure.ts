@@ -1,28 +1,28 @@
 /**
  * Figures.
  *
- * - `image` `omp.figure` (an SVG figure, a fenced SVG): the raster, at most
+ * - `image` `continuum.figure` (an SVG figure, a fenced SVG): the raster, at most
  *   two cells short of the width; its `[Image: …]` label where it cannot be
  *   drawn.
- * - `image` `omp.figure.svg` (an SVG fence inside a reply): the raster, else
+ * - `image` `continuum.figure.svg` (an SVG fence inside a reply): the raster, else
  *   the fence's code as the reply's Markdown draws it.
- * - `image` `omp.figure.chart`: a table's chart under a blank row (inside a
+ * - `image` `continuum.figure.chart`: a table's chart under a blank row (inside a
  *   reply: no blank row, and nothing where images cannot be drawn).
- * - `md` `omp.figure.code`: a fence's Markdown with the standard inset.
- * - `text` `omp.figure.pending`: `Drawing SVG…`, one cell in.
- * - `image`/`web` `omp.embed`: the picture (a frame's captured still), else
+ * - `md` `continuum.figure.code`: a fence's Markdown with the standard inset.
+ * - `text` `continuum.figure.pending`: `Drawing SVG…`, one cell in.
+ * - `image`/`web` `continuum.embed`: the picture (a frame's captured still), else
  *   ` ▣ <name>` dim, with why it is not shown where images can be drawn.
- * - `col` `omp.figures` (a reply with figures): its runs set off by blank
+ * - `col` `continuum.figures` (a reply with figures): its runs set off by blank
  *   rows, prose Markdown with the standard inset.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { paintImage, paintPicture } from "@oh-my-pi/pi-tui/term/painters/image";
-import { stack, styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { renderMarkdownFrame } from "@oh-my-pi/pi-tui/text/markdown/index";
-import { truncate } from "@oh-my-pi/pi-tui/text/width";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { paintImage, paintPicture } from "@swcstudio/continuum-tui/term/painters/image";
+import { stack, styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import { renderMarkdownFrame } from "@swcstudio/continuum-tui/text/markdown/index";
+import { truncate } from "@swcstudio/continuum-tui/text/width";
+import type { TspSpan } from "@swcstudio/continuum-wire";
+import { sanitizeText } from "@swcstudio/continuum-utils";
 import { terminalPaddingX } from "../terminal-padding";
 import type { EmbedTerm } from "../../transcript/figures/embed";
 import type { FigureTerm } from "../../transcript/figures/svg-figure";
@@ -57,26 +57,26 @@ function drawable(node: UiNode, cx: PaintContext): boolean {
 	return cx.images !== undefined && propsOf<{ blob: string }>(node).blob !== undefined;
 }
 
-defineRolePainter("image", "omp.figure", (node, cx) => paintImage(node, figureRoom(cx)));
+defineRolePainter("image", "continuum.figure", (node, cx) => paintImage(node, figureRoom(cx)));
 
-defineRolePainter("image", "omp.figure.svg", (node, cx): Block => {
+defineRolePainter("image", "continuum.figure.svg", (node, cx): Block => {
 	if (drawable(node, cx)) return paintImage(node, figureRoom(cx));
 	const code = termOf<FigureTerm>(node).code;
 	return code ? { rows: paddedMarkdown(cx, code) } : EMPTY_BLOCK;
 });
 
-defineRolePainter("image", "omp.figure.chart", (node, cx): Block => {
+defineRolePainter("image", "continuum.figure.chart", (node, cx): Block => {
 	const inline = termOf<ChartTerm>(node).inline === true;
 	if (inline) return drawable(node, cx) ? paintImage(node, figureRoom(cx)) : EMPTY_BLOCK;
 	return { rows: ["", ...paintImage(node, figureRoom(cx)).rows] };
 });
 
-defineRolePainter("md", "omp.figure.code", (node, cx) => {
+defineRolePainter("md", "continuum.figure.code", (node, cx) => {
 	const text = propsOf<{ text: string }>(node).text ?? "";
 	return text.trim() ? { rows: paddedMarkdown(cx, text) } : EMPTY_BLOCK;
 });
 
-defineRolePainter("text", "omp.figure.pending", (node, cx) => {
+defineRolePainter("text", "continuum.figure.pending", (node, cx) => {
 	const spans = propsOf<{ spans: readonly TspSpan[] }>(node).spans ?? [];
 	return { rows: [truncate(` ${styledText(cx.theme, spans)}`, cx.width)] };
 });
@@ -112,11 +112,11 @@ export function paintEmbed(node: UiNode, cx: PaintContext): Block {
 	return { rows: [` ${linked}`] };
 }
 
-defineRolePainter("image", "omp.embed", paintEmbed);
-defineRolePainter("web", "omp.embed", paintEmbed);
-defineRolePainter("text", "omp.embed", paintEmbed);
+defineRolePainter("image", "continuum.embed", paintEmbed);
+defineRolePainter("web", "continuum.embed", paintEmbed);
+defineRolePainter("text", "continuum.embed", paintEmbed);
 
-defineRolePainter("col", "omp.figures", (node, cx) => {
+defineRolePainter("col", "continuum.figures", (node, cx) => {
 	const paddingX = terminalPaddingX();
 	const pad = " ".repeat(paddingX);
 	const blocks = node.children().map((child): Block => {

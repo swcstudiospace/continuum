@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type AgentMessage, Tokenizer } from "@oh-my-pi/pi-agent-core";
+import { type AgentMessage, Tokenizer } from "@swcstudio/continuum-agent-core";
 import {
 	applyShakeRegion,
 	collectShakeRegions,
@@ -7,8 +7,8 @@ import {
 	invalidateMessageCache,
 	isEstimateCacheable,
 	pruneToolOutputs,
-} from "@oh-my-pi/pi-agent-core/compaction";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-agent-core/compaction";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
 import { createAssistantMessage } from "./helpers";
 import { messageEntry, toolResult, usage } from "./helpers/uagent2";
 

@@ -235,7 +235,7 @@ mod sys {
 			let mut in_ptr = input.as_ptr() as *mut c_char;
 			let mut in_left = input.len();
 			let mut done = 0usize;
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 				if !(in_left > 0) {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}
@@ -262,7 +262,7 @@ mod sys {
 				return value;
 			}
 			// Flush any shift state.
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				let mut out_ptr = out[done..].as_mut_ptr() as *mut c_char;
 				let mut out_left = out.len() - done;
 				// SAFETY: a null input flushes; the output range is the unused tail of `out`.

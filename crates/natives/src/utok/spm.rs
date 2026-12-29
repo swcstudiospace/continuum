@@ -147,7 +147,7 @@ impl Spm {
 		(0..end - 1).for_each(|left| {
 			offer(symbols, agenda, left);
 		});
-		omp_continuum::unfold(|| match agenda.pop() {
+		continuum_kernel::unfold(|| match agenda.pop() {
 			Some(Reverse((_, left, stop))) => {
 				let right = symbols[left].next;
 				if right == end || symbols[symbols[right].next].start != stop {
@@ -165,7 +165,7 @@ impl Spm {
 		});
 
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= end {
 				return Some(());
 			}

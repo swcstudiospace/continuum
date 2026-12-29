@@ -1,9 +1,9 @@
 /**
- * `omp auth-broker` — manage the omp credential vault.
+ * `continuum auth-broker` — manage the continuum credential vault.
  */
 
-import { CLI_NAME } from "@oh-my-pi/pi-utils";
-import { Args, Command, Flags, renderCommandHelp } from "@oh-my-pi/pi-utils/cli";
+import { CLI_NAME } from "@swcstudio/continuum-utils";
+import { Args, Command, Flags, renderCommandHelp } from "@swcstudio/continuum-utils/cli";
 import {
 	AUTH_BROKER_ACTIONS,
 	type AuthBrokerAction,

@@ -133,7 +133,7 @@ impl Journal {
 
 	fn release_all(&mut self) -> CoreResult<()> {
 		let mut failure = None;
-		omp_continuum::unfold(|| match self.held.last() {
+		continuum_kernel::unfold(|| match self.held.last() {
 			Some(&r) => {
 				let result = control::cleanup(|| {
 					self
@@ -232,11 +232,11 @@ impl Armed {
 		// or an accessibility provider. Serialize transitions, never duplicate
 		// them.
 		thread::Builder::new()
-			.name("omp-window-gesture".into())
+			.name("continuum-window-gesture".into())
 			.spawn(move || {
 				let (lock, wake) = &*watch;
 				let mut hold = lock.lock();
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if hold.check(Instant::now()).is_err() {
 						return Some(());
 					}
@@ -528,8 +528,9 @@ impl Worker {
 					}
 					let mut hit = ax.element_at(at.0, at.1)?;
 					let mut matched = false;
-					let _ =
-						omp_continuum::try_each(0..64, |_| -> CoreResult<std::ops::ControlFlow<()>> {
+					let _ = continuum_kernel::try_each(
+						0..64,
+						|_| -> CoreResult<std::ops::ControlFlow<()>> {
 							let Some(node) = hit.take() else {
 								return Ok(std::ops::ControlFlow::Break(()));
 							};
@@ -539,7 +540,8 @@ impl Worker {
 							}
 							hit = ax.parent(&node)?;
 							Ok(std::ops::ControlFlow::Continue(()))
-						})?;
+						},
+					)?;
 					if !matched {
 						return Err(DesktopError::invalid_target(
 							"observed element is not at the gesture anchor; unsent",

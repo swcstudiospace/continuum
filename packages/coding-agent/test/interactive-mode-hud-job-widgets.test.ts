@@ -1,11 +1,11 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AsyncJobSnapshot } from "@oh-my-pi/pi-coding-agent/session/agent-session-types";
-import type { JobWidgetEntry, JobWidgetView } from "@oh-my-pi/pi-coding-agent/tools/details/job-widget";
-import { createRoot, resolveChildren } from "@oh-my-pi/pi-tui";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { AsyncJobSnapshot } from "@swcstudio/continuum-coding-agent/session/agent-session-types";
+import type { JobWidgetEntry, JobWidgetView } from "@swcstudio/continuum-coding-agent/tools/details/job-widget";
+import { createRoot, resolveChildren } from "@swcstudio/continuum-tui";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { describeTree } from "@swcstudio/continuum-tui/testing/corpus";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { HudPills, type HudPillsModel } from "../src/ui/dock";
 import { useModeHarness } from "./helpers/tcodingagen19";
 
@@ -77,7 +77,7 @@ describe("InteractiveMode HUD pills", () => {
 	const jobsSegment = (): Described | undefined => {
 		h.mode.applyPinnedAgentsSetting();
 		return nodes(describePills(h.mode.hud.pills)).find(
-			node => node.key === "jobs" && prop(node, "role") === "omp.hud.seg",
+			node => node.key === "jobs" && prop(node, "role") === "continuum.hud.seg",
 		);
 	};
 
@@ -89,7 +89,7 @@ describe("InteractiveMode HUD pills", () => {
 		]);
 
 		const segment = jobsSegment()!;
-		const glance = nodes(segment).find(node => prop(node, "role") === "omp.hud.glance");
+		const glance = nodes(segment).find(node => prop(node, "role") === "continuum.hud.glance");
 		expect(prop(glance, "spans")).toEqual([
 			{ t: "186 tok/s", s: "num strong" },
 			{ t: " ▲ 15%", s: "success" },
@@ -101,9 +101,9 @@ describe("InteractiveMode HUD pills", () => {
 			"2 jobs running  /jobs\nbg_1  eval · per model — trials 7/9 trials\nbg_2  loadtest · decode — decode 186 tok/s ▲ 15%",
 		);
 		const card = prop(segment, "hovercard") as Described;
-		expect(card).toMatchObject({ k: "col", p: { role: "omp.jobs.hovercard" } });
-		expect(card.c?.map(child => prop(child, "role"))).toEqual(["omp.job.tiles"]);
-		expect(card.c?.[0]?.c?.map(child => prop(child, "role"))).toEqual(["omp.job.tile", "omp.job.tile"]);
+		expect(card).toMatchObject({ k: "col", p: { role: "continuum.jobs.hovercard" } });
+		expect(card.c?.map(child => prop(child, "role"))).toEqual(["continuum.job.tiles"]);
+		expect(card.c?.[0]?.c?.map(child => prop(child, "role"))).toEqual(["continuum.job.tile", "continuum.job.tile"]);
 	});
 
 	// A refresh recomputes the view from the wall clock (rate decay) even when no data moved:
@@ -119,7 +119,7 @@ describe("InteractiveMode HUD pills", () => {
 		entries = [{ id: "bg_1", type: "bash", view: { ...decode, headline: { text: "171 tok/s" } } }];
 
 		const next = jobsSegment()!;
-		const glance = nodes(next).find(node => prop(node, "role") === "omp.hud.glance");
+		const glance = nodes(next).find(node => prop(node, "role") === "continuum.hud.glance");
 		expect(prop(glance, "spans")).toEqual([{ t: "171 tok/s", s: "num strong" }]);
 		expect(prop(next, "title")).toBe("1 job running  /jobs\nbg_1  loadtest · decode — 171 tok/s");
 	});
@@ -162,7 +162,7 @@ describe("InteractiveMode HUD pills", () => {
 		const agentsSegment = (): Described | undefined => {
 			h.mode.syncRunningSubagentBadge();
 			return nodes(describePills(h.mode.hud.pills)).find(
-				node => node.key === "agents" && prop(node, "role") === "omp.hud.seg",
+				node => node.key === "agents" && prop(node, "role") === "continuum.hud.seg",
 			);
 		};
 		try {

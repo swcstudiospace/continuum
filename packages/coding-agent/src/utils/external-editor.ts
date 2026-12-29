@@ -4,8 +4,8 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { $env, $which, errorMessage, isEnoent, logger, Snowflake } from "@oh-my-pi/pi-utils";
-import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { $env, $which, errorMessage, isEnoent, logger, Snowflake } from "@swcstudio/continuum-utils";
+import { BREAK, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Returns the user's preferred editor command, or a platform default.
@@ -80,7 +80,7 @@ export async function openInEditor(
 	options?: OpenInEditorOptions,
 ): Promise<string | null> {
 	const ext = options?.extension ?? ".md";
-	const tmpFile = path.join(os.tmpdir(), `omp-editor-${Snowflake.next()}${ext}`);
+	const tmpFile = path.join(os.tmpdir(), `continuum-editor-${Snowflake.next()}${ext}`);
 
 	try {
 		await Bun.write(tmpFile, content);
@@ -103,10 +103,10 @@ export async function openInEditor(
 }
 
 /**
- * Opens `content` in `editorCmd` (one that runs beside omp, like {@link getTernEditorCommand}'s) and hands
+ * Opens `content` in `editorCmd` (one that runs beside continuum, like {@link getTernEditorCommand}'s) and hands
  * `onSave` the text each time the file is saved while the editor is open, and once more as it exits when that
  * text is new; resolves when the editor exits. A trailing newline the editor adds is trimmed. The editor
- * shares no stdio with omp (the TUI stays up); a failed one is logged with what it printed.
+ * shares no stdio with continuum (the TUI stays up); a failed one is logged with what it printed.
  */
 export async function editInEditorLive(
 	editorCmd: string,
@@ -115,7 +115,7 @@ export async function editInEditorLive(
 	options?: Pick<OpenInEditorOptions, "extension">,
 ): Promise<void> {
 	// A directory of its own: editors that save by replacing the file still land in what is watched.
-	const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "omp-editor-"));
+	const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "continuum-editor-"));
 	const name = `edit${options?.extension ?? ".md"}`;
 	const file = path.join(dir, name);
 	// Compared as the reads are: an untouched paste ending in a newline is no edit.

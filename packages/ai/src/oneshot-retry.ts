@@ -6,7 +6,7 @@ import {
 	getRetryAfterMsFromHeaders,
 	type HeadersLike,
 } from "./utils/retry-after";
-import { type Returned, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Transient-failure retry for **oneshot** (non-agent-loop) completions.

@@ -1,14 +1,14 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The git app's diff pane as a node: natively a `diff` of the selected file
  * (its hunks as unified text, the view mode, wrapping); the terminal draws
- * the pane from its {@link DiffPaneModel} (`omp.app.git.diff` look).
+ * the pane from its {@link DiffPaneModel} (`continuum.app.git.diff` look).
  */
-import type { JSXNode } from "@oh-my-pi/pi-tui";
+import type { JSXNode } from "@swcstudio/continuum-tui";
 import "../../styles/apps/git/diff-pane";
 import type { DiffDocument } from "../../../cli/git-tui/model/diff-pane";
 import type { DiffPaneModel } from "./diff-pane-model";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * `doc` as unified diff text for the `diff` kind: its hunks (the terminal folds
@@ -57,7 +57,7 @@ export function GitDiffPane(props: { readonly model: DiffPaneModel; readonly nod
 	return (
 		<diff
 			key={props.nodeKey ?? "diff"}
-			role="omp.app.git.diff"
+			role="continuum.app.git.diff"
 			path={() => pane.doc?.filePath}
 			mode={() => (pane.mode === "split" ? "split" : "unified")}
 			wrap={() => pane.wrap}

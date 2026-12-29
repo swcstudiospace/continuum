@@ -2,10 +2,14 @@ import { afterAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { resolveBrowserKind, resolveWebKitKind, type WebKitKind } from "@oh-my-pi/pi-coding-agent/tools/browser";
-import type { BrowserParams } from "@oh-my-pi/pi-coding-agent/tools/browser/actions";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import {
+	resolveBrowserKind,
+	resolveWebKitKind,
+	type WebKitKind,
+} from "@swcstudio/continuum-coding-agent/tools/browser";
+import type { BrowserParams } from "@swcstudio/continuum-coding-agent/tools/browser/actions";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
 
 // Real path: the kind names the host by its real path (macOS's tmpdir is a link).
 const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "webkit-kind-")));
@@ -39,8 +43,8 @@ const CDP = { "browser.cdpUrl": "http://127.0.0.1:9333" };
 const kind = (params: BrowserParams, settings: Record<string, unknown>, env: Record<string, string>) =>
 	resolveBrowserKind(params, session(settings), env);
 /** Env naming the engine directory with a host. */
-const ENGINE = { PI_BROWSER_WEBKIT_PATH: engineDir };
-const EMPTY = { PI_BROWSER_WEBKIT_PATH: emptyDir };
+const ENGINE = { CONTINUUM_BROWSER_WEBKIT_PATH: engineDir };
+const EMPTY = { CONTINUUM_BROWSER_WEBKIT_PATH: emptyDir };
 
 describe("resolveBrowserKind with Continuum's WebKit host", () => {
 	it.each<[string, BrowserParams, Record<string, unknown>, Record<string, string>, string]>([
@@ -54,12 +58,18 @@ describe("resolveBrowserKind with Continuum's WebKit host", () => {
 		],
 		["no host executable resolves", OPEN, {}, EMPTY, "headless"],
 		["browser.webkit is off", OPEN, { "browser.webkit": false }, ENGINE, "headless"],
-		["PI_BROWSER_WEBKIT=0 overrides the setting", OPEN, {}, { ...ENGINE, PI_BROWSER_WEBKIT: "0" }, "headless"],
 		[
-			"PI_BROWSER_WEBKIT=1 overrides the setting",
+			"CONTINUUM_BROWSER_WEBKIT=0 overrides the setting",
+			OPEN,
+			{},
+			{ ...ENGINE, CONTINUUM_BROWSER_WEBKIT: "0" },
+			"headless",
+		],
+		[
+			"CONTINUUM_BROWSER_WEBKIT=1 overrides the setting",
 			OPEN,
 			{ "browser.webkit": false },
-			{ ...ENGINE, PI_BROWSER_WEBKIT: "1" },
+			{ ...ENGINE, CONTINUUM_BROWSER_WEBKIT: "1" },
 			"webkit",
 		],
 		// `headed: false` asks for a hidden browser whatever the setting says: WebKit can be that.
@@ -104,7 +114,7 @@ describe("resolveBrowserKind with Continuum's WebKit host", () => {
 		["the CDP URL setting", OPEN, CDP, ENGINE, "connected"],
 		["a Tern pane", OPEN, {}, { ...ENGINE, ...PANE }, "tern"],
 		["a cmux socket", OPEN, {}, { ...ENGINE, ...CMUX }, "cmux"],
-		// Opting out of Tern lands on omp's own browser, which is now WebKit.
+		// Opting out of Tern lands on continuum's own browser, which is now WebKit.
 		['app: "own" under a Tern pane', { ...OPEN, app: "own" }, {}, { ...ENGINE, ...PANE }, "webkit"],
 	])("%s → %p", async (_name, params, settings, env, expected) => {
 		expect<string>((await kind(params, settings, env)).kind).toBe(expected);
@@ -119,7 +129,14 @@ describe("resolveBrowserKind with Continuum's WebKit host", () => {
 
 	it("keeps a subagent on Continuum's WebKit host even when the parent's relay and panes are enabled", async () => {
 		const child = { ...session({ "browser.relay": true }), taskDepth: 1 };
-		const env = { ...ENGINE, PI_BROWSER_RELAY: "1", PI_BROWSER_TERN: "1", PI_BROWSER_CMUX: "1", ...PANE, ...CMUX };
+		const env = {
+			...ENGINE,
+			CONTINUUM_BROWSER_RELAY: "1",
+			CONTINUUM_BROWSER_TERN: "1",
+			CONTINUUM_BROWSER_CMUX: "1",
+			...PANE,
+			...CMUX,
+		};
 		expect(await resolveBrowserKind(OPEN, child, env)).toEqual({ kind: "webkit", path: executable });
 	});
 
@@ -127,7 +144,7 @@ describe("resolveBrowserKind with Continuum's WebKit host", () => {
 		const plainFile = path.join(root, "not-executable");
 		await Bun.write(plainFile, "");
 		await fs.chmod(plainFile, 0o644);
-		expect((await kind(OPEN, {}, { PI_BROWSER_WEBKIT_PATH: plainFile })).kind).toBe("headless");
+		expect((await kind(OPEN, {}, { CONTINUUM_BROWSER_WEBKIT_PATH: plainFile })).kind).toBe("headless");
 	});
 
 	it("runs the host a link leads to by its real path, with the viewer that ships beside it", async () => {
@@ -142,7 +159,7 @@ describe("resolveBrowserKind with Continuum's WebKit host", () => {
 		// runs from the link's target, so it keeps its own version's helpers when the link moves on.
 		const link = path.join(root, "abhost");
 		await fs.symlink(host, link);
-		const env = { PI_BROWSER_WEBKIT_PATH: link };
+		const env = { CONTINUUM_BROWSER_WEBKIT_PATH: link };
 		const webkit: WebKitKind = { kind: "webkit", path: host, viewer };
 		expect(await kind({ ...OPEN, headed: true }, {}, env)).toEqual(webkit);
 		expect(await kind(OPEN, { "browser.headless": false }, env)).toEqual(webkit);
@@ -157,7 +174,7 @@ describe("resolveBrowserKind with Continuum's WebKit host", () => {
 
 	it('fails a required app: "webkit" when the host is unavailable, never a quiet Chromium', async () => {
 		const required = { ...OPEN, app: "webkit" } as const;
-		for (const env of [EMPTY, { ...ENGINE, PI_BROWSER_WEBKIT: "0" }]) {
+		for (const env of [EMPTY, { ...ENGINE, CONTINUUM_BROWSER_WEBKIT: "0" }]) {
 			await expect(kind(required, {}, env)).rejects.toThrow(/app: "webkit" requires Continuum's WebKit engine/);
 		}
 	});
@@ -167,7 +184,7 @@ describe("resolveBrowserKind with Continuum's WebKit host", () => {
 		const windowsHost = path.join(windowsEngine, "ABHost.exe");
 		await Bun.write(windowsHost, "");
 		await fs.chmod(windowsHost, 0o755);
-		const inDirectory = { PI_BROWSER_WEBKIT_PATH: windowsEngine };
+		const inDirectory = { CONTINUUM_BROWSER_WEBKIT_PATH: windowsEngine };
 		expect(resolveWebKitKind(null, inDirectory, "win32")).toEqual({ kind: "webkit", path: windowsHost });
 		// The same directory holds no host for another platform, and a POSIX engine directory none for Windows.
 		expect(resolveWebKitKind(null, inDirectory, "linux")).toBeNull();
@@ -177,7 +194,7 @@ describe("resolveBrowserKind with Continuum's WebKit host", () => {
 			[windowsHost, "linux"],
 			[executable, "win32"],
 		] as const) {
-			expect(resolveWebKitKind(null, { PI_BROWSER_WEBKIT_PATH: file }, platform)).toEqual({
+			expect(resolveWebKitKind(null, { CONTINUUM_BROWSER_WEBKIT_PATH: file }, platform)).toEqual({
 				kind: "webkit",
 				path: file,
 			});

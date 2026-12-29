@@ -1,17 +1,17 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Fleet rows in the transcript:
- * - an unfolded agent's children (`omp.agent.tail`, `omp.agent.out`, `omp.agent.acts`),
+ * - an unfolded agent's children (`continuum.agent.tail`, `continuum.agent.out`, `continuum.agent.acts`),
  *   after its task card row's own;
- * - the thread actions of a job's tool card (`omp.job.acts`: Cancel or Re-run, Fold);
- * - a finished item's receipt (`omp.fleet.receipt`);
- * - a draft sent to an addressed agent (`omp.fleet.sent`: "You → UxDialogs: …").
+ * - the thread actions of a job's tool card (`continuum.job.acts`: Cancel or Re-run, Fold);
+ * - a finished item's receipt (`continuum.fleet.receipt`);
+ * - a draft sent to an addressed agent (`continuum.fleet.sent`: "You → UxDialogs: …").
  *
  * Buttons carry `<act>=<ref>`; nothing under them handles the act, so it reaches the
  * transcript's action handler, which routes it to the tray feed or the composer.
  */
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import { formatDuration } from "@oh-my-pi/pi-utils";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import { formatDuration } from "@swcstudio/continuum-utils";
 import { formatCost } from "../../modes/view-model/overlays/agent-hub-renderer";
 import { TRAY_GLYPHS } from "../dock/tray";
 import type { AgentThread, FleetSentDetails, Receipt } from "./types";
@@ -60,9 +60,9 @@ export function AgentThreadNodes(props: { readonly id: string; readonly thread: 
 	const { id, thread } = props;
 	return [
 		thread.tail.length > 0 && (
-			<col key="thread-tail" role="omp.agent.tail">
+			<col key="thread-tail" role="continuum.agent.tail">
 				{thread.tail.map((event, index) => (
-					<row key={String(index)} role="omp.agent.ev" state={event.state} gap="xs" align="center">
+					<row key={String(index)} role="continuum.agent.ev" state={event.state} gap="xs" align="center">
 						<text key="tool" text={event.tool} wrap="none" />
 						<text key="text" text={event.text} wrap="none" truncate="end" grow={1} shrink={1} />
 						{event.age !== undefined && <elapsed key="age" age={event.age} format="short" />}
@@ -71,13 +71,13 @@ export function AgentThreadNodes(props: { readonly id: string; readonly thread: 
 			</col>
 		),
 		thread.out.length > 0 && (
-			<col key="thread-out" role="omp.agent.out">
+			<col key="thread-out" role="continuum.agent.out">
 				{thread.out.map((line, index) => (
 					<text key={String(index)} text={line} wrap="none" truncate="end" />
 				))}
 			</col>
 		),
-		<FleetButtons buttons={agentThreadButtons(id, thread.stoppable)} role="omp.agent.acts" />,
+		<FleetButtons buttons={agentThreadButtons(id, thread.stoppable)} role="continuum.agent.acts" />,
 	];
 }
 
@@ -140,24 +140,24 @@ export function FleetReceipt(props: { readonly details: Receipt }): JSXNode {
 	}
 	return (
 		<col
-			role="omp.fleet.receipt"
+			role="continuum.fleet.receipt"
 			propRef={details.ref}
 			status={details.status}
 			gap="xs"
 			aria={receiptText(details).replace("\n", ", ")}
 		>
-			<row key="head" role="omp.fleet.receipt.head" gap="xs" align="baseline">
-				<text key="glyph" role="omp.fleet.receipt.glyph" text={TRAY_GLYPHS[details.status]} wrap="none" />
-				<text key="name" role="omp.fleet.receipt.name" text={details.name} wrap="none" />
-				<text key="verb" role="omp.fleet.receipt.verb" text={RECEIPT_VERBS[details.status]} wrap="none" />
+			<row key="head" role="continuum.fleet.receipt.head" gap="xs" align="baseline">
+				<text key="glyph" role="continuum.fleet.receipt.glyph" text={TRAY_GLYPHS[details.status]} wrap="none" />
+				<text key="name" role="continuum.fleet.receipt.name" text={details.name} wrap="none" />
+				<text key="verb" role="continuum.fleet.receipt.verb" text={RECEIPT_VERBS[details.status]} wrap="none" />
 				{meta !== "" && (
-					<text key="meta" role="omp.fleet.receipt.meta" spans={[{ s: "dim", t: meta }]} wrap="none" />
+					<text key="meta" role="continuum.fleet.receipt.meta" spans={[{ s: "dim", t: meta }]} wrap="none" />
 				)}
 			</row>
 			{details.summary !== "" && (
-				<text key="line" role="omp.fleet.receipt.line" text={details.summary} wrap="none" />
+				<text key="line" role="continuum.fleet.receipt.line" text={details.summary} wrap="none" />
 			)}
-			<FleetButtons buttons={buttons} role="omp.fleet.receipt.acts" />
+			<FleetButtons buttons={buttons} role="continuum.fleet.receipt.acts" />
 		</col>
 	);
 }
@@ -166,8 +166,8 @@ export function FleetReceipt(props: { readonly details: Receipt }): JSXNode {
 export function FleetSent(props: { readonly details: FleetSentDetails }): JSXNode {
 	const { ref, text } = props.details;
 	return (
-		<row role="omp.fleet.sent" propRef={ref} gap="xs" align="baseline">
-			<text key="to" role="omp.fleet.sent.to" spans={[{ s: "dim", t: `You → ${ref}:` }]} wrap="none" />
+		<row role="continuum.fleet.sent" propRef={ref} gap="xs" align="baseline">
+			<text key="to" role="continuum.fleet.sent.to" spans={[{ s: "dim", t: `You → ${ref}:` }]} wrap="none" />
 			<text key="text" text={text} wrap="word" grow={1} shrink={1} />
 		</row>
 	);

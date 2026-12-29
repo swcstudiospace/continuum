@@ -1,8 +1,8 @@
 /**
  * Hook runner - executes hooks and manages their lifecycle.
  */
-import { type AgentMessage, isNonBlankContext, joinAdditionalContext } from "@oh-my-pi/pi-agent-core";
-import type { Model } from "@oh-my-pi/pi-ai";
+import { type AgentMessage, isNonBlankContext, joinAdditionalContext } from "@swcstudio/continuum-agent-core";
+import type { Model } from "@swcstudio/continuum-ai";
 import type { ModelRegistry } from "../../config/model-registry";
 import type { SessionManager } from "../../session/session-manager";
 import { createNoOpUIContext } from "../utils";
@@ -38,7 +38,7 @@ import type {
 	ToolCallEventResult,
 	ToolResultEventResult,
 } from "./types";
-import { type Returned, each, eachAsync, first, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, eachAsync, first, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Listener for hook errors.
@@ -474,7 +474,7 @@ export class HookRunner {
 	 */
 	async emitBeforeAgentStart(
 		prompt: string,
-		images?: import("@oh-my-pi/pi-ai").ImageContent[],
+		images?: import("@swcstudio/continuum-ai").ImageContent[],
 	): Promise<BeforeAgentStartEventResult | undefined> {
 		const ctx = this.#createContext();
 		let result: BeforeAgentStartEventResult | undefined;

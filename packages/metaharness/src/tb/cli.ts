@@ -8,7 +8,7 @@ import { gatewayProviderIds, startProviderForwarder } from "./forwarder";
 import { TbStore, type TbSummaryRow } from "./store";
 import { runTrial } from "./trial";
 import type { AgentConfig, GatewayConfig, OpenRouterVariant, TbTask, TrialResult, TrialRow, VmonConfig } from "./types";
-import { type Break, BREAK, each, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "../../../..");
 
@@ -63,7 +63,7 @@ interface WorkItem {
 	attempt: number;
 }
 
-const HELP = `Terminal-Bench 2.1 runner (local omp, remote Vibemon microVMs)
+const HELP = `Terminal-Bench 2.1 runner (local continuum, remote Vibemon microVMs)
 
 Usage: bun src/tb/cli.ts [options]
 
@@ -77,13 +77,13 @@ Options:
       --epochs <n>              Epochs to run (default 1)
       --forever                 Run epochs until interrupted
       --budget <usd>            Stop scheduling in an epoch after this spend
-      --tools <a,b,c>           omp tool allowlist (default ${DEFAULT_TOOLS.join(",")})
-      --env <KEY[=VALUE]>       Extra env for the omp process only (repeatable; bare KEY forwards the host value)
+      --tools <a,b,c>           continuum tool allowlist (default ${DEFAULT_TOOLS.join(",")})
+      --env <KEY[=VALUE]>       Extra env for the continuum process only (repeatable; bare KEY forwards the host value)
       --jobs-dir <path>         Artifacts directory (default <repo>/runs/tb)
-      --gateway-url <url>       Local omp auth gateway (default http://127.0.0.1:4000)
+      --gateway-url <url>       Local continuum auth gateway (default http://127.0.0.1:4000)
       --gateway-token <token>   Gateway token (default no-auth)
       --openrouter-variant <v>  Vendor routing: floor (default), nitro, default, online, exacto
-      --rebuild-agent           Rebuild cached omp binaries
+      --rebuild-agent           Rebuild cached continuum binaries
       --vmon-url <url>          Vibemon cluster driver (default http://100.119.153.75:3000)
       --vmon-token <key>        Team API key, e2b_… (default $E2B_API_KEY)
       --list                    Print resolved task names and exit

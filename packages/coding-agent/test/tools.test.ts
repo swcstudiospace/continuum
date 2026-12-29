@@ -4,29 +4,29 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as url from "node:url";
 import * as zlib from "node:zlib";
-import type { AgentTool, AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EditTool } from "@oh-my-pi/pi-coding-agent/edit";
-import * as bashExecutor from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { BashTool } from "@oh-my-pi/pi-coding-agent/tools/bash";
-import { wrapToolWithMetaNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { RACY_STAMP_WINDOW_MS } from "@oh-my-pi/pi-coding-agent/tools/racy-stamp";
-import * as toolTimeouts from "@oh-my-pi/pi-coding-agent/tools/tool-timeouts";
-import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
-import { $which, removeSyncWithRetries, Snowflake, spillFileName, spillUrl } from "@oh-my-pi/pi-utils";
-import { encodeArchive, openArchive, readArchiveEntries, writeArchive } from "@oh-my-pi/pi-utils/ar";
+import type { AgentTool, AgentToolContext } from "@swcstudio/continuum-agent-core";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EditTool } from "@swcstudio/continuum-coding-agent/edit";
+import * as bashExecutor from "@swcstudio/continuum-coding-agent/exec/bash-executor";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { BashTool } from "@swcstudio/continuum-coding-agent/tools/bash";
+import { wrapToolWithMetaNotice } from "@swcstudio/continuum-coding-agent/tools/output-meta";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { RACY_STAMP_WINDOW_MS } from "@swcstudio/continuum-coding-agent/tools/racy-stamp";
+import * as toolTimeouts from "@swcstudio/continuum-coding-agent/tools/tool-timeouts";
+import { WriteTool } from "@swcstudio/continuum-coding-agent/tools/write";
+import { $which, removeSyncWithRetries, Snowflake, spillFileName, spillUrl } from "@swcstudio/continuum-utils";
+import { encodeArchive, openArchive, readArchiveEntries, writeArchive } from "@swcstudio/continuum-utils/ar";
 import { GlobTool } from "../src/tools/glob";
 import { DEFAULT_FILE_LIMIT, GrepTool, MULTI_FILE_PER_FILE_MATCHES } from "../src/tools/grep";
 import { until } from "./helpers/fake-clock";
 
-import { cfgEditFuzzyMatch, cfgEditFuzzyThreshold } from "@oh-my-pi/pi-coding-agent/edit/settings";
-import { cfgReadDefaultLimit } from "@oh-my-pi/pi-coding-agent/tools/settings";
-import { toolWireSchema } from "@oh-my-pi/pi-ai";
+import { cfgEditFuzzyMatch, cfgEditFuzzyThreshold } from "@swcstudio/continuum-coding-agent/edit/settings";
+import { cfgReadDefaultLimit } from "@swcstudio/continuum-coding-agent/tools/settings";
+import { toolWireSchema } from "@swcstudio/continuum-ai";
 
 function getTextOutput(result: { content: ReadonlyArray<{ type: string; text?: string }> }): string {
 	return result.content
@@ -116,7 +116,7 @@ function paxRecord(key: string, value: string): Buffer {
 }
 
 const pax = (type: "g" | "x", key: string, value: string): TarMember => ({
-	path: "./PaxHeaders/omp",
+	path: "./PaxHeaders/continuum",
 	type,
 	content: paxRecord(key, value),
 });
@@ -278,8 +278,8 @@ describe("Coding Agent Tools", () => {
 
 	beforeEach(() => {
 		// Force replace mode for edit tool tests using old_string/new_string
-		originalEditVariant = Bun.env.PI_EDIT_VARIANT;
-		Bun.env.PI_EDIT_VARIANT = "replace";
+		originalEditVariant = Bun.env.CONTINUUM_EDIT_VARIANT;
+		Bun.env.CONTINUUM_EDIT_VARIANT = "replace";
 		testDir = path.join(os.tmpdir(), `coding-agent-test-${Snowflake.next()}`);
 		fs.mkdirSync(testDir, { recursive: true });
 		session = createTestToolSession(testDir);
@@ -297,9 +297,9 @@ describe("Coding Agent Tools", () => {
 		for (const close of closers.splice(0)) await close();
 		removeSyncWithRetries(testDir);
 		if (originalEditVariant === undefined) {
-			delete Bun.env.PI_EDIT_VARIANT;
+			delete Bun.env.CONTINUUM_EDIT_VARIANT;
 		} else {
-			Bun.env.PI_EDIT_VARIANT = originalEditVariant;
+			Bun.env.CONTINUUM_EDIT_VARIANT = originalEditVariant;
 		}
 		AsyncJobManager.resetForTests();
 	});
@@ -488,7 +488,7 @@ describe("Coding Agent Tools", () => {
 		});
 
 		it("does not claim a suppressed hashline preview was shown", async () => {
-			Bun.env.PI_EDIT_VARIANT = "hashline";
+			Bun.env.CONTINUUM_EDIT_VARIANT = "hashline";
 			const tail = Array.from({ length: 9_000 }, () => "y".repeat(500)).join("\n");
 			const testFile = put("hashline-preview-large.txt", `${"x".repeat(70_000)}\n${tail}`);
 
@@ -1349,10 +1349,12 @@ describe("Coding Agent Tools", () => {
 		});
 
 		it("should persist environment variables between commands", async () => {
-			if (process.platform === "win32" || Bun.env.PI_SHELL_PERSIST !== "1") return;
+			if (process.platform === "win32" || Bun.env.CONTINUUM_SHELL_PERSIST !== "1") return;
 
-			await bashTool.execute("bash", { command: "export PI_TEST_VAR=hello" });
-			expect(getTextOutput(await bashTool.execute("bash", { command: "echo $PI_TEST_VAR" }))).toContain("hello");
+			await bashTool.execute("bash", { command: "export CONTINUUM_TEST_VAR=hello" });
+			expect(getTextOutput(await bashTool.execute("bash", { command: "echo $CONTINUUM_TEST_VAR" }))).toContain(
+				"hello",
+			);
 		});
 
 		it("should write truncated output to artifacts", async () => {

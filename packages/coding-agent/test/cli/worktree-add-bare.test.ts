@@ -2,14 +2,14 @@ import { afterEach, beforeEach, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { addWorktree } from "@oh-my-pi/pi-coding-agent/cli/worktree-cli";
+import { addWorktree } from "@swcstudio/continuum-coding-agent/cli/worktree-cli";
 import { $ } from "bun";
 
 let root: string;
 let source: string;
 
 beforeEach(async () => {
-	root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-wt-bare-"));
+	root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-wt-bare-"));
 	source = path.join(root, "source");
 	await $`git init -q ${source}`.quiet();
 	await $`git -C ${source} -c user.name=Probe -c user.email=probe@example.invalid -c commit.gpgsign=false commit --allow-empty -qm probe`.quiet();
@@ -20,7 +20,7 @@ afterEach(async () => {
 	await fs.rm(root, { recursive: true, force: true });
 });
 
-// A bare repository has no work tree to clone, so `omp worktree add` (where the bash tool routes
+// A bare repository has no work tree to clone, so `continuum worktree add` (where the bash tool routes
 // `git worktree add`) hands it to git; a bare repository nested in a checkout must not resolve to
 // that checkout.
 it.each(["bare.git", path.join("source", "mirrors", "bare.git")])(

@@ -6,9 +6,9 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import * as zod from "@oh-my-pi/omptype/zod";
-import { getAgentDir, getProjectDir, isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import * as zod from "@swcstudio/continuum-schema/zod";
+import { getAgentDir, getProjectDir, isEnoent, logger } from "@swcstudio/continuum-utils";
 import { getConfigDirs } from "../../config";
 
 import { execCommand } from "../../exec/exec";
@@ -26,7 +26,7 @@ import type {
 	CustomCommandsLoadResult,
 	LoadedCustomCommand,
 } from "./types";
-import { type Returned, BREAK, each, eachAsync, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, eachAsync, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const arktype = Object.assign(Function.prototype.bind.call(type, undefined) as typeof type, type, { type });
 

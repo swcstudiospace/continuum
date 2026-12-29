@@ -34,7 +34,7 @@ export interface ShouldStageNodeModulesAddonInput {
 export function shouldStageNodeModulesAddon(input: ShouldStageNodeModulesAddonInput): boolean;
 
 export interface ResolveLoaderCandidatesInput {
-	/** `pi_natives.<platform>-<arch>.node`. */
+	/** `continuum_natives.<platform>-<arch>.node`. */
 	addonFilename: string;
 	isCompiledBinary: boolean;
 	stageFromNodeModules?: boolean;

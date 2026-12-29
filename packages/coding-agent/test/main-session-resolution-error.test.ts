@@ -7,17 +7,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { Args } from "@oh-my-pi/pi-coding-agent/cli/args";
-import type { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createSessionManager, SessionResolutionError, writeStartupNotice } from "@oh-my-pi/pi-coding-agent/main";
+import type { Args } from "@swcstudio/continuum-coding-agent/cli/args";
+import type { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import {
+	createSessionManager,
+	SessionResolutionError,
+	writeStartupNotice,
+} from "@swcstudio/continuum-coding-agent/main";
 import {
 	collectPendingToolCalls,
 	TOOL_EXECUTION_START_CUSTOM_TYPE,
-} from "@oh-my-pi/pi-coding-agent/session/exit-diagnostics";
-import * as sessionListingModule from "@oh-my-pi/pi-coding-agent/session/session-listing";
-import { loadEntriesFromFile, loadSessionFile } from "@oh-my-pi/pi-coding-agent/session/session-loader";
-import { ForkSourceNotFoundError, SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { FileSessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
+} from "@swcstudio/continuum-coding-agent/session/exit-diagnostics";
+import * as sessionListingModule from "@swcstudio/continuum-coding-agent/session/session-listing";
+import { loadEntriesFromFile, loadSessionFile } from "@swcstudio/continuum-coding-agent/session/session-loader";
+import { ForkSourceNotFoundError, SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { FileSessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
 
 const args = (overrides: Partial<Args>): Args => ({
 	messages: [],
@@ -76,7 +80,7 @@ describe("createSessionManager — missing session (#2084)", () => {
 	let sessionDir: string;
 
 	beforeEach(async () => {
-		cwd = await fsp.mkdtemp(path.join(os.tmpdir(), "omp-session-resolution-"));
+		cwd = await fsp.mkdtemp(path.join(os.tmpdir(), "continuum-session-resolution-"));
 		sessionDir = path.join(cwd, "sessions");
 	});
 

@@ -8,7 +8,7 @@ export const cfgSshMultiplexing = register({
 	id: "ssh.multiplexing",
 	type: "boolean",
 	default: true,
-	env: "PI_SSH_MULTIPLEXING",
+	env: "CONTINUUM_SSH_MULTIPLEXING",
 	ui: {
 		tab: "tools",
 		group: "Execution",

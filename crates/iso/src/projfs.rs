@@ -1,8 +1,8 @@
 //! Windows Projected File System backend.
 //!
-//! Ported from the original `pi_natives::projfs_overlay`; the napi-derived
-//! types and the `Result<()>` alias from `napi::bindgen_prelude` are
-//! replaced with the platform-neutral [`crate::IsoError`] /
+//! Ported from the original `continuum_natives::projfs_overlay`; the
+//! napi-derived types and the `Result<()>` alias from `napi::bindgen_prelude`
+//! are replaced with the platform-neutral [`crate::IsoError`] /
 //! [`crate::ProbeResult`].
 
 use std::path::Path;
@@ -559,7 +559,7 @@ mod imp {
 			}
 		}
 
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(enumeration.cursor < enumeration.entries.len()) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -697,7 +697,7 @@ mod imp {
 		let mut aligned_buffer = AlignedBuffer::new(context.api.clone(), aligned_ptr, chunk_size);
 
 		let mut written = 0usize;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(written < length as usize) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -853,7 +853,7 @@ mod imp {
 
 		let mut len = 0usize;
 		unsafe {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(*value.add(len) != 0) {
 					return Some(());
 				}

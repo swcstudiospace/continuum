@@ -5,7 +5,7 @@
  * and pointer-cursor elements that hold none, plus the items of closed menus), and acts on the pick through
  * `tab.ref()`, opening a closed menu's items first.
  */
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import type { ToolSession } from "../../sdk";
 import { loadImageInput } from "../../utils/image-loading";
 import { type ActCandidate, actCandidates, type ActRoles, MENU_SEPARATOR } from "../act/candidates";
@@ -29,7 +29,7 @@ import {
 import { INTERACTIVE_ROLES, parseAriaSnapshot } from "./snapshot-plus";
 import type { TabCallStep } from "./tab-call";
 import { runInTab } from "./tab-supervisor";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const TAB_ROLES: ActRoles = {
 	control: node => INTERACTIVE_ROLES[node.role] === true,

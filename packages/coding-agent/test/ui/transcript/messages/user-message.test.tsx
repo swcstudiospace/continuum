@@ -1,13 +1,13 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { expect, test } from "bun:test";
-import { setNativeRenderingForTest, signal } from "@oh-my-pi/pi-tui";
+import { setNativeRenderingForTest, signal } from "@swcstudio/continuum-tui";
 import "../../../../src/ui/styles/messages";
-import { replaysPromptMarks } from "@oh-my-pi/pi-tui/driver/caps/identity";
-import { createTerminalDriver } from "@oh-my-pi/pi-tui/driver/index";
-import { createSurface, settle } from "@oh-my-pi/pi-tui/surface";
-import { TermBackend } from "@oh-my-pi/pi-tui/term/backend";
-import { type MemoryTerminalInit, memoryTerminal } from "@oh-my-pi/pi-tui/testing/memory-terminal";
-import { PLAIN_THEME } from "@oh-my-pi/pi-tui/theme/plain";
+import { replaysPromptMarks } from "@swcstudio/continuum-tui/driver/caps/identity";
+import { createTerminalDriver } from "@swcstudio/continuum-tui/driver/index";
+import { createSurface, settle } from "@swcstudio/continuum-tui/surface";
+import { TermBackend } from "@swcstudio/continuum-tui/term/backend";
+import { type MemoryTerminalInit, memoryTerminal } from "@swcstudio/continuum-tui/testing/memory-terminal";
+import { PLAIN_THEME } from "@swcstudio/continuum-tui/theme/plain";
 import { UserMessage, type UserMessageModel } from "../../../../src/ui/transcript/messages/user-message";
 
 const PNG_1X1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -172,7 +172,7 @@ test("UserMessage plays attached recordings where the host shows media, and leav
 	expect(players()).toEqual([]);
 	setNativeRenderingForTest(true);
 	try {
-		expect(players()).toEqual([expect.objectContaining({ role: "omp.user.audio", path: "/tmp/song.mp3" })]);
+		expect(players()).toEqual([expect.objectContaining({ role: "continuum.user.audio", path: "/tmp/song.mp3" })]);
 	} finally {
 		setNativeRenderingForTest(false);
 	}

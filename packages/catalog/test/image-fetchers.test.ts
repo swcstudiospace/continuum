@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { identifyImageFetcher } from "@oh-my-pi/pi-catalog/wire/image-fetchers";
+import { identifyImageFetcher } from "@swcstudio/continuum-catalog/wire/image-fetchers";
 
 const openai = "OpenAI File Downloader";
 const openaiHeaders = { "User-Agent": openai, "OpenAI-Internal-Smokescreener": "responses-role" };

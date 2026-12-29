@@ -1,14 +1,14 @@
 import { describe, expect, it } from "bun:test";
-import * as AIError from "@oh-my-pi/pi-ai/error";
+import * as AIError from "@swcstudio/continuum-ai/error";
 import {
 	ledgerEntries,
 	planTurn,
 	replayPrompt,
 	toolResultDelivery,
 	transcriptDigest,
-} from "@oh-my-pi/pi-ai/providers/antigravity-cli/reconcile";
-import type { ImageContent, Message, TextContent, UserMessage } from "@oh-my-pi/pi-ai/types";
-import { compactShakeText, shakeCompactFooter } from "@oh-my-pi/pi-utils/shake-text";
+} from "@swcstudio/continuum-ai/providers/antigravity-cli/reconcile";
+import type { ImageContent, Message, TextContent, UserMessage } from "@swcstudio/continuum-ai/types";
+import { compactShakeText, shakeCompactFooter } from "@swcstudio/continuum-utils/shake-text";
 import { assistantMessage, toolResultMessage } from "./helpers/uai2";
 
 function user(content: string | (TextContent | ImageContent)[]): UserMessage {
@@ -107,7 +107,7 @@ describe("antigravity-cli planTurn", () => {
 		expect(plan).toEqual({ kind: "fresh", replay: messages });
 	});
 
-	it("resumes the live conversation after omp prunes a tool result agy already received", () => {
+	it("resumes the live conversation after continuum prunes a tool result agy already received", () => {
 		const messages = turn();
 		const ledger = { entries: ledgerEntries(messages) };
 		messages[2] = toolResultMessage("agy_1", "[Uneventful result elided]", { prunedAt: 1 });

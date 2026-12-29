@@ -6,7 +6,7 @@
  */
 import type { FindRange } from "../details/find";
 import { clipBytes, countOccurrences, lines } from "./text";
-import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A contiguous run of tagged source lines (`L<n>| text`), 1-based inclusive. */
 export interface Passage {

@@ -1,21 +1,21 @@
 /**
  * A session's Mnemopi backend starts in the background so session creation stays fast, but its
  * first prompt must not overtake that start: with `mnemopi.autoRecall` on, the first request carries
- * the recalled memories, and a `recall` during that turn finds an initialised backend. `omp -p` and
+ * the recalled memories, and a `recall` during that turn finds an initialised backend. `continuum -p` and
  * RPC clients prompt the moment the session exists (#22729).
  */
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { mnemopiBackend } from "@oh-my-pi/pi-coding-agent/mnemopi/backend";
-import { getMnemopiSessionState } from "@oh-my-pi/pi-coding-agent/mnemopi/state";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import * as sdk from "@oh-my-pi/pi-coding-agent/sdk";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import * as settingsStream from "@oh-my-pi/pi-coding-agent/session/settings-stream-fn";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { mnemopiBackend } from "@swcstudio/continuum-coding-agent/mnemopi/backend";
+import { getMnemopiSessionState } from "@swcstudio/continuum-coding-agent/mnemopi/state";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import * as sdk from "@swcstudio/continuum-coding-agent/sdk";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import * as settingsStream from "@swcstudio/continuum-coding-agent/session/settings-stream-fn";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { LEAN_STARTUP } from "./helpers/sdk-lean-session";
 
@@ -88,7 +88,7 @@ describe("Mnemopi startup and a session's first prompt", () => {
 			await getMnemopiSessionState(seeding)!.rememberScoped(MEMORY);
 			await seeding.dispose();
 
-			// A fresh process prompts as soon as its session exists, as `omp -p` and RPC do.
+			// A fresh process prompts as soon as its session exists, as `continuum -p` and RPC do.
 			const session = await open("fresh");
 			try {
 				await session.prompt("What approval is required to deploy the production web service?");

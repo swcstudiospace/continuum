@@ -4,7 +4,7 @@
 //!
 //! Every filesystem access goes through the shell's [`BlockingFs`], so
 //! `scheme://` paths work as sources and destinations. Kernel fast paths
-//! (copy-on-write clones through [`omp_iso::cow`], `copy_file_range`,
+//! (copy-on-write clones through [`continuum_iso::cow`], `copy_file_range`,
 //! `SEEK_DATA` sparse copies) only run when both ends are native host files;
 //! other pairs stream through the provider's handles. Diagnostics follow GNU
 //! cp.
@@ -21,7 +21,7 @@ use std::{
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command, builder::ValueParser, value_parser};
-use omp_vfs::{
+use continuum_vfs::{
 	BlockingFs, CanonicalizeOptions, DirOptions, File, FileId, FileTime, Metadata, MissingHandling,
 	NodeKind, OpenOptions, Permissions, ResolveMode, SymlinkKind, child_path, decode_segment, file_name,
 	is_virtual_path, join_path, normalize_lexically, parent_path, url_scheme,
@@ -98,7 +98,7 @@ enum OverwriteMode {
 }
 
 /// Possible arguments for `--reflink`; clones go through
-/// [`omp_iso::cow::clone_file`].
+/// [`continuum_iso::cow::clone_file`].
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Default)]
 enum ReflinkMode {
 	Always,
@@ -1251,7 +1251,7 @@ fn check_target_directory(host: &Host, dir: &Path) -> CopyResult<()> {
 	match host.fs().metadata(host.resolve(dir)) {
 		Ok(metadata) if metadata.is_dir() => Ok(()),
 		Ok(_) => Err(CpError::IoErrContext(
-			omp_vfs::not_a_directory(),
+			continuum_vfs::not_a_directory(),
 			format!("target directory {}", dir.quote()),
 		)),
 		Err(error) => Err(CpError::IoErrContext(error, format!("target directory {}", dir.quote()))),
@@ -1484,7 +1484,7 @@ fn copy_source(
 fn read_yes(host: &mut Host) -> bool {
 	let mut buf = [0u8; 1];
 	let mut first = None;
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		match host.stdin.read(&mut buf) {
 			Ok(0) => return Some(std::ops::ControlFlow::Continue(())),
 			Ok(_) => {
@@ -1868,7 +1868,7 @@ fn are_hardlinks_to_same_file(filesystem: &BlockingFs, source: &Path, target: &P
 fn is_symlink_loop(filesystem: &BlockingFs, path: &Path) -> bool {
 	let mut visited = FxHashSet::default();
 	let mut current = path.to_path_buf();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match (filesystem.symlink_metadata(&current), filesystem.read_link(&current)) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match (filesystem.symlink_metadata(&current), filesystem.read_link(&current)) {
 		(Ok(metadata), Ok(link)) => {
 		if !metadata.is_symlink() {
 			return Some(std::ops::ControlFlow::Break(false));
@@ -2092,7 +2092,7 @@ fn make_parent_dirs(
 	dest: &Path,
 	options: &Options,
 ) -> CopyResult<()> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(aligned_ancestors(source, dest)), |(x, y)| -> CopyResult<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(aligned_ancestors(source, dest)), |(x, y)| -> CopyResult<std::ops::ControlFlow<_>> {
 		match host.fs().metadata(host.resolve(&y)) {
 			Ok(metadata) if metadata.is_dir() => {},
 			Ok(_) => {
@@ -2616,7 +2616,7 @@ fn copy_helper(
 	let dest_fs = host.resolve(dest);
 	if path_ends_with_terminator(dest) && !filesystem.is_dir(&dest_fs) {
 		let error = if filesystem.exists(&dest_fs) {
-			omp_vfs::not_a_directory()
+			continuum_vfs::not_a_directory()
 		} else {
 			io::Error::new(io::ErrorKind::NotFound, "No such file or directory")
 		};
@@ -2749,7 +2749,7 @@ fn copy_stream_data(
 	let mut buffer = vec![0; COPY_BUFFER];
 	let mut reader = source_file;
 	let mut writer = dest_file;
-	return omp_continuum::try_unfold(|| -> CopyResult<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> CopyResult<std::ops::ControlFlow<_>> {
 		if host.is_cancelled() {
 			return Ok(std::ops::ControlFlow::Break(Err(CpError::NotAllFilesCopied)));
 		}
@@ -2831,7 +2831,7 @@ fn copy_data(
 	if clone_by_path {
 		// The clone creates `dest` without the filesystem facade.
 		filesystem.note_change(&dest_fs);
-		match omp_iso::cow::clone_file(&source_fs, &dest_fs) {
+		match continuum_iso::cow::clone_file(&source_fs, &dest_fs) {
 			Ok(()) => {
 				if !matches!(options.attributes.timestamps, Preserve::Yes { .. }) {
 					filesystem
@@ -2900,9 +2900,9 @@ fn copy_data(
 			if device.is_some_and(|device| state.clone_unsupported.contains(&device)) {
 				reflink_debug = OffloadReflinkDebug::Unsupported;
 				false
-			} else if let Err(error) = omp_iso::cow::clone_open(source_native, dest_native) {
-				if omp_iso::cow::is_unsupported(&error)
-					&& !omp_iso::cow::is_cross_device(&error)
+			} else if let Err(error) = continuum_iso::cow::clone_open(source_native, dest_native) {
+				if continuum_iso::cow::is_unsupported(&error)
+					&& !continuum_iso::cow::is_cross_device(&error)
 					&& let Some(device) = device
 				{
 					state.clone_unsupported.insert(device);
@@ -3000,7 +3000,7 @@ fn copy_data(
 fn verify_target_type(host: &Host, target: &Path, target_type: TargetType) -> CopyResult<()> {
 	match (target_type, host.fs().metadata(host.resolve(target))) {
 		(TargetType::Directory, Ok(metadata)) if !metadata.is_dir() => Err(CpError::IoErrContext(
-			omp_vfs::not_a_directory(),
+			continuum_vfs::not_a_directory(),
 			format!("target {}", target.quote()),
 		)),
 		(TargetType::Directory, Err(error)) => {
@@ -3418,7 +3418,7 @@ mod linux {
 		let step = usize::try_from(size.min(16 * 1024 * 1024)).unwrap_or(16 * 1024 * 1024);
 		let mut buf: Vec<u8> = vec![0x0; step];
 		let mut current: libc::off_t = 0;
-		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			// SAFETY: plain `lseek` on a live descriptor.
 			let data = unsafe { libc::lseek(src_fd, current, libc::SEEK_DATA) };
 			if data < 0 {
@@ -3433,7 +3433,7 @@ mod linux {
 			let end = u64::try_from(hole).map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
 			// Read and write data in chunks of `step` while reusing the same
 			// buffer
-			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 				if !(position < end) {
 					return Ok(std::ops::ControlFlow::Break(()));
 				}
@@ -3461,7 +3461,7 @@ mod linux {
 		let mut buf: Vec<u8> = vec![0; blksize];
 		let mut current: u64 = 0;
 
-		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			if !(current < size) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -3862,7 +3862,7 @@ mod tests {
 			acl.extend(permissions.to_le_bytes());
 			acl.extend(u32::MAX.to_le_bytes());
 		}
-		if let Err(error) = omp_vfs::BlockingFs::native().set_xattr(
+		if let Err(error) = continuum_vfs::BlockingFs::native().set_xattr(
 			path("shared"),
 			"system.posix_acl_default",
 			&acl,

@@ -4,7 +4,7 @@
  * clipping is always done at a code-point boundary.
  */
 import type { InternalUrlFilesystem } from "../../internal-urls/url-filesystem";
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Split like Rust `str::lines`: `\n`-separated, trailing `\r` stripped, no phantom last line after a final newline. */
 export function lines(text: string): string[] {
@@ -110,7 +110,7 @@ export async function readText(filesystem: InternalUrlFilesystem, path: string, 
 
 /**
  * The text of `buf`, held to `maxBytes`: rejects binaries (NUL in the first 8 KB) and blank text; trims a buffer
- * over budget back to the last full line. {@link readText} decodes files with it; `omp spot` decodes stdin.
+ * over budget back to the last full line. {@link readText} decodes files with it; `continuum spot` decodes stdin.
  * @throws {ReadTextError} `binary` or `empty`.
  */
 export function decodeText(buf: Uint8Array, maxBytes: number): ReadText {

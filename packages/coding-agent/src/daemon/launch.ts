@@ -4,10 +4,17 @@
  * launch claim that admits one starting daemon at a time.
  */
 import * as fs from "node:fs/promises";
-import { errorMessage, type FileLockHandle, isEnoent, isRecord, logger, tryAcquireFileLock } from "@oh-my-pi/pi-utils";
+import {
+	errorMessage,
+	type FileLockHandle,
+	isEnoent,
+	isRecord,
+	logger,
+	tryAcquireFileLock,
+} from "@swcstudio/continuum-utils";
 import { isSameProcess, processStartTime } from "./children";
 import { daemonHandoverPath, daemonLaunchClaimPath } from "./paths";
-import { BREAK, iterateAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, iterateAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Attempts at the launch-claim lock, {@link CLAIM_LOCK_RETRY_MS} apart, before deferring to its holder. */
 const CLAIM_LOCK_ATTEMPTS = 25;

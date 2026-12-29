@@ -213,7 +213,7 @@ fn monitor_name(monitor: &Monitor) -> String {
 fn monitor_snapshots() -> CoreResult<Vec<MonitorSnapshot>> {
 	let monitors = Monitor::all().map_err(|error| metadata_error("display enumeration", error))?;
 	let mut snapshots = Vec::with_capacity(monitors.len());
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(monitors),
 		|monitor| -> CoreResult<std::ops::ControlFlow<_>> {
 			let native_id = monitor

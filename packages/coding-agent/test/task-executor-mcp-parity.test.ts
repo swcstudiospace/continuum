@@ -1,6 +1,6 @@
 import { expect, it, vi } from "bun:test";
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { INTENT_FIELD } from "@swcstudio/continuum-wire";
+import { TempDir } from "@swcstudio/continuum-utils";
 import type { CustomToolContext } from "../src/extensibility/custom-tools/types";
 import type { ExtensionRunner } from "../src/extensibility/extensions/runner";
 import type { RegisteredTool } from "../src/extensibility/extensions/types";

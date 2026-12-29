@@ -2,10 +2,10 @@
  * The composer card: error strip, attachment tray, tab chips, editor (or the agent's pending question), footer
  * with Actions, queued pill, model chip and Send/Stop, plus the slash menu that opens above it.
  */
-import { AskOptions } from "@oh-my-pi/collab-web/src/components/shell/AskOptions";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
-import { slashCommandName } from "@oh-my-pi/pi-utils/slash-command";
-import type { CollabUiRequest, ImageContent } from "@oh-my-pi/pi-wire";
+import { AskOptions } from "@swcstudio/continuum-collab-web/src/components/shell/AskOptions";
+import { each } from "@swcstudio/continuum-kernel/unfold";
+import { slashCommandName } from "@swcstudio/continuum-utils/slash-command";
+import type { CollabUiRequest, ImageContent } from "@swcstudio/continuum-wire";
 import {
 	Brain,
 	AppWindow,
@@ -114,7 +114,7 @@ interface Attachment {
 
 type TabMode = { kind: "follow" } | { kind: "pinned"; tab: TabContext } | { kind: "none" };
 
-/** omp's continue shortcuts on hosts that don't report `continueShortcuts`. */
+/** continuum's continue shortcuts on hosts that don't report `continueShortcuts`. */
 const DEFAULT_CONTINUE_SHORTCUTS: readonly string[] = [".", "c"];
 
 const SPEED_COMMANDS = [
@@ -140,7 +140,7 @@ export interface ComposerProps {
 	strip: Strip | null;
 	onDismissStrip(): void;
 	onSend(outgoing: Outgoing): void;
-	/** `.` or `c` sent alone: omp's continue shortcut. */
+	/** `.` or `c` sent alone: continuum's continue shortcut. */
 	onResume(): void;
 	/** Enter in an empty composer while queued input waits on a running turn: interrupt and send it. */
 	onDeliverQueue(): void;
@@ -367,7 +367,7 @@ export function Composer(props: ComposerProps): ReactNode {
 		},
 		restoreQueued(drafts) {
 			const text = drafts
-				// omp lists a message of images alone as `[Image]`; its images come back as attachments.
+				// continuum lists a message of images alone as `[Image]`; its images come back as attachments.
 				.map(draft => (draft.images.length > 0 && draft.text === "[Image]" ? "" : parsePrompt(draft.text).text))
 				.filter(part => part !== "")
 				.join("\n\n");
@@ -484,7 +484,7 @@ export function Composer(props: ComposerProps): ReactNode {
 	const send = (options: { followUp: boolean } = { followUp: false }): void => {
 		const editor = editorRef.current;
 		if (editor === null) return;
-		// omp's empty Enter: a running turn with queued input stops and continues with that input.
+		// continuum's empty Enter: a running turn with queued input stops and continues with that input.
 		if (empty && attachments.length === 0) {
 			if (canPrompt && working && queued > 0) props.onDeliverQueue();
 			return;

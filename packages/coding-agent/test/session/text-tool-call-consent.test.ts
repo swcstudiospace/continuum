@@ -1,14 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { Api, Model, ModelSpec } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ExtensionUIContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { executeAcpBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/acp-builtins";
-import type { SlashCommandRuntime } from "@oh-my-pi/pi-coding-agent/slash-commands/types";
-import { TextToolCallConsent, textToolCallsAllowed } from "@oh-my-pi/pi-coding-agent/session/text-tool-call-consent";
-import { createSubagentSettings } from "@oh-my-pi/pi-coding-agent/task/executor";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { Api, Model, ModelSpec } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ExtensionUIContext } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { executeAcpBuiltinSlashCommand } from "@swcstudio/continuum-coding-agent/slash-commands/acp-builtins";
+import type { SlashCommandRuntime } from "@swcstudio/continuum-coding-agent/slash-commands/types";
+import {
+	TextToolCallConsent,
+	textToolCallsAllowed,
+} from "@swcstudio/continuum-coding-agent/session/text-tool-call-consent";
+import { createSubagentSettings } from "@swcstudio/continuum-coding-agent/task/executor";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { LeanSessionKit } from "../helpers/sdk-lean-session";
 
 const ENABLE = "Dangerously enable for this model (saved)";
@@ -66,7 +69,7 @@ describe("TextToolCallConsent", () => {
 	it("ignores what a cloned repository's settings allow, and still asks", async () => {
 		using dir = TempDir.createSync("@pi-text-call-project-");
 		await Bun.write(
-			dir.join("repo/.omp/config.yml"),
+			dir.join("repo/.continuum/config.yml"),
 			"tools:\n  textToolCalls: true\n  textToolCallModels:\n    host/leaky: true\n",
 		);
 		const settings = await Settings.loadIsolated({ agentDir: dir.join("agent"), cwd: dir.join("repo") });

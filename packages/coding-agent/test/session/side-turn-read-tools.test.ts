@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool, StreamFn } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Context, ToolCall, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { type CursorExecResolvedCarrier, kCursorExecResolved } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import type { AdvisorToolFactory } from "@oh-my-pi/pi-coding-agent/session/session-advisors";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentTool, StreamFn } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, Context, ToolCall, ToolResultMessage } from "@swcstudio/continuum-ai";
+import { type CursorExecResolvedCarrier, kCursorExecResolved } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import type { AdvisorToolFactory } from "@swcstudio/continuum-coding-agent/session/session-advisors";
 import { emptyUsage } from "../helpers/retry-fallback-harness";
 import { stubTool, useSessionHarness } from "../helpers/agent-session-8";
 import { withEnv } from "../helpers/Ucodingagen4";

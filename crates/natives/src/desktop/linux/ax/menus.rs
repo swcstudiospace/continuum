@@ -68,7 +68,7 @@ impl AtSpiAx {
 		if children.len() > NODE_LIMIT {
 			return Err(failure("child limit exceeded"));
 		}
-		let _ = omp_continuum::each_async(
+		let _ = continuum_kernel::each_async(
 			&children,
 			async |child| -> CoreResult<std::ops::ControlFlow<()>> {
 				if child.is_null() || child == object || child.name() != object.name() {
@@ -92,7 +92,7 @@ impl AtSpiAx {
 		let mut pending = vec![(root.clone(), 0)];
 		let mut seen = Vec::new();
 		let mut bars = Vec::new();
-		omp_continuum::unfold_async(async || -> CoreResult<std::ops::ControlFlow<()>> {
+		continuum_kernel::unfold_async(async || -> CoreResult<std::ops::ControlFlow<()>> {
 			let Some((object, depth)) = pending.pop() else {
 				return Ok(std::ops::ControlFlow::Break(()));
 			};
@@ -141,7 +141,7 @@ impl AtSpiAx {
 	) -> CoreResult<(Vec<DesktopMenuItem>, Vec<ObjectRefOwned>)> {
 		let mut items = Vec::new();
 		let mut objects = Vec::new();
-		let _ = omp_continuum::each_async(
+		let _ = continuum_kernel::each_async(
 			containers,
 			async |container| -> CoreResult<std::ops::ControlFlow<()>> {
 				let owner = container
@@ -166,7 +166,7 @@ impl AtSpiAx {
 						children = self.menu_children(&children[0]).await?;
 					}
 				}
-				let _ = omp_continuum::each_async(
+				let _ = continuum_kernel::each_async(
 					children,
 					async |object| -> CoreResult<std::ops::ControlFlow<()>> {
 						if objects.len() >= NODE_LIMIT {
@@ -189,7 +189,7 @@ impl AtSpiAx {
 							return Err(failure("menu item is defunct"));
 						}
 						let mut has_submenu = role == Role::Menu;
-						let _ = omp_continuum::each_async(
+						let _ = continuum_kernel::each_async(
 							self.menu_children(&object).await?,
 							async |child| -> CoreResult<std::ops::ControlFlow<()>> {
 								let child_proxy = child
@@ -246,7 +246,7 @@ impl AtSpiAx {
 	) -> CoreResult<(DesktopMenuItem, ObjectRefOwned)> {
 		let mut containers = self.menu_bars(root).await?;
 		let mut canonical = Vec::new();
-		let found = omp_continuum::each_async(
+		let found = continuum_kernel::each_async(
 			path.iter().enumerate(),
 			async |(depth, label)| -> CoreResult<std::ops::ControlFlow<_>> {
 				let (mut items, mut objects) = self.menu_level(&containers, &canonical).await?;

@@ -3,15 +3,15 @@
  * timezone the process started with (bun test pins only JS `Date`), so the
  * parent test spawns this script with `TZ` set and parses its JSON output.
  *
- * The parent passes an isolated `PI_CONFIG_DIR` (and no `XDG_*_HOME`); the
+ * The parent passes an isolated `CONTINUUM_CONFIG_DIR` (and no `XDG_*_HOME`); the
  * stats database resolves from that config root.
  *
  * argv: <isolated root> <timestamps as JSON array>
  */
-import { initDb, insertMessageStats } from "@oh-my-pi/omp-stats/db";
-import { getCostTimeSeries, getTimeSeries, refreshRollups } from "@oh-my-pi/omp-stats/rollup";
-import type { MessageStats } from "@oh-my-pi/omp-stats/types";
-import { getStatsDbPath } from "@oh-my-pi/pi-utils";
+import { initDb, insertMessageStats } from "@swcstudio/continuum-stats/db";
+import { getCostTimeSeries, getTimeSeries, refreshRollups } from "@swcstudio/continuum-stats/rollup";
+import type { MessageStats } from "@swcstudio/continuum-stats/types";
+import { getStatsDbPath } from "@swcstudio/continuum-utils";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const [isolatedRoot, timestampsJson] = process.argv.slice(2);

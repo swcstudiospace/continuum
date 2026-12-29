@@ -1,10 +1,10 @@
 // Adapted from markit-ai (MIT). See ../NOTICE.
 
-import { renderHtml } from "@oh-my-pi/pi-natives";
-import { ZipPackage } from "@oh-my-pi/pi-utils/ar";
+import { renderHtml } from "@swcstudio/continuum-natives";
+import { ZipPackage } from "@swcstudio/continuum-utils/ar";
 import { type ConversionResult, type Converter, type StreamInfo, streamMatches } from "../types";
 import { childElements, firstChild, type Namespaces, nodeText, readXmlPart } from "./xml";
-import { each, eachAsync, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 const EXTENSIONS = [".epub"];
 const MIMETYPES = ["application/epub", "application/epub+zip", "application/x-epub+zip"];

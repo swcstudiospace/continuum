@@ -1,5 +1,5 @@
-import { deviceCheckGenerateToken } from "@oh-my-pi/pi-natives";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { deviceCheckGenerateToken } from "@swcstudio/continuum-natives";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const CHATGPT_BUNDLE_ID = "com.openai.codex";
 const APP_SESSION_ID = crypto.randomUUID();

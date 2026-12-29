@@ -4,7 +4,7 @@
  * `initialize` session and presents it in modern terms, the probe that tells
  * the two apart, and re-adoption of subprocess peers after a daemon re-exec.
  */
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
+import { isRecord, logger } from "@swcstudio/continuum-utils";
 import type { ManagedChild, ManagedChildState } from "../../daemon/module";
 import { type MCPTransportKind, MCPTransportError, normalizeMCPTransportError } from "../errors";
 import {
@@ -35,7 +35,15 @@ import type {
 import { SseUpstream } from "./sse-upstream";
 import { StdioUpstream, type StdioUpstreamState } from "./stdio-upstream";
 import { MCP_LEGACY_TTL_MS } from "./store";
-import { type Returned, BREAK, each, first, forInKeys, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfoldAsync,
+} from "@swcstudio/continuum-kernel/unfold";
 
 type Upstream = StdioUpstream | HttpUpstream | SseUpstream;
 

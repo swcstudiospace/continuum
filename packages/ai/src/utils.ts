@@ -1,15 +1,15 @@
-import { $env } from "@oh-my-pi/pi-utils";
+import { $env } from "@swcstudio/continuum-utils";
 import type { ResponseInput, ResponseInputItem } from "./providers/openai-responses-wire";
 import { isMalformedToolCallName, redactSensitiveCredentials } from "./providers/transform-messages";
 export { normalizeToolCallId } from "./providers/transform-messages";
 import type { CacheRetention, OpenAIResponsesHistoryPayload, ProviderPayload, StreamOptions } from "./types";
 import { invalidToolCallArguments } from "./utils/tool-call-arguments";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 type OpenAIResponsesReplayItem = ResponseInput[number];
 const NON_WHITESPACE_RE = /\S/;
 
-export { isRecord } from "@oh-my-pi/pi-utils";
+export { isRecord } from "@swcstudio/continuum-utils";
 /**
  * Read a header value ignoring key casing. HTTP header names are
  * case-insensitive, but `Record<string, string>` header bags are not, so a
@@ -483,7 +483,7 @@ export function stripUnpairedOpenAIResponsesComputerReasoningIdsForReplay(items:
  * the model then fills - `""` → `"\n\n"` → stray words → non-Latin residue -
  * and each contaminated item is replayed in turn, so the drift compounds until
  * the visible answer collapses. Codex CLI replays the empty item too
- * (openai/codex#32389); this is the layer where omp can refuse to.
+ * (openai/codex#32389); this is the layer where continuum can refuse to.
  */
 export function sanitizeOpenAIResponsesAssistantHistoryItemsForReplay(
 	items: Array<Record<string, unknown>>,
@@ -914,7 +914,7 @@ export function syncOpenAIResponsesHistoryTexts(
 
 /**
  * Resolve cache retention preference: explicit request option first, then the
- * `PI_CACHE_RETENTION` env override (`long` | `short` | `none`), then the
+ * `CONTINUUM_CACHE_RETENTION` env override (`long` | `short` | `none`), then the
  * provider-supplied fallback.
  */
 export function resolveCacheRetention(
@@ -922,7 +922,7 @@ export function resolveCacheRetention(
 	fallback: CacheRetention = "short",
 ): CacheRetention {
 	if (cacheRetention) return cacheRetention;
-	const env = $env.PI_CACHE_RETENTION;
+	const env = $env.CONTINUUM_CACHE_RETENTION;
 	if (env === "long" || env === "short" || env === "none") return env;
 	return fallback;
 }

@@ -79,7 +79,7 @@ impl JjWorkspace {
 					.local_bookmarks()
 					.flat_map(|(_, target)| target.adds().flatten());
 				let (index, wc) = (repo.index(), &wc_id);
-				let candidates = omp_continuum::drive(
+				let candidates = continuum_kernel::drive(
 					(ids, BTreeSet::new()),
 					|(mut ids, mut candidates)| async move {
 						let Some(id) = ids.next() else {
@@ -248,7 +248,7 @@ impl JjWorkspace {
 				let commits = walk_commits(workspace, repo.as_ref(), count, "jj log").await?;
 				let lines = Vec::with_capacity(commits.len());
 				let repo = &repo;
-				omp_continuum::drive(
+				continuum_kernel::drive(
 					(commits.into_iter(), lines),
 					|(mut commits, mut lines)| async move {
 						let Some(commit) = commits.next() else {
@@ -414,7 +414,7 @@ async fn walk_commits(
 	let mut queued = BTreeSet::from([wc_id]);
 	let mut heap = BinaryHeap::from([(wc_commit.committer().timestamp, wc_commit)]);
 	let mut commits = Vec::with_capacity(count);
-	omp_continuum::unfold_async(async || -> Result<std::ops::ControlFlow<_>> {
+	continuum_kernel::unfold_async(async || -> Result<std::ops::ControlFlow<_>> {
 		match heap.pop() {
 			Some((_, commit)) => {
 				IntoIterator::into_iter(
@@ -654,7 +654,7 @@ async fn working_copy_trees(
 	// entries alone carry no copy information because snapshots never assign
 	// copy ids.
 	let mut copies = CopyRecords::default();
-	let _ = omp_continuum::each_async(
+	let _ = continuum_kernel::each_async(
 		commit.parent_ids(),
 		async |parent_id| -> Result<std::ops::ControlFlow<()>> {
 			let records = repo
@@ -838,7 +838,7 @@ async fn render_numstat(
 	let options = conflict_materialize_options(repo);
 	let mut entries = Vec::with_capacity(changes.len());
 	let _ =
-		omp_continuum::each_async(changes, async |change| -> Result<std::ops::ControlFlow<()>> {
+		continuum_kernel::each_async(changes, async |change| -> Result<std::ops::ControlFlow<()>> {
 			let (before_part, after_part) =
 				materialize_diff_parts(repo, before_tree, after_tree, &change, &options).await?;
 			let (added, removed) = if before_part.content.is_binary || after_part.content.is_binary {
@@ -932,7 +932,7 @@ async fn render_git_diff(
 	let materialize_options = conflict_materialize_options(repo);
 	let mut output = Vec::new();
 	let _ =
-		omp_continuum::each_async(changes, async |change| -> Result<std::ops::ControlFlow<()>> {
+		continuum_kernel::each_async(changes, async |change| -> Result<std::ops::ControlFlow<()>> {
 			let (before_part, after_part) =
 				materialize_diff_parts(repo, before_tree, after_tree, &change, &materialize_options)
 					.await?;

@@ -28,11 +28,11 @@
  * @example
  * // Picked by the task runner when ovnfs is found and `isolation.backend` is auto:
  * const open = ovnfsWorkspace("/work/ovnfs/bin/ovnfs", parentSessionId);
- * const workspace = await open(repoRoot, "AuthRefactor"); // workspace.dir: /work/.tree/agents/omp-authrefactor-1a2b3c
+ * const workspace = await open(repoRoot, "AuthRefactor"); // workspace.dir: /work/.tree/agents/continuum-authrefactor-1a2b3c
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { callOvnfs, checkoutStem, type NewReply, newCheckout, removeCheckout } from "../ovnfs/checkouts";
 import { OvnfsError, socketFeatures } from "../ovnfs/client";
 import { startDaemon } from "../ovnfs/daemon";
@@ -58,7 +58,7 @@ function checkoutName(agentId: string): string {
 	const suffix = Math.floor(Math.random() * 2 ** 24)
 		.toString(16)
 		.padStart(6, "0");
-	return `omp-${stem || "task"}-${suffix}`;
+	return `continuum-${stem || "task"}-${suffix}`;
 }
 
 /**

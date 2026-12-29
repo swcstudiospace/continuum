@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { convertMessages, streamOpenAICompletions } from "../src/providers/openai-completions";
 import { defaultUsageProvider } from "../src/usage/registry";
 import { type CapturedRequest, captureFetch as captureSseFetch } from "./helpers/sse-capture";

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { ensureChromiumExecutable } from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
-import { registerSemanticQueryHandlers } from "@oh-my-pi/pi-coding-agent/tools/browser/query-handlers";
-import { TERN_KIT_SOURCE } from "@oh-my-pi/pi-coding-agent/tools/browser/tern/page-kit";
+import { ensureChromiumExecutable } from "@swcstudio/continuum-coding-agent/tools/browser/launch";
+import { registerSemanticQueryHandlers } from "@swcstudio/continuum-coding-agent/tools/browser/query-handlers";
+import { TERN_KIT_SOURCE } from "@swcstudio/continuum-coding-agent/tools/browser/tern/page-kit";
 import puppeteer, { type Browser, type Page } from "puppeteer-core";
 import { chromiumAvailable } from "./chromium-probe";
 
@@ -79,7 +79,11 @@ describe.skipIf(!available)("browser implicit role selectors", () => {
 
 	const ternCount = (page: Page, query: string) =>
 		page.evaluate(
-			query => (globalThis as unknown as { __ompTernKit: TernKit }).__ompTernKit.count({ engine: "role", query }),
+			query =>
+				(globalThis as unknown as { __continuumTernKit: TernKit }).__continuumTernKit.count({
+					engine: "role",
+					query,
+				}),
 			query,
 		);
 	const roleIds = (page: Page, query: string) => page.$$eval(`role/${query}`, elements => elements.map(e => e.id));
@@ -171,7 +175,7 @@ describe.skipIf(!available)("browser implicit role selectors", () => {
 			<section aria-labelledby="choice"><select id="choice"><option selected>One</option><option>Two</option></select></section>
 			<figure><img alt="Photo" src="data:,"><figcaption>Caption</figcaption></figure>`);
 		const observed = await page.evaluate(() => {
-			const kit = (globalThis as unknown as { __ompTernKit: TernKit }).__ompTernKit;
+			const kit = (globalThis as unknown as { __continuumTernKit: TernKit }).__continuumTernKit;
 			return kit
 				.observe({ includeAll: true })
 				.elements.filter(entry => ["region", "group", "figure"].includes(entry.role) && entry.name)

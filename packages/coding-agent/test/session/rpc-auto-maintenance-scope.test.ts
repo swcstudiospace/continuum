@@ -1,22 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { SecretObfuscator } from "@oh-my-pi/pi-coding-agent/secrets";
-import { AgentSession, type AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { CacheWarmer } from "@oh-my-pi/pi-coding-agent/session/cache-warmer";
-import { cfgCompactionEnabled } from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import type { Model } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { SecretObfuscator } from "@swcstudio/continuum-coding-agent/secrets";
+import { AgentSession, type AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { CacheWarmer } from "@swcstudio/continuum-coding-agent/session/cache-warmer";
+import { cfgCompactionEnabled } from "@swcstudio/continuum-coding-agent/session/context-settings";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 import {
 	cfgProvidersCacheRetention,
 	cfgProvidersCacheWarming,
 	cfgRetryEnabled,
-} from "@oh-my-pi/pi-coding-agent/session/settings";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/settings";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createAssistantMessage, createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 
 const converseModel = getBundledModel("amazon-bedrock", "global.anthropic.claude-opus-5-5");
@@ -102,12 +102,12 @@ describe("AgentSession auto-maintenance controls and cache-warming retention", (
 	it.each([
 		{ label: "configured long retention", retention: "long", minutes: 54 },
 		{ label: "explicit per-request short over long setting", retention: "long", request: "short", minutes: 4.5 },
-		// `auto` leaves retention unset so PI_CACHE_RETENTION stays authoritative.
-		{ label: "auto deferring to PI_CACHE_RETENTION", retention: "auto", env: "long", minutes: 54 },
+		// `auto` leaves retention unset so CONTINUUM_CACHE_RETENTION stays authoritative.
+		{ label: "auto deferring to CONTINUUM_CACHE_RETENTION", retention: "auto", env: "long", minutes: 54 },
 		{ label: "retention none never replays", retention: "none", minutes: null },
 	] as const)("schedules Converse warming: $label", async ({ retention, request, env, minutes }) => {
-		const savedEnv = process.env.PI_CACHE_RETENTION;
-		if (env) process.env.PI_CACHE_RETENTION = env;
+		const savedEnv = process.env.CONTINUUM_CACHE_RETENTION;
+		if (env) process.env.CONTINUUM_CACHE_RETENTION = env;
 		try {
 			vi.useFakeTimers();
 			session.agent.setModel(converseModel);
@@ -125,8 +125,8 @@ describe("AgentSession auto-maintenance controls and cache-warming retention", (
 				expect(warmer.status.nextWarmAt! - Date.now()).toBe(minutes * 60_000);
 			}
 		} finally {
-			if (savedEnv === undefined) delete process.env.PI_CACHE_RETENTION;
-			else process.env.PI_CACHE_RETENTION = savedEnv;
+			if (savedEnv === undefined) delete process.env.CONTINUUM_CACHE_RETENTION;
+			else process.env.CONTINUUM_CACHE_RETENTION = savedEnv;
 		}
 	});
 

@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
-import * as oauth from "@oh-my-pi/pi-ai/oauth";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { signal } from "@oh-my-pi/pi-tui";
-import { cellGrid } from "@oh-my-pi/pi-tui/testing/cells";
-import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import * as oauth from "@swcstudio/continuum-ai/oauth";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { signal } from "@swcstudio/continuum-tui";
+import { cellGrid } from "@swcstudio/continuum-tui/testing/cells";
+import { createTestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { LoginDialog, LoginDialogState } from "../../../src/ui/overlays/panels/login-dialog";
 import { signInScene } from "../../../src/ui/setup/scenes/sign-in";
 import { fakeHost, sceneContext } from "../../ui/setup/host";

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import type { SessionData } from "../src/export/html";
 import {
 	buildShareSnapshot,
@@ -388,7 +388,7 @@ async function decodeUpload(url: string, uploaded: Uint8Array<ArrayBuffer>): Pro
 
 describe("shareSession", () => {
 	test("omits persisted cache-routing keys from sealed uploads regardless of secret redaction", async () => {
-		using tempDir = TempDir.createSync("omp-share-cache-keys-");
+		using tempDir = TempDir.createSync("continuum-share-cache-keys-");
 		const file = tempDir.join("session.jsonl");
 		const data = sessionData([messageEntry("e1", null, "share me")], "e1", {
 			id: "child-session",
@@ -437,7 +437,7 @@ describe("shareSession", () => {
 
 describe("share command", () => {
 	test("rejects a missing path without creating or uploading a session", async () => {
-		using tempDir = TempDir.createSync("omp-share-missing-");
+		using tempDir = TempDir.createSync("continuum-share-missing-");
 		const sessionArg = "./ghost.jsonl";
 		const missingSession = path.join(tempDir.path(), "ghost.jsonl");
 		const proc = Bun.spawn([process.execPath, CLI_ENTRY, "share", sessionArg], {
@@ -445,7 +445,7 @@ describe("share command", () => {
 			env: {
 				...process.env,
 				NO_COLOR: "1",
-				PI_CODING_AGENT_DIR: path.join(tempDir.path(), "agent"),
+				CONTINUUM_CODING_AGENT_DIR: path.join(tempDir.path(), "agent"),
 			},
 			stdout: "pipe",
 			stderr: "pipe",

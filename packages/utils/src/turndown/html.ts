@@ -1,6 +1,6 @@
 import type { TurndownNode } from "./types";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
-import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
+import { emit, end, generate } from "@swcstudio/continuum-kernel/generate";
 
 const VOID_ELEMENTS: Readonly<Record<string, true>> = {
 	AREA: true,

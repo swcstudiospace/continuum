@@ -1,8 +1,8 @@
 import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { MnemopiOptions } from "@oh-my-pi/pi-mnemopi";
-import { $envExact, getMemoriesDir, logger, withLoopPhase } from "@oh-my-pi/pi-utils";
+import type { MnemopiOptions } from "@swcstudio/continuum-mnemopi";
+import { $envExact, getMemoriesDir, logger, withLoopPhase } from "@swcstudio/continuum-utils";
 import type { Settings } from "../config/settings";
 import { expandTilde } from "../tools/path-utils";
 
@@ -34,7 +34,7 @@ import {
 	cfgMnemopiRetainEveryNTurns,
 	cfgMnemopiScoping,
 } from "./settings";
-import { BREAK, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, first } from "@swcstudio/continuum-kernel/unfold";
 
 export type MnemopiLlmMode = "none" | "smol" | "remote";
 

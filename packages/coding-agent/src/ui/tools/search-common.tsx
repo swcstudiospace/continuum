@@ -1,16 +1,16 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Pieces the search tools (grep, glob, find, lsp) share: the file row, the
  * file chip, the inline error view, count wording and highlighted head text.
  */
 import * as nodePath from "node:path";
-import type { TspSpan, TspText } from "@oh-my-pi/pi-wire";
-import type { JSXNode } from "@oh-my-pi/pi-tui";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
+import type { TspSpan, TspText } from "@swcstudio/continuum-wire";
+import type { JSXNode } from "@swcstudio/continuum-tui";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
 import type { ToolHead, ToolView } from "./contract";
 import { fileHref } from "./file-common";
 import { formatArtifactErrorNotice, formatTruncationMetaNotice, type OutputMeta } from "../../tools/output-meta-format";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** `1 match`, `2 matches`. */
 export function countText(count: number, noun: string, plural = `${noun}${noun.endsWith("h") ? "es" : "s"}`): string {
@@ -63,7 +63,7 @@ export function isDirectory(path: string): boolean {
 	return path.endsWith("/");
 }
 
-/** A file's row (`omp.tool.file`): icon, path (cut in the middle), optional count badge. */
+/** A file's row (`continuum.tool.file`): icon, path (cut in the middle), optional count badge. */
 export function FileRow(props: {
 	readonly id?: string;
 	readonly path: string;
@@ -73,7 +73,7 @@ export function FileRow(props: {
 	readonly cwd?: string;
 }): JSXNode {
 	return (
-		<row key={props.id} role="omp.tool.file">
+		<row key={props.id} role="continuum.tool.file">
 			<icon name={props.icon ?? (isDirectory(props.path) ? "folder" : "file")} />
 			<text
 				spans={pathSpans(props.path, listedFileHref(props.cwd, props.path))}
@@ -88,7 +88,7 @@ export function FileRow(props: {
 }
 
 /**
- * A file chip (`omp.tool.chip`) for wrapped file lists: icon and name (linked under `cwd`, else to `href`), the
+ * A file chip (`continuum.tool.chip`) for wrapped file lists: icon and name (linked under `cwd`, else to `href`), the
  * full path as its title. A changed file's chip reads its `label` by its own `icon`, its `meta` (`+8 −1`) after.
  */
 export function FileChip(props: {
@@ -103,7 +103,7 @@ export function FileChip(props: {
 	const href = props.href ?? listedFileHref(props.cwd, props.path);
 	const name = props.label ?? splitPath(props.path).name;
 	return (
-		<row key={props.path} role="omp.tool.chip" gap="xs" align="center" title={props.path}>
+		<row key={props.path} role="continuum.tool.chip" gap="xs" align="center" title={props.path}>
 			<icon name={props.icon ?? (isDirectory(props.path) ? "folder" : "file")} />
 			<text spans={[href ? { s: "strong", t: name, href } : { s: "strong", t: name }]} wrap="none" />
 			{props.meta && props.meta.length > 0 ? <text spans={props.meta} wrap="none" /> : undefined}
@@ -122,7 +122,7 @@ export function errorMeta(message: string): TspText {
  */
 export function inlineErrorView(head: ToolHead, message: string, extra?: Partial<ToolView>): ToolView {
 	const body = message.includes("\n") ? (
-		<text role="omp.tool.error" spans={[{ s: "error", t: message }]} wrap="word" />
+		<text role="continuum.tool.error" spans={[{ s: "error", t: message }]} wrap="word" />
 	) : undefined;
 	return {
 		head: { ...head, meta: [...(head.meta ?? []), errorMeta(message)] },
@@ -134,7 +134,7 @@ export function inlineErrorView(head: ToolHead, message: string, extra?: Partial
 
 /**
  * The muted foot joining notes with ` · `, then the output's truncation / artifact notices
- * (`omp.tool.notice` with one, else `omp.tool.stats`); nothing without notes.
+ * (`continuum.tool.notice` with one, else `continuum.tool.stats`); nothing without notes.
  */
 export function StatsFoot(props: {
 	readonly notes: readonly (string | undefined)[];
@@ -149,7 +149,7 @@ export function StatsFoot(props: {
 	return (
 		<text
 			key="foot"
-			role={notice ? "omp.tool.notice" : "omp.tool.stats"}
+			role={notice ? "continuum.tool.notice" : "continuum.tool.stats"}
 			spans={[{ s: "muted", t: all.join(" · ") }]}
 			wrap="word"
 		/>

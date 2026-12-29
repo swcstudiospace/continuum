@@ -1,19 +1,19 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { KeybindingsManager } from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { CommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/command-controller";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { KeybindingsManager } from "@swcstudio/continuum-coding-agent/config/keybindings/keybindings";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { CommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/command-controller";
 import { reportTextView } from "../../../src/modes/controllers/command-views";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { jsx, signal, type TextEdit } from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import type { TspTableProps } from "@oh-my-pi/pi-wire";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { jsx, signal, type TextEdit } from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { TempDir } from "@swcstudio/continuum-utils";
+import type { TspTableProps } from "@swcstudio/continuum-wire";
 import { initTheme } from "../../../src/ui/theme/service";
 import { pressKey } from "../../helpers/mode-terminal";
 import { nativeShell } from "../../helpers/native-shell";
@@ -75,7 +75,7 @@ describe("command reports in Tern", () => {
 
 		const { overlay, content } = app.sheet();
 		expect(overlay.p).toEqual({
-			role: "omp.overlay.report",
+			role: "continuum.overlay.report",
 			head: "Available Tools",
 			anchor: "center",
 			size: "lg",
@@ -85,7 +85,7 @@ describe("command reports in Tern", () => {
 		expect(content.p).toEqual({ gap: "md" });
 		const body = ui.node("col", "body");
 		expect(body.parent).toBe(content.id);
-		expect(body.p.role).toBe("omp.report.body");
+		expect(body.p.role).toBe("continuum.report.body");
 		const markdown = ui.get(body.c[0]!);
 		expect(markdown.k).toBe("md");
 		expect(String(markdown.p.text)).toContain("| `read` | Reads a file |");
@@ -102,7 +102,7 @@ describe("command reports in Tern", () => {
 		app.controller().showCommandReport({ title: "MCP Server Management", body: () => reportTextView(text) });
 
 		const { overlay } = app.sheet();
-		expect(overlay.p).toMatchObject({ role: "omp.overlay.report", head: "MCP Server Management" });
+		expect(overlay.p).toMatchObject({ role: "continuum.overlay.report", head: "MCP Server Management" });
 		const report = app.body();
 		expect(report.k).toBe("text");
 		expect(report.p).toEqual({
@@ -118,7 +118,7 @@ describe("command reports in Tern", () => {
 		await using app = await tern();
 		await app.controller().handleChangelogCommand("last");
 
-		expect(app.sheet().overlay.p).toMatchObject({ role: "omp.overlay.report", head: "Last Release" });
+		expect(app.sheet().overlay.p).toMatchObject({ role: "continuum.overlay.report", head: "Last Release" });
 		const markdown = String(app.body().p.text);
 		expect(markdown).not.toContain("\x1b");
 		expect(markdown.endsWith("Use /changelog full to view the complete changelog.")).toBe(true);
@@ -133,7 +133,7 @@ describe("command reports in Tern", () => {
 		const { overlay, content } = app.sheet();
 		// The peer is a narrow pane (under 100 columns): a centered sheet this tall fills it.
 		expect(overlay.p).toEqual({
-			role: "omp.overlay.hotkeys",
+			role: "continuum.overlay.hotkeys",
 			head: "Keyboard shortcuts",
 			anchor: "center",
 			size: "full",
@@ -145,12 +145,12 @@ describe("command reports in Tern", () => {
 			["section", "Navigation"],
 			["section", "Editing"],
 			["section", "Other"],
-			["row", "omp.actions"],
+			["row", "continuum.actions"],
 		]);
 		const navigation = ui.get(groups[0]!.c[0]!);
 		expect(navigation.k).toBe("table");
 		expect(navigation.p).toMatchObject({
-			role: "omp.hotkeys.table",
+			role: "continuum.hotkeys.table",
 			cols: [
 				{ id: "keys", head: "Key" },
 				{ id: "action", head: "Action", grow: 1 },
@@ -187,7 +187,7 @@ describe("command reports in Tern", () => {
 		ui.click("button", "close");
 		expect(ui.shell.overlays.open()).toBe(false);
 		command.handleHotkeysCommand();
-		expect(ui.node("overlay").p.role).toBe("omp.overlay.hotkeys");
+		expect(ui.node("overlay").p.role).toBe("continuum.overlay.hotkeys");
 		pressKey(ui.shell, "escape");
 		app.expectClosedToComposer();
 	});
@@ -231,7 +231,7 @@ describe("command reports in Tern", () => {
 
 			const { overlay, content } = app.sheet();
 			expect(overlay.p).toEqual({
-				role: "omp.overlay.report",
+				role: "continuum.overlay.report",
 				head: [
 					{ t: "Context", s: "strong" },
 					{ t: ` · ${session.model?.name}`, s: "muted" },
@@ -241,7 +241,7 @@ describe("command reports in Tern", () => {
 				size: "full",
 				modal: true,
 			});
-			expect(content.p.role).toBe("omp.context");
+			expect(content.p.role).toBe("continuum.context");
 
 			// The system prompt holds one block: activating it opens that entry, titled by its category.
 			const categories = ui.node("list", "categories");

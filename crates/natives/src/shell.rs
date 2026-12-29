@@ -15,13 +15,7 @@ use std::{
 	time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use napi::{
-	Env, Result, Status,
-	bindgen_prelude::*,
-	threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode, UnknownReturnValue},
-};
-use napi_derive::napi;
-use omp_shell::{
+use continuum_shell::{
 	MinimizerResult as CoreMinimizerResult, PipeTaps, Shell as CoreShell,
 	ShellExecuteOptions as CoreShellExecuteOptions, ShellOptions as CoreShellOptions,
 	ShellRunOptions as CoreShellRunOptions, ShellRunResult as CoreShellRunResult,
@@ -38,6 +32,12 @@ use omp_shell::{
 	taps::{self, StreamKind},
 	units::{UnitEvent, UnitExit, UnitExitKind, UnitInfo, UnitListener},
 };
+use napi::{
+	Env, Result, Status,
+	bindgen_prelude::*,
+	threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode, UnknownReturnValue},
+};
+use napi_derive::napi;
 
 use self::{commands::ShellCommands, speech::ShellSpeech, vfs::ShellFilesystem};
 use crate::task;
@@ -171,7 +171,7 @@ impl ShellVisualization {
 pub fn expand_windows_long_path(path: String) -> String {
 	#[cfg(windows)]
 	{
-		omp_shell::expand_to_long_path(std::path::Path::new(&path))
+		continuum_shell::expand_to_long_path(std::path::Path::new(&path))
 			.into_string()
 			.unwrap_or(path)
 	}
@@ -187,7 +187,7 @@ pub fn expand_windows_long_path(path: String) -> String {
 pub fn get_windows_short_path(path: String) -> String {
 	#[cfg(windows)]
 	{
-		omp_shell::get_short_path(std::path::Path::new(&path))
+		continuum_shell::get_short_path(std::path::Path::new(&path))
 			.into_string()
 			.unwrap_or(path)
 	}
@@ -204,7 +204,8 @@ pub fn get_windows_short_path(path: String) -> String {
 pub fn msys_tmp_alias(path: String) -> Option<String> {
 	#[cfg(windows)]
 	{
-		omp_vfs::msys::tmp_alias(path.as_bytes()).map(|temp| temp.to_string_lossy().into_owned())
+		continuum_vfs::msys::tmp_alias(path.as_bytes())
+			.map(|temp| temp.to_string_lossy().into_owned())
 	}
 	#[cfg(not(windows))]
 	{
@@ -216,8 +217,8 @@ pub fn msys_tmp_alias(path: String) -> Option<String> {
 /// The commands the embedded shell adds to bash's own builtins, sorted.
 ///
 /// For a session started with `sessionEnv` over this process's environment,
-/// whose `PI_DISABLE_*` switches gate them. omp's bash tool lists them to the
-/// model.
+/// whose `CONTINUUM_DISABLE_*` switches gate them. continuum's bash tool lists
+/// them to the model.
 #[napi(ts_args_type = "sessionEnv?: Record<string, string>")]
 pub fn shell_builtins(session_env: Option<Object<'_>>) -> Vec<&'static str> {
 	let var = |name: &str| {
@@ -226,25 +227,25 @@ pub fn shell_builtins(session_env: Option<Object<'_>>) -> Vec<&'static str> {
 			.and_then(|env| env.get::<String>(name).ok().flatten())
 			.or_else(|| std::env::var(name).ok())
 	};
-	omp_shell::tools::builtins(|name| omp_shell::git::flag_on(var(name).as_deref()))
+	continuum_shell::tools::builtins(|name| continuum_shell::git::flag_on(var(name).as_deref()))
 }
 
 /// Every name the engine resolves before a session command (reserved words,
 /// shell builtins, pi shell tools, in-process utilities, bash/sh/zsh).
 #[napi]
 pub fn shell_reserved_command_names() -> Vec<&'static str> {
-	omp_shell::reserved_command_names()
+	continuum_shell::reserved_command_names()
 }
 
 /// Repairs `\` continuations after here-document operators in `script`.
 ///
 /// Drops the `\` after each `<<EOF &&` (or `||`, `|`, `|&`) so the
 /// here-document body starts on the next line; `null` when nothing needs
-/// repair or the result would not parse. omp's bash tool runs commands
+/// repair or the result would not parse. continuum's bash tool runs commands
 /// through it.
 #[napi]
 pub fn repair_heredoc_continuations(script: String) -> Option<String> {
-	let fixed = omp_shell::bash::syntax::repair_heredoc_continuations(script.as_bytes())?;
+	let fixed = continuum_shell::bash::syntax::repair_heredoc_continuations(script.as_bytes())?;
 	String::from_utf8(fixed).ok()
 }
 
@@ -362,7 +363,7 @@ pub struct MinimizerOptions {
 	/// Kill-switch to fall back to the pre-PR (legacy) filter behavior for
 	/// grep / find / pytest. When `Some(true)`, filters that opted into the
 	/// always-shrink Tier 1 / Tier 2 behavior skip the new code path. When
-	/// `None`, defers to the `OMP_MINIMIZER_LEGACY_FILTERS` env var.
+	/// `None`, defers to the `CONTINUUM_MINIMIZER_LEGACY_FILTERS` env var.
 	pub legacy_filters:       Option<bool>,
 }
 
@@ -457,7 +458,7 @@ pub struct ShellRunOptions<'env> {
 /// [`ShellRunOptions::deadline`]; pauses nest.
 #[napi]
 pub struct ShellDeadline {
-	inner: Arc<omp_shell::cancel::Deadline>,
+	inner: Arc<continuum_shell::cancel::Deadline>,
 }
 
 #[napi]
@@ -466,7 +467,7 @@ impl ShellDeadline {
 	#[napi(constructor)]
 	pub fn new(timeout_ms: u32) -> Self {
 		Self {
-			inner: Arc::new(omp_shell::cancel::Deadline::new(std::time::Duration::from_millis(
+			inner: Arc::new(continuum_shell::cancel::Deadline::new(std::time::Duration::from_millis(
 				u64::from(timeout_ms),
 			))),
 		}
@@ -503,7 +504,7 @@ impl ShellDeadline {
 /// run is in flight and take [`RunTrace::snapshot`] when it changed.
 #[napi]
 pub struct RunTrace {
-	inner: Arc<omp_shell::bash::trace::RunTrace>,
+	inner: Arc<continuum_shell::bash::trace::RunTrace>,
 }
 
 #[napi]
@@ -511,7 +512,7 @@ impl RunTrace {
 	/// A trace of `script`, the exact command text about to run.
 	#[napi(constructor)]
 	pub fn new(script: String) -> Self {
-		Self { inner: Arc::new(omp_shell::bash::trace::RunTrace::new(script)) }
+		Self { inner: Arc::new(continuum_shell::bash::trace::RunTrace::new(script)) }
 	}
 
 	/// Revision of semantic events, assignments and visible output; unchanged
@@ -1210,8 +1211,8 @@ pub struct HeldProcess {
 	pub job:      Option<f64>,
 }
 
-/// Run the shell engine as a process shell in this process (`omp zsh`,
-/// `omp bash`, `omp sh`).
+/// Run the shell engine as a process shell in this process (`continuum zsh`,
+/// `continuum bash`, `continuum sh`).
 ///
 /// `argv` is the shell's whole command line,
 /// `argv[0]` naming it (`zsh`, `bash` or `sh` pick the dialect), as a real
@@ -1224,12 +1225,14 @@ pub struct HeldProcess {
 #[napi]
 pub fn run_shell_main(argv: Vec<String>) -> i32 {
 	// On Windows pi's utilities stand in for the Unix tools `PATH` lacks.
-	let opts = omp_shell::process::ProcessOptions {
+	let opts = continuum_shell::process::ProcessOptions {
 		embedded: true,
-		extras:   cfg!(windows).then_some(omp_shell::process::ExtrasOrder::AfterPath),
+		extras:   cfg!(windows).then_some(continuum_shell::process::ExtrasOrder::AfterPath),
 	};
-	std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| omp_shell::process::main(argv, opts)))
-		.unwrap_or(101)
+	std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+		continuum_shell::process::main(argv, opts)
+	}))
+	.unwrap_or(101)
 }
 
 /// Execute a command in the embedded bash engine.
@@ -1359,7 +1362,7 @@ pub(crate) async fn pump_chunks<T: BridgeItem + Send>(
 	};
 	let batch = String::with_capacity(INITIAL_BATCH_CAP);
 	let (rx, set_busy) = (&rx, &set_busy);
-	omp_continuum::drive(
+	continuum_kernel::drive(
 		(forward, batch, false),
 		move |(mut forward, mut batch, mut ended)| async move {
 			if ended {
@@ -1378,7 +1381,7 @@ pub(crate) async fn pump_chunks<T: BridgeItem + Send>(
 			// streams) otherwise produce one napi callback per `write(2)`,
 			// saturating the JS main thread (~200% CPU observed) and leaving
 			// the queue draining long after the child exits.
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if batch.len() >= MAX_BATCH_BYTES {
 					return Some(());
 				}
@@ -1464,11 +1467,11 @@ mod tests {
 		time::Duration,
 	};
 
-	use flume;
-	use omp_shell::{
+	use continuum_shell::{
 		ShellRunOptions as CoreShellRunOptions,
 		cancel::{AbortReason, CancelToken},
 	};
+	use flume;
 	use tokio::time;
 
 	use super::{

@@ -23,15 +23,15 @@
  *   ... --tiny openrouter/inclusionai/ling-2.6-flash
  *   ... --synth openrouter/openai/gpt-oss-120b
  *
- * Auth: provider API keys resolve through omp's auth storage
- * (~/.omp/agent/agent.db: stored key, OAuth, or env var fallback).
+ * Auth: provider API keys resolve through continuum's auth storage
+ * (~/.continuum/agent/agent.db: stored key, OAuth, or env var fallback).
  */
 
 import { parseArgs } from "node:util";
-import { type Api, AuthStorage, completeSimple, type Model, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { resolveBundledModelSpec } from "@oh-my-pi/pi-catalog/models";
-import { getAgentDbPath } from "@oh-my-pi/pi-utils";
-import { type Returned, BREAK, each, iterateAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Api, AuthStorage, completeSimple, type Model, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import { resolveBundledModelSpec } from "@swcstudio/continuum-catalog/models";
+import { getAgentDbPath } from "@swcstudio/continuum-utils";
+import { type Returned, BREAK, each, iterateAsync, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_TINY = "openrouter/inclusionai/ling-2.6-flash";
 const DEFAULT_SYNTH = "openrouter/openai/gpt-oss-120b";

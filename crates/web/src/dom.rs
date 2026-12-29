@@ -183,7 +183,7 @@ impl Tree {
 			_ => None,
 		};
 		if let Some((matches, scope)) = implicit {
-			omp_continuum::unfold(|| match self.find_open(matches, scope) {
+			continuum_kernel::unfold(|| match self.find_open(matches, scope) {
 				Some(i) => {
 					self.close(i);
 					None
@@ -335,7 +335,7 @@ fn copy_spliced(
 	out: &mut Vec<Node>,
 ) {
 	let mut index = range.start;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if index >= range.end {
 			return Some(());
 		}

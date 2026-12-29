@@ -80,7 +80,7 @@ pub fn yank_pop(zle: &mut Zle, ed: &mut Editor) -> i32 {
 		return 1;
 	};
 	let size = zle.kring_size.max(zle.kring.len());
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		zle.kct = match zle.kct {
 			None => Some(0),
 			Some(i) if i + 1 >= size => None,

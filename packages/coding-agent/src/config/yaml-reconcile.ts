@@ -1,8 +1,8 @@
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
-import { stringifyYamlConfig } from "@oh-my-pi/pi-utils/yaml-config";
+import { isRecord, logger } from "@swcstudio/continuum-utils";
+import { stringifyYamlConfig } from "@swcstudio/continuum-utils/yaml-config";
 import { YAML } from "bun";
 import { type Document, isMap, isScalar, isSeq, parseDocument, visit } from "yaml";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 interface BlockStyle {
 	/** Spaces per nesting level. */

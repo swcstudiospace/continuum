@@ -424,7 +424,7 @@ pub(crate) fn read_chunks(
 	mut consume: impl FnMut(&[u8]),
 ) -> io::Result<()> {
 	let mut buffer = vec![0; READ_BUFFER_SIZE];
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		if cancel.load(Ordering::Relaxed) {
 			return Some(Err(io::ErrorKind::Interrupted.into()));
 		}
@@ -821,7 +821,7 @@ where
 {
 	let mut files = files.peekable();
 
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> ExecResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match files.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> ExecResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match files.next() {
 		Some(filename) => {
 		if host.is_cancelled() {
 			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));

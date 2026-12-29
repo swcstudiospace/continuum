@@ -1,4 +1,4 @@
-import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+import { emit, end, generate } from "@swcstudio/continuum-kernel/generate";
 import { truncateToWidth } from "../utils/text-width";
 import { mapWithConcurrencyLimit } from "../task/parallel";
 

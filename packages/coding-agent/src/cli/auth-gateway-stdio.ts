@@ -1,26 +1,26 @@
 /**
- * `omp auth-gateway stdio`: the gateway's routes as JSON lines on stdin and
- * stdout (`serveAuthGatewayStdio`), for a parent process that wants omp's
+ * `continuum auth-gateway stdio`: the gateway's routes as JSON lines on stdin and
+ * stdout (`serveAuthGatewayStdio`), for a parent process that wants continuum's
  * inference without an HTTP listener or a bearer token.
  *
- * Unlike `serve` it runs on this omp's own credentials (the broker when one is
+ * Unlike `serve` it runs on this continuum's own credentials (the broker when one is
  * configured, else the local store), models (`models.yml` and extension
- * providers included) and settings. A request's `model` is an omp model
+ * providers included) and settings. A request's `model` is an continuum model
  * selector, as `--model` takes it ({@link selectorCandidates}); an attempt
  * that fails before its reply starts moves on to the next candidate. Serving
  * ends when stdin does.
  */
-import type { Api, Model } from "@oh-my-pi/pi-ai";
-import type { ModelKind } from "@oh-my-pi/pi-catalog/types";
-import { createAuthGatewayRouter, serveAuthGatewayStdio } from "@oh-my-pi/pi-ai/auth-gateway";
-import { getProjectDir, isRecord, logger, postmortem, VERSION } from "@oh-my-pi/pi-utils";
+import type { Api, Model } from "@swcstudio/continuum-ai";
+import type { ModelKind } from "@swcstudio/continuum-catalog/types";
+import { createAuthGatewayRouter, serveAuthGatewayStdio } from "@swcstudio/continuum-ai/auth-gateway";
+import { getProjectDir, isRecord, logger, postmortem, VERSION } from "@swcstudio/continuum-utils";
 import { ModelRegistry } from "../config/model-registry";
 import { formatModelStringWithRouting, normalizeModelPatternList, resolveCliModel } from "../config/model-resolver";
 import { Settings } from "../config/settings";
 import { claimRpcInput } from "../modes/rpc/rpc-input";
 import { discoverAuthStorage, loadCliExtensionProviders } from "../sdk";
 import { expandOnlineTinyModelFallbacks } from "../tiny/online-candidates";
-import { type Returned, first, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Names the caller in the gateway's logs. */
 const STDIO_PEER = "stdio";
@@ -116,7 +116,7 @@ export async function runAuthGatewayStdio(): Promise<void> {
 		listModels: () => GATEWAY_MODEL_KINDS.flatMap(kind => registry.getAvailable(kind)),
 	});
 	const route = async (req: Request): Promise<Response> => {
-		// Spotlight's `model` names a Stencil Cloud model, not an omp model selector.
+		// Spotlight's `model` names a Stencil Cloud model, not an continuum model selector.
 		if (new URL(req.url).pathname === "/v1/spotlight") return router.route(req, STDIO_PEER);
 		// Unparseable bodies pass through for the route to reject in its own wire format.
 		const body: unknown = req.body

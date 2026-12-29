@@ -1,16 +1,16 @@
 /**
- * Resolve auth-broker connection configuration for the local omp client.
+ * Resolve auth-broker connection configuration for the local continuum client.
  *
  * This is a thin coding-agent wrapper around the shared resolver in
- * `@oh-my-pi/pi-ai/auth-broker/discover` that preserves the process-lifetime
+ * `@swcstudio/continuum-ai/auth-broker/discover` that preserves the process-lifetime
  * memoization expected by the CLI and injects the full `resolveConfigValue`
  * (including `!command` config indirection) from coding-agent's config layer.
  *
  * Precedence (highest first):
- *   1. `OMP_AUTH_BROKER_URL` / `OMP_AUTH_BROKER_TOKEN` env vars.
- *   2. `auth.broker.url` / `auth.broker.token` in `~/.omp/agent/config.yml`
+ *   1. `CONTINUUM_AUTH_BROKER_URL` / `CONTINUUM_AUTH_BROKER_TOKEN` env vars.
+ *   2. `auth.broker.url` / `auth.broker.token` in `~/.continuum/agent/config.yml`
  *      (hidden from the settings UI; `!command` resolution supported).
- *   3. Token file `~/.omp/auth-broker.token` (paired with URL from env or config).
+ *   3. Token file `~/.continuum/auth-broker.token` (paired with URL from env or config).
  *
  * Returns null when no broker URL is configured — caller falls back to the
  * local SQLite store.
@@ -20,7 +20,7 @@
  */
 
 import * as path from "node:path";
-import { AuthBrokerError } from "@oh-my-pi/pi-ai/error";
+import { AuthBrokerError } from "@swcstudio/continuum-ai/error";
 import {
 	type AuthAccountPolicyConfig,
 	type AuthBrokerClientConfig,
@@ -34,12 +34,12 @@ import {
 	type PersistedAuthSettings,
 	readPersistedAuthSettings,
 	resolveAuthBrokerConfig as resolveAuthBrokerConfigShared,
-} from "@oh-my-pi/pi-ai/auth-broker/discover";
-import { SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-storage";
-import { MissingApiKeyError } from "@oh-my-pi/pi-ai/error";
-import { setUnpausedProviders } from "@oh-my-pi/pi-ai/oauth";
-import { providerDeviceBound } from "@oh-my-pi/pi-catalog/compat/auth";
-import { getAgentDbPath, getAgentDir, isInteractiveHost, logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/auth-broker/discover";
+import { SqliteAuthCredentialStore } from "@swcstudio/continuum-ai/auth-storage";
+import { MissingApiKeyError } from "@swcstudio/continuum-ai/error";
+import { setUnpausedProviders } from "@swcstudio/continuum-ai/oauth";
+import { providerDeviceBound } from "@swcstudio/continuum-catalog/compat/auth";
+import { getAgentDbPath, getAgentDir, isInteractiveHost, logger } from "@swcstudio/continuum-utils";
 import type { ModelRegistry } from "../config/model-registry";
 import { combine, effectsSettings, type ScopeLike } from "../config/registry";
 import { resolveConfigValue } from "../config/resolve-config-value";
@@ -98,7 +98,7 @@ export interface EffectiveSettingsScope {
 /**
  * Resolve the settings auth discovery must honor: the explicit instance, else the
  * global instance when it targets the same agent dir (and cwd, when given), else a
- * read-only load so `--config`/`PI_CONFIG_FILES`/project overlays still apply.
+ * read-only load so `--config`/`CONTINUUM_CONFIG_FILES`/project overlays still apply.
  */
 export async function resolveEffectiveSettings({
 	settings,
@@ -131,7 +131,7 @@ export async function loadEffectiveAuthAccountPolicyConfig(
 /**
  * Process-lifetime memo for {@link resolveAuthBrokerConfig}. Keyed on the env
  * inputs (plus agent dir, which decides which config.yml is read) so tests
- * that flip `OMP_AUTH_BROKER_*` between cases still observe the change, while
+ * that flip `CONTINUUM_AUTH_BROKER_*` between cases still observe the change, while
  * repeated resolution within one CLI invocation (startup, subagent sessions)
  * skips the config.yml read and any `!command` token resolution.
  */
@@ -149,7 +149,7 @@ let cachedConfigPromise: Promise<AuthBrokerClientConfig | null> | null = null;
  * retried. Concurrent callers share one in-flight resolution.
  */
 export function resolveAuthBrokerConfig(): Promise<AuthBrokerClientConfig | null> {
-	const key = `${process.env.OMP_AUTH_BROKER_URL ?? ""}\u0000${process.env.OMP_AUTH_BROKER_TOKEN ?? ""}\u0000${getAgentDir()}`;
+	const key = `${process.env.CONTINUUM_AUTH_BROKER_URL ?? ""}\u0000${process.env.CONTINUUM_AUTH_BROKER_TOKEN ?? ""}\u0000${getAgentDir()}`;
 	if (cachedConfigPromise && cachedConfigKey === key) return cachedConfigPromise;
 	const promise = resolveAuthBrokerConfigShared({
 		agentDir: getAgentDir(),
@@ -346,7 +346,7 @@ export function createAuthStorageSettingsSync(
  * pi-ai so the CLI, subagents, and the catalog generator all see the same
  * credentials.
  *
- * Default `agentDir` is the current configured agent directory. Interactive omp
+ * Default `agentDir` is the current configured agent directory. Interactive continuum
  * fails at once when the broker is unreachable rather than hold the user for the
  * startup retry window; every other host retries and says so once on stderr.
  */
@@ -381,7 +381,7 @@ export async function discoverAuthStorage(
  *
  * Default: local SQLite store at `<agentDir>/agent.db`.
  *
- * Broker mode: when `OMP_AUTH_BROKER_URL` is set, credentials are pulled from
+ * Broker mode: when `CONTINUUM_AUTH_BROKER_URL` is set, credentials are pulled from
  * a remote auth-broker over the wire. Refresh tokens never leave the broker;
  * the client receives access tokens with `refresh = "__remote__"` and calls
  * back into the broker through the {@link AuthStorageOptions.refreshOAuthCredential}
@@ -447,6 +447,6 @@ export async function describeAuthBrokerStartupError(error: unknown): Promise<st
 		"Continuum is configured to use this broker for credentials and will not fall back to local credentials automatically.\n" +
 		"Start the broker with `continuum auth-broker serve`, or disable it with " +
 		"`continuum config reset auth.broker.url` and `continuum config reset auth.broker.token` " +
-		"(or unset OMP_AUTH_BROKER_URL / OMP_AUTH_BROKER_TOKEN)."
+		"(or unset CONTINUUM_AUTH_BROKER_URL / CONTINUUM_AUTH_BROKER_TOKEN)."
 	);
 }

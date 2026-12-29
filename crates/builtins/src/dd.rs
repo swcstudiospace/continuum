@@ -17,7 +17,7 @@ use std::{
 
 use crate::openfile::{OpenFile, espipe};
 use clap::{Arg, ArgMatches, Command};
-use omp_vfs::{File, OpenOptions};
+use continuum_vfs::{File, OpenOptions};
 use uucore::{
 	display::Quotable,
 	format::num_format::{Float, FloatVariant, Formatter},
@@ -388,7 +388,7 @@ fn parse_operands(host: &mut Host, operands: &[OsString]) -> Result<Settings, i3
 	let mut seek_bytes_suffix = false;
 	let mut count_bytes_suffix = false;
 
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(operands), |operand| -> Result<std::ops::ControlFlow<_>, i32> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(operands), |operand| -> Result<std::ops::ControlFlow<_>, i32> {
 		let unrecognized = |host: &mut Host| {
 			host.usage_error(format_args!("unrecognized operand {}", operand.quote()), 1)
 		};
@@ -613,7 +613,7 @@ impl FileStat {
 	/// A pipe or in-process stream: no usable size.
 	const STREAM: Self = Self { regular: false, directory: false, size: 0 };
 
-	fn of_vfs(metadata: &omp_vfs::Metadata) -> Self {
+	fn of_vfs(metadata: &continuum_vfs::Metadata) -> Self {
 		Self { regular: metadata.is_file(), directory: metadata.is_dir(), size: metadata.len() }
 	}
 }
@@ -1074,7 +1074,7 @@ impl<'h> Copier<'h> {
 						== Some(windows_sys::Win32::Foundation::ERROR_INVALID_FUNCTION as i32)
 					&& file.metadata().is_ok_and(|meta| meta.is_dir())
 				{
-					return Err(omp_vfs::is_a_directory());
+					return Err(continuum_vfs::is_a_directory());
 				}
 				result
 			},
@@ -1128,7 +1128,7 @@ impl<'h> Copier<'h> {
 	/// warning.
 	fn iread(&mut self, output: bool, buf: &mut [u8]) -> io::Result<usize> {
 		let size = buf.len();
-		let nread = omp_continuum::unfold(|| {
+		let nread = continuum_kernel::unfold(|| {
 			let result = if output { self.read_output(buf) } else { self.read_input(buf) };
 			match result {
 				Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
@@ -1164,7 +1164,7 @@ impl<'h> Copier<'h> {
 			return self.iread(output, buf);
 		}
 		let mut nread = 0;
-		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			if !(nread < buf.len()) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -1183,7 +1183,7 @@ impl<'h> Copier<'h> {
 	fn iwrite(&mut self, buf: &[u8]) -> (usize, Option<io::Error>) {
 		let size = buf.len();
 		let mut total = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(total < size) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -1363,7 +1363,7 @@ impl<'h> Copier<'h> {
 		}
 		let mut buf = if output { self.take_obuf() } else { self.ibuf.take().unwrap_or_default() };
 		let start = usize::from(!output && self.s.conversions & C_SWAB != 0);
-		let result = omp_continuum::unfold(|| {
+		let result = continuum_kernel::unfold(|| {
 			if let Err(exit) = self.check_cancelled() {
 				return Some(Err(exit));
 			}
@@ -1476,7 +1476,7 @@ impl<'h> Copier<'h> {
 				let mut buf = self.take_obuf();
 				let zeroed = if write_records != 0 { obs } else { bytes };
 				buf[..zeroed].fill(0);
-				let result = omp_continuum::unfold(|| {
+				let result = continuum_kernel::unfold(|| {
 					if let Err(exit) = self.check_cancelled() {
 						return Some(Err(exit));
 					}
@@ -1609,7 +1609,7 @@ impl Copier<'_> {
 		// Size of the previous block when it was partial.
 		let mut partread = 0;
 
-		match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, Exit> {
+		match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, Exit> {
 			self.check_cancelled()?;
 			if self.s.status == Status::Progress {
 				let now = Instant::now();
@@ -1775,7 +1775,7 @@ impl Copier<'_> {
 
 	fn copy_simple(&mut self, mut buf: &[u8]) -> Result<(), Exit> {
 		let obs = self.s.output_blocksize;
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Exit> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Exit> {
 			if !(!buf.is_empty()) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -1822,7 +1822,7 @@ impl Copier<'_> {
 	fn copy_with_unblock(&mut self, buf: &[u8]) -> Result<(), Exit> {
 		let cbs = self.s.conversion_blocksize;
 		let mut i = 0;
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Exit> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Exit> {
 			if !(i < buf.len()) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -1839,7 +1839,7 @@ impl Copier<'_> {
 			if byte == self.space_character {
 				self.pending_spaces += 1;
 			} else {
-				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Exit> {
+				continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Exit> {
 					if !(self.pending_spaces != 0) {
 						return Ok(std::ops::ControlFlow::Break(()));
 					}

@@ -50,7 +50,7 @@ import {
 	type WireRegisterOptions,
 } from "./async-jobs-protocol";
 import { ignoreSettle, localUnsubscribe } from "./support";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Live inputs of a job registered from this worker. */
 interface LocalInputs {

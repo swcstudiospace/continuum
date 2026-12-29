@@ -1,5 +1,5 @@
-import { initTelemetryExport } from "@oh-my-pi/pi-coding-agent/telemetry-export";
-import { logger, postmortem } from "@oh-my-pi/pi-utils";
+import { initTelemetryExport } from "@swcstudio/continuum-coding-agent/telemetry-export";
+import { logger, postmortem } from "@swcstudio/continuum-utils";
 
 const requested = Promise.withResolvers<void>();
 const server = Bun.serve({

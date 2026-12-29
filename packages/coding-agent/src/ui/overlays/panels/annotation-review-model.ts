@@ -11,10 +11,10 @@
  * geometry at the terminal's size ({@link AnnotationReviewModel.reference})
  * is what paging and the cursor's scrolling act on.
  */
-import type { Accessor, TextEdit } from "@oh-my-pi/pi-tui";
-import { signal } from "@oh-my-pi/pi-tui";
-import type { HighlightedLine } from "@oh-my-pi/pi-tui/text/highlight";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { Accessor, TextEdit } from "@swcstudio/continuum-tui";
+import { signal } from "@swcstudio/continuum-tui";
+import type { HighlightedLine } from "@swcstudio/continuum-tui/text/highlight";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import type {
 	AnnotationOverlayDraft,
 	CodeReviewAnnotation,
@@ -30,7 +30,7 @@ import { type AnnotationFrame, annotationFrame, canShowRail, viewportSource } fr
 import { applyEdit, isDownKey, isUpKey, stepChooser } from "./common";
 import { highlightReviewDiff, highlightReviewText } from "./annotation-review-syntax";
 import { selectKeyId } from "../../../config/keybindings/matchers";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const CONTINUE_CODE_REVIEW_ACTION = "Continue with LLM review";
 export const PASTE_CODE_REVIEW_ACTION = "Paste annotations into prompt";

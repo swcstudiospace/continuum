@@ -1,5 +1,5 @@
 /**
- * Bun-target thin passthrough for `@oh-my-pi/pi-utils/bun`.
+ * Bun-target thin passthrough for `@swcstudio/continuum-utils/bun`.
  * Selected via the `"bun"` export condition so actual Bun clients package zero pure-JS fallback code.
  */
 import { ffi, setRegisteredSqliteAdapter, sqlite } from "./builtin";

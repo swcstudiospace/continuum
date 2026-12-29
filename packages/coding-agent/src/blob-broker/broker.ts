@@ -3,9 +3,9 @@
  *
  * `LocalBlobBackend` runs everything in-process — either a loopback HTTP
  * server behind a tunnel/direct exposure (serve mode) or a push-once uploader
- * (upload mode). The omp daemon's `blob` module hosts one per project and
+ * (upload mode). The continuum daemon's `blob` module hosts one per project and
  * config, and `service.ts` reaches it through the same {@link BlobBackend}
- * contract so every omp process reuses one exposure and one URL per blob.
+ * contract so every continuum process reuses one exposure and one URL per blob.
  *
  * Design invariants:
  * - **Stable, multi-use URLs.** A blob's URL is keyed by content hash for the
@@ -22,7 +22,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { isServeKind } from "./destinations";
 import { type ExposureConfig, probeExposureHealth, startExposure } from "./exposure";
 import type {
@@ -37,7 +37,7 @@ import type { BlobPublication, BlobUploadRequest, RemoteDeleteAction } from "./p
 import { BlobRegistry, type BlobRegistryEntry, EXT_BY_MIME, type LazyBlobFetcher } from "./store";
 import { type DestinationProcessContext, DestinationUnavailableError } from "./uploader-runtime";
 import { createConfiguredUploader, memoizeUploader } from "./uploaders";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Turns blob bytes into externally fetchable publications. */
 export interface BlobBackend {
@@ -63,7 +63,7 @@ export interface BlobBackend {
 	stop(): void;
 }
 
-/** `url` without userinfo (`user:password@`), for logs and the `omp ps` label. */
+/** `url` without userinfo (`user:password@`), for logs and the `continuum ps` label. */
 export function redactUrl(url: string): string {
 	try {
 		const parsed = new URL(url);
@@ -148,7 +148,7 @@ export class LocalBlobBackend implements BlobBackend {
 				port: 0,
 				idleTimeout: SERVER_IDLE_TIMEOUT_S,
 				fetch: request => {
-					if (new URL(request.url).pathname === "/.well-known/omp-blob-health") {
+					if (new URL(request.url).pathname === "/.well-known/continuum-blob-health") {
 						return new Response(null, { status: 204 });
 					}
 					return this.#store.serve(request);

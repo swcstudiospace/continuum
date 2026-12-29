@@ -17,11 +17,11 @@ use std::{
 	borrow::Cow, collections::HashMap, fmt, fs, marker::PhantomData, num::NonZero, sync::Arc,
 };
 
+use continuum_xfs::grep::Engine;
 use grep_matcher::{Match, Matcher};
 use jiff::{Timestamp, tz::TimeZone};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
-use omp_xfs::grep::Engine;
 use serde::{
 	Deserialize, Deserializer,
 	de::{IgnoredAny, MapAccess, SeqAccess, Visitor},
@@ -128,7 +128,7 @@ pub struct TranscriptCall {
 	/// The last 4,000 characters of the thinking and reply before the call.
 	pub reasoning:    Option<String>,
 	pub model:        Option<String>,
-	/// omp version that recorded the call.
+	/// continuum version that recorded the call.
 	pub version:      Option<String>,
 }
 
@@ -609,7 +609,7 @@ where
 	let headers: Vec<TranscriptHeader> = Vec::new();
 	let chunks = order.chunks(batch);
 	let (ct, files, per_file) = (&ct, &files, &per_file);
-	let (hits, headers) = omp_continuum::drive(
+	let (hits, headers) = continuum_kernel::drive(
 		(chunks, hits, headers, at),
 		move |(mut chunks, hits, headers, at)| async move {
 			let Some(indices) = chunks.next() else {
@@ -638,7 +638,7 @@ where
 					})
 				})
 				.collect();
-			let joined = omp_continuum::drive(
+			let joined = continuum_kernel::drive(
 				(reads.into_iter(), hits, headers),
 				|(mut reads, mut hits, mut headers)| async move {
 					let Some(read) = reads.next() else {
@@ -1051,7 +1051,7 @@ fn pair_calls(records: Vec<Record<'_>>) -> PairedCalls<'_> {
 fn reasoning_text(texts: &[Utterance<'_>], anchor: usize) -> String {
 	let entry = texts[anchor].entry.as_deref();
 	let mut start = anchor;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if start == 0 {
 			return Some(());
 		}
@@ -1337,7 +1337,7 @@ impl<'de: 'a, 'a> Deserialize<'de> for Content<'a> {
 				mut seq: S,
 			) -> std::result::Result<Self::Value, S::Error> {
 				let mut blocks = Vec::new();
-				omp_continuum::try_unfold(
+				continuum_kernel::try_unfold(
 					|| -> std::result::Result<std::ops::ControlFlow<_>, S::Error> {
 						match seq.next_element()? {
 							Some(block) => {
@@ -1420,7 +1420,7 @@ impl<'de: 'a, 'a> Deserialize<'de> for Str<'a> {
 				self,
 				mut seq: S,
 			) -> std::result::Result<Self::Value, S::Error> {
-				omp_continuum::try_unfold(
+				continuum_kernel::try_unfold(
 					|| -> std::result::Result<std::ops::ControlFlow<_>, S::Error> {
 						if seq.next_element::<IgnoredAny>()?.is_none() {
 							return Ok(std::ops::ControlFlow::Break(()));
@@ -1435,7 +1435,7 @@ impl<'de: 'a, 'a> Deserialize<'de> for Str<'a> {
 				self,
 				mut map: M,
 			) -> std::result::Result<Self::Value, M::Error> {
-				omp_continuum::try_unfold(
+				continuum_kernel::try_unfold(
 					|| -> std::result::Result<std::ops::ControlFlow<_>, M::Error> {
 						if map.next_entry::<IgnoredAny, IgnoredAny>()?.is_none() {
 							return Ok(std::ops::ControlFlow::Break(()));

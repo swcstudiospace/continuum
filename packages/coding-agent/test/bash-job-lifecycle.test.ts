@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { type AsyncJob, AsyncJobManager } from "../src/async";
 import { buildJobResult } from "../src/async/job-control";
 import { Settings } from "../src/config/settings";
@@ -43,7 +43,7 @@ async function settleShellChild(tool: BashTool, command: string): Promise<AsyncJ
 }
 
 beforeEach(() => {
-	dir = TempDir.createSync("omp-bash-job-");
+	dir = TempDir.createSync("continuum-bash-job-");
 	manager = new AsyncJobManager({});
 });
 
@@ -409,7 +409,7 @@ it("keeps proc:// without spilled when saving a shell child artifact fails", asy
 it.skipIf(process.platform === "win32")("gives a background job the session identity", async () => {
 	const sessionFile = dir.join("sessions", "bg.jsonl");
 	const result = await new BashTool(session(sessionFile)).execute("bg-env", {
-		command: `printf '%s|%s|%s' "$PI_SESSION_ID" "$PI_SESSION_FILE" "$PI_TOOL_CALL_ID" > env.txt`,
+		command: `printf '%s|%s|%s' "$CONTINUUM_SESSION_ID" "$CONTINUUM_SESSION_FILE" "$CONTINUUM_TOOL_CALL_ID" > env.txt`,
 		timeout: 1,
 	});
 	if (!result.details?.async?.jobId) throw new Error("expected background job");

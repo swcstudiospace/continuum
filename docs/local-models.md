@@ -32,22 +32,22 @@ The tiny-model CLI and source registry retain **title** and **memory** groupings
 
 - **Text/Whisper stack**: `@huggingface/transformers` (transformers.js) v4 running in a Bun
   worker, using the native `onnxruntime-node` backend by default. Phonon TTS runs
-  natively in `omp-natives` (no side install) inside an isolated worker; Fluid Speech Pro, Parakeet, Nemotron, and the Silero voice activity detector use `sherpa-onnx-node`.
+  natively in `continuum-natives` (no side install) inside an isolated worker; Fluid Speech Pro, Parakeet, Nemotron, and the Silero voice activity detector use `sherpa-onnx-node`.
 - **Non-FHS distros (NixOS, and any host without `libstdc++.so.6` on the loader path)**: the
   on-demand `onnxruntime-node` / `sherpa-onnx-node` / `sharp` addons are prebuilt binaries that
   `dlopen` `libstdc++.so.6` and `libgcc_s.so.1`, and they carry their own `DT_RUNPATH`, so nothing in
-  the Continuum executable's own RPATH can resolve them. Set `OMP_NATIVE_LIBRARY_PATH` to the
+  the Continuum executable's own RPATH can resolve them. Set `CONTINUUM_NATIVE_LIBRARY_PATH` to the
   colon-separated directories holding those libraries; Continuum appends it to `LD_LIBRARY_PATH` for the
   inference worker subprocesses only (never for shell/eval/daemon children). The Nix package
   (`nix/package.nix`) sets this by default.
 - **One text worker per model/backend, keep-alive not persistent**: each tiny text model/backend
   pair is served by one machine-wide worker owning
-  `~/.omp/run/tiny/<model>-<backend>.sock` (Windows: a named pipe).
+  `~/.continuum/run/tiny/<model>-<backend>.sock` (Windows: a named pipe).
   ONNX and MLX workers for the same model can coexist. The first Continuum process that needs
   the pair spawns it detached (log next to the socket, `<model>-<backend>.log`);
   other Continuum processes connect, so weights are not duplicated per Continuum instance.
   Nothing supervises it: the worker exits on its own
-  after 15 minutes without a request (`OMP_TINY_WORKER_IDLE_MS` overrides the window for tests),
+  after 15 minutes without a request (`CONTINUUM_TINY_WORKER_IDLE_MS` overrides the window for tests),
   unlinks its socket, and the next request from any Continuum process spawns a fresh one. Concurrent
   spawns race on a `.bind.lock` file lock: the loser sees a live socket and exits while its parent
   adopts the winner. `ping` returns a launch tag (`<version>|onnx|<device>|<dtype>` or
@@ -61,25 +61,25 @@ The tiny-model CLI and source registry retain **title** and **memory** groupings
 - **Device policy**: local tiny models default to CPU-only inference and retry once on CPU if an
   explicit accelerated provider cannot initialize.
    - Pick a provider persistently with the `providers.tinyModelDevice` setting (`default` keeps CPU),
-     or per-run with the `PI_TINY_DEVICE` env var (which overrides the setting).
+     or per-run with the `CONTINUUM_TINY_DEVICE` env var (which overrides the setting).
    - Accepted values are `cpu`, `gpu`, `mlx`/`metal`, `webgpu`, `auto`, `cuda`, `dml`, `coreml`,
      `wasm`, `webnn`, `webnn-gpu`, `webnn-cpu`, and `webnn-npu`.
-   - Direct `coreml` remains opt-in via `PI_TINY_DEVICE=coreml`; it is not part of the default because
+   - Direct `coreml` remains opt-in via `CONTINUUM_TINY_DEVICE=coreml`; it is not part of the default because
      cached decoder-LLM ONNX loads can fail during session initialization.
    - WebGPU/Metal works for the single-process eval harness, but the production worker forces
      Darwin `gpu`/`webgpu`/`auto` requests back to CPU because ONNX Runtime/Bun currently
      hard-crashes on worker teardown after WebGPU inference.
-   - Use `providers.tinyModelDevice` or `PI_TINY_DEVICE` only when explicitly opting out of the CPU
+   - Use `providers.tinyModelDevice` or `CONTINUUM_TINY_DEVICE` only when explicitly opting out of the CPU
      default.
-- **MLX backend (Apple silicon)**: `PI_TINY_DEVICE=mlx` (or `metal`) swaps the worker itself, not
+- **MLX backend (Apple silicon)**: `CONTINUUM_TINY_DEVICE=mlx` (or `metal`) swaps the worker itself, not
   the ONNX provider: the per-model worker is `mlx-server.py` running from a pinned `mlx-lm` venv
-  that Continuum installs under `~/.omp/agent/cache/tiny-mlx-runtime/` on first use (via `uv`, else
+  that Continuum installs under `~/.continuum/agent/cache/tiny-mlx-runtime/` on first use (via `uv`, else
   `python3 -m venv` with Python ≥ 3.10). It downloads the model's pre-quantized 4-bit MLX export
-  (`mlxRepo` in the registry) into `~/.omp/agent/cache/tiny-models/mlx/` with per-byte progress
-  (both directories sit under `$XDG_CACHE_HOME/omp/cache/` instead when XDG caching is enabled),
+  (`mlxRepo` in the registry) into `~/.continuum/agent/cache/tiny-models/mlx/` with per-byte progress
+  (both directories sit under `$XDG_CACHE_HOME/continuum/cache/` instead when XDG caching is enabled),
   loads it with `mlx_lm.load`, and speaks the exact protocol the ONNX worker speaks, so titles,
   memory completions, and local typed judgments use the same backend. Inference runs in the
-  Python worker. `PI_TINY_DTYPE` is ignored by MLX. If the venv bootstrap fails (no Python,
+  Python worker. `CONTINUUM_TINY_DTYPE` is ignored by MLX. If the venv bootstrap fails (no Python,
   install error, non-Apple host) Continuum logs a warning and uses the ONNX CPU worker for the rest of
   the process. Measured on an M4 Max: cold venv install + LFM2.5-230M download + load 15.7s; a
   second Continuum instance attaches to a running worker in well under a second; titles 15–60ms after
@@ -88,7 +88,7 @@ The tiny-model CLI and source registry retain **title** and **memory** groupings
 - **Quantization: q4 is the sweet spot** — smaller on disk, faster to load, and fast at inference.
   q8/int8 loads slower _and_ infers slower on CPU. Every shipped model defaults to `q4`; override the
   precision persistently with the `providers.tinyModelDtype` setting (`default` keeps `q4`, e.g. `fp16`
-  for higher fidelity), or per-run with `PI_TINY_DTYPE` (which overrides the setting). Accepts `auto`,
+  for higher fidelity), or per-run with `CONTINUUM_TINY_DTYPE` (which overrides the setting). Accepts `auto`,
   `fp32`, `fp16`, `q8`, `int8`, `uint8`, `q4`, `bnb4`, `q4f16`, `q2`, `q2f16`, `q1`, `q1f16`; an
   unrecognized value fails loudly at worker startup.
 - **Load-time correction (important).** An earlier belief that "q4 >=1B models take minutes to load"
@@ -187,7 +187,7 @@ recognized text fields; it no longer coerces arbitrary objects to strings.
 The experiments favored **Qwen3-1.7B** for extraction precision. Its shipped ONNX export is
 disabled because `onnxruntime-node` does not support its RotaryEmbedding cache updates;
 the ONNX worker rejects it before loading the runtime. It is available through the MLX
-backend on Apple silicon (`providers.tinyModelDevice: mlx` or `PI_TINY_DEVICE=mlx`).
+backend on Apple silicon (`providers.tinyModelDevice: mlx` or `CONTINUUM_TINY_DEVICE=mlx`).
 `continuum tiny-models download all` skips ONNX-disabled models unless MLX is active.
 
 Of the runnable options, `lfm2-1.2b` loads fastest and is a solid all-rounder; nothing selects it automatically.
@@ -213,7 +213,7 @@ The `speech` role accepts TTS catalog models and the `dictation` role accepts ST
 
 | Selector       | Repository                            | Precision | Download | Notes                                   |
 | -------------- | ------------------------------------- | --------- | -------- | --------------------------------------- |
-| `local/phonon-31m` | `gradium/phonon-31m-en` (pinned revision) | GGUF q8 | ~68 MB (64.5 MB weights + 12 voice embeddings) | 24 kHz Phonon 31M, English only, native omp-natives TTS |
+| `local/phonon-31m` | `gradium/phonon-31m-en` (pinned revision) | GGUF q8 | ~68 MB (64.5 MB weights + 12 voice embeddings) | 24 kHz Phonon 31M, English only, native continuum-natives TTS |
 
 Phonon voice selection remains independent of the model role. Set `tts.localVoice` for the `tts` tool and `speech.voice` for assistant-output vocalization. Available local voice ids are `harper` (default), `hadley`, `delia`, `everly` (American female), `easton`, `preston`, `miles`, `trevor` (American male), `maeve`, `bryony` (British female), `edwin`, and `hugh` (British male). Changing voices does not download another model. Speaking rate is likewise split: `tts.localSpeed` for the `tts` tool and `continuum say`, `speech.speed` for vocalization (both default `1`, clamped to `0.8`–`1.3`). Legacy Kokoro voice settings migrate automatically (`af_*`→`harper`, `am_*`→`easton`, `bf_*`→`maeve`, `bm_*`→`edwin`).
 
@@ -231,7 +231,7 @@ Use these canonical catalog model ids:
 | `local/gigaam-multilingual-v2`     | `mercxry/sherpa-onnx-gigaam-multilingual-v2-e2e-int8` (pinned revision)           | sherpa-onnx int8    | ~800 MB  | 21 languages incl. Russian, Kazakh, Tatar  |
 | `local/nemotron-streaming-en-0.6b` | `csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-int8-2026-04-25` | sherpa-onnx int8    | ~630 MB  | Native streaming; English only             |
 
-The transformers.js Whisper models read `providers.tinyModelDevice` / `PI_TINY_DEVICE` and `providers.tinyModelDtype` / `PI_TINY_DTYPE`; the default precision comes from each speech model's spec, not the text models' q4 default. Phonon runs on CPU through omp-natives and ignores these settings. MLX is a text-model backend, so selecting it leaves speech inference on CPU. Fluid Speech Pro, Parakeet, GigaAM, and Nemotron use their shipped sherpa-onnx int8 files on CPU. Keep `stt.language`, `stt.submitTrigger`, `tts.localVoice`, and the other speech/live settings for behavior; only model selection moved into roles.
+The transformers.js Whisper models read `providers.tinyModelDevice` / `CONTINUUM_TINY_DEVICE` and `providers.tinyModelDtype` / `CONTINUUM_TINY_DTYPE`; the default precision comes from each speech model's spec, not the text models' q4 default. Phonon runs on CPU through continuum-natives and ignores these settings. MLX is a text-model backend, so selecting it leaves speech inference on CPU. Fluid Speech Pro, Parakeet, GigaAM, and Nemotron use their shipped sherpa-onnx int8 files on CPU. Keep `stt.language`, `stt.submitTrigger`, `tts.localVoice`, and the other speech/live settings for behavior; only model selection moved into roles.
 
 GigaAM Multilingual v2 always detects the language itself: `stt.language` has no effect on it. It accepts at most 30 s of audio per pass, so longer utterances and recordings are decoded in consecutive windows of up to 30 s, each cut at the quietest moment in its last 5 s.
 

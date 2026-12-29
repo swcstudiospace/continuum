@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
-import { initializeSqliteSchema } from "@oh-my-pi/pi-utils";
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import { initializeSqliteSchema } from "@swcstudio/continuum-utils";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 export interface MemoryThread {
 	id: string;

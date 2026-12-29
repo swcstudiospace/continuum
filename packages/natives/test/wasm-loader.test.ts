@@ -98,21 +98,21 @@ describe("WASI Preview 1 shim", () => {
 
 	it("writes NUL-terminated args and environment variables to memory", () => {
 		const { shim, view, bytes } = createBoundShim({
-			args: ["omp", "--wasm"],
-			env: { OMP_TEST: "1" },
+			args: ["continuum", "--wasm"],
+			env: { CONTINUUM_TEST: "1" },
 		});
 		expect(shim.wasiImport.args_sizes_get(0, 4)).toBe(WASI_ERRNO.SUCCESS);
 		expect(view().getUint32(0, true)).toBe(2);
-		expect(view().getUint32(4, true)).toBe("omp\0--wasm\0".length);
+		expect(view().getUint32(4, true)).toBe("continuum\0--wasm\0".length);
 		expect(shim.wasiImport.args_get(8, 32)).toBe(WASI_ERRNO.SUCCESS);
-		expect(readCString(bytes(), view().getUint32(8, true))).toBe("omp");
+		expect(readCString(bytes(), view().getUint32(8, true))).toBe("continuum");
 		expect(readCString(bytes(), view().getUint32(12, true))).toBe("--wasm");
 
 		expect(shim.wasiImport.environ_sizes_get(16, 20)).toBe(WASI_ERRNO.SUCCESS);
 		expect(view().getUint32(16, true)).toBe(1);
-		expect(view().getUint32(20, true)).toBe("OMP_TEST=1\0".length);
+		expect(view().getUint32(20, true)).toBe("CONTINUUM_TEST=1\0".length);
 		expect(shim.wasiImport.environ_get(24, 64)).toBe(WASI_ERRNO.SUCCESS);
-		expect(readCString(bytes(), view().getUint32(24, true))).toBe("OMP_TEST=1");
+		expect(readCString(bytes(), view().getUint32(24, true))).toBe("CONTINUUM_TEST=1");
 	});
 
 	it("reports realtime and monotonic clocks", () => {
@@ -245,7 +245,7 @@ describe("browser entrypoint and wasm loader", () => {
 		await expect(initWasm(new Response(new Uint8Array([0, 1, 2, 3])))).rejects.toThrow();
 		expect(getWasmBindings()).toBeNull();
 		const invalid = Reflect.apply(initWasm, undefined, [42]) as Promise<unknown>;
-		await expect(invalid).rejects.toThrow(/Unsupported pi_natives WebAssembly source/);
+		await expect(invalid).rejects.toThrow(/Unsupported continuum_natives WebAssembly source/);
 		disposeWasm();
 		expect(isWasmLoaded()).toBe(false);
 	});

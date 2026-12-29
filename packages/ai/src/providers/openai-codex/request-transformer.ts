@@ -1,6 +1,6 @@
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { minimumSupportedEffort, requireSupportedEffort } from "@oh-my-pi/pi-catalog/model-thinking";
-import { $env } from "@oh-my-pi/pi-utils";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { minimumSupportedEffort, requireSupportedEffort } from "@swcstudio/continuum-catalog/model-thinking";
+import { $env } from "@swcstudio/continuum-utils";
 import type { Model, ReasoningSummary } from "../../types";
 import { stripOpenAIResponsesInternalMetadataForReplay } from "../../utils";
 import {
@@ -9,7 +9,7 @@ import {
 	responsesToolCallKind,
 	responsesToolOutputKind,
 } from "../openai-shared";
-import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Reasoning replay scope for the Codex Responses API (`reasoning.context`). */
 export type CodexReasoningContext = "auto" | "current_turn" | "all_turns";
@@ -107,12 +107,12 @@ export interface RequestBody {
  * Resolve whether a Codex request explicitly opts into Responses Lite.
  *
  * Normal inference defaults to the full Responses contract unless
- * `PI_CODEX_RESPONSES_LITE` opts in; provider-native compaction resolves the
+ * `CONTINUUM_CODEX_RESPONSES_LITE` opts in; provider-native compaction resolves the
  * same way so its request shares the normal turn's cached prefix.
  */
 export function resolveCodexResponsesLite(requested?: boolean): boolean {
 	if (requested !== undefined) return requested;
-	const env = $env.PI_CODEX_RESPONSES_LITE?.trim().toLowerCase();
+	const env = $env.CONTINUUM_CODEX_RESPONSES_LITE?.trim().toLowerCase();
 	if (env === "1" || env === "true") return true;
 	if (env === "0" || env === "false") return false;
 	return false;
@@ -121,7 +121,7 @@ export function resolveCodexResponsesLite(requested?: boolean): boolean {
 /**
  * Whether to request `stream_options.reasoning_summary_delivery =
  * "sequential_cutoff"` (codex-rs `concurrent_reasoning_summaries`), enabled by
- * `PI_CODEX_CONCURRENT_SUMMARIES=1`.
+ * `CONTINUUM_CODEX_CONCURRENT_SUMMARIES=1`.
  *
  * Off by default because the mode cancels summary sections still in flight when
  * the reasoning item closes: measured over 12 interleaved turns it halved
@@ -130,7 +130,7 @@ export function resolveCodexResponsesLite(requested?: boolean): boolean {
  * (`Stage::UnderDevelopment`, `default_enabled: false`).
  */
 function concurrentSummariesEnabled(): boolean {
-	const env = $env.PI_CODEX_CONCURRENT_SUMMARIES?.trim().toLowerCase();
+	const env = $env.CONTINUUM_CODEX_CONCURRENT_SUMMARIES?.trim().toLowerCase();
 	return env === "1" || env === "true";
 }
 

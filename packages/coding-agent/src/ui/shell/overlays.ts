@@ -18,10 +18,10 @@ import {
 	structuralEffect,
 	type UiNode,
 	untrack,
-} from "@oh-my-pi/pi-tui";
-import type { MouseTracking } from "@oh-my-pi/pi-tui/driver/io";
+} from "@swcstudio/continuum-tui";
+import type { MouseTracking } from "@swcstudio/continuum-tui/driver/io";
 import { mountNode, type ViewEntry, ViewList } from "./views";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Options of {@link Overlays.show}. */
 export interface OverlayOptions {

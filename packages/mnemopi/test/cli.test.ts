@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { cmdRemember, runCli, withMemory } from "@oh-my-pi/pi-mnemopi/cli";
-import { BeamMemory } from "@oh-my-pi/pi-mnemopi/core/beam";
-import { withMnemopiRuntimeOptions } from "@oh-my-pi/pi-mnemopi/core/runtime-options";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { cmdRemember, runCli, withMemory } from "@swcstudio/continuum-mnemopi/cli";
+import { BeamMemory } from "@swcstudio/continuum-mnemopi/core/beam";
+import { withMnemopiRuntimeOptions } from "@swcstudio/continuum-mnemopi/core/runtime-options";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { capture, owned } from "./helpers/Umnemopi1";
 
 describe("CLI command handlers", () => {

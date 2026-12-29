@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { expect, test } from "bun:test";
-import { isUiNode, type UiNode } from "@oh-my-pi/pi-tui";
-import { settle } from "@oh-my-pi/pi-tui/surface";
-import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { isUiNode, type UiNode } from "@swcstudio/continuum-tui";
+import { settle } from "@swcstudio/continuum-tui/surface";
+import { createTestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 import "../../../src/ui/styles/tools";
 import type { VibeScreenSnapshot } from "../../../src/tools/details/vibe";
 import { vibeWaitPresenter } from "../../../src/ui/tools/vibe";

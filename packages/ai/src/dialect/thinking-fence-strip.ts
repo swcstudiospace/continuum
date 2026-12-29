@@ -31,7 +31,7 @@
  * `thinking`/`reasoning`, optional trailing spaces, tolerating a trailing CR
  * from a CRLF newline.
  */
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const OPENER_LINE = /^ {0,3}`{3,}(?:thinking|reasoning)[ \t]*\r?$/i;
 

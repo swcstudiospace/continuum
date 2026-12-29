@@ -17,9 +17,9 @@
  * each dropped run leaves a marker counting what it held. A block no choice of
  * drops could show is left out before any that fits.
  */
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { type TranscriptRecord, TranscriptRecordKind } from "@oh-my-pi/pi-natives";
-import { flattenLine, formatCount, formatNumber, isRecord } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { type TranscriptRecord, TranscriptRecordKind } from "@swcstudio/continuum-natives";
+import { flattenLine, formatCount, formatNumber, isRecord } from "@swcstudio/continuum-utils";
 import { cleanTinyMessage, truncateTinyMessage } from "../tiny/message-preproc";
 import { previewLine } from "../utils/render-utils";
 import { isUserCompanionNotice } from "./queued-messages";
@@ -34,8 +34,8 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
-import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+} from "@swcstudio/continuum-kernel/unfold";
+import { emit, end, generate } from "@swcstudio/continuum-kernel/generate";
 
 /** A kind of transcript record. */
 export type TranscriptKind = "user" | "assistant" | "thinking" | "call" | "result";

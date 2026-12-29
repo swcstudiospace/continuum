@@ -1,22 +1,22 @@
 import { describe, expect, it, vi } from "bun:test";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { type AssistantMessage, Effort } from "@oh-my-pi/pi-ai";
-import type { TranscriptEvent } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { submitInteractiveInput } from "@oh-my-pi/pi-coding-agent/main";
-import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
-import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { type AssistantMessage, Effort } from "@swcstudio/continuum-ai";
+import type { TranscriptEvent } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import { submitInteractiveInput } from "@swcstudio/continuum-coding-agent/main";
+import { InputController } from "@swcstudio/continuum-coding-agent/modes/controllers/input-controller";
+import { InteractiveMode } from "@swcstudio/continuum-coding-agent/modes/interactive-mode";
 import {
 	cfgCompactionIdleEnabled,
 	cfgCompactionIdleMethodOrder,
 	cfgCompactionIdleThresholdTokens,
 	cfgCompactionSpotlightTargetTokens,
-} from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import { cfgHideThinkingBlock } from "@oh-my-pi/pi-coding-agent/session/settings";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+} from "@swcstudio/continuum-coding-agent/session/context-settings";
+import { cfgHideThinkingBlock } from "@swcstudio/continuum-coding-agent/session/settings";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 
 import { nativeShell } from "../helpers/native-shell";
 import { useModeHarness } from "../helpers/tcodingagen19";
@@ -130,7 +130,7 @@ describe("turn states", () => {
 		await using ui = await nativeShell(mode.shell);
 		const checklist = ui.node("checklist");
 		expect(parentOf(checklist).endsWith("main")).toBe(true);
-		expect(checklist.p).toMatchObject({ mode: "reminder", note: "reminder 1/3", role: "omp.notice.todo" });
+		expect(checklist.p).toMatchObject({ mode: "reminder", note: "reminder 1/3", role: "continuum.notice.todo" });
 		mode.toolActivity = "hidden";
 		expect(ui.node("checklist").p.hidden).toBe(true);
 	});
@@ -157,7 +157,7 @@ describe("turn states", () => {
 		expect(ui.node("text", "stop").p.text).toBe("Stop");
 		// The session returned without running the turn (Esc during setup): no `agent_end` follows.
 		mode.finishPendingSubmission(input);
-		expect(ui.node("kbd", "send").p.role).toBe("omp.composer.send");
+		expect(ui.node("kbd", "send").p.role).toBe("continuum.composer.send");
 		expect(() => ui.node("text", "stop")).toThrow();
 	});
 
@@ -185,9 +185,9 @@ describe("turn states", () => {
 		mode.updateEditorBorderColor();
 		const editor = ui.node("editor");
 		const line = ui.get(parentOf(editor));
-		expect(ui.get(parentOf(line)).p.role).toBe("omp.editor.btw-ask");
+		expect(ui.get(parentOf(line)).p.role).toBe("continuum.editor.btw-ask");
 		const chip = ui.get(line.c[0]!);
-		expect(chip.p).toMatchObject({ role: "omp.composer.mode", title: "Asks a /btw side question" });
+		expect(chip.p).toMatchObject({ role: "continuum.composer.mode", title: "Asks a /btw side question" });
 		expect(ui.get(chip.c[0]!).k).toBe("icon");
 		expect(ui.get(chip.c[0]!).p).toMatchObject({ name: "question" });
 		// The chip stands in for the sigil; the question stays prose.
@@ -196,7 +196,7 @@ describe("turn states", () => {
 		mode.isBtwMode = false;
 		mode.updateEditorBorderColor();
 		expect(ui.get(parentOf(ui.node("editor"))).c).toHaveLength(1);
-		expect(ui.get(parentOf(line)).p.role).toBe("omp.editor");
+		expect(ui.get(parentOf(line)).p.role).toBe("continuum.editor");
 	});
 
 	it("reports manual snapcompaction once, in the token divider", async () => {
@@ -218,7 +218,7 @@ describe("turn states", () => {
 		await using ui = await nativeShell(mode.shell);
 		expect(await mode.handleCompactCommand()).toBe("ok");
 		const rows = ui.surface().main.filter(node => JSON.stringify(ui.tree(node.id)).includes("Snapcompacted"));
-		expect(rows.map(node => node.p.role)).toEqual(["omp.compaction"]);
+		expect(rows.map(node => node.p.role)).toEqual(["continuum.compaction"]);
 	});
 
 	it("marks a cancellable compaction on the context meter on cold resume and model switch, cancelled by Backspace at offset 0 or a click", async () => {

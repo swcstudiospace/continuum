@@ -1,5 +1,5 @@
-import { isRecord, truncate } from "@oh-my-pi/pi-utils";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { isRecord, truncate } from "@swcstudio/continuum-utils";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Connect-protocol end-stream error formatting.

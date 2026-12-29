@@ -8,7 +8,7 @@
  * instance, so nested `\textbf` closes and re-opens bold while a color
  * change simply switches color.
  */
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
+import { segmentGraphemes } from "@swcstudio/continuum-utils/graphemes";
 import type { LatexOptions } from "../latex";
 import type { ColorSpec, FontName, MathNode, StyleChange } from "./parse";
 import { fontGlyph, SUBSCRIPTS, SUPERSCRIPTS, VULGAR_FRACTIONS } from "./symbols";
@@ -20,7 +20,7 @@ import {
 	first,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 interface Color {
 	readonly sgr: string;

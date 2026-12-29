@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, setSystemTime, vi } from "bun:test";
-import * as envApiKey from "@oh-my-pi/pi-ai/env-api-key";
-import { SessionMaintenance } from "@oh-my-pi/pi-coding-agent/session/session-maintenance";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { RemoteAgentSession } from "@oh-my-pi/pi-coding-agent/thread/remote-agent-session";
+import * as envApiKey from "@swcstudio/continuum-ai/env-api-key";
+import { SessionMaintenance } from "@swcstudio/continuum-coding-agent/session/session-maintenance";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { RemoteAgentSession } from "@swcstudio/continuum-coding-agent/thread/remote-agent-session";
 import { useSessionHarness } from "../helpers/agent-session-9";
 import { disposeStatusLines, flushStatus, statusLine, statusSession } from "../helpers/session-status-line";
 import { useInMemorySettings } from "../helpers/ucodingagen13";

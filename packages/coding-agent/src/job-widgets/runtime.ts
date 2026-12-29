@@ -6,7 +6,7 @@
  * involved past the spec. Work per refresh is proportional to the new text:
  * series keep bounded rings and per-refresh match buckets.
  */
-import { LineMatcher } from "@oh-my-pi/pi-natives";
+import { LineMatcher } from "@swcstudio/continuum-natives";
 import type {
 	JobWidgetBlock,
 	JobWidgetHeadline,
@@ -15,8 +15,8 @@ import type {
 	JobWidgetTrend,
 	JobWidgetView,
 } from "../tools/details/job-widget";
-import type { TspTone } from "@oh-my-pi/pi-wire";
-import { sanitizeText, truncate } from "@oh-my-pi/pi-utils";
+import type { TspTone } from "@swcstudio/continuum-wire";
+import { sanitizeText, truncate } from "@swcstudio/continuum-utils";
 import { formatWidgetNumber, formatWidgetTrend } from "./format";
 import {
 	type JobWidgetAgg,
@@ -40,7 +40,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Longest line kept; longer lines are cut. */
 export const MAX_LINE_CHARS = 4096;
@@ -637,7 +637,7 @@ export class JobWidgetRuntime {
 						};
 						unfold(() => spin7(64));
 					}
-					// omp's marker of a tool call is not output of the subagent's work.
+					// continuum's marker of a tool call is not output of the subagent's work.
 					if (line.startsWith(TOOL_CALL_MARK)) {
 						if (budget7 === 0) {
 							cursor5 = hit + 1;

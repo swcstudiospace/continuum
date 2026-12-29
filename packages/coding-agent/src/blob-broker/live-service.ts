@@ -1,6 +1,6 @@
-import type { Context, ImageContent, Model } from "@oh-my-pi/pi-ai";
-import * as logger from "@oh-my-pi/pi-utils/logger";
-import type { Shape } from "@oh-my-pi/snapcompact";
+import type { Context, ImageContent, Model } from "@swcstudio/continuum-ai";
+import * as logger from "@swcstudio/continuum-utils/logger";
+import type { Shape } from "@swcstudio/continuum-snapcompact";
 import type { Settings } from "../config/settings";
 import type { SentImages } from "../session/sent-images";
 import type { ProviderFileCredentialResolver } from "./provider-file-credential";

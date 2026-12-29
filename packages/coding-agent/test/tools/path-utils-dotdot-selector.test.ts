@@ -1,8 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { parseLineRangeChunk, parseLineRanges } from "@oh-my-pi/pi-coding-agent/tools/line-ranges";
-import { splitPathAndSel } from "@oh-my-pi/pi-utils";
-import { isFilesystemSourcePath, normalizeWindowsDriveAliasPath } from "@oh-my-pi/pi-coding-agent/tools/path-utils";
-import { ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
+import { parseLineRangeChunk, parseLineRanges } from "@swcstudio/continuum-coding-agent/tools/line-ranges";
+import { splitPathAndSel } from "@swcstudio/continuum-utils";
+import {
+	isFilesystemSourcePath,
+	normalizeWindowsDriveAliasPath,
+} from "@swcstudio/continuum-coding-agent/tools/path-utils";
+import { ToolError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
 
 describe("`..` range selector alias", () => {
 	it("parses `N..M` and `N..` exactly like `N-M` and `N-`, mixable across chunks and peelable off a path", () => {
@@ -21,10 +24,10 @@ describe("`..` range selector alias", () => {
 
 it.each([
 	["/tmp/tools/systemd.ts", true],
-	["C:\\repo\\.omp\\tools\\systemd.ts", true],
-	["C:/.omp/tools/systemd.ts", true],
-	["\\\\server\\share\\.omp\\tools\\systemd.ts", true],
-	["//server/share/.omp/tools/systemd.ts", true],
+	["C:\\repo\\.continuum\\tools\\systemd.ts", true],
+	["C:/.continuum/tools/systemd.ts", true],
+	["\\\\server\\share\\.continuum\\tools\\systemd.ts", true],
+	["//server/share/.continuum/tools/systemd.ts", true],
 	["systemd.ts", false],
 	["<extension:systemd>", false],
 	["mcp:gog", false],

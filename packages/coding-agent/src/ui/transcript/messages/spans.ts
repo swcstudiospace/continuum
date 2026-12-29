@@ -3,9 +3,9 @@
  * (`strong`, `em`, `underline`, `strike`, `inverse`, `faint`); colors are a
  * terminal look and are dropped.
  */
-import { sgrParams, tokens } from "@oh-my-pi/pi-tui/text/ansi";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { sgrParams, tokens } from "@swcstudio/continuum-tui/text/ansi";
+import type { TspSpan } from "@swcstudio/continuum-wire";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const ATTRIBUTE_TOKENS: Readonly<Record<number, string>> = {
 	1: "strong",

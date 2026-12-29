@@ -1,9 +1,9 @@
 /**
- * A real omp daemon isolated in a private temp dir, plus a raw protocol
+ * A real continuum daemon isolated in a private temp dir, plus a raw protocol
  * connection to it, for tests of `proc` units, leases and the store.
  *
- * Nothing here touches `process.env` or `~/.omp`: the daemon runs as a child
- * process whose env names the temp dir (`OMP_DAEMON_DIR`), and connections dial
+ * Nothing here touches `process.env` or `~/.continuum`: the daemon runs as a child
+ * process whose env names the temp dir (`CONTINUUM_DAEMON_DIR`), and connections dial
  * its endpoint and read its token directly. {@link TestDaemon.dispose} stops
  * every unit it saw (detached ones outlive the daemon), shuts the daemon down,
  * and on Linux also retires processes still in the private fixture tree before removing it.
@@ -11,7 +11,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { IpcConnection, ipcEndpoint, Process, processOutputFiles } from "@oh-my-pi/pi-natives";
+import { IpcConnection, ipcEndpoint, Process, processOutputFiles } from "@swcstudio/continuum-natives";
 import { isSameProcess, processStartTime } from "../../src/daemon/children";
 import {
 	DAEMON_DIR_ENV,
@@ -198,7 +198,7 @@ export class DaemonConn {
 export class TestDaemon {
 	/** Temp root: `cwd` for units, stderr captures, and the daemon dir below it. */
 	readonly root: string;
-	/** `OMP_DAEMON_DIR` of the daemon. */
+	/** `CONTINUUM_DAEMON_DIR` of the daemon. */
 	readonly dir: string;
 	readonly #env: Record<string, string>;
 	readonly #conns = new Set<DaemonConn>();
@@ -217,7 +217,7 @@ export class TestDaemon {
 	static async start(
 		options: { env?: Record<string, string> } = {},
 	): Promise<{ daemon: TestDaemon; conn: DaemonConn }> {
-		const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "omp-dt-")));
+		const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "continuum-dt-")));
 		const daemon = new TestDaemon(root, options.env ?? {});
 		try {
 			const conn = await daemon.spawn();
@@ -232,7 +232,7 @@ export class TestDaemon {
 	static async startRaw(
 		options: { env?: Record<string, string> } = {},
 	): Promise<{ daemon: TestDaemon; raw: IpcConnection }> {
-		const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "omp-dt-")));
+		const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "continuum-dt-")));
 		const daemon = new TestDaemon(root, options.env ?? {});
 		try {
 			const raw = await daemon.#spawnAndWait(() =>
@@ -278,8 +278,8 @@ export class TestDaemon {
 		delete env[DAEMON_TCP_ENV];
 		delete env[DAEMON_RESUME_ENV];
 		env[DAEMON_DIR_ENV] = this.dir;
-		env.PI_TEST_RUNTIME = "1";
-		env.PI_CODING_AGENT_DIR = path.join(this.root, "agent");
+		env.CONTINUUM_TEST_RUNTIME = "1";
+		env.CONTINUUM_CODING_AGENT_DIR = path.join(this.root, "agent");
 		Object.assign(env, this.#env);
 		this.#spawns++;
 		const proc = Bun.spawn([process.execPath, CLI_ENTRY, DAEMON_WORKER_ARG], {

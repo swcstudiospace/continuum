@@ -174,7 +174,7 @@ pub struct ShellInit {
 /// ([`MiscKey::Profile`]); nested shells (`bash -c`, `zsh -i`) inherit it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Profile {
-	/// A user's own shell (`omp zsh`, obash): history, the line editor and
+	/// A user's own shell (`continuum zsh`, obash): history, the line editor and
 	/// the completion system work as in bash and zsh.
 	#[default]
 	User,
@@ -251,7 +251,7 @@ pub struct Script {
 	pub unexport_env:    Vec<BString>,
 	/// Immutable source input for a new subshell and its children only.
 	/// Host-owned, like its stdio files; not part of a restored image.
-	pub source_snapshot: Option<Arc<omp_builtins::extras::SourceSnapshot>>,
+	pub source_snapshot: Option<Arc<continuum_builtins::extras::SourceSnapshot>>,
 }
 
 impl Script {
@@ -372,7 +372,7 @@ pub struct ToolCall {
 	/// File-creation mask: the shell's `umask`.
 	pub umask:           u32,
 	/// File snapshot available to the source loader, if any.
-	pub source_snapshot: Option<Arc<omp_builtins::extras::SourceSnapshot>>,
+	pub source_snapshot: Option<Arc<continuum_builtins::extras::SourceSnapshot>>,
 }
 
 /// How a host callout ended.
@@ -2092,7 +2092,7 @@ impl Shell {
 	fn step_inner(&mut self, cx: &mut Cx<'_>, budget: Budget) -> Step {
 		let start = cx.host.now_ns();
 		let mut ops = 0u32;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if let Some(err) = self.k.root.take_fault() {
 				self.fail_all(cx, &err);
 			}
@@ -2199,7 +2199,7 @@ impl Shell {
 		self.flushing = None;
 		let wakes = self.k.ctl.wakes();
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= self.procs.len() {
 				return Some(());
 			}
@@ -2559,7 +2559,7 @@ impl Shell {
 	fn nested_stand_ins(&self, hits: &mut Vec<usize>) -> Vec<(usize, Vpid)> {
 		let mut stand_ins = Vec::new();
 		let mut at = 0;
-		omp_continuum::unfold(|| match hits.get(at) {
+		continuum_kernel::unfold(|| match hits.get(at) {
 			Some(&i) => {
 				at += 1;
 				if let Some(shell) = stands_for_nested(&self.procs[i])
@@ -2595,7 +2595,7 @@ impl Shell {
 			}
 		});
 		exec::unwind(&mut self.k.root, cx.store, p, 0);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(state::drop_scope(&mut self.k.root, cx.store, p)) {
 				return Some(());
 			}
@@ -2657,7 +2657,7 @@ impl Shell {
 		let links = &mut self.k.callout_labels;
 		links.retain(|&(label, _)| procs.iter().any(|p| p.lineage.label == label));
 		let mut grew = !links.is_empty();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(grew) {
 				return Some(());
 			}
@@ -2684,7 +2684,7 @@ impl Shell {
 		if self.k.prior_jobs.is_empty() {
 			return false;
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.k.prior_jobs.contains(&vpid) {
 				return Some(true);
 			}
@@ -2704,7 +2704,7 @@ impl Shell {
 	/// Whether `vpid` belongs to the job rooted at `root`, excluding nested
 	/// jobs.
 	fn in_job(&self, mut vpid: Vpid, root: Vpid) -> bool {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if vpid == root {
 				return Some(true);
 			}
@@ -2950,7 +2950,7 @@ impl Shell {
 		}
 		let mut targets = vec![token];
 		let mut at = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if at >= targets.len() {
 				return Some(());
 			}

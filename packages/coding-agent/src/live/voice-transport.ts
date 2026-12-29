@@ -1,7 +1,7 @@
-import { getProxyForUrl } from "@oh-my-pi/pi-ai/utils/proxy";
-import { STENCIL_PROVIDER, stencilCloudUrl } from "@oh-my-pi/pi-catalog/wire/stencil-cloud";
-import { LiveSocketAudio } from "@oh-my-pi/pi-natives";
-import { logger } from "@oh-my-pi/pi-utils";
+import { getProxyForUrl } from "@swcstudio/continuum-ai/utils/proxy";
+import { STENCIL_PROVIDER, stencilCloudUrl } from "@swcstudio/continuum-catalog/wire/stencil-cloud";
+import { LiveSocketAudio } from "@swcstudio/continuum-natives";
+import { logger } from "@swcstudio/continuum-utils";
 import type { LiveClientMessage, LiveServerEvent, LiveUsage } from "./protocol";
 import { STENCIL_LIVE_LABEL, stencilUpgradeRefusal } from "./public-protocol";
 import {
@@ -188,7 +188,7 @@ export class VoiceTransport implements LiveCall {
 		this.#options.callbacks.onEvent({ type: "error", message });
 	}
 
-	/** Sends one of omp's live messages; one the call has no form for rejects. */
+	/** Sends one of continuum's live messages; one the call has no form for rejects. */
 	async send(message: LiveClientMessage): Promise<void> {
 		if (this.#state !== "connected") throw new Error("Live transport is not connected");
 		this.#adapter.send(message);

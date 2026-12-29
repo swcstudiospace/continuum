@@ -1,16 +1,16 @@
 /**
- * The jobs sheet in the terminal (`term.role = "omp.jobs.sheet"`): a heading
+ * The jobs sheet in the terminal (`term.role = "continuum.jobs.sheet"`): a heading
  * with the running count, the job tree (`>` marks the selected job), then
  * the selected job's caption or command, its facts on one line, its widget
  * and the tail of the output it shows.
  */
-import { type Block, defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
-import { replaceTabs, truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
+import { type Block, defineRolePainter } from "@swcstudio/continuum-tui/term/paint";
+import { replaceTabs, truncate, wrap } from "@swcstudio/continuum-tui/text/width";
 import { jobTreeGuide, type JobTreePlace } from "../../../modes/view-model/overlays/job-tree";
 import type { JobWidgetView } from "../../../tools/details/job-widget";
 import { jobWidgetRows } from "../tools/jobs/widget";
 import { termOf } from "../panels/common";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** A job or subagent heading in the job tree. */
 export type JobsTermRow = {
@@ -35,7 +35,7 @@ export interface JobsTermDetail {
 
 /** The sheet's term facts. */
 export type JobsSheetTerm = {
-	readonly role: "omp.jobs.sheet";
+	readonly role: "continuum.jobs.sheet";
 	readonly running: number;
 	readonly rows: readonly JobsTermRow[];
 	/** Index of the selected job, not counting headings (-1: none). */
@@ -52,7 +52,7 @@ const DETAIL_INDENT = "   ";
 /** The widget never draws wider. */
 const WIDGET_MAX_WIDTH = 80;
 
-defineRolePainter("col", "omp.jobs.sheet", (node, cx): Block => {
+defineRolePainter("col", "continuum.jobs.sheet", (node, cx): Block => {
 	const term = termOf<JobsSheetTerm>(node);
 	const width = cx.width;
 	const theme = cx.theme;

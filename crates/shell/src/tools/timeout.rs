@@ -137,7 +137,7 @@ fn parse(argv: &[BString]) -> Parsed {
 	let mut kill_after = None;
 	let (mut preserve, mut foreground, mut verbose) = (false, false, false);
 	let mut i = 1;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match argv.get(i) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match argv.get(i) {
 		Some(arg) => {
 			let arg = arg.to_str_lossy();
 			if arg == "--" {
@@ -236,11 +236,11 @@ fn parse(argv: &[BString]) -> Parsed {
 		return Parsed::Fail(format!("timeout: missing operand\n{USAGE_HINT}"));
 	}
 	let duration = duration.to_str_lossy();
-	let Some(limit) = omp_builtins::parse_duration(&duration) else {
+	let Some(limit) = continuum_builtins::parse_duration(&duration) else {
 		return Parsed::Fail(format!("timeout: invalid time interval '{duration}'\n"));
 	};
 	let kill_after = match kill_after {
-		Some(spec) => match omp_builtins::parse_duration(&spec) {
+		Some(spec) => match continuum_builtins::parse_duration(&spec) {
 			Some(d) => Some(d),
 			None => return Parsed::Fail(format!("timeout: invalid time interval '{spec}'\n")),
 		},

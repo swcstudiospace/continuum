@@ -2,17 +2,17 @@ import { afterEach, beforeAll, beforeEach, describe, expect, spyOn, test, vi } f
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type PluginCommandArgs, runPluginCommand } from "@oh-my-pi/pi-coding-agent/cli/plugin-cli";
-import Update from "@oh-my-pi/pi-coding-agent/commands/update";
-import * as piUtils from "@oh-my-pi/pi-utils";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
-import type { CliConfig } from "@oh-my-pi/pi-utils/cli";
+import { type PluginCommandArgs, runPluginCommand } from "@swcstudio/continuum-coding-agent/cli/plugin-cli";
+import Update from "@swcstudio/continuum-coding-agent/commands/update";
+import * as piUtils from "@swcstudio/continuum-utils";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
+import type { CliConfig } from "@swcstudio/continuum-utils/cli";
 import { initTheme } from "../src/ui/theme/service";
 
 const PLUGIN_ID = "hello@fixmkt";
 const LINKED = "lp";
 const UPGRADE_PREVIEW = `Would upgrade ${PLUGIN_ID} (user): 1.0.0 -> 2.0.0`;
-const CLI_CONFIG: CliConfig = { bin: "omp", version: "0.0.0-test", commands: new Map() };
+const CLI_CONFIG: CliConfig = { bin: "continuum", version: "0.0.0-test", commands: new Map() };
 
 async function writeMarketplace(dir: string, name: string, version: string | undefined): Promise<void> {
 	await Bun.write(
@@ -57,7 +57,7 @@ describe("plugin --dry-run beyond install, uninstall and link", () => {
 	});
 
 	beforeEach(async () => {
-		root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-plugin-dry-run-"));
+		root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-plugin-dry-run-"));
 		pluginsDir = path.join(root, "state", "plugins");
 		marketplaceDir = path.join(root, "marketplace");
 		otherMarketplaceDir = path.join(root, "other-marketplace");
@@ -65,11 +65,11 @@ describe("plugin --dry-run beyond install, uninstall and link", () => {
 		spyOn(piUtils, "getPluginsDir").mockReturnValue(pluginsDir);
 		spyOn(piUtils, "getPluginsNodeModules").mockReturnValue(path.join(pluginsDir, "node_modules"));
 		spyOn(piUtils, "getPluginsPackageJson").mockReturnValue(path.join(pluginsDir, "package.json"));
-		spyOn(piUtils, "getPluginsLockfile").mockReturnValue(path.join(pluginsDir, "omp-plugins.lock.json"));
+		spyOn(piUtils, "getPluginsLockfile").mockReturnValue(path.join(pluginsDir, "omp-plugins.lock.json")); // rename:keep
 		spyOn(piUtils, "getMarketplacesRegistryPath").mockReturnValue(path.join(root, "state", "marketplaces.json"));
 		spyOn(piUtils, "getProjectDir").mockReturnValue(projectDir);
 		spyOn(piUtils, "getProjectPluginOverridesPath").mockReturnValue(
-			path.join(projectDir, ".omp", "plugin-overrides.json"),
+			path.join(projectDir, ".continuum", "plugin-overrides.json"),
 		);
 		output = [];
 		spyOn(console, "log").mockImplementation((...args: unknown[]) => {
@@ -89,7 +89,7 @@ describe("plugin --dry-run beyond install, uninstall and link", () => {
 			JSON.stringify({
 				name: LINKED,
 				version: "1.0.0",
-				omp: {
+				continuum: {
 					features: { search: { description: "search", default: false } },
 					settings: { apiKey: { type: "string", description: "key" } },
 				},

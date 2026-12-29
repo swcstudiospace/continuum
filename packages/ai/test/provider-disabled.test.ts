@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
-import { complete } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import * as compatAuth from "@oh-my-pi/pi-catalog/compat/auth";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { complete } from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import * as compatAuth from "@swcstudio/continuum-catalog/compat/auth";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import {
 	getOAuthProviders,
 	refreshOAuthToken,
 	registerOAuthProvider,
 	setUnpausedProviders,
 	unregisterOAuthProviders,
-} from "@oh-my-pi/pi-ai/registry/oauth";
+} from "@swcstudio/continuum-ai/registry/oauth";
 import { diskAuthFixture } from "./helpers/uai1";
 
 const PROVIDER = "anthropic";

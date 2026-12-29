@@ -2,14 +2,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
-import { kNoAuth, ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
+import { kNoAuth, ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
 
 const LM_NATIVE = "http://127.0.0.1:1234/api/v0/models";
 const LM_OPENAI = "http://127.0.0.1:1234/v1/models";
@@ -254,7 +254,7 @@ describe("empty-fallback login placeholder vs. wire auth", () => {
 		wire.length = 0;
 		vllmProbeAuth.length = 0;
 		authRequired = true;
-		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-lm-studio-placeholder-"));
+		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-lm-studio-placeholder-"));
 	});
 
 	afterEach(() => {

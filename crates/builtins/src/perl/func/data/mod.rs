@@ -91,7 +91,7 @@ fn args(call: &Call) -> &[Expr] {
 }
 
 fn group_inner(mut expr: &Expr) -> &Expr {
-	omp_continuum::unfold(|| match &expr.kind {
+	continuum_kernel::unfold(|| match &expr.kind {
 		ExprKind::Group(inner) => {
 		expr = inner;
 		None

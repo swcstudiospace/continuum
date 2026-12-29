@@ -56,7 +56,7 @@ async function startBunHolder(responseExpr: string, options?: { hostname?: strin
 
 	const source = `Bun.serve({ port: ${port}, hostname: "${hostname}", fetch: () => ${responseExpr} }); process.stdout.write("ready"); await Promise.withResolvers().promise;`;
 	const args = [process.execPath, "-e", source];
-	if (options?.statsOwned) args.push("omp-stats");
+	if (options?.statsOwned) args.push("continuum-stats");
 	const child = Bun.spawn(args, {
 		// The isolated environment, passed explicitly: a child must never resolve the user's stats database.
 		env: { ...process.env },
@@ -174,7 +174,7 @@ describe("startServer port conflicts", () => {
 
 	it("reuses a live dashboard that answers slowly while it ingests", async () => {
 		// Regression: a dashboard stalled by ingest missed the probe deadline and
-		// `/stats` failed with "not identifiable as an omp stats dashboard". The
+		// `/stats` failed with "not identifiable as an continuum stats dashboard". The
 		// holder is a separate process probed over real sockets, so its stall has
 		// to be a real delay; fake timers here cannot slow another process down.
 		const headers = `{ "${STATS_DASHBOARD_HEADER}": "${STATS_DASHBOARD_SECURITY_VERSION}", "${STATS_DASHBOARD_HOSTNAME_HEADER}": "${STATS_DASHBOARD_HOSTNAME}" }`;
@@ -223,7 +223,7 @@ describe("startServer port conflicts", () => {
 			response: 'new Response("foreign", { status: 404 })',
 			statsOwned: false,
 		},
-		// Never answering is what a dashboard stalled mid-ingest looks like; stopping it would kill a live `omp stats`.
+		// Never answering is what a dashboard stalled mid-ingest looks like; stopping it would kill a live `continuum stats`.
 		{ name: "a stats listener that never answers", response: "Promise.withResolvers().promise", statsOwned: true },
 	])(
 		"serves on an ephemeral port beside $name",

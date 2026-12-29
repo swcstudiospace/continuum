@@ -10,7 +10,7 @@
  */
 
 import { isJsonObject } from "./types";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 export interface JsonSchemaToTsOptions {
 	/** Indentation unit for nested object bodies. Default two spaces (none in `harmony` style). */

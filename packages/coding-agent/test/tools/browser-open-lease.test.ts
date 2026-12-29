@@ -1,15 +1,15 @@
 import * as os from "node:os";
 import { afterEach, beforeEach, describe, expect, it, spyOn, vi } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
-import * as attach from "@oh-my-pi/pi-coding-agent/tools/browser/attach";
-import { resolveCmuxKind } from "@oh-my-pi/pi-coding-agent/tools/browser/cmux/rpc";
-import * as launch from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
-import * as registry from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
-import * as probe from "@oh-my-pi/pi-coding-agent/tools/browser/relay/probe";
-import { getTabsMapForTest } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
-import { ToolAbortError, ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createBrowserPrelude } from "@swcstudio/continuum-coding-agent/tools/browser";
+import * as attach from "@swcstudio/continuum-coding-agent/tools/browser/attach";
+import { resolveCmuxKind } from "@swcstudio/continuum-coding-agent/tools/browser/cmux/rpc";
+import * as launch from "@swcstudio/continuum-coding-agent/tools/browser/launch";
+import * as registry from "@swcstudio/continuum-coding-agent/tools/browser/registry";
+import * as probe from "@swcstudio/continuum-coding-agent/tools/browser/relay/probe";
+import { getTabsMapForTest } from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
+import { ToolAbortError, ToolError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
 import type { Browser } from "puppeteer-core";
 import { TimeoutError } from "puppeteer-core";
 import { rejectionOf } from "../helpers/rejection";
@@ -52,10 +52,10 @@ beforeEach(() => {
 	prevSocketPath = process.env.CMUX_SOCKET_PATH;
 	// Unique per test so the module-global browsers map (keyed by socket path)
 	// never carries a handle across tests.
-	process.env.CMUX_SOCKET_PATH = `/tmp/omp-open-lease-${process.pid}-${Math.random().toString(36).slice(2)}.sock`;
-	// Run from an interactive omp's bash tool, the tests inherit its claim on the terminal, which skips cmux.
-	prevTerminalOwner = process.env.PI_TERMINAL_OWNER_PID;
-	delete process.env.PI_TERMINAL_OWNER_PID;
+	process.env.CMUX_SOCKET_PATH = `/tmp/continuum-open-lease-${process.pid}-${Math.random().toString(36).slice(2)}.sock`;
+	// Run from an interactive continuum's bash tool, the tests inherit its claim on the terminal, which skips cmux.
+	prevTerminalOwner = process.env.CONTINUUM_TERMINAL_OWNER_PID;
+	delete process.env.CONTINUUM_TERMINAL_OWNER_PID;
 });
 
 afterEach(async () => {
@@ -64,7 +64,7 @@ afterEach(async () => {
 	vi.restoreAllMocks();
 	if (prevSocketPath === undefined) delete process.env.CMUX_SOCKET_PATH;
 	else process.env.CMUX_SOCKET_PATH = prevSocketPath;
-	if (prevTerminalOwner !== undefined) process.env.PI_TERMINAL_OWNER_PID = prevTerminalOwner;
+	if (prevTerminalOwner !== undefined) process.env.CONTINUUM_TERMINAL_OWNER_PID = prevTerminalOwner;
 });
 
 interface Gate {
@@ -175,7 +175,7 @@ describe("browser open — an abandoned browser acquisition does not hold up the
 	});
 
 	it("keeps the replacement acquisition shared when the abandoned one settles while it is still connecting", async () => {
-		const kind = { kind: "cmux" as const, socketPath: `/tmp/omp-open-lease-${process.pid}-late.sock` };
+		const kind = { kind: "cmux" as const, socketPath: `/tmp/continuum-open-lease-${process.pid}-late.sock` };
 		const abandonedConnect = gate();
 		const replacementConnect = gate();
 		const gated = [abandonedConnect, replacementConnect];
@@ -257,7 +257,7 @@ describe("browser open — an abandoned browser acquisition does not hold up the
 });
 
 describe("browser open — failed spawned-app acquisition reaps its owned process (#9537)", () => {
-	it("kills the OMP-spawned process when no page target can be published", async () => {
+	it("kills the CONTINUUM-spawned process when no page target can be published", async () => {
 		const disconnectSpy = vi.fn();
 		const browser = {
 			key: "spawned:/tmp/chrome-headless-shell",

@@ -10,7 +10,7 @@ import {
 	firstAsync,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const RUST_AFFECTING_FILE_NAMES = [
 	"Cargo.toml",
@@ -29,7 +29,7 @@ const TRUNKS = ["upstream/main", "origin/main"] as const satisfies readonly stri
 // (path-patch rendering is machine-local), but cargo dev tasks keep their
 // historical scope: the forks are not held to workspace format/lint/test gates.
 //
-// omp-builtins is NOT excluded. It is first-party, and although it opts out of
+// continuum-builtins is NOT excluded. It is first-party, and although it opts out of
 // the workspace's pedantic/nursery lints in its own manifest (most of it is
 // ported third-party code), it is held to default clippy and to zero rustc
 // warnings like everything else.
@@ -87,8 +87,8 @@ const TASK_COMMANDS = {
 		// nextest cannot run doctests (no stable libtest-json interface for
 		// them), so they need their own libtest pass. It runs every runnable
 		// doctest in the workspace's lib crates; today that is tree-sitter-go's
-		// one example, since omp-natives is a `cdylib`, which rustdoc refuses to
-		// collect doctests from, and omp-builtins' 16 examples are `ignore`d
+		// one example, since continuum-natives is a `cdylib`, which rustdoc refuses to
+		// collect doctests from, and continuum-builtins' 16 examples are `ignore`d
 		// vendored uutils docs. `--doc` overrides a crate's own
 		// `doctest = false`, so a vendored crate whose examples do not compile
 		// (napi-rs's) has to be in VENDORED_FORK_EXCLUDES.
@@ -134,11 +134,12 @@ type GitResult = { ok: true; text: string } | { ok: false; error: string };
 
 /**
  * Runs unless the branch provably changed nothing Rust builds from since its merge base with a trunk.
- * `CI` is not read: omp exports `CI=true` into every agent command. GitHub Actions and
- * `OMP_FORCE_RUST_TASKS=1` force a run.
+ * `CI` is not read: continuum exports `CI=true` into every agent command. GitHub Actions and
+ * `CONTINUUM_FORCE_RUST_TASKS=1` force a run.
  */
 async function decideWhetherToRun(): Promise<RunDecision> {
-	if (isEnabled(Bun.env.OMP_FORCE_RUST_TASKS)) return { run: true, reason: "OMP_FORCE_RUST_TASKS is set." };
+	if (isEnabled(Bun.env.CONTINUUM_FORCE_RUST_TASKS))
+		return { run: true, reason: "CONTINUUM_FORCE_RUST_TASKS is set." };
 	// A CI job on `main` has an empty branch diff by definition and must still check everything.
 	if (Bun.env.GITHUB_ACTIONS === "true") return { run: true, reason: "running in GitHub Actions." };
 	const changed = await changedPathsSinceTrunk();
@@ -149,7 +150,7 @@ async function decideWhetherToRun(): Promise<RunDecision> {
 		return {
 			run: false,
 			reason:
-				"no Rust-affecting change since the merge base with main. Set OMP_FORCE_RUST_TASKS=1 to run it anyway.",
+				"no Rust-affecting change since the merge base with main. Set CONTINUUM_FORCE_RUST_TASKS=1 to run it anyway.",
 		};
 	}
 	return {

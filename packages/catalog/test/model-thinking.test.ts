@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import {
 	clampThinkingLevelForModel,
 	defaultSupportedEffort,
@@ -11,8 +11,15 @@ import {
 	minimumSupportedEffort,
 	requireSupportedEffort,
 	resolveServedEffortForModel,
-} from "@oh-my-pi/pi-catalog/model-thinking";
-import type { Api, Model, ModelSpec, Provider, ThinkingConfig, ThinkingControlMode } from "@oh-my-pi/pi-catalog/types";
+} from "@swcstudio/continuum-catalog/model-thinking";
+import type {
+	Api,
+	Model,
+	ModelSpec,
+	Provider,
+	ThinkingConfig,
+	ThinkingControlMode,
+} from "@swcstudio/continuum-catalog/types";
 
 type Extra = Partial<Pick<ModelSpec<Api>, "name" | "baseUrl" | "reasoning" | "compat" | "thinking" | "requestModelId">>;
 

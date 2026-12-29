@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Embeds of a reply's HTML: `<img src alt width height>` and `<iframe src>`.
  *
@@ -11,7 +11,7 @@
  * note naming it (with why it is not shown where the terminal draws images).
  * With images off nothing is loaded.
  *
- * Terminal look: `src/ui/styles/figures/figure.ts` (`omp.embed`).
+ * Terminal look: `src/ui/styles/figures/figure.ts` (`continuum.embed`).
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
@@ -26,9 +26,9 @@ import {
 	read,
 	signal,
 	untrack,
-} from "@oh-my-pi/pi-tui";
-import { registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
-import { errorMessage } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-tui";
+import { registerBlob } from "@swcstudio/continuum-tui/native/blobs";
+import { errorMessage } from "@swcstudio/continuum-utils";
 import { readImageHeaderDimensions } from "../../../utils/image-resize";
 import { holdSettle } from "../../shell/transcript";
 import { closePartialSvg, type FigureRaster, PX_PER_ROW, trackFigureWork } from "./svg";
@@ -268,20 +268,20 @@ export function EmbedFigure(
 				return web ? (
 					<web
 						key={props.nodeKey}
-						role="omp.embed"
+						role="continuum.embed"
 						url={page}
 						title={embed.label.trim() || undefined}
 						term={sized(term)}
 					/>
 				) : (
-					<text key={props.nodeKey} role="omp.embed" text={label} term={sized(term)} />
+					<text key={props.nodeKey} role="continuum.embed" text={label} term={sized(term)} />
 				);
 			}
 			const term: EmbedTerm = { label, ...(error ? { error } : {}), ...(target ? { link: target } : {}) };
 			return (
 				<image
 					key={props.nodeKey}
-					role="omp.embed"
+					role="continuum.embed"
 					blob={shown?.blob}
 					w={shown?.w}
 					h={shown?.h}

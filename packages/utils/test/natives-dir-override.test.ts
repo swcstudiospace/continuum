@@ -2,16 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { __resetDirsFromEnvForTests, getAgentDir, getNativesDir } from "@oh-my-pi/pi-utils/dirs";
+import { __resetDirsFromEnvForTests, getAgentDir, getNativesDir } from "@swcstudio/continuum-utils/dirs";
 
 const ENV_KEYS = [
 	"HOME",
 	"USERPROFILE",
-	"OMP_PROFILE",
-	"PI_PROFILE",
-	"PI_CONFIG_DIR",
-	"PI_CODING_AGENT_DIR",
-	"PI_NATIVES_DIR",
+	"CONTINUUM_PROFILE",
+	"CONTINUUM_PROFILE",
+	"CONTINUUM_CONFIG_DIR",
+	"CONTINUUM_CODING_AGENT_DIR",
+	"CONTINUUM_NATIVES_DIR",
 	"XDG_DATA_HOME",
 	"XDG_STATE_HOME",
 	"XDG_CACHE_HOME",
@@ -25,7 +25,7 @@ describe("native directory override", () => {
 	beforeEach(async () => {
 		originalEnv = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
 		for (const key of ENV_KEYS) delete process.env[key];
-		tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "omp-utils-natives-dir-"));
+		tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-utils-natives-dir-"));
 		home = path.join(tempRoot, "home");
 		await fs.mkdir(home);
 		process.env.HOME = home;
@@ -48,26 +48,26 @@ describe("native directory override", () => {
 		const cache = path.join(tempRoot, "cache");
 		const data = path.join(tempRoot, "data");
 		const shared = path.join(tempRoot, "shared");
-		await fs.mkdir(path.join(cache, "omp", "profiles", "isolated"), { recursive: true });
-		await fs.mkdir(path.join(data, "omp", "profiles", "isolated"), { recursive: true });
+		await fs.mkdir(path.join(cache, "continuum", "profiles", "isolated"), { recursive: true });
+		await fs.mkdir(path.join(data, "continuum", "profiles", "isolated"), { recursive: true });
 		Object.assign(process.env, {
 			XDG_CACHE_HOME: cache,
 			XDG_DATA_HOME: data,
-			PI_CONFIG_DIR: ".alternate",
-			OMP_PROFILE: "isolated",
+			CONTINUUM_CONFIG_DIR: ".alternate",
+			CONTINUUM_PROFILE: "isolated",
 		});
 		__resetDirsFromEnvForTests();
 		const xdgPlatform = process.platform === "linux" || process.platform === "darwin";
-		const root = xdgPlatform ? path.join(cache, "omp") : path.join(home, ".alternate");
+		const root = xdgPlatform ? path.join(cache, "continuum") : path.join(home, ".alternate");
 		const defaultNatives = path.join(root, "profiles", "isolated", "natives");
 		const agent = getAgentDir();
 		expect(getNativesDir()).toBe(defaultNatives);
 
-		process.env.PI_NATIVES_DIR = ` ${shared} `;
+		process.env.CONTINUUM_NATIVES_DIR = ` ${shared} `;
 		expect(getNativesDir()).toBe(shared);
 		expect(getAgentDir()).toBe(agent);
 
-		delete process.env.PI_NATIVES_DIR;
+		delete process.env.CONTINUUM_NATIVES_DIR;
 		expect(getNativesDir()).toBe(defaultNatives);
 	});
 
@@ -75,11 +75,11 @@ describe("native directory override", () => {
 	it.each([
 		["~", () => home],
 		[" ~/unused/../shared ", () => path.join(home, "shared")],
-		["", () => path.join(home, ".omp", "natives")],
-		[" \t ", () => path.join(home, ".omp", "natives")],
-		["relative/natives", () => path.join(home, ".omp", "natives")],
+		["", () => path.join(home, ".continuum", "natives")],
+		[" \t ", () => path.join(home, ".continuum", "natives")],
+		["relative/natives", () => path.join(home, ".continuum", "natives")],
 	])("resolves the override %j", (override, expected) => {
-		process.env.PI_NATIVES_DIR = override;
+		process.env.CONTINUUM_NATIVES_DIR = override;
 		expect(getNativesDir()).toBe(expected());
 	});
 });

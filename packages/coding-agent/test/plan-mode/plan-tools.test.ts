@@ -1,8 +1,8 @@
 import { afterEach, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import { enterPlanTools, leavePlanTools } from "@oh-my-pi/pi-coding-agent/plan-mode/plan-tools";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import { enterPlanTools, leavePlanTools } from "@swcstudio/continuum-coding-agent/plan-mode/plan-tools";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
 import { createTestSession, disposeTestSessions, type TestSession } from "../helpers/t-agent-session-7";
 
 afterEach(disposeTestSessions);

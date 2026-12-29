@@ -8,12 +8,12 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { VcsCommitHookSession, VcsGitRepo, VcsReconciledCommit } from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
+import type { VcsCommitHookSession, VcsGitRepo, VcsReconciledCommit } from "@swcstudio/continuum-natives";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
 import { shortenPath } from "../../utils/render-utils";
 import { assertNotColocatedJj, type Draft, type SelectedChange } from "./draft";
 import { formatTextPatch } from "./patch";
-import { eachAsync, iterateAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync, iterateAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** One selected path's patch, also used to diagnose a conflicting HEAD move. */
 interface PathPatch {
@@ -159,7 +159,7 @@ export async function commitSelection(
 	const joined = vcs.joinPatches(patches.map(entry => entry.patch));
 	const indexPath = path.join(
 		gitDir,
-		`omp-commit-${draft.id}-${Math.floor(Math.random() * 46656).toString(36)}.index`,
+		`continuum-commit-${draft.id}-${Math.floor(Math.random() * 46656).toString(36)}.index`,
 	);
 	let committed: VcsReconciledCommit | undefined;
 	/** HEAD the commit was built on; on amend, the commit it replaced. */

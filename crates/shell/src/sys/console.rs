@@ -139,7 +139,7 @@ impl Console {
 	/// block a read nor keep waking the waiter.
 	fn has_char(&self) -> io::Result<bool> {
 		let h = self.conin.get();
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			let mut n = 0u32;
 			// SAFETY: `h` is an open console input handle.
 			if unsafe { GetNumberOfConsoleInputEvents(h, &raw mut n) } == 0 {
@@ -270,7 +270,7 @@ pub fn ctrl_c_count() -> u64 {
 /// console starts it while it ends the read).
 pub fn ctrl_c_since(before: u64, grace: std::time::Duration) -> bool {
 	let deadline = std::time::Instant::now() + grace;
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		if ctrl_c_count() != before {
 			return Some(true);
 		}
@@ -354,7 +354,7 @@ impl ConsoleFile {
 
 impl File for ConsoleFile {
 	fn poll_read(&mut self, cx: &mut Context<'_>, buf: &mut [u8]) -> Poll<io::Result<usize>> {
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if !(self.pending.is_empty()) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}

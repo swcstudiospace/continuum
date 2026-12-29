@@ -11,9 +11,9 @@ use crate::perl::{
 };
 
 const PKG: &str = "Benchmark";
-const HIRES: &str = "Benchmark::_omp_hires";
-const CACHE_ON: &str = "Benchmark::_omp_cache_on";
-const CACHE: &str = "Benchmark::_omp_cache";
+const HIRES: &str = "Benchmark::_continuum_hires";
+const CACHE_ON: &str = "Benchmark::_continuum_cache_on";
+const CACHE: &str = "Benchmark::_continuum_cache";
 const DEFAULT: &[&str] = &["timeit", "timethis", "timethese", "timediff", "timestr"];
 const EXTRA: &[&str] = &["timesum", "cmpthese", "countit", "clearcache", "clearallcache", "disablecache", "enablecache"];
 
@@ -136,7 +136,7 @@ fn measure(interp: &mut Interp<'_>, cv: &Cv, seconds: f64) -> PResult<[f64; 6]> 
 	let raw = now();
 	let mut iters = 0;
 	let mut batch = 1;
-	omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 		run(interp, Some(cv), batch)?;
 		iters += batch;
 		let elapsed = now() - raw;

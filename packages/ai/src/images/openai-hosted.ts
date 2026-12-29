@@ -1,4 +1,4 @@
-import { type Api, type Model, modelKind } from "@oh-my-pi/pi-catalog/types";
+import { type Api, type Model, modelKind } from "@swcstudio/continuum-catalog/types";
 import {
 	applyCodexResidencyHeader,
 	CODEX_BASE_URL,
@@ -6,8 +6,8 @@ import {
 	OPENAI_HEADER_VALUES,
 	OPENAI_HEADERS,
 	URL_PATHS,
-} from "@oh-my-pi/pi-catalog/wire/codex";
-import { prompt, readSseJson, USER_AGENT } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/wire/codex";
+import { prompt, readSseJson, USER_AGENT } from "@swcstudio/continuum-utils";
 import { withAuth } from "../auth-retry";
 import * as AIError from "../error";
 import { applySessionHeader } from "../providers/inference-headers";
@@ -22,7 +22,7 @@ import {
 } from "./shared";
 import codexFormatDirective from "./codex-format-directive.md" with { type: "text" };
 import type { GeneratedImage, ImageGenerationOptions, ImageGenerationRequest, ImageGenerationResult } from "./types";
-import { each, forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
 const IMAGE_SYSTEM_INSTRUCTION =

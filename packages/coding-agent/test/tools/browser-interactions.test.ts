@@ -2,10 +2,10 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { disposeAllVmContexts } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
-import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
-import { CmuxTab } from "@oh-my-pi/pi-coding-agent/tools/browser/cmux/cmux-tab";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { disposeAllVmContexts } from "@swcstudio/continuum-coding-agent/eval/js/context-manager";
+import { createBrowserPrelude } from "@swcstudio/continuum-coding-agent/tools/browser";
+import { CmuxTab } from "@swcstudio/continuum-coding-agent/tools/browser/cmux/cmux-tab";
 import {
 	ClickRefusedError,
 	clickElement,
@@ -18,12 +18,12 @@ import {
 	setElementChecked,
 	TypingInterruptedError,
 	withLiveElement,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/interactions";
-import { acquireBrowser, releaseBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
-import { normalizeSelectOptions } from "@oh-my-pi/pi-coding-agent/tools/browser/select-options";
-import { releaseAllTabs } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import { TERN_KIT_SOURCE } from "@oh-my-pi/pi-coding-agent/tools/browser/tern/page-kit";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
+} from "@swcstudio/continuum-coding-agent/tools/browser/interactions";
+import { acquireBrowser, releaseBrowser } from "@swcstudio/continuum-coding-agent/tools/browser/registry";
+import { normalizeSelectOptions } from "@swcstudio/continuum-coding-agent/tools/browser/select-options";
+import { releaseAllTabs } from "@swcstudio/continuum-coding-agent/tools/browser/tab-supervisor";
+import { TERN_KIT_SOURCE } from "@swcstudio/continuum-coding-agent/tools/browser/tern/page-kit";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
 import { rejectionOf } from "../helpers/rejection";
 import { chromiumAvailable } from "./chromium-probe";
 import type { ElementHandle, Page } from "puppeteer-core";
@@ -51,7 +51,7 @@ function makeSession(): ToolSession {
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
 		settings: Settings.isolated({
-			// Managed Chromium, whether or not omp's WebKit engine is installed on this machine.
+			// Managed Chromium, whether or not continuum's WebKit engine is installed on this machine.
 			"browser.webkit": false,
 			"browser.enabled": true,
 			"browser.headless": true,
@@ -115,7 +115,7 @@ async function resolvedWinner(page: Page, selector: string): Promise<string | un
 }
 
 beforeAll(async () => {
-	tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-browser-interactions-"));
+	tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-browser-interactions-"));
 	uploadPath = path.join(tempDir, "drop-fixture.txt");
 	await Bun.write(uploadPath, "drop contents");
 });
@@ -190,7 +190,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("browser aborts", () => {
 
 describe.skipIf(!CHROMIUM_AVAILABLE)("browser input cut off mid-gesture", () => {
 	// `blockNow(ms)` blocks the page's main thread in its own script right after the current call answers; with
-	// `blockMs` set, the next mousedown or keydown handler blocks instead. Either way omp's input waits on the page
+	// `blockMs` set, the next mousedown or keydown handler blocks instead. Either way continuum's input waits on the page
 	// for BLOCK_MS, past the 1 s per-op ceiling of a BLOCKED_CELL_S cell (`resolveOpTimeouts`: the budget less 1 s),
 	// and the cell's cleanup returns once the page answers, inside that budget.
 	const BLOCKED_CELL_S = 2;
@@ -336,7 +336,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("browser interaction parity", () => {
 await tab.click("#link");
 ${INSTALL_TERN_KIT}
 const ternHit = await tab.evaluate(async () => {
-	const target = await globalThis.__ompTernKit.target({ engine: "css", query: "#link" }, "click");
+	const target = await globalThis.__continuumTernKit.target({ engine: "css", query: "#link" }, "click");
 	return target.ok ? document.elementFromPoint(target.x, target.y)?.id : target.reason;
 });
 const clicked = await tab.evaluate(() => window.clicked);
@@ -374,7 +374,7 @@ const covered = await tab.click("pierce/#covered-inner").then(() => "clicked", e
 ${INSTALL_TERN_KIT}
 const tern = await tab.evaluate(async () => {
 	const aim = async query => {
-		const target = await globalThis.__ompTernKit.target({ engine: "pierce", query }, "click");
+		const target = await globalThis.__continuumTernKit.target({ engine: "pierce", query }, "click");
 		return target.ok ? "ok" : target.detail;
 	};
 	return { open: await aim("#open-inner"), covered: await aim("#covered-inner") };
@@ -483,7 +483,7 @@ ${INSTALL_TERN_KIT}
 const aim = (query, actions) => tab.evaluate(async (query, actions) => {
 	const aims = {};
 	for (const action of actions) {
-		const target = await globalThis.__ompTernKit.target({ engine: "css", query }, action);
+		const target = await globalThis.__continuumTernKit.target({ engine: "css", query }, action);
 		aims[action] = target.ok ? "ok" : target.detail;
 	}
 	return aims;
@@ -713,10 +713,10 @@ document.querySelector("#drop").addEventListener("drop", event => {
 			// The overlay is injected asynchronously and removed once the helper's host-side hold elapses, so wait for
 			// the node instead of sampling the count.
 			const highlight = await run(`const pending = tab.highlight("#highlight", { duration: 1000 });
-await tab.waitForSelector("[data-omp-highlight-overlay]", { timeout: 5000 });
-const during = await tab.evaluate(() => document.querySelectorAll("[data-omp-highlight-overlay]").length);
+await tab.waitForSelector("[data-continuum-highlight-overlay]", { timeout: 5000 });
+const during = await tab.evaluate(() => document.querySelectorAll("[data-continuum-highlight-overlay]").length);
 await pending;
-const after = await tab.evaluate(() => document.querySelectorAll("[data-omp-highlight-overlay]").length);
+const after = await tab.evaluate(() => document.querySelectorAll("[data-continuum-highlight-overlay]").length);
 return { during, after };`);
 			expect(highlight).toEqual({ during: 1, after: 0 });
 			expect(await call("evaluate", "window.results")).toMatchObject({
@@ -768,7 +768,7 @@ await tab.evaluate(() => resetSwap());
 const swapped = await tab.select("#swap", { value: "b" });
 await tab.evaluate(() => resetSwap());
 ${INSTALL_TERN_KIT}
-const ternSwapped = await tab.evaluate(() => globalThis.__ompTernKit.select({ engine: "css", query: "#swap" }, [{ value: "b" }]));
+const ternSwapped = await tab.evaluate(() => globalThis.__continuumTernKit.select({ engine: "css", query: "#swap" }, [{ value: "b" }]));
 const explicitLabel = await tab.select("#size", { label: "Large" });
 const explicitValue = await tab.select("#size", { value: "Large" });
 const firstIndex = await tab.select("#country", { index: 0 });
@@ -894,7 +894,7 @@ return {
 
 			const ternSelect = (selector: string, options: unknown[], coercePrimitives = false) =>
 				cmux.evaluate<unknown, []>(
-					`globalThis.__ompTernKit.select(${JSON.stringify({ engine: "css", query: selector })}, ${JSON.stringify(normalizeSelectOptions(options, { coercePrimitives }))})`,
+					`globalThis.__continuumTernKit.select(${JSON.stringify({ engine: "css", query: selector })}, ${JSON.stringify(normalizeSelectOptions(options, { coercePrimitives }))})`,
 				);
 			await cmux.evaluate(`(function () {\n${TERN_KIT_SOURCE}\n})()`);
 			for (const [selector, options, expected] of [
@@ -2019,11 +2019,11 @@ document.getElementById("rerender").addEventListener("pointerdown", () => {
 			// `pageToo` also changes the page itself, which still confirms the click.
 			const outcome = async (pageToo: boolean): Promise<string> => {
 				await page.setContent(`<div inert><button id="inert">Inert</button></div><p id="clock">0</p>
-<omp-overlay></omp-overlay>
+<continuum-overlay></continuum-overlay>
 <script>
 addEventListener("pointerdown", () => {
-	document.querySelector("omp-overlay").remove();
-	const host = document.createElement("OMP-OVERLAY");
+	document.querySelector("continuum-overlay").remove();
+	const host = document.createElement("CONTINUUM-OVERLAY");
 	document.body.append(host);
 	host.attachShadow({ mode: "closed" }).innerHTML = "<div>pointer</div>";
 	host.setAttribute("data-state", "pressed");
@@ -2039,7 +2039,7 @@ addEventListener("pointerdown", () => {
 				);
 				await handle.dispose();
 				// The host changed while the click was watched.
-				expect(await page.evaluate(`document.querySelector("omp-overlay").dataset.state`)).toBe("pressed");
+				expect(await page.evaluate(`document.querySelector("continuum-overlay").dataset.state`)).toBe("pressed");
 				return result;
 			};
 			expect(await outcome(false)).toBe("refused");
@@ -2305,7 +2305,7 @@ return { clicks: await tab.evaluate(clicks), frameClicks: await inner.evaluate(c
 		[
 			"an action on a selector the page cannot parse fails at once, naming a prefix inside a CSS list",
 			"<input name=projectName>",
-			`await tab.fill('input[name="projectName"], label/Project name', "omp");`,
+			`await tab.fill('input[name="projectName"], label/Project name', "continuum");`,
 			20,
 			["is not a valid selector", "a label/ prefix applies to the whole selector and cannot join a CSS list"],
 			"timed out",

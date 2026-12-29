@@ -4,7 +4,7 @@ import type {
 	SpeculativeLaunchContext,
 	SpeculativeToolExecutionConfig,
 	SpeculativeToolReference,
-} from "@oh-my-pi/pi-agent-core";
+} from "@swcstudio/continuum-agent-core";
 import type { Settings } from "../config/settings";
 import { wandaPolicy, wandaVerdict } from "../continuum/policy";
 import { cfgTaskSpeculativeLaunch } from "../task/settings";

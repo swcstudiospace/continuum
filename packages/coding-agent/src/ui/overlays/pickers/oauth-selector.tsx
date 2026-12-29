@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The provider picker for `/login` and `/logout` (and the setup wizard's
  * "Connect a provider" sheet).
@@ -12,9 +12,9 @@
  * Activating an unavailable provider explains why instead of picking it.
  * With more providers than visible rows the list filters as you type.
  */
-import type { CredentialsApi, KeysApi } from "@oh-my-pi/pi-ai";
-import { getOAuthProviders, isLoginListed } from "@oh-my-pi/pi-ai/oauth";
-import type { OAuthProviderInfo } from "@oh-my-pi/pi-ai/oauth/types";
+import type { CredentialsApi, KeysApi } from "@swcstudio/continuum-ai";
+import { getOAuthProviders, isLoginListed } from "@swcstudio/continuum-ai/oauth";
+import type { OAuthProviderInfo } from "@swcstudio/continuum-ai/oauth/types";
 import {
 	type Accessor,
 	batch,
@@ -24,9 +24,9 @@ import {
 	read,
 	type Reactive,
 	signal,
-} from "@oh-my-pi/pi-tui";
-import type { TspPickerAction, TspPickerItem, TspText, TspTone } from "@oh-my-pi/pi-wire";
-import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
+} from "@swcstudio/continuum-tui";
+import type { TspPickerAction, TspPickerItem, TspText, TspTone } from "@swcstudio/continuum-wire";
+import { providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
 import { providerMark } from "../../../modes/view-model/overlays/model-browser";
 import { fuzzyFilter } from "../../../utils/fuzzy";
 import "../../styles/pickers/oauth";
@@ -34,7 +34,7 @@ import type { OAuthLookTerm, OAuthRowStatus } from "../../styles/pickers/oauth";
 import { editSearchLine, type LineState } from "../settings/line-edit";
 import { closeAction, PICKER_KEY, pickerAction } from "./select-sheet";
 import { cancelKbd } from "../../keys/hints";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Credential presence and provenance the picker shows. */
 export interface OAuthSelectorAuthSource {
@@ -333,7 +333,7 @@ export function OAuthSelector(props: OAuthSelectorProps): JSXNode {
 					: "No stored provider credentials to log out"
 				: "No matching providers";
 		return {
-			look: "omp.oauth",
+			look: "continuum.oauth",
 			title: group()?.title ?? (login ? "Select provider to login" : "Select provider to logout"),
 			maxRows: rows(),
 			statuses,

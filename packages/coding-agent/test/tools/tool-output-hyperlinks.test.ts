@@ -1,15 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
-import { type JSXNode, signal } from "@oh-my-pi/pi-tui";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { presetSymbols } from "@oh-my-pi/pi-tui/theme/symbols";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { WriteTool } from "@swcstudio/continuum-coding-agent/tools/write";
+import { type JSXNode, signal } from "@swcstudio/continuum-tui";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { presetSymbols } from "@swcstudio/continuum-tui/theme/symbols";
+import { TempDir } from "@swcstudio/continuum-utils";
 import "../../src/ui/styles/figures";
 import "../../src/ui/styles/messages";
 import "../../src/ui/styles/transcript/exec-run";
@@ -30,7 +30,7 @@ import { type ToolTextInput, toolCall } from "../helpers/tool-text";
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
 const image = { type: "image" as const, data: png, mimeType: "image/png" };
-const project = path.resolve("/tmp/omp-project");
+const project = path.resolve("/tmp/continuum-project");
 const absolute = (file: string) => path.join(project, file);
 const uri = (file: string) => pathToFileURL(absolute(file)).href;
 const file = "src/a.ts";
@@ -68,7 +68,7 @@ function session(cwd: string): ToolSession {
 }
 
 it.each(["text read", "image read", "write"])("links the resolved file from a real %s result", async operation => {
-	using temp = TempDir.createSync("omp-hyperlink-");
+	using temp = TempDir.createSync("continuum-hyperlink-");
 	const target = temp.join(operation === "image read" ? "task.png" : "task.txt");
 	const args = { path: target };
 	const context = session(temp.path());
@@ -201,7 +201,7 @@ it("links a URL read to its final URL and search titles to their sources", () =>
 	expect(
 		card(
 			"web_search",
-			{ query: "omp" },
+			{ query: "continuum" },
 			{ response: { provider: "anthropic", sources: [{ title: "Docs", url: source }] } },
 		),
 	).toContain(source);
@@ -215,7 +215,7 @@ it("links grouped read rows to files even if a selector is attached", () => {
 });
 
 it("links skill and attachment chips, including an inline chip drawn with the chosen glyph", () => {
-	const skill = ".omp/skills/demo/SKILL.md";
+	const skill = ".continuum/skills/demo/SKILL.md";
 	const user = render(
 		() =>
 			UserMessage({

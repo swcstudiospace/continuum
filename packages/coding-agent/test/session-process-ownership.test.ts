@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
-import { ownedTagged } from "@oh-my-pi/pi-coding-agent/exec/session-processes";
-import type { TaggedProcess } from "@oh-my-pi/pi-natives";
+import { ownedTagged } from "@swcstudio/continuum-coding-agent/exec/session-processes";
+import type { TaggedProcess } from "@swcstudio/continuum-natives";
 
 function proc(pid: number, startedAt: number, envValue?: string): TaggedProcess {
 	return { pid, ppid: 1, sid: pid, startedAt, command: `cmd ${pid}`, ignoresHangup: false, stopped: false, envValue };

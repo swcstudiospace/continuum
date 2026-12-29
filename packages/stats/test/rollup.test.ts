@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { initDb, insertMessageStats, insertToolCalls } from "@oh-my-pi/omp-stats/db";
+import { initDb, insertMessageStats, insertToolCalls } from "@swcstudio/continuum-stats/db";
 import {
 	getDailyActivityFromRollup,
 	getOverallStats,
@@ -11,8 +11,8 @@ import {
 	getToolStats,
 	getToolTimeSeries,
 	refreshRollups,
-} from "@oh-my-pi/omp-stats/rollup";
-import type { ToolCallStats } from "@oh-my-pi/omp-stats/types";
+} from "@swcstudio/continuum-stats/rollup";
+import type { ToolCallStats } from "@swcstudio/continuum-stats/types";
 import { BASE, HOUR, message, minutes } from "./helpers/ustats2";
 import { installStatsTestIsolation } from "./helpers/temp-agent";
 

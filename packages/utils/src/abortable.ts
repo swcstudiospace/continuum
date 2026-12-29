@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
+import { emit, end, generateAsync } from "@swcstudio/continuum-kernel/generate";
 
 export class AbortError extends Error {
 	constructor(signal: AbortSignal) {

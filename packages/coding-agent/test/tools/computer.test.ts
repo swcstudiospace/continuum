@@ -1,19 +1,19 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "bun:test";
-import type { AgentToolContext, AgentToolResult } from "@oh-my-pi/pi-agent-core";
+import type { AgentToolContext, AgentToolResult } from "@swcstudio/continuum-agent-core";
 import { EventEmitter } from "node:events";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { inspect } from "node:util";
 import { createContext, runInContext } from "node:vm";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { EvalPreludeDefinition, HostEvalPreludeDefinition } from "@oh-my-pi/pi-coding-agent/eval/preludes";
-import { executeJs } from "@oh-my-pi/pi-coding-agent/eval/js/executor";
-import { disposeAllKernelSessions, executePython } from "@oh-my-pi/pi-coding-agent/eval/py/executor";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import * as actJudge from "@oh-my-pi/pi-coding-agent/tools/act/decide";
-import { computerApproval, createComputerPrelude } from "@oh-my-pi/pi-coding-agent/tools/computer";
-import { isReadOnlyComputerCall, renderComputerCall } from "@oh-my-pi/pi-coding-agent/tools/computer/call";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { EvalPreludeDefinition, HostEvalPreludeDefinition } from "@swcstudio/continuum-coding-agent/eval/preludes";
+import { executeJs } from "@swcstudio/continuum-coding-agent/eval/js/executor";
+import { disposeAllKernelSessions, executePython } from "@swcstudio/continuum-coding-agent/eval/py/executor";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import * as actJudge from "@swcstudio/continuum-coding-agent/tools/act/decide";
+import { computerApproval, createComputerPrelude } from "@swcstudio/continuum-coding-agent/tools/computer";
+import { isReadOnlyComputerCall, renderComputerCall } from "@swcstudio/continuum-coding-agent/tools/computer/call";
 import {
 	type ComputerSessionSnapshot,
 	type ComputerWorkerInbound,
@@ -26,7 +26,7 @@ import {
 	ESCAPE_STOPPED_MESSAGE,
 	screenLockedCaptureNotice,
 	screenStateNotice,
-} from "@oh-my-pi/pi-coding-agent/tools/computer/protocol";
+} from "@swcstudio/continuum-coding-agent/tools/computer/protocol";
 import {
 	beginComputerTurnForOwner,
 	type ComputerController,
@@ -36,15 +36,15 @@ import {
 	endComputerTurnForOwner,
 	registerComputerController,
 	resumeComputerUseForOwner,
-} from "@oh-my-pi/pi-coding-agent/tools/computer/supervisor";
-import { ComputerWorkerCore, type NativeDesktopSession } from "@oh-my-pi/pi-coding-agent/tools/computer/worker";
+} from "@swcstudio/continuum-coding-agent/tools/computer/supervisor";
+import { ComputerWorkerCore, type NativeDesktopSession } from "@swcstudio/continuum-coding-agent/tools/computer/worker";
 import {
 	cfgAgentCursorStyle,
 	cfgComputerAgentCursor,
 	cfgComputerEnabled,
-} from "@oh-my-pi/pi-coding-agent/tools/settings";
-import * as clipboard from "@oh-my-pi/pi-coding-agent/utils/clipboard";
-import { DesktopKeyboardReturn } from "@oh-my-pi/pi-natives";
+} from "@swcstudio/continuum-coding-agent/tools/settings";
+import * as clipboard from "@swcstudio/continuum-coding-agent/utils/clipboard";
+import { DesktopKeyboardReturn } from "@swcstudio/continuum-natives";
 import type {
 	Application,
 	ApplicationOpenOptions,
@@ -65,8 +65,8 @@ import type {
 	DesktopWindow,
 	HoldOptions as NativeHoldOptions,
 	PointerOptions,
-} from "@oh-my-pi/pi-natives";
-import { consumeWorkerInbox, installWorkerInbox } from "@oh-my-pi/pi-utils/worker-host";
+} from "@swcstudio/continuum-natives";
+import { consumeWorkerInbox, installWorkerInbox } from "@swcstudio/continuum-utils/worker-host";
 
 type Outbound<K extends ComputerWorkerOutbound["type"]> = Extract<ComputerWorkerOutbound, { type: K }>;
 type RunResult = Outbound<"result">;
@@ -633,9 +633,9 @@ interface RealmHooks {
 function jsRealm(prelude: HostEvalPreludeDefinition, session: ToolSession, hooks: RealmHooks = {}) {
 	const context = { session, toolCallId: crypto.randomUUID() };
 	const realm = createContext({
-		__omp_log__: (_level: string, text: string) => hooks.log?.(text),
+		__continuum_log__: (_level: string, text: string) => hooks.log?.(text),
 		// Production eval runs in a Worker: parameters cross postMessage as host-realm plain data.
-		__omp_prelude__: async (_name: string, parameters: unknown) => {
+		__continuum_prelude__: async (_name: string, parameters: unknown) => {
 			const result = await prelude.invoke(structuredClone(parameters), context);
 			hooks.onResult?.(result);
 			const text = result.content.flatMap(block => (block.type === "text" ? [block.text] : [])).join("\n");
@@ -1005,8 +1005,8 @@ describe("computer prelude", () => {
 			"clipboard.read": "copied",
 		};
 		const realm = createContext({
-			__omp_log__: (_level: string, value: unknown) => displays.push(value),
-			__omp_prelude__: async (name: unknown, parameters: unknown) => {
+			__continuum_log__: (_level: string, value: unknown) => displays.push(value),
+			__continuum_prelude__: async (name: unknown, parameters: unknown) => {
 				expect(name).toBe("computer");
 				calls.push(parameters);
 				if (parameters === null || typeof parameters !== "object" || !("action" in parameters)) return undefined;
@@ -1046,7 +1046,7 @@ describe("computer prelude", () => {
 			{
 				action: "run",
 				fn: String(fn),
-				args: [7, { __omp_re: { source: "save", flags: "gi" } }, { __omp_fn: String(argFn) }],
+				args: [7, { __continuum_re: { source: "save", flags: "gi" } }, { __continuum_fn: String(argFn) }],
 				read_only: true,
 				timeout: 5,
 			},
@@ -1080,8 +1080,8 @@ describe("computer prelude", () => {
 	it("refuses run args it would drop before anything runs, and still runs empty or null args", async () => {
 		const calls: unknown[] = [];
 		const realm = createContext({
-			__omp_log__: () => {},
-			__omp_prelude__: async (_name: unknown, parameters: unknown) => {
+			__continuum_log__: () => {},
+			__continuum_prelude__: async (_name: unknown, parameters: unknown) => {
 				calls.push(parameters);
 				return { text: "", details: { value: "ran" } };
 			},
@@ -1240,7 +1240,7 @@ describe("computer prelude", () => {
 			return [desktopZoom, windowZoom, runZoom];
 		})()`);
 		for (const zoom of zooms) {
-			expect(zoom.path).toMatch(/omp-computer-.*\.png$/);
+			expect(zoom.path).toMatch(/continuum-computer-.*\.png$/);
 			expect(zoom).toMatchObject(zoomed);
 		}
 		expect(native.fullCaptureCounts).toEqual(
@@ -1592,7 +1592,7 @@ describe("computer worker round trips", () => {
 			{
 				type: "text",
 				text: expect.stringMatching(
-					new RegExp(`^${caption} coordinateWidth=64 coordinateHeight=32 → .*omp-computer-.*\\.png$`),
+					new RegExp(`^${caption} coordinateWidth=64 coordinateHeight=32 → .*continuum-computer-.*\\.png$`),
 				),
 			},
 			PNG_BLOCK,
@@ -1604,7 +1604,7 @@ describe("computer worker round trips", () => {
 				sourceWidth,
 				sourceHeight: sourceWidth / 2,
 				target: "desktop",
-				path: expect.stringMatching(/omp-computer-.*\.png$/),
+				path: expect.stringMatching(/continuum-computer-.*\.png$/),
 			}),
 		]);
 	});
@@ -2540,7 +2540,7 @@ describe("expanded computer APIs", () => {
 	});
 
 	it("does not replace a file that appears after the audio save dialog opens", async () => {
-		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-wav-fixture-"));
+		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-wav-fixture-"));
 		const destination = path.join(dir, "clip.wav");
 		cleanups.push(() => fs.rm(dir, { recursive: true, force: true }));
 		const native = new FakeNativeSession();
@@ -3479,7 +3479,7 @@ describe("expanded computer APIs", () => {
 			escape: {
 				read: () => {
 					// The stale-addon stub `desktopEscapeStops` falls back to.
-					if (unreadable) throw new Error("@oh-my-pi/pi-natives export `desktopEscapeStops` is missing");
+					if (unreadable) throw new Error("@swcstudio/continuum-natives export `desktopEscapeStops` is missing");
 					return stops;
 				},
 				forget: () => {},
@@ -3502,7 +3502,7 @@ describe("expanded computer APIs", () => {
 			escape: {
 				read: () => 0,
 				forget: () => {
-					throw new Error("@oh-my-pi/pi-natives export `forgetDesktopEscapeStops` is missing");
+					throw new Error("@swcstudio/continuum-natives export `forgetDesktopEscapeStops` is missing");
 				},
 			},
 		});
@@ -4260,7 +4260,7 @@ describe("apps.open of an app that comes forward by itself", () => {
 	});
 });
 
-describe("computer.takeover opt-in modes, where omp decides", () => {
+describe("computer.takeover opt-in modes, where continuum decides", () => {
 	/** Records each input call as `method:target:delivery`; window 42 holds input focus while `front` is set. */
 	class DecidingSession extends FakeNativeSession {
 		readonly sent: string[] = [];

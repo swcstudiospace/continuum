@@ -1,27 +1,32 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { type Args, parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { formatModelString } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
-import { cfgEnabledModels } from "@oh-my-pi/pi-coding-agent/config/model-settings";
-import { lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { clearOmpExtensionCliRoots } from "@oh-my-pi/pi-coding-agent/discovery/omp-extension-roots";
-import { type RunRootCommandDependencies, runRootCommand } from "@oh-my-pi/pi-coding-agent/main";
-import { createAcpConnection } from "@oh-my-pi/pi-coding-agent/modes/acp/acp-mode";
+import type { Model } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { type Args, parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { formatModelString } from "@swcstudio/continuum-coding-agent/config/model-resolver";
+import { cfgEnabledModels } from "@swcstudio/continuum-coding-agent/config/model-settings";
+import { lookup } from "@swcstudio/continuum-coding-agent/config/registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { clearContinuumExtensionCliRoots } from "@swcstudio/continuum-coding-agent/discovery/continuum-extension-roots";
+import { type RunRootCommandDependencies, runRootCommand } from "@swcstudio/continuum-coding-agent/main";
+import { createAcpConnection } from "@swcstudio/continuum-coding-agent/modes/acp/acp-mode";
 import {
 	type CreateAgentSessionOptions,
 	type CreateAgentSessionResult,
 	createAgentSession,
-} from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { cfgAsyncMaxJobs } from "@oh-my-pi/pi-coding-agent/tools/settings";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import { type Client, ClientSideConnection, ndJsonStream, type SessionNotification } from "@oh-my-pi/pi-utils/acp";
+} from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { cfgAsyncMaxJobs } from "@swcstudio/continuum-coding-agent/tools/settings";
+import { TempDir } from "@swcstudio/continuum-utils";
+import {
+	type Client,
+	ClientSideConnection,
+	ndJsonStream,
+	type SessionNotification,
+} from "@swcstudio/continuum-utils/acp";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { restoreEnvValue } from "./helpers/settings-test-state";
 
@@ -55,7 +60,7 @@ let startupDir: TempDir;
 let startupAuthStorage: AuthStorage;
 
 beforeAll(() => {
-	startupDir = TempDir.createSync("omp-acp-startup-shared-");
+	startupDir = TempDir.createSync("continuum-acp-startup-shared-");
 	startupAuthStorage = createInMemoryAuthStorage();
 });
 
@@ -64,13 +69,13 @@ afterAll(async () => {
 	await startupDir.remove();
 });
 
-const originalNoPty = Bun.env.PI_NO_PTY;
+const originalNoPty = Bun.env.CONTINUUM_NO_PTY;
 
 // `runRootCommand` registers the CLI's extension roots (`--no-extensions` → explicit-only) process-wide,
-// and protocol startup sets PI_NO_PTY, which would skip PTY tests in later files.
+// and protocol startup sets CONTINUUM_NO_PTY, which would skip PTY tests in later files.
 afterEach(() => {
-	clearOmpExtensionCliRoots();
-	restoreEnvValue("PI_NO_PTY", originalNoPty);
+	clearContinuumExtensionCliRoots();
+	restoreEnvValue("CONTINUUM_NO_PTY", originalNoPty);
 });
 
 class TestClient implements Client {
@@ -201,11 +206,11 @@ async function observeProtocolStartup<T>(
 }
 
 const writeScope = (dir: string, selector: string) =>
-	Bun.write(path.join(dir, ".omp/config.yml"), `enabledModels:\n  - ${selector}\n`);
+	Bun.write(path.join(dir, ".continuum/config.yml"), `enabledModels:\n  - ${selector}\n`);
 
-/** An ACP launch from a temp cwd whose `.omp` scope enables `launchSelector`, with runtime credentials `keys`. */
+/** An ACP launch from a temp cwd whose `.continuum` scope enables `launchSelector`, with runtime credentials `keys`. */
 async function acpLaunch(launchSelector: string | undefined, keys: Record<string, string>) {
-	const dirs = [TempDir.createSync("omp-acp-launch-")];
+	const dirs = [TempDir.createSync("continuum-acp-launch-")];
 	const launch = dirs[0];
 	if (launchSelector) await writeScope(launch.path(), launchSelector);
 	const settings = await Settings.loadIsolated({ cwd: launch.path(), agentDir: launch.join("agent") });
@@ -218,7 +223,7 @@ async function acpLaunch(launchSelector: string | undefined, keys: Record<string
 		sessions,
 		/** A workspace dir, scoped to `selector` when given. */
 		async workspace(selector?: string): Promise<string> {
-			const dir = TempDir.createSync("omp-acp-workspace-");
+			const dir = TempDir.createSync("continuum-acp-workspace-");
 			dirs.push(dir);
 			if (selector) await writeScope(dir.path(), selector);
 			return dir.path();
@@ -399,7 +404,7 @@ describe("ACP lazy startup", () => {
 		await using acp = await acpLaunch(undefined, { openrouter: "test-key" });
 		const workspace = await acp.workspace();
 		await Bun.write(
-			path.join(workspace, ".omp/config.yml"),
+			path.join(workspace, ".continuum/config.yml"),
 			`enabledModels:\n  - ${chat}\n  - ${OPENROUTER}\nmodelRoles:\n  default: ${chat}\nmodelPreset: p\nmodelPresets:\n  p:\n    modelRoles:\n      default: ${OPENROUTER}\n`,
 		);
 		let model: Model | undefined;
@@ -493,7 +498,7 @@ describe("ACP lazy startup", () => {
 	});
 
 	it("applies CLI runtime API keys after ACP lazy session creation resolves extension models", async () => {
-		using tempDir = TempDir.createSync("omp-acp-lazy-api-key-");
+		using tempDir = TempDir.createSync("continuum-acp-lazy-api-key-");
 		const cwd = tempDir.path();
 		await Bun.write(
 			path.join(cwd, "runtime-provider.ts"),

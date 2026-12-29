@@ -1,9 +1,9 @@
 /** The error banner: the message between error rules, capped at four rows, then the dismissal note. */
-import { type Block, defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
-import { wrap } from "@oh-my-pi/pi-tui/text/width";
+import { type Block, defineRolePainter } from "@swcstudio/continuum-tui/term/paint";
+import { wrap } from "@swcstudio/continuum-tui/text/width";
 import { terminalPaddingX } from "../terminal-padding";
 import { expandKeyLabel } from "../../keys/hints";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Message rows shown before the overflow hint. */
 const MAX_ROWS = 4;
@@ -14,7 +14,7 @@ export interface ErrorBannerTerm {
 	readonly message: string;
 }
 
-defineRolePainter("row", "omp.errorBanner", (node, cx): Block => {
+defineRolePainter("row", "continuum.errorBanner", (node, cx): Block => {
 	const theme = cx.theme;
 	const term = (node.props() as { term?: ErrorBannerTerm }).term;
 	const lines = (term?.message ?? "")

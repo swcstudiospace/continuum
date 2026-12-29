@@ -1,13 +1,13 @@
-import type { AgentMessage, AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, ImageContent, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { getStreamingPartialJson } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { extractProviderRetryHint } from "@oh-my-pi/pi-ai/utils/retry-after";
-import { batch, isSettled, type Signal, signal } from "@oh-my-pi/pi-tui";
-import { notifyTerminal } from "@oh-my-pi/pi-tui/driver/session";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { formatDuration, isRecord, logger, sanitizeText } from "@oh-my-pi/pi-utils";
-import { INTENT_FIELD, toolIntentLabel } from "@oh-my-pi/pi-wire";
+import type { AgentMessage, AgentTool } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, ImageContent, ToolResultMessage } from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { getStreamingPartialJson } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { extractProviderRetryHint } from "@swcstudio/continuum-ai/utils/retry-after";
+import { batch, isSettled, type Signal, signal } from "@swcstudio/continuum-tui";
+import { notifyTerminal } from "@swcstudio/continuum-tui/driver/session";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { formatDuration, isRecord, logger, sanitizeText } from "@swcstudio/continuum-utils";
+import { INTENT_FIELD, toolIntentLabel } from "@swcstudio/continuum-wire";
 import { extractTextContent } from "../../commit/utils";
 import { settings } from "../../config/settings";
 import type { PlanApprovalDetails } from "../../plan-mode/approved-plan";
@@ -103,7 +103,7 @@ import {
 	firstAsync,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Host compaction/retry activity from a collab `state` snapshot; absent from hosts that predate it. */
 export interface GuestHostActivity {
@@ -211,7 +211,7 @@ interface AsyncResultJob {
  * receipts in the transcript). Native rendering only: the task call's agent nodes carry
  * the outcome, so the delivery needs no transcript block of its own; where
  * the tray draws, each agent left a receipt when it settled
- * (`omp.fleet.receipt`) and the delivery draws nothing at all.
+ * (`continuum.fleet.receipt`) and the delivery draws nothing at all.
  */
 function nativeTaskJobToast(message: { role: string; customType?: string; details?: unknown }): string | undefined {
 	if (message.role !== "custom" || message.customType !== "async-result" || !isRecord(message.details)) return;

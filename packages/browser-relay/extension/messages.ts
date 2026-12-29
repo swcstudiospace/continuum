@@ -1,13 +1,13 @@
 /**
  * Messages between the extension's contexts: side panel ↔ service worker (a `chrome.runtime` port named
  * {@link PANEL_PORT}), service worker ↔ page overlay and Teach recorder (`chrome.tabs.sendMessage` /
- * `chrome.runtime.sendMessage`), and service worker ↔ the omp native host (`chrome.runtime.connectNative`).
+ * `chrome.runtime.sendMessage`), and service worker ↔ the continuum native host (`chrome.runtime.connectNative`).
  *
- * The relay protocol (worker ↔ omp relay, carried by the native host's link port) and the native host's port messages
- * live in `coding-agent/src/tools/browser/relay/protocol.ts`, which omp ships;
+ * The relay protocol (worker ↔ continuum relay, carried by the native host's link port) and the native host's port messages
+ * live in `coding-agent/src/tools/browser/relay/protocol.ts`, which continuum ships;
  * this file only re-exports the shapes the extension shares with it.
  */
-import type { ImageContent } from "@oh-my-pi/pi-wire";
+import type { ImageContent } from "@swcstudio/continuum-wire";
 import type {
 	OverlayAppearance,
 	OverlayInput,
@@ -27,16 +27,16 @@ export type { OverlayAppearance, OverlayInput, PanelCollabHost, PanelInstall, Pa
 // ---- shared shapes -------------------------------------------------------------
 
 /** Name of the long-lived port each side panel opens to the worker. */
-export const PANEL_PORT = "omp-panel";
+export const PANEL_PORT = "continuum-panel";
 
 /** chrome.storage.local key holding the saved {@link Shortcut} list. */
-export const SHORTCUTS_KEY = "omp.shortcuts";
+export const SHORTCUTS_KEY = "omp.shortcuts"; // rename:keep
 
 /** chrome.storage.local key holding per-host starter prompts: `Record<hostname, string[]>`. */
-export const SUGGESTIONS_KEY = "omp.suggestions";
+export const SUGGESTIONS_KEY = "omp.suggestions"; // rename:keep
 
 /** chrome.storage.local key holding {@link PanelSettings}. */
-export const SETTINGS_KEY = "omp.settings";
+export const SETTINGS_KEY = "omp.settings"; // rename:keep
 
 /** A rectangle in viewport CSS pixels. */
 export interface Rect {
@@ -95,7 +95,7 @@ export type TabActivity =
 export interface RelayStatus {
 	/** A relay currently listens for this browser through the native host. */
 	connected: boolean;
-	/** omp version stamped into the running worker script; undefined in an unstamped dev build. */
+	/** continuum version stamped into the running worker script; undefined in an unstamped dev build. */
 	extensionVersion: string | undefined;
 	/**
 	 * While unlinked: the browser's reason the last native host port closed (`chrome.runtime.lastError`), e.g. the host
@@ -104,7 +104,7 @@ export interface RelayStatus {
 	hostError: string | undefined;
 }
 
-/** A worker-owned `omp --mode rpc` session behind the native host. */
+/** A worker-owned `continuum --mode rpc` session behind the native host. */
 export interface RpcSessionInfo {
 	sessionKey: string;
 	cwd: string;
@@ -112,7 +112,7 @@ export interface RpcSessionInfo {
 	startedAt: number;
 	/** Tabs this conversation works in; the first is its main tab. A tab belongs to one running session at a time. */
 	tabIds: number[];
-	/** omp's session id once the session reported it: the {@link PanelPastSession.id} this conversation is saved as. */
+	/** continuum's session id once the session reported it: the {@link PanelPastSession.id} this conversation is saved as. */
 	sessionId?: string;
 	/** Set once the native host process exited. */
 	exited?: { code: number | null; stderr: string };
@@ -156,7 +156,7 @@ export interface Shortcut {
 	schedule?: Schedule;
 	/** `provider/id`; the session default when absent. */
 	model?: string;
-	/** Directory the scheduled run's omp session starts in; settings default when absent. */
+	/** Directory the scheduled run's continuum session starts in; settings default when absent. */
 	cwd?: string;
 	uses: number;
 	createdAt: number;
@@ -179,7 +179,7 @@ export interface PanelSettings {
 	theme: "system" | "light" | "dark";
 	/** Directory new panel sessions start in. */
 	defaultCwd: string;
-	/** Where “New chat” goes: the newest running omp session, or a new panel session. */
+	/** Where “New chat” goes: the newest running continuum session, or a new panel session. */
 	newChat: "attach" | "panel";
 	overlay: { enabled: boolean; arrow: boolean; edge: boolean };
 }
@@ -220,7 +220,7 @@ export interface PanelRequestMap {
 	groupTabs: [{ tabIds: number[]; title: string; groupId?: number }, { groupId: number }];
 	/** Starts a session that takes `tabIds` from any other; with `resume`, it continues that session file. */
 	rpcOpen: [{ cwd: string; title: string; tabIds: number[]; resume?: string }, RpcSessionInfo];
-	/** One rpc JSON command line for the session's `omp --mode rpc` stdin. */
+	/** One rpc JSON command line for the session's `continuum --mode rpc` stdin. */
 	rpcSend: [{ sessionKey: string; line: string }, void];
 	rpcClose: [{ sessionKey: string }, void];
 	rpcSessions: [{}, RpcSessionInfo[]];
@@ -276,29 +276,29 @@ export type PickResult =
  * {@link PickResult} or null when cancelled, everything else with `true`.
  */
 export type OverlayCommand =
-	| { omp: "overlay"; op: "mount" }
-	| { omp: "overlay"; op: "unmount" }
-	| { omp: "overlay"; op: "input"; input: OverlayInput }
+	| { continuum: "overlay"; op: "mount" }
+	| { continuum: "overlay"; op: "unmount" }
+	| { continuum: "overlay"; op: "input"; input: OverlayInput }
 	/** `role: "main"` draws edge and tag; `"secondary"` draws the group pill. */
-	| { omp: "overlay"; op: "activity"; activity: TabActivity; role: "main" | "secondary" }
-	| { omp: "overlay"; op: "hide" }
-	| { omp: "overlay"; op: "show" }
-	| { omp: "overlay"; op: "pick"; mode: "element" | "region" }
+	| { continuum: "overlay"; op: "activity"; activity: TabActivity; role: "main" | "secondary" }
+	| { continuum: "overlay"; op: "hide" }
+	| { continuum: "overlay"; op: "show" }
+	| { continuum: "overlay"; op: "pick"; mode: "element" | "region" }
 	/** End a running pick as if the user pressed Esc in the page; the pending `pick` resolves null. */
-	| { omp: "overlay"; op: "cancelPick" }
+	| { continuum: "overlay"; op: "cancelPick" }
 	/** Stop reached the session (`delivered`) or not; the overlay shows “Stop didn’t reach Continuum” on false. */
-	| { omp: "overlay"; op: "stopAck"; delivered: boolean };
+	| { continuum: "overlay"; op: "stopAck"; delivered: boolean };
 
 /** Overlay → worker (`chrome.runtime.sendMessage`); the sender tab identifies the tab. */
-export type OverlayEvent = { omp: "overlay-event"; op: "stop" | "open" | "dismiss" };
+export type OverlayEvent = { continuum: "overlay-event"; op: "stop" | "open" | "dismiss" };
 
 // ---- worker ↔ Teach recorder ------------------------------------------------------------
 
 /** Worker → recorder content script. */
-export type TeachCommand = { omp: "teach"; op: "start" | "stop" };
+export type TeachCommand = { continuum: "teach"; op: "start" | "stop" };
 
 /** Recorder → worker, one per user action; the worker adds the screenshot. */
-export type TeachEvent = { omp: "teach-step"; step: Omit<TeachStep, "screenshot" | "narration"> };
+export type TeachEvent = { continuum: "teach-step"; step: Omit<TeachStep, "screenshot" | "narration"> };
 
 // ---- worker modules ---------------------------------------------------------------------------
 

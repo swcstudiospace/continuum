@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "bun:test";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { streamAnthropic } from "@oh-my-pi/pi-ai/providers/anthropic";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { streamAnthropic } from "@swcstudio/continuum-ai/providers/anthropic";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import {
 	type AnthropicEvent,
 	messageEnd,

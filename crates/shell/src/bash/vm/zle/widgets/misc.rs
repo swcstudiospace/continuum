@@ -154,7 +154,7 @@ pub fn kill_whole_line(zle: &mut Zle, ed: &mut Editor) -> i32 {
 		if fg {
 			ed.cs -= 1;
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(ed.cs != 0 && ed.line[ed.cs - 1] != '\n') {
 				return Some(());
 			}
@@ -162,7 +162,7 @@ pub fn kill_whole_line(zle: &mut Zle, ed: &mut Editor) -> i32 {
 			None
 		});
 		let mut i = ed.cs;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i != ed.line.len() && ed.line[i] != '\n') {
 				return Some(());
 			}
@@ -216,7 +216,7 @@ pub fn backward_kill_line(zle: &mut Zle, ed: &mut Editor) -> i32 {
 			ed.cs -= 1;
 			i += 1;
 		} else {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(ed.cs != 0 && ed.line[ed.cs - 1] != '\n') {
 					return Some(());
 				}
@@ -247,7 +247,7 @@ pub fn kill_line(zle: &mut Zle, ed: &mut Editor) -> i32 {
 			ed.cs += 1;
 			i += 1;
 		} else {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(ed.cs != ed.line.len() && ed.line[ed.cs] != '\n') {
 					return Some(());
 				}
@@ -288,7 +288,7 @@ pub fn transpose_chars(ed: &mut Editor) -> i32 {
 	if neg {
 		n = -n;
 	}
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if n <= 0 {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -443,7 +443,7 @@ pub const fn fixmagicspace(ed: &mut Editor) {
 /// went in.
 pub fn magicspace_expands(line: &[char], bang: char, cs: usize) -> bool {
 	let mut q = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if q >= line.len() {
 			return Some(());
 		}

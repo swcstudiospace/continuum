@@ -10,10 +10,10 @@
  * branch — a jj bookmark/change id must never become a GitHub head.
  */
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { StatusLineSegmentId } from "@oh-my-pi/pi-coding-agent/config/status-line-schema";
-import { github } from "@oh-my-pi/pi-coding-agent/utils/github";
-import type { VcsGitRepo, VcsHeadState, VcsRepo } from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
+import type { StatusLineSegmentId } from "@swcstudio/continuum-coding-agent/config/status-line-schema";
+import { github } from "@swcstudio/continuum-coding-agent/utils/github";
+import type { VcsGitRepo, VcsHeadState, VcsRepo } from "@swcstudio/continuum-natives";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
 import { disposeStatusLines, statusLine, statusSession } from "./helpers/session-status-line";
 import { bar, CLEAN, gitRepo, mockRepos, PR_7, paint, refHead, useInMemorySettings } from "./helpers/ucodingagen13";
 

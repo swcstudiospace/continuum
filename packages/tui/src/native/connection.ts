@@ -16,7 +16,7 @@
  * {@link BLOB_REPLY_MS}, they are uploaded anyway. Later blobs are uploaded
  * inline ahead of their frame. A `gone` naming a held blob re-uploads it.
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import {
 	TSP_DEFAULT_APC_LIMIT,
 	TSP_DEFAULT_CREDITS,
@@ -26,7 +26,7 @@ import {
 	type TspEvent,
 	type TspReply,
 	type TspVerb,
-} from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-wire";
 import type { InputEvent, TerminalDriver } from "../driver/contract";
 import { CONPTY_CHUNK_BYTES } from "../driver/output/sink";
 import { type Accessor, batch, type Signal, signal } from "../reactive";
@@ -42,7 +42,7 @@ import {
 	type TspHelloReply,
 } from "./apc";
 import { getBlob } from "./blobs";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** How long the first frame's `blobs` query may stay unanswered before uploading anyway. */
 export const BLOB_REPLY_MS = 3000;

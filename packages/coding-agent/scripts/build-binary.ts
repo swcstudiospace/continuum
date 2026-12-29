@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 import * as path from "node:path";
-import { CLI_NAME } from "@oh-my-pi/pi-utils/dirs";
+import { CLI_NAME } from "@swcstudio/continuum-utils/dirs";
 import { compileCodingAgent } from "./compile-binary";
 
 const packageDir = path.join(import.meta.dir, "..");

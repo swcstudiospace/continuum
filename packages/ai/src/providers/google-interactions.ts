@@ -6,17 +6,17 @@
  * Gemini signs its reasoning in `thought` steps; those steps replay verbatim,
  * in the position Gemini produced them, ahead of the call or output they sign.
  */
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
+import { calculateCost } from "@swcstudio/continuum-catalog/models";
+import type { Effort } from "@swcstudio/continuum-catalog/effort";
 import {
 	fetchWithRetry,
 	formatDuration,
 	isRecord,
 	parseStreamingJson,
 	readSseJson,
-	USER_AGENT,
-} from "@oh-my-pi/pi-utils";
-import type { SseEventObserver } from "@oh-my-pi/pi-utils";
+	PARTNER_USER_AGENT,
+} from "@swcstudio/continuum-utils";
+import type { SseEventObserver } from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
 import { requestGoogleAiUltraReconsent } from "../registry/oauth/google-ai-ultra-consent";
 import type {
@@ -68,7 +68,15 @@ import {
 	sendsAudioInputOnWire,
 	sendsVideoInputOnWire,
 } from "./vision-guard";
-import { type Returned, BREAK, each, first, forAwait, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forAwait,
+	returning,
+	unfoldAsync,
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Default base URL; the model row's `baseUrl` (which includes the API version) wins. */
 export const GOOGLE_INTERACTIONS_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
@@ -392,7 +400,7 @@ const UNSUPPORTED_LOCATION_PATTERN = /\blocation is not supported\b|\bnot availa
 const GEMINI_API_KEY_HINT = "use a Gemini API key (GEMINI_API_KEY)";
 /** A token whose grant lacks the plan scope: only re-consent at Google heals it. */
 const INSUFFICIENT_SCOPES_PATTERN = /\binsufficient authentication scopes\b/i;
-/** Google switched off omp's OAuth client or the API for it: no account action helps. */
+/** Google switched off continuum's OAuth client or the API for it: no account action helps. */
 const CLIENT_NOT_AUTHORIZED_PATTERN = /\bOAuth client is not authorized\b/i;
 
 function isScopeInsufficient(status: number, error: InteractionError | undefined, detail: string): boolean {
@@ -491,7 +499,7 @@ function classifyQuotaRefusal(
 
 /**
  * Error for a rejected request, per Google's error matrix. A spent allowance,
- * a zero quota, plan eligibility and unsupported regions get omp's own copy:
+ * a zero quota, plan eligibility and unsupported regions get continuum's own copy:
  * Google's text links a Gemini API key tier upgrade, which does not apply to
  * per-user quota. Every plan model draws from one monthly allowance, so its
  * 429 is account-wide; a zero quota reads as a per-user quota model refusal.
@@ -910,7 +918,7 @@ const streamGoogleInteractionsOnce = (
 				...model.headers,
 				...options.headers,
 				// Google attributes plan traffic by this exact `omp/<semver>`; no header override may replace it.
-				"User-Agent": USER_AGENT,
+				"User-Agent": PARTNER_USER_AGENT,
 				Authorization: `Bearer ${apiKey}`,
 				"Content-Type": "application/json",
 				Accept: "text/event-stream",

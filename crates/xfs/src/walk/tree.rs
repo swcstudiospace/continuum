@@ -576,7 +576,7 @@ struct Stack(Vec<Frame>);
 
 impl Drop for Stack {
 	fn drop(&mut self) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.0.pop().is_none() {
 				return Some(());
 			}
@@ -767,7 +767,7 @@ impl Tree {
 
 	/// Runs the traversal to the next report.
 	async fn advance(&mut self) -> Option<Emit> {
-		omp_continuum::drive(self, |this| async move {
+		continuum_kernel::drive(self, |this| async move {
 			match std::mem::replace(&mut this.cx.after, After::Nothing) {
 				After::Nothing | After::Root => {},
 				After::Restore((rel, abs)) => this.cx.restore(rel, abs),
@@ -1041,7 +1041,7 @@ impl Cx {
 	fn take_ahead(&mut self, parent: &mut Frame, index: usize) -> Option<Ahead> {
 		let mut released = 0;
 		let mut taken = None;
-		omp_continuum::unfold(|| match parent.ahead.pop_front_if(|ahead| ahead.index <= index) {
+		continuum_kernel::unfold(|| match parent.ahead.pop_front_if(|ahead| ahead.index <= index) {
 			Some(ahead) => {
 				released += 1;
 				if ahead.index == index {
@@ -1067,7 +1067,7 @@ impl Cx {
 			} else {
 				frame.scan.max(frame.next)
 			};
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 				if index >= frame.listing.len() {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}

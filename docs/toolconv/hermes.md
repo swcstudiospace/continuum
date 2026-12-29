@@ -142,7 +142,7 @@ The `hermes` dialect is registered in `packages/ai/src/dialect/factory.ts` and i
 
 ### Selection
 
-Set `tools.format` to `hermes` to force this dialect (`cfgToolsFormat`, `packages/coding-agent/src/session/context-settings.ts`). `PI_DIALECT=hermes` is a fallback when the agent's configured resolver returns no owned dialect (`resolveOwnedDialectFromEnv`, `packages/agent/src/agent-loop.ts`); it does not override an explicit owned setting.
+Set `tools.format` to `hermes` to force this dialect (`cfgToolsFormat`, `packages/coding-agent/src/session/context-settings.ts`). `CONTINUUM_DIALECT=hermes` is a fallback when the agent's configured resolver returns no owned dialect (`resolveOwnedDialectFromEnv`, `packages/agent/src/agent-loop.ts`); it does not override an explicit owned setting.
 
 The default `auto` uses native calls unless `supportsTools === false`, then chooses the model-class dialect with a GLM fallback (`resolveDialect`, `packages/coding-agent/src/sdk.ts`). No class maps automatically to `hermes`: `preferredDialect` in `packages/catalog/src/identity/dialect.ts` never returns it. Other selectable owned values are `glm`, `kimi`, `xml`, `anthropic`, `deepseek`, `harmony`, `qwen3`, `gemini`, `gemma`, and `minimax`; `native` leaves tools provider-native unless an environment fallback selects an owned dialect.
 

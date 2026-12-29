@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { CommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/command-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import type { AsyncJobSnapshotItem } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { JSXNode } from "@oh-my-pi/pi-tui";
+import { CommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/command-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import type { AsyncJobSnapshotItem } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { JSXNode } from "@swcstudio/continuum-tui";
 import { printRows } from "../../../src/ui/print-rows";
 
 const WIDTH = 60;

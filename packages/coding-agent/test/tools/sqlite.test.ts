@@ -3,9 +3,9 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
 import {
 	listTables,
 	parseSqlitePathCandidates,
@@ -13,10 +13,10 @@ import {
 	queryRows,
 	renderTable,
 	renderTableList,
-} from "@oh-my-pi/pi-coding-agent/tools/sqlite-reader";
-import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
-import { installSqliteLockShim } from "@oh-my-pi/pi-natives/sqlite-locks";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/sqlite-reader";
+import { WriteTool } from "@swcstudio/continuum-coding-agent/tools/write";
+import { installSqliteLockShim } from "@swcstudio/continuum-natives/sqlite-locks";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 
 function createSession(cwd: string, overrides: Partial<ToolSession> = {}): ToolSession {
 	return {
@@ -146,8 +146,8 @@ describe("SQLite tool support", () => {
 
 	beforeAll(async () => {
 		tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "sqlite-tool-test-"));
-		originalEditVariant = Bun.env.PI_EDIT_VARIANT;
-		Bun.env.PI_EDIT_VARIANT = "replace";
+		originalEditVariant = Bun.env.CONTINUUM_EDIT_VARIANT;
+		Bun.env.CONTINUUM_EDIT_VARIANT = "replace";
 		fixtureBytes = buildFixtureBytes();
 		sqlitePath = await stampFreshDb("app.sqlite");
 		const session = createSession(tmpDir);
@@ -156,8 +156,8 @@ describe("SQLite tool support", () => {
 	});
 
 	afterAll(async () => {
-		if (originalEditVariant === undefined) delete Bun.env.PI_EDIT_VARIANT;
-		else Bun.env.PI_EDIT_VARIANT = originalEditVariant;
+		if (originalEditVariant === undefined) delete Bun.env.CONTINUUM_EDIT_VARIANT;
+		else Bun.env.CONTINUUM_EDIT_VARIANT = originalEditVariant;
 		await removeWithRetries(tmpDir);
 	});
 

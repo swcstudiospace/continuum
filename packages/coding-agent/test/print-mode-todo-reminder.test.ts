@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from "bun:test";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { runPrintMode } from "@oh-my-pi/pi-coding-agent/modes/print-mode";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { USER_TODO_EDIT_CUSTOM_TYPE } from "@oh-my-pi/pi-coding-agent/tools/todo";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { runPrintMode } from "@swcstudio/continuum-coding-agent/modes/print-mode";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { USER_TODO_EDIT_CUSTOM_TYPE } from "@swcstudio/continuum-coding-agent/tools/todo";
 import { captureStdio, mockModelSession } from "./helpers/ucodingagen17";
 
 afterEach(() => vi.restoreAllMocks());

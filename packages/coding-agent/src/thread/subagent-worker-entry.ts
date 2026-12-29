@@ -2,14 +2,14 @@
  * Subagent host worker bootstrap.
  *
  * Loaded inside a Bun worker spawned by `SubagentWorker` (`./subagent-worker`),
- * either through the CLI host selector (`__omp_worker_subagent`, which installs
+ * either through the CLI host selector (`__continuum_worker_subagent`, which installs
  * a buffering inbox before importing this module) or directly as a module URL
  * (tests, SDK embedding). The first message is the raw
  * {@link SubagentWorkerInit}; everything after it is an RPC frame.
  *
  * Its first import routes every log record to main (`./worker-log-install`)
  * before the rest of its graph evaluates. Like the CLI's network bootstrap, it
- * then installs PI_PROXY handling on this realm's `globalThis.fetch` (each
+ * then installs CONTINUUM_PROXY handling on this realm's `globalThis.fetch` (each
  * worker realm has its own), before any service can make a request.
  *
  * This module only wires the link: thread identity, every service's worker
@@ -19,16 +19,16 @@
  */
 import "./worker-log-install";
 import { MessagePort, parentPort } from "node:worker_threads";
-import { installGlobalProxyFetch } from "@oh-my-pi/pi-ai/utils/proxy";
-import { logger } from "@oh-my-pi/pi-utils";
-import { consumeWorkerInbox } from "@oh-my-pi/pi-utils/worker-host";
+import { installGlobalProxyFetch } from "@swcstudio/continuum-ai/utils/proxy";
+import { logger } from "@swcstudio/continuum-utils";
+import { consumeWorkerInbox } from "@swcstudio/continuum-utils/worker-host";
 import { captureCpuProfile } from "../debug/profiler";
 import { isThreadId, setCurrentThreadId } from "./identity";
 import type { SubagentWorkerInit, SubagentWorkerReady, WorkerThreadLink } from "./protocol";
 import { type RpcFrame, RpcLink } from "./rpc";
 import { THREAD_SERVICES } from "./services/index";
 import { warmUpSubagentWorker } from "./worker-warm-up";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 installGlobalProxyFetch();
 

@@ -1,6 +1,6 @@
 <p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
 
-# omp-builtins
+# continuum-builtins
 
 pi's extras for the embedded shell, whose engine implements the bash builtins
 itself:
@@ -65,7 +65,7 @@ Every command is behind a cargo feature (`util.<name>`), so a single one can be
 built and tested in isolation:
 
 ```console
-$ cargo nextest run -p omp-builtins --no-default-features --features util.sed
+$ cargo nextest run -p continuum-builtins --no-default-features --features util.sed
 ```
 
 ## Licensing

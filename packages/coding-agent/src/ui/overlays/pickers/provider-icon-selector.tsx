@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The provider icon sheet (Tern's /model hub, `Set icon`): the pending mark
  * large at the top, a grid of icons and provider logos to pick from, and a
@@ -10,10 +10,10 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { batch, computed, effect, type JSXNode, type KeyEvent, onCleanup, signal } from "@oh-my-pi/pi-tui";
-import { registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
-import { errorMessage, logger } from "@oh-my-pi/pi-utils";
-import type { TspPickerItem } from "@oh-my-pi/pi-wire";
+import { batch, computed, effect, type JSXNode, type KeyEvent, onCleanup, signal } from "@swcstudio/continuum-tui";
+import { registerBlob } from "@swcstudio/continuum-tui/native/blobs";
+import { errorMessage, logger } from "@swcstudio/continuum-utils";
+import type { TspPickerItem } from "@swcstudio/continuum-wire";
 import {
 	configuredProviderIcon,
 	isImagePath,
@@ -25,7 +25,7 @@ import {
 	TERN_LOGOS,
 	ternLogo,
 } from "../../../config/provider-icons";
-import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
+import { providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
 import { defaultProviderMark } from "../../../modes/view-model/overlays/model-browser";
 import { cancelKbd, confirmKbd } from "../../keys/hints";
 import { editLine, type LineState } from "../settings/line-edit";
@@ -232,11 +232,11 @@ export function ProviderIconSheet(props: ProviderIconSheetProps): JSXNode {
 	const grid = (key: string, label: string, group: readonly Tile[]): JSXNode => (
 		<col key={key} gap="sm">
 			<text key="label" spans={[{ s: "muted", t: label }]} wrap="none" />
-			<row key="tiles" role="omp.provider-icon.grid" gap="sm" wrap>
+			<row key="tiles" role="continuum.provider-icon.grid" gap="sm" wrap>
 				{group.map(tile => (
 					<button
 						key={tile.id}
-						role="omp.provider-icon.tile"
+						role="continuum.provider-icon.tile"
 						size="md"
 						{...(tile.icon ? { icon: tile.icon } : { text: tile.initials })}
 						title={tile.title}
@@ -259,7 +259,7 @@ export function ProviderIconSheet(props: ProviderIconSheetProps): JSXNode {
 	return (
 		<overlay
 			key="provider-icon"
-			role="omp.provider-icon"
+			role="continuum.provider-icon"
 			anchor="center"
 			size="lg"
 			modal
@@ -269,7 +269,7 @@ export function ProviderIconSheet(props: ProviderIconSheetProps): JSXNode {
 		>
 			<col gap="lg">
 				<row key="head" gap="md" align="center">
-					<card key="preview" role="omp.provider-icon.preview">
+					<card key="preview" role="continuum.provider-icon.preview">
 						{preview}
 					</card>
 					<col key="name" gap="xs">

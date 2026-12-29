@@ -2,11 +2,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { ToolCall } from "@oh-my-pi/pi-ai";
-import { validateToolArguments } from "@oh-my-pi/pi-ai/utils/validation";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import type { GhToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/github";
+import type { ToolCall } from "@swcstudio/continuum-ai";
+import { validateToolArguments } from "@swcstudio/continuum-ai/utils/validation";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import type { GhToolDetails } from "@swcstudio/continuum-coding-agent/tools/details/github";
 import {
 	buildSearchDateQualifier,
 	GithubTool,
@@ -14,22 +14,26 @@ import {
 	parsePrUnifiedDiff,
 	parseSearchDateBound,
 	resolveDefaultRepoMemoized,
-} from "@oh-my-pi/pi-coding-agent/tools/gh";
+} from "@swcstudio/continuum-coding-agent/tools/gh";
 import {
 	parseIssueUrl,
 	parsePullRequestUrl,
 	tryResolveCurrentRepoFresh,
-} from "@oh-my-pi/pi-coding-agent/tools/gh-common";
-import { sanitizeRemoteName } from "@oh-my-pi/pi-coding-agent/tools/gh-pr-checkout";
-import { fetchPrDiffFresh } from "@oh-my-pi/pi-coding-agent/tools/gh-pr-diff";
-import { getCached, putCached, resetForTests as resetGithubCache } from "@oh-my-pi/pi-coding-agent/tools/github-cache";
-import { ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
-import * as forgeCli from "@oh-my-pi/pi-coding-agent/utils/forge-cli";
-import { github } from "@oh-my-pi/pi-coding-agent/utils/github";
-import { withRepoLock } from "@oh-my-pi/pi-coding-agent/utils/repo-lock";
-import type { VcsGitRepo } from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { hashPath, normalizePathForComparison, removeWithRetries, spillFileName } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/gh-common";
+import { sanitizeRemoteName } from "@swcstudio/continuum-coding-agent/tools/gh-pr-checkout";
+import { fetchPrDiffFresh } from "@swcstudio/continuum-coding-agent/tools/gh-pr-diff";
+import {
+	getCached,
+	putCached,
+	resetForTests as resetGithubCache,
+} from "@swcstudio/continuum-coding-agent/tools/github-cache";
+import { ToolError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
+import * as forgeCli from "@swcstudio/continuum-coding-agent/utils/forge-cli";
+import { github } from "@swcstudio/continuum-coding-agent/utils/github";
+import { withRepoLock } from "@swcstudio/continuum-coding-agent/utils/repo-lock";
+import type { VcsGitRepo } from "@swcstudio/continuum-natives";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { hashPath, normalizePathForComparison, removeWithRetries, spillFileName } from "@swcstudio/continuum-utils";
 import { mockSchedulerWaitWithClock } from "../helpers/mock-scheduler-clock";
 
 const TINY_PNG_BASE64 =
@@ -206,10 +210,10 @@ async function createPrFixture(): Promise<PrCheckoutFixture> {
 	runGit(repoRoot, ["remote", "set-url", "forksrc", forkBare]);
 
 	const worktreesDir = path.join(baseDir, "worktrees");
-	const previousWorktreesDir = process.env.OMP_WORKTREE_DIR;
-	const previousCacheDb = process.env.OMP_GITHUB_CACHE_DB;
-	process.env.OMP_WORKTREE_DIR = worktreesDir;
-	process.env.OMP_GITHUB_CACHE_DB = path.join(baseDir, "github-cache.db");
+	const previousWorktreesDir = process.env.CONTINUUM_WORKTREE_DIR;
+	const previousCacheDb = process.env.CONTINUUM_GITHUB_CACHE_DB;
+	process.env.CONTINUUM_WORKTREE_DIR = worktreesDir;
+	process.env.CONTINUUM_GITHUB_CACHE_DB = path.join(baseDir, "github-cache.db");
 	resetGithubCache();
 
 	return {
@@ -222,10 +226,10 @@ async function createPrFixture(): Promise<PrCheckoutFixture> {
 		cleanup: async () => {
 			// A real pr_push opens the cache singleton; close its SQLite handle before removal on Windows.
 			resetGithubCache();
-			if (previousWorktreesDir === undefined) delete process.env.OMP_WORKTREE_DIR;
-			else process.env.OMP_WORKTREE_DIR = previousWorktreesDir;
-			if (previousCacheDb === undefined) delete process.env.OMP_GITHUB_CACHE_DB;
-			else process.env.OMP_GITHUB_CACHE_DB = previousCacheDb;
+			if (previousWorktreesDir === undefined) delete process.env.CONTINUUM_WORKTREE_DIR;
+			else process.env.CONTINUUM_WORKTREE_DIR = previousWorktreesDir;
+			if (previousCacheDb === undefined) delete process.env.CONTINUUM_GITHUB_CACHE_DB;
+			else process.env.CONTINUUM_GITHUB_CACHE_DB = previousCacheDb;
 			await removeWithRetries(baseDir);
 		},
 	};
@@ -489,14 +493,14 @@ describe("github tool", () => {
 				content: Buffer.from('{"version":"16.3.11"}\n').toString("base64"),
 			});
 
-			expect(textOf(await read(ghTool(), "can1357/oh-my-pi", "packages/coding-agent/package.json"))).toBe(
+			expect(textOf(await read(ghTool(), "swcstudiospace/continuum", "packages/coding-agent/package.json"))).toBe(
 				'{"version":"16.3.11"}\n',
 			);
 			expect(jsonSpy).toHaveBeenCalledWith(
 				"/tmp/test",
 				[
 					"api",
-					"/repos/can1357/oh-my-pi/contents/packages/coding-agent/package.json",
+					"/repos/swcstudiospace/continuum/contents/packages/coding-agent/package.json",
 					"--method",
 					"GET",
 					"-H",
@@ -978,7 +982,7 @@ describe("github tool", () => {
 	});
 
 	it.skipIf(process.platform === "win32")("pins gh messages while preserving UTF-8 character locale", async () => {
-		const fakeBin = await fs.mkdtemp(path.join(os.tmpdir(), "omp-fake-gh-locale-"));
+		const fakeBin = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-fake-gh-locale-"));
 		const fakeGh = path.join(fakeBin, "gh");
 		await fs.writeFile(
 			fakeGh,
@@ -1075,13 +1079,13 @@ process.stdout.write(JSON.stringify(await github.run(process.cwd(), ["--version"
 
 			const text = textOf(result);
 			expect(text).toContain("# 2 Pull Request Worktrees");
-			const prUrls = runGit(fixture.repoRoot, ["config", "--get-regexp", "^branch\\.pr-.*\\.ompprurl$"]);
+			const prUrls = runGit(fixture.repoRoot, ["config", "--get-regexp", "^branch\\.pr-.*\\.continuumprurl$"]);
 			for (const number of [100, 200]) {
 				const worktree = await expectedWorktreePath(fixture, number);
 				expect(text).toContain(`Checked Out Pull Request #${number}`);
 				expect(text).toContain(`Worktree: ${worktree}`);
 				expect(runGit(worktree, ["branch", "--show-current"])).toBe(`pr-${number}`);
-				expect(prUrls).toContain(`branch.pr-${number}.ompprurl https://github.com/owner/repo/pull/${number}`);
+				expect(prUrls).toContain(`branch.pr-${number}.continuumprurl https://github.com/owner/repo/pull/${number}`);
 			}
 			expect(result.details?.checkouts?.map(s => [s.prNumber, s.reused])).toEqual([
 				[100, false],
@@ -1768,17 +1772,17 @@ describe("github pr_update", () => {
 	let previousCacheDb: string | undefined;
 
 	beforeEach(async () => {
-		previousCacheDb = process.env.OMP_GITHUB_CACHE_DB;
+		previousCacheDb = process.env.CONTINUUM_GITHUB_CACHE_DB;
 		cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), "gh-pr-update-cache-"));
-		process.env.OMP_GITHUB_CACHE_DB = path.join(cacheDir, "github-cache.db");
+		process.env.CONTINUUM_GITHUB_CACHE_DB = path.join(cacheDir, "github-cache.db");
 		resetGithubCache();
 	});
 
 	afterEach(async () => {
 		vi.restoreAllMocks();
 		resetGithubCache();
-		if (previousCacheDb === undefined) delete process.env.OMP_GITHUB_CACHE_DB;
-		else process.env.OMP_GITHUB_CACHE_DB = previousCacheDb;
+		if (previousCacheDb === undefined) delete process.env.CONTINUUM_GITHUB_CACHE_DB;
+		else process.env.CONTINUUM_GITHUB_CACHE_DB = previousCacheDb;
 		await removeWithRetries(cacheDir);
 	});
 

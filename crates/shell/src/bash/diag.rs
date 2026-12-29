@@ -692,7 +692,7 @@ fn zsh_nicechar(c: u8, out: &mut Vec<u8>) {
 /// [`zsh_nicechar`], an undecodable byte at a time.
 fn zsh_nicezputs(s: &[u8], utf8: bool, out: &mut Vec<u8>) {
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}

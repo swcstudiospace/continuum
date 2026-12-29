@@ -1,7 +1,7 @@
-import { createSurface, startHost } from "@oh-my-pi/pi-tui";
-import { jsx } from "@oh-my-pi/pi-tui/jsx-runtime";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
-import { fatal, installProcessHandlers } from "@oh-my-pi/pi-utils/postmortem";
+import { createSurface, startHost } from "@swcstudio/continuum-tui";
+import { jsx } from "@swcstudio/continuum-tui/jsx-runtime";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
+import { fatal, installProcessHandlers } from "@swcstudio/continuum-utils/postmortem";
 
 const native = process.argv.includes("--native");
 const fullscreen = process.argv.includes("--fullscreen");

@@ -8,11 +8,11 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { logger } from "@oh-my-pi/pi-utils";
-import { signal } from "@oh-my-pi/pi-tui";
-import { getBlob, registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { logger } from "@swcstudio/continuum-utils";
+import { signal } from "@swcstudio/continuum-tui";
+import { getBlob, registerBlob } from "@swcstudio/continuum-tui/native/blobs";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import type { FormBlock, HtmlForm } from "../../../tools/html-form/parse";
 import { decodePixels, type RgbaPixels, readImageHeaderDimensions } from "../../../utils/image-resize";
 import {

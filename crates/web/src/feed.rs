@@ -100,7 +100,7 @@ pub fn to_markdown(xml: &str, max_items: usize) -> Option<String> {
 	let mut entry = None;
 	let mut entries = String::new();
 	let mut capture: Option<(Field, usize, String)> = None;
-	match omp_continuum::try_unfold(
+	match continuum_kernel::try_unfold(
 		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			match reader.read_event().ok()? {
 				Event::Start(tag) => {

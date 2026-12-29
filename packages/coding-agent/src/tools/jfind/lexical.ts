@@ -3,10 +3,10 @@
  * turned into IDF weights and a file score that ranks candidates before any
  * judgment is spent.
  */
-import * as natives from "@oh-my-pi/pi-natives";
-import { ptree, untilAborted } from "@oh-my-pi/pi-utils";
+import * as natives from "@swcstudio/continuum-natives";
+import { ptree, untilAborted } from "@swcstudio/continuum-utils";
 import { countOccurrences } from "./text";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface GrepIndex {
 	/** Lowercased, non-empty keywords; `perFileKw` vectors align with this. */

@@ -3,27 +3,27 @@ import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
-import { Effort } from "@oh-my-pi/pi-ai";
-import { clearCustomApis } from "@oh-my-pi/pi-ai/api-registry";
-import { createMockModel, registerMockApi } from "@oh-my-pi/pi-ai/providers/mock";
-import { __providerInFlightForTesting, streamSimple } from "@oh-my-pi/pi-ai/stream";
-import type { Context } from "@oh-my-pi/pi-ai/types";
+import { Effort } from "@swcstudio/continuum-ai";
+import { clearCustomApis } from "@swcstudio/continuum-ai/api-registry";
+import { createMockModel, registerMockApi } from "@swcstudio/continuum-ai/providers/mock";
+import { __providerInFlightForTesting, streamSimple } from "@swcstudio/continuum-ai/stream";
+import type { Context } from "@swcstudio/continuum-ai/types";
 import {
 	__physicalTargetSegmentsForTesting,
 	resetSettingsForTest,
 	Settings,
 	type SettingsOptions,
-} from "@oh-my-pi/pi-coding-agent/config/settings";
-import { bindEffects, lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
+} from "@swcstudio/continuum-coding-agent/config/settings";
+import { bindEffects, lookup } from "@swcstudio/continuum-coding-agent/config/registry";
 
-import * as discovery from "@oh-my-pi/pi-coding-agent/discovery";
-import { editVariantForModel } from "@oh-my-pi/pi-coding-agent/utils/edit-mode";
-import { roleDefaultModels } from "@oh-my-pi/pi-catalog/compat/behavior";
-import { getBundledModels } from "@oh-my-pi/pi-catalog/models";
-import { resolveRoleChain } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { getAgentDbPath, getProjectAgentDir, logger, TempDir } from "@oh-my-pi/pi-utils";
-import * as fileLock from "@oh-my-pi/pi-utils/file-lock";
+import * as discovery from "@swcstudio/continuum-coding-agent/discovery";
+import { editVariantForModel } from "@swcstudio/continuum-coding-agent/utils/edit-mode";
+import { roleDefaultModels } from "@swcstudio/continuum-catalog/compat/behavior";
+import { getBundledModels } from "@swcstudio/continuum-catalog/models";
+import { resolveRoleChain } from "@swcstudio/continuum-coding-agent/config/model-resolver";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { getAgentDbPath, getProjectAgentDir, logger, TempDir } from "@swcstudio/continuum-utils";
+import * as fileLock from "@swcstudio/continuum-utils/file-lock";
 import { YAML } from "bun";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "./helpers/settings-test-state";
 import {
@@ -34,31 +34,38 @@ import {
 	cfgSetupVersion,
 	cfgStatusLineLeftSegments,
 	cfgComposerPredictionTimeoutMs,
-} from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { DEFAULT_USAGE_ITEMS, USAGE_ITEMS } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/usage-row";
-import { cfgExtensions } from "@oh-my-pi/pi-coding-agent/extensibility/settings";
+} from "@swcstudio/continuum-coding-agent/modes/settings";
+import {
+	DEFAULT_USAGE_ITEMS,
+	USAGE_ITEMS,
+} from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/usage-row";
+import { cfgExtensions } from "@swcstudio/continuum-coding-agent/extensibility/settings";
 import {
 	cfgProvidersMaxInFlightRequests,
 	cfgRetryFallbackChains,
 	cfgDefaultThinkingLevel,
 	cfgInlineToolDescriptors,
 	cfgRetryModelFallback,
-} from "@oh-my-pi/pi-coding-agent/session/settings";
+} from "@swcstudio/continuum-coding-agent/session/settings";
 import {
 	cfgTodoReminders,
 	cfgTodoRemindersMax,
 	cfgDevAutoqa,
 	cfgDevAutoqaConsent,
-} from "@oh-my-pi/pi-coding-agent/tools/settings";
+} from "@swcstudio/continuum-coding-agent/tools/settings";
 import {
 	cfgTaskMaxConcurrency,
 	cfgTaskEnableEffort,
 	cfgTaskAgentModelOverrides,
-} from "@oh-my-pi/pi-coding-agent/task/settings";
-import { cfgEditMode } from "@oh-my-pi/pi-coding-agent/edit/settings";
-import { cfgModelRoles, cfgDisabledProviders, cfgEnabledModels } from "@oh-my-pi/pi-coding-agent/config/model-settings";
-import { cfgShellPath } from "@oh-my-pi/pi-coding-agent/exec/settings";
-import { cfgCompactionIdleEnabled } from "@oh-my-pi/pi-coding-agent/session/context-settings";
+} from "@swcstudio/continuum-coding-agent/task/settings";
+import { cfgEditMode } from "@swcstudio/continuum-coding-agent/edit/settings";
+import {
+	cfgModelRoles,
+	cfgDisabledProviders,
+	cfgEnabledModels,
+} from "@swcstudio/continuum-coding-agent/config/model-settings";
+import { cfgShellPath } from "@swcstudio/continuum-coding-agent/exec/settings";
+import { cfgCompactionIdleEnabled } from "@swcstudio/continuum-coding-agent/session/context-settings";
 
 /** Lets microtask-coalesced setting listeners run. */
 const tick = () => Promise.resolve();
@@ -1626,9 +1633,9 @@ describe("Settings", () => {
 
 		it("drops user-level warnings that #readProjectSettings does not merge", async () => {
 			mockCapabilityWarnings([
-				`[OMP] Failed to parse ${path.join(tempDir.path(), "home", ".omp", "agent", "settings.json")}`,
-				"[OMP] Failed to load: boom",
-				`[OMP] Failed to parse ${projectSettingsJson()}`,
+				`[CONTINUUM] Failed to parse ${path.join(tempDir.path(), "home", ".continuum", "agent", "settings.json")}`,
+				"[CONTINUUM] Failed to load: boom",
+				`[CONTINUUM] Failed to parse ${projectSettingsJson()}`,
 			]);
 			const warnSpy = silenceWarnings();
 
@@ -1641,7 +1648,7 @@ describe("Settings", () => {
 		it("logs project warnings when the cwd is a filesystem root", async () => {
 			const root = path.parse(projectDir).root;
 			const rootSettingsJson = path.join(getProjectAgentDir(root), "settings.json");
-			mockCapabilityWarnings([`[OMP] Failed to parse ${rootSettingsJson}`]);
+			mockCapabilityWarnings([`[CONTINUUM] Failed to parse ${rootSettingsJson}`]);
 			const warnSpy = silenceWarnings();
 
 			await init({ cwd: root, inMemory: true });

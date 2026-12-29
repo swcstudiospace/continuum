@@ -1,10 +1,10 @@
-import type { OAuthAccess } from "@oh-my-pi/pi-ai";
-import type { Api, Model } from "@oh-my-pi/pi-ai/types";
-import { authProviders } from "@oh-my-pi/pi-catalog/compat/auth";
-import type { ModelResolutionSource } from "@oh-my-pi/pi-catalog/model-manager";
-import { MODELS_DEV_CATALOG_PROVIDER_IDS, PROVIDER_DESCRIPTORS } from "@oh-my-pi/pi-catalog/provider-models";
+import type { OAuthAccess } from "@swcstudio/continuum-ai";
+import type { Api, Model } from "@swcstudio/continuum-ai/types";
+import { authProviders } from "@swcstudio/continuum-catalog/compat/auth";
+import type { ModelResolutionSource } from "@swcstudio/continuum-catalog/model-manager";
+import { MODELS_DEV_CATALOG_PROVIDER_IDS, PROVIDER_DESCRIPTORS } from "@swcstudio/continuum-catalog/provider-models";
 import type { AuthStorage, OAuthCredential } from "../session/auth-storage";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Built-in providers whose discovery requires provider-specific credentials

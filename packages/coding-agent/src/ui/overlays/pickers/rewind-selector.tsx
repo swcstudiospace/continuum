@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Rewind (`/rewind`): pick the turn of the current branch to continue from.
  *
@@ -12,7 +12,7 @@
  * A long branch starts on its tail: `a`, a filter query, or stepping above
  * the oldest turn held loads the rest.
  *
- * The node is the bar (`omp.rewind.bar`): the counter, the filter field, the
+ * The node is the bar (`continuum.rewind.bar`): the counter, the filter field, the
  * key hints and the Cancel / Rewind buttons. A terminal fills the screen
  * with the branch above it, drawn by the transcript's own blocks (prompt
  * bubbles, replies, tool cards; ^O expands them) with the outlined turn boxed.
@@ -28,7 +28,7 @@
  * opens with a fork note counting them; outlined, the rest of the branch and
  * each sibling branch stand side by side in a strip.
  */
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
 import {
 	type Accessor,
 	batch,
@@ -44,9 +44,9 @@ import {
 	signal,
 	type UiNode,
 	untrack,
-} from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { TspMark, TspSpan } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { TspMark, TspSpan } from "@swcstudio/continuum-wire";
 import type { TranscriptReplica } from "../../../modes/interactive/transcript-replica";
 import type { BranchVariantPath, RewindOpen } from "../../../modes/view-model/overlays/rewind-selector";
 import {
@@ -77,7 +77,7 @@ import { turnSearchText } from "./copy-selector";
 import { TurnViews } from "./transcript-turns";
 import { filterPatterns, handleTurnFilterKey, restOnMatch, stepShown, type TurnFilterHandlers } from "./turn-filter";
 import { ActionButton } from "../panels/common";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface RewindSelectorProps extends RewindOpen {
 	readonly entries: readonly TranscriptEntryLike[];
@@ -281,7 +281,7 @@ function pageItems(replica: TranscriptReplica): PageItems {
 			// A reply's `col` draws the content between two tool calls, its parts keyed by index from there.
 			let offset = 0;
 			each(nodes, node => {
-				if (node.kind === "col" && String(node.props().role ?? "").startsWith("omp.assistant")) {
+				if (node.kind === "col" && String(node.props().role ?? "").startsWith("continuum.assistant")) {
 					each(node.children(), child => {
 						const slot = PART_KEY.exec(child.key() ?? "");
 						if (!slot) return;
@@ -428,7 +428,7 @@ interface PageLayout {
 
 const NO_STRIP: readonly StripColumn[] = [];
 
-const kMarked = Symbol("omp.rewind.marked");
+const kMarked = Symbol("continuum.rewind.marked");
 
 /** A replayed block's node tagged with its marked view, so stepping reuses one view per block. */
 interface MarkTagged extends UiNode {
@@ -840,7 +840,7 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 					},
 					// A reply's parts are items of their own: marked, and picked by a click, each on its node.
 					children:
-						source.kind === "col" && String(source.props().role ?? "").startsWith("omp.assistant")
+						source.kind === "col" && String(source.props().role ?? "").startsWith("continuum.assistant")
 							? computed(() =>
 									source
 										.children()
@@ -861,7 +861,7 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 					? one(() => (
 							<text
 								key={`fork:${turnId}`}
-								role="omp.rewind.fork"
+								role="continuum.rewind.fork"
 								wrap="none"
 								title={`${count} branches here`}
 								spans={[
@@ -884,7 +884,7 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 	let earlierRow: UiNode | undefined;
 	const earlier = (): UiNode =>
 		(earlierRow ??= one(() => (
-			<row key="earlier" role="omp.rewind.earlier" gap="xs" align="center">
+			<row key="earlier" role="continuum.rewind.earlier" gap="xs" align="center">
 				<kbd keys={["a"]} />
 				<text spans={[{ t: "load earlier turns", s: "muted" }]} />
 			</row>
@@ -892,7 +892,10 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 	let emptyText: UiNode | undefined;
 	const empty = (): UiNode =>
 		(emptyText ??= one(() => (
-			<text role="omp.rewind.empty" spans={() => [{ t: `No turns match "${filter()?.text ?? ""}"`, s: "muted" }]} />
+			<text
+				role="continuum.rewind.empty"
+				spans={() => [{ t: `No turns match "${filter()?.text ?? ""}"`, s: "muted" }]}
+			/>
 		)));
 	/** The strip's branch columns, one node per branch; the active one carries the accent tone. */
 	const branchColumns = new Map<string, UiNode>();
@@ -901,8 +904,13 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 		if (!node) {
 			const column = (): StripColumn | undefined => layout().strip.find(item => item.key === key);
 			node = one(() => (
-				<col key={key} role="omp.rewind.branch" gap="lg" tone={() => (column()?.active ? "accent" : undefined)}>
-					<text role="omp.rewind.branch.head" wrap="none" spans={() => column()?.head ?? []} />
+				<col
+					key={key}
+					role="continuum.rewind.branch"
+					gap="lg"
+					tone={() => (column()?.active ? "accent" : undefined)}
+				>
+					<text role="continuum.rewind.branch.head" wrap="none" spans={() => column()?.head ?? []} />
 					{() => column()?.nodes ?? []}
 				</col>
 			));
@@ -913,7 +921,7 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 	let stripRow: UiNode | undefined;
 	const strip = (): UiNode =>
 		(stripRow ??= one(() => (
-			<row key="strip" role="omp.rewind.strip" gap="lg" align="start">
+			<row key="strip" role="continuum.rewind.strip" gap="lg" align="start">
 				{() => layout().strip.map(column => branchColumn(column.key))}
 			</row>
 		)));
@@ -1082,7 +1090,7 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 
 	const bar = (
 		<row
-			role="omp.rewind.bar"
+			role="continuum.rewind.bar"
 			align="center"
 			gap="md"
 			wrap={true}
@@ -1123,7 +1131,7 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 				) : null
 			}
 			<text spans={() => [counter()]} wrap="none" />
-			<row key="hints" gap="md" role="omp.overlay.hints" wrap={true}>
+			<row key="hints" gap="md" role="continuum.overlay.hints" wrap={true}>
 				{hint([actionKbd("tui.select.up", "up"), actionKbd("tui.select.down", "down")], () => "step")}
 				{hint([["left"], ["right"]], () =>
 					filter() ? "user turns" : columns().length > 0 ? "branches" : "user turns",
@@ -1131,7 +1139,7 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 				{() => (filter() ? null : hint([["f"]], () => "filter"))}
 				{() => (!filter() && truncated() ? hint([["a"]], () => "earlier turns") : null)}
 			</row>
-			<row key="actions" align="center" gap="sm" role="omp.actions">
+			<row key="actions" align="center" gap="sm" role="continuum.actions">
 				<spacer grow={1} />
 				{button("cancel", "cancel", () => (filter() ? "Show all" : "Cancel"), "tui.select.cancel")}
 				{button("rewind", "rewind", () => "Rewind here", "tui.select.confirm", "accent")}

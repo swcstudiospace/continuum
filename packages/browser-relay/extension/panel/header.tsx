@@ -1,6 +1,6 @@
 /** The 44px header: mark, session switcher, New chat and the More menu. */
-import { ContinuumMark } from "@oh-my-pi/collab-web/src/components/shell/ContinuumMark";
-import { formatCompactAge } from "@oh-my-pi/pi-utils/format";
+import { ContinuumMark } from "@swcstudio/continuum-collab-web/src/components/shell/ContinuumMark";
+import { formatCompactAge } from "@swcstudio/continuum-utils/format";
 import { Check, ChevronDown, Ellipsis, FolderPlus, Plus } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { PanelCollabHost, PanelPastSession, RpcSessionInfo } from "../messages";
@@ -26,7 +26,7 @@ function age(at: number): string {
 	return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-/** Display name of a running omp: its session name, else the folder it runs in. */
+/** Display name of a running continuum: its session name, else the folder it runs in. */
 export function hostTitle(host: PanelCollabHost): string {
 	return host.sessionName ?? basename(host.cwd);
 }

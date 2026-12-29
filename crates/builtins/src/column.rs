@@ -367,7 +367,7 @@ fn text_width(text: &str) -> usize {
 /// escape sequences take no cells and stay whole.
 fn truncate(text: &str, max: usize) -> (&str, usize) {
 	let (mut end, mut used) = (0, 0);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(end < text.len()) {
 			return Some(());
 		}
@@ -456,7 +456,7 @@ fn fill(
 			out.extend(iter::repeat_n(b' ', end.saturating_sub(*used)));
 			*used = (*used).max(end);
 		},
-		None => omp_continuum::unfold(|| {
+		None => continuum_kernel::unfold(|| {
 			let stop = (*used + TAB) & !(TAB - 1);
 			if stop > end {
 				return Some(());
@@ -493,7 +493,7 @@ fn fill(
 		(0..rows).for_each(|row| {
 			let (mut used, mut end) = (0, slot);
 			let mut at = row;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				out.extend_from_slice(entries[at].as_bytes());
 				used += widths[at];
 				at += rows;
@@ -530,7 +530,7 @@ impl Splitter<'_> {
 		let blank = |c: char| c == ' ' || c == '\t';
 		let mut cells = Vec::new();
 		let mut rest = line.trim_start_matches(blank);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(!rest.is_empty()) {
 				return Some(());
 			}
@@ -625,7 +625,7 @@ impl Col {
 	fn apply_properties(&mut self, list: &str) {
 		let mut flags = Self::default();
 		let mut rest = list;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match next_property(&mut rest) {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match next_property(&mut rest) {
 			Some((name, value)) => {
 			let is = |keyword: &str| keyword.starts_with(name);
 			if is("trunc") {
@@ -1166,7 +1166,7 @@ impl Table {
 		let mut stack = Vec::new();
 		(0..self.rows.len()).filter(|&row| self.rows[row].parent.is_none()).for_each(|root| {
 			stack.push(root);
-			omp_continuum::unfold(|| match stack.pop() {
+			continuum_kernel::unfold(|| match stack.pop() {
 				Some(row) => {
 				order.push(row);
 				stack.extend(self.rows[row].children.iter().rev());
@@ -1250,7 +1250,7 @@ impl Table {
 				std::ops::ControlFlow::Continue(())
 			});
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(total > width) {
 				return Some(());
 			}
@@ -1310,7 +1310,7 @@ impl Table {
 			}
 			// Close this row and every ancestor it is the last row of.
 			let mut node = Some(row);
-			omp_continuum::unfold(|| match node {
+			continuum_kernel::unfold(|| match node {
 				Some(row) => {
 				let parent = self.rows[row].parent;
 				let last = match parent {
@@ -1549,7 +1549,7 @@ impl<'a> Printer<'a> {
 			let rest = self.cell(self.visible[slot], Some(row), text);
 			pending.push(rest);
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(pending.iter().any(Option::is_some)) {
 				return Some(());
 			}

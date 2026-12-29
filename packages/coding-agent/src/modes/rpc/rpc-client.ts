@@ -5,10 +5,10 @@
  */
 
 import { isPromise } from "node:util/types";
-import type { AgentEvent, AgentMessage, AgentToolResult, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { CompactionResult } from "@oh-my-pi/pi-agent-core/compaction";
-import type { ImageContent, Model } from "@oh-my-pi/pi-ai";
-import { isRecord, ptree, readJsonl, toError } from "@oh-my-pi/pi-utils";
+import type { AgentEvent, AgentMessage, AgentToolResult, ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { CompactionResult } from "@swcstudio/continuum-agent-core/compaction";
+import type { ImageContent, Model } from "@swcstudio/continuum-ai";
+import { isRecord, ptree, readJsonl, toError } from "@swcstudio/continuum-utils";
 import type { LogoutAccount } from "../view-model/overlays/logout-account-selector";
 import type { ConfiguredThinkingLevel } from "../../utils/render-utils";
 import type { TodoPhase } from "../../tools/details/todo";
@@ -61,7 +61,7 @@ import type {
 	RpcSubagentSnapshot,
 	RpcSubagentSubscriptionLevel,
 } from "./rpc-types";
-import { BREAK, each, forAwait, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, forAwait, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Distributive Omit that works with union types */
 type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
@@ -967,7 +967,7 @@ export class RpcClient {
 	/**
 	 * Start a GPT live voice session whose audio runs on the caller's own WebRTC peer
 	 * (one Opus audio track plus an `oai-events` data channel). Send the peer's SDP offer and
-	 * apply the returned answer; omp keeps signaling, delegation and transcripts, and opens
+	 * apply the returned answer; continuum keeps signaling, delegation and transcripts, and opens
 	 * no host microphone or speaker. Frames arrive through {@link onLive}; `live_levels` are not sent.
 	 */
 	async liveConnect(
@@ -1099,7 +1099,7 @@ export class RpcClient {
 	}
 
 	/**
-	 * Model picker rows as omp's session picker orders them; a query starting with `@` lists quick roles.
+	 * Model picker rows as continuum's session picker orders them; a query starting with `@` lists quick roles.
 	 */
 	async getModelPicker(query?: string, limit?: number): Promise<RpcModelPickerResult> {
 		const response = await this.#send({ type: "get_model_picker", query, limit });
@@ -1134,7 +1134,7 @@ export class RpcClient {
 
 	/**
 	 * Selectable thinking levels for the live model, with `off` first.
-	 * OMP-only `auto`/`inherit` selectors are omitted from discovery.
+	 * CONTINUUM-only `auto`/`inherit` selectors are omitted from discovery.
 	 */
 	async getAvailableThinkingLevels(): Promise<ThinkingLevel[]> {
 		const response = await this.#send({ type: "get_available_thinking_levels" });

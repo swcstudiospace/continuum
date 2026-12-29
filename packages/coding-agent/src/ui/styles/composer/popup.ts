@@ -1,6 +1,6 @@
 /**
  * The composer's completion popup in the terminal (`overlay` with role
- * `omp.autocomplete` → `col omp.select` → `list` of `item`s), drawn under
+ * `continuum.autocomplete` → `col continuum.select` → `list` of `item`s), drawn under
  * the field as a select list:
  *
  * - the selected row in the accent, the others indented; when any item has a
@@ -21,13 +21,13 @@ import type {
 	TspPickerScope,
 	TspSpan,
 	TspText,
-} from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-wire";
 import { mentionScopeStyle } from "../../../autocomplete/mentions/scopes";
 import { mentionStyle } from "../../../autocomplete/mentions/style";
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import { type Break, BREAK, each, first as firstKernel, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import { type Break, BREAK, each, first as firstKernel, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Terminal-only layout facts of the popup (its `term` prop). */
 export type PopupTerm = {
@@ -237,9 +237,9 @@ function paintPopup(node: UiNode, cx: PaintContext): Block {
 	};
 }
 
-defineRolePainter("overlay", "omp.autocomplete", paintPopup);
+defineRolePainter("overlay", "continuum.autocomplete", paintPopup);
 
-/** Terminal-only display data for the modeless unified mention picker (`omp.mention-picker`). */
+/** Terminal-only display data for the modeless unified mention picker (`continuum.mention-picker`). */
 export type MentionPopupTerm = {
 	readonly maxLines: number;
 	/** Leading glyph of each row by picker item id, styled in the row's color. */
@@ -501,4 +501,4 @@ function paintMentionPopup(node: UiNode, cx: PaintContext): Block {
 	return { rows };
 }
 
-defineRolePainter("picker", "omp.mention-picker", paintMentionPopup);
+defineRolePainter("picker", "continuum.mention-picker", paintMentionPopup);

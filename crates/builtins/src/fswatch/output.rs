@@ -8,7 +8,7 @@ use jiff::{
 	fmt::strtime::{BrokenDownTime, Config, PosixCustom},
 	tz::TimeZone,
 };
-use omp_xfs::watch::{Backend, Batch, Flags};
+use continuum_xfs::watch::{Backend, Batch, Flags};
 use regex::bytes::{Regex, RegexBuilder};
 use smallvec::SmallVec;
 
@@ -282,7 +282,7 @@ fn pieces(format: &str) -> Vec<Piece> {
 	let mut pieces = Vec::new();
 	let mut text = Vec::new();
 	let mut bytes = format.bytes();
-	omp_continuum::unfold(|| match bytes.next() {
+	continuum_kernel::unfold(|| match bytes.next() {
 		Some(byte) => {
 		if byte != b'%' {
 			text.push(byte);
@@ -541,13 +541,13 @@ impl<'p, 'b> Pass<'p, 'b> {
 		// in key order; a batch has one time.
 		held.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
 		let mut at = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(at < held.len()) {
 				return Some(());
 			}
 			let (path, id, mut bits) = held[at];
 			at += 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(at < held.len() && (held[at].0, held[at].1) == (path, id)) {
 					return Some(());
 				}

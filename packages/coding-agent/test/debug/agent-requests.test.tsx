@@ -1,15 +1,18 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { AgentRequests } from "@oh-my-pi/pi-coding-agent/debug";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentSessionHandle, AgentViewSession } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
-import { RequestMonitor } from "@oh-my-pi/pi-coding-agent/session/request-trace";
-import { createRoot } from "@oh-my-pi/pi-tui";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { AgentRequests } from "@swcstudio/continuum-coding-agent/debug";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type {
+	AgentSessionHandle,
+	AgentViewSession,
+} from "@swcstudio/continuum-coding-agent/session/agent-session-handle";
+import { RequestMonitor } from "@swcstudio/continuum-coding-agent/session/request-trace";
+import { createRoot } from "@swcstudio/continuum-tui";
+import { paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 import { single } from "../ui/transcript/messages/harness";
 
 const T = 1_800_000_000_000;

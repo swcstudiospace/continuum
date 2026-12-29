@@ -23,7 +23,7 @@ auth "anthropic" {
 		pkce #true
 		authorize-params { code "true" }
 		instructions "Complete login in your browser. If the browser cannot reach this machine, paste the final redirect URL or authorization code when prompted."
-		callback port=54545 port-env="PI_ANTHROPIC_OAUTH_CALLBACK_PORT" path="/callback"
+		callback port=54545 port-env="CONTINUUM_ANTHROPIC_OAUTH_CALLBACK_PORT" path="/callback"
 		token url="https://api.anthropic.com/v1/oauth/token" body="json" {
 			params { state "{state}" }
 		}
@@ -32,7 +32,7 @@ auth "anthropic" {
 			refresh "refresh_token"
 			// The server's own expiry; `refresh window-ms` decides when to renew.
 			expires "seconds" path="expires_in" skew-ms=0
-			// When the grant ends; `omp usage` estimates ~30d after login without it.
+			// When the grant ends; `continuum usage` estimates ~30d after login without it.
 			refresh-expires-in "refresh_token_expires_in"
 			account-id "account.uuid"
 			email "account.email_address"

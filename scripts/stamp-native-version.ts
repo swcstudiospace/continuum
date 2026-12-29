@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 /**
- * Post-link release stamp for pi_natives addons.
+ * Post-link release stamp for continuum_natives addons.
  *
  * `crates/natives/src/lib.rs` links a fixed-size placeholder
- * (`PI_NATIVES_VERSION_STAMP:` + NUL padding, {@link VERSION_STAMP_SIZE} bytes)
+ * (`CONTINUUM_NATIVES_VERSION_STAMP:` + NUL padding, {@link VERSION_STAMP_SIZE} bytes)
  * that `__piNativesBuildVersion()` reads at runtime. This tool writes
  * `package.json#version` into that slot after the build, so a version bump
  * never edits a Rust input and never forces the addon crate to recompile.

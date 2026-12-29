@@ -32,8 +32,8 @@ export interface ReactInspectResult {
 /** Opens a page expression that bails with `{ missingHook: true }` unless the hook is installed. */
 const HOOK_PRELUDE = `(() => {
 	const hook = globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__;
-	if (!hook || !hook.__ompReact) return { missingHook: true };
-	const internals = hook.__ompReact;
+	if (!hook || !hook.__continuumReact) return { missingHook: true };
+	const internals = hook.__continuumReact;
 	const chunk = new Array(1000).fill(0);
 	const drain = step => {
 		if (!chunk.some(step)) drain(step);

@@ -8,7 +8,7 @@ This reference describes the converter implemented by `packages/ai/src/dialect/x
 
 ## Selection and request conversion
 
-Select the dialect in `~/.omp/agent/config.yml`, project config, or an overlay:
+Select the dialect in `~/.continuum/agent/config.yml`, project config, or an overlay:
 
 ```yaml
 tools:
@@ -17,7 +17,7 @@ tools:
 
 `tools.format: xml` forces the generic XML owned dialect for the session. `auto` does **not** choose generic XML as its unknown-family fallback: when a model has `supportsTools: false`, the resolver chooses the known model-family dialect or GLM if there is no specific affinity. Use `xml` explicitly when this grammar is required. See [`tools.format`](../settings.md#tools-and-approvals).
 
-`PI_DIALECT=xml` is also supported as a fallback when configuration resolves
+`CONTINUUM_DIALECT=xml` is also supported as a fallback when configuration resolves
 to no owned dialect. Unset it when choosing `native`, since it still applies
 after `tools.format` resolves to native tools. Selection runs per request.
 
@@ -162,7 +162,7 @@ Visible prose may appear before or between unwrapped invokes. Inside a recognize
 A direct API consumer can request DSML parsing:
 
 ```ts
-import { createInbandScanner } from "@oh-my-pi/pi-ai/dialect";
+import { createInbandScanner } from "@swcstudio/continuum-ai/dialect";
 
 const scanner = createInbandScanner("xml", {
 	xmlTagset: "dsml",

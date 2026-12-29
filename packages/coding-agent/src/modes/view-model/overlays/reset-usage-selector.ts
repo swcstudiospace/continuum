@@ -1,4 +1,4 @@
-import type { UsageResetCredit, UsageResetCreditDetail } from "@oh-my-pi/pi-ai";
+import type { UsageResetCredit, UsageResetCreditDetail } from "@swcstudio/continuum-ai";
 
 /** One account row with its redeemable rate-limit reset credits. */
 export interface ResetUsageAccount {

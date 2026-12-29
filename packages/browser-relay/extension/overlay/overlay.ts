@@ -19,7 +19,7 @@ import { Picker } from "./picker";
 import { Pointer } from "./pointer";
 import { Presence } from "./presence";
 import { OVERLAY_CSS } from "./styles";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** A `hide` whose `show` never arrives is forgiven after this long, so a dead capture can't blank the overlay. */
 const CONCEAL_LIMIT_MS = 15_000;
@@ -149,7 +149,7 @@ export class Overlay {
 		shadow.adoptedStyleSheets = [sheet];
 
 		const presence = new Presence(op => {
-			const event: OverlayEvent = { omp: "overlay-event", op };
+			const event: OverlayEvent = { continuum: "overlay-event", op };
 			try {
 				// The worker answers `true`; a Stop it can't deliver comes back as `stopAck`, or as silence.
 				chrome.runtime.sendMessage(event).catch(() => {});
@@ -165,7 +165,7 @@ export class Overlay {
 		const listeners = new AbortController();
 		const { signal } = listeners;
 		window.addEventListener("resize", () => pointer.relayout(), { passive: true, signal });
-		// A page kept in the back/forward cache must not come back still claiming omp is working.
+		// A page kept in the back/forward cache must not come back still claiming continuum is working.
 		window.addEventListener("pagehide", () => this.#quiet(), { signal });
 
 		const mounted: Mounted = {

@@ -1,5 +1,5 @@
 /**
- * `omp auth-broker` command handlers.
+ * `continuum auth-broker` command handlers.
  *
  * Sub-verbs:
  *   - `serve [--bind=…] [--trust-proxy-headers]` — boots the broker against the local SQLite store.
@@ -30,17 +30,17 @@ import {
 	type OAuthCredential,
 	type OAuthRefreshReason,
 	SqliteAuthCredentialStore,
-} from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-ai";
 import {
 	AuthBrokerClient,
 	DEFAULT_AUTH_BROKER_BIND,
 	openLocalAuthCredentialStore,
 	startAuthBroker,
-} from "@oh-my-pi/pi-ai/auth-broker";
-import { refreshProviderOAuthToken, registerOAuthProvider } from "@oh-my-pi/pi-ai/oauth";
-import type { OAuthCredentials } from "@oh-my-pi/pi-ai/oauth/types";
-import { BROKER_CALLBACK_PORT_ENV, resolveCallbackPort } from "@oh-my-pi/pi-ai/registry/engine/oauth-code";
-import { authPolicyFor, providerDeviceBound } from "@oh-my-pi/pi-catalog/compat/auth";
+} from "@swcstudio/continuum-ai/auth-broker";
+import { refreshProviderOAuthToken, registerOAuthProvider } from "@swcstudio/continuum-ai/oauth";
+import type { OAuthCredentials } from "@swcstudio/continuum-ai/oauth/types";
+import { BROKER_CALLBACK_PORT_ENV, resolveCallbackPort } from "@swcstudio/continuum-ai/registry/engine/oauth-code";
+import { authPolicyFor, providerDeviceBound } from "@swcstudio/continuum-catalog/compat/auth";
 import {
 	$which,
 	CLI_NAME,
@@ -50,9 +50,9 @@ import {
 	logger,
 	postmortem,
 	VERSION,
-} from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
-import { setTransports as setLoggerTransports } from "@oh-my-pi/pi-utils/logger";
+} from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
+import { setTransports as setLoggerTransports } from "@swcstudio/continuum-utils/logger";
 import { $ } from "bun";
 import { cfgAuthBrokerExtensions } from "../config/model-settings";
 import { usableProviderRegistrations } from "../config/provider-trial";
@@ -71,7 +71,7 @@ import { type AuthServiceExtensionFlags, authServiceExtensionDiscovery } from ".
 import { pickIndex, pickOAuthProvider, runTerminalOAuthLogin } from "./oauth-terminal";
 import { untilShutdownSignal } from "./shutdown-signal";
 import { ensureTokenFile, printTokenFile } from "./token-file";
-import { type Returned, each, eachAsync, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, eachAsync, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export type AuthBrokerAction = "serve" | "token" | "login" | "logout" | "status" | "import" | "migrate" | "list";
 
@@ -115,9 +115,9 @@ function getTokenFilePath(): string {
 }
 
 /**
- * OAuth refresh handler for `omp auth-broker serve`'s {@link AuthStorage}.
+ * OAuth refresh handler for `continuum auth-broker serve`'s {@link AuthStorage}.
  *
- * The vault holds provider OAuth rows AND OMP-managed `mcp_oauth:*` rows.
+ * The vault holds provider OAuth rows AND CONTINUUM-managed `mcp_oauth:*` rows.
  * Provider rows refresh through the login that owns them: an extension's
  * OAuth provider ({@link loadBrokerExtensionProviders}), else the built-in
  * one. MCP rows are
@@ -143,7 +143,7 @@ export function refreshBrokerOAuthCredential(
 	return refreshProviderOAuthToken(provider, credential, signal, reason);
 }
 
-/** The `omp auth-broker serve` vault: tokens refresh in this process through {@link refreshBrokerOAuthCredential}. */
+/** The `continuum auth-broker serve` vault: tokens refresh in this process through {@link refreshBrokerOAuthCredential}. */
 export function createBrokerAuthStorage(store: SqliteAuthCredentialStore): AuthStorage {
 	return new AuthStorage(store, {
 		refreshOAuthCredential: (provider, _credentialId, credential, signal, reason) =>
@@ -203,7 +203,7 @@ export async function loadBrokerExtensionProviders(
 async function runServe(flags: AuthBrokerCommandArgs["flags"]): Promise<void> {
 	// The broker is a long-running headless service: route structured logs to
 	// stdout so a process supervisor (pm2, journald, k8s) captures them, and
-	// skip the rotating ~/.omp/logs/ file the TUI default would have used.
+	// skip the rotating ~/.continuum/logs/ file the TUI default would have used.
 	setLoggerTransports({ console: true, file: false });
 	// SIGTERM/SIGINT are a supervisor's stop or restart, not a failure: exit 0 once
 	// the cleanup pass (which saves an in-flight token refresh) finishes.
@@ -391,7 +391,7 @@ async function runList(flags: AuthBrokerCommandArgs["flags"]): Promise<void> {
 // ─── CLIProxyAPI import ─────────────────────────────────────────────────
 
 /**
- * Maps the `type` field of a CLIProxyAPI credential JSON to the omp provider id.
+ * Maps the `type` field of a CLIProxyAPI credential JSON to the continuum provider id.
  * The filename also encodes the type (e.g. `claude-foo@bar.json`), but the
  * in-file `type` is authoritative — we only fall back to filename if absent.
  */
@@ -663,7 +663,7 @@ async function runMigrate(flags: AuthBrokerCommandArgs["flags"]): Promise<void> 
 	const brokerConfig = await resolveAuthBrokerConfig();
 	if (!brokerConfig) {
 		throw new Error(
-			"OMP_AUTH_BROKER_URL must be set (or `auth.broker.url` in config.yml). `migrate` uploads local credentials to a configured broker.",
+			"CONTINUUM_AUTH_BROKER_URL must be set (or `auth.broker.url` in config.yml). `migrate` uploads local credentials to a configured broker.",
 		);
 	}
 	if (flags.fromLocal !== true) {
@@ -825,7 +825,7 @@ async function runMigrate(flags: AuthBrokerCommandArgs["flags"]): Promise<void> 
 async function runStatus(flags: AuthBrokerCommandArgs["flags"]): Promise<void> {
 	const cfg = await resolveAuthBrokerConfig();
 	if (!cfg) {
-		const message = "No auth-broker configured (set OMP_AUTH_BROKER_URL to enable).";
+		const message = "No auth-broker configured (set CONTINUUM_AUTH_BROKER_URL to enable).";
 		if (flags.json) process.stdout.write(`${JSON.stringify({ ok: false, reason: "not_configured" })}\n`);
 		else process.stdout.write(`${chalk.yellow(message)}\n`);
 		return;

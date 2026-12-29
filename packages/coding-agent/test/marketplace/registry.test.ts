@@ -5,7 +5,7 @@ import * as path from "node:path";
 import type {
 	InstalledPluginEntry,
 	MarketplaceRegistryEntry,
-} from "@oh-my-pi/pi-coding-agent/extensibility/plugins/marketplace";
+} from "@swcstudio/continuum-coding-agent/extensibility/plugins/marketplace";
 import {
 	addInstalledPlugin,
 	addMarketplaceEntry,
@@ -20,8 +20,8 @@ import {
 	removeMarketplaceEntry,
 	writeInstalledPluginsRegistry,
 	writeMarketplacesRegistry,
-} from "@oh-my-pi/pi-coding-agent/extensibility/plugins/marketplace";
-import { removeSyncWithRetries } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/extensibility/plugins/marketplace";
+import { removeSyncWithRetries } from "@swcstudio/continuum-utils";
 
 const MARKET: MarketplaceRegistryEntry = {
 	name: "test-market",
@@ -99,7 +99,7 @@ describe("registry file I/O", () => {
 	let installedPath: string;
 
 	beforeEach(() => {
-		tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-mkt-test-"));
+		tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-mkt-test-"));
 		marketplacesPath = path.join(tmpDir, "marketplaces.json");
 		installedPath = path.join(tmpDir, "installed_plugins.json");
 	});

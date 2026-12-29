@@ -1,7 +1,11 @@
-import { type ProxyAssistantMessageEvent, type ProxyStreamOptions, streamProxy } from "@oh-my-pi/pi-agent-core/proxy";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core/types";
-import type { AssistantMessage, AssistantMessageEvent, Message, Model, ToolCall } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import {
+	type ProxyAssistantMessageEvent,
+	type ProxyStreamOptions,
+	streamProxy,
+} from "@swcstudio/continuum-agent-core/proxy";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core/types";
+import type { AssistantMessage, AssistantMessageEvent, Message, Model, ToolCall } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import { expect } from "bun:test";
 
 export const proxyModel: Model = buildModel({

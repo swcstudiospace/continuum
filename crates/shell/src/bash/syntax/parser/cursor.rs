@@ -61,7 +61,7 @@ impl<'s> Parser<'s> {
 
 	#[cold]
 	fn peek_slow(&mut self) -> Option<u8> {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if let Some(&c) = self.buf.get(self.pos) {
 				return Some(Some(c));
 			}
@@ -126,7 +126,7 @@ impl<'s> Parser<'s> {
 		if self.in_source() {
 			let end = self.pos + n;
 			if self.skip.is_some() {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if self.pos >= end {
 						return Some(());
 					}
@@ -220,9 +220,9 @@ impl<'s> Parser<'s> {
 
 	/// Skip blanks and line continuations.
 	pub(super) fn skip_blanks(&mut self) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if let std::ops::ControlFlow::Break(value) =
-				omp_continuum::unfold(|| match self.buf.get(self.pos) {
+				continuum_kernel::unfold(|| match self.buf.get(self.pos) {
 					Some(&c) => {
 						if !matches!(c, b' ' | b'\t') {
 							if c != b'\\' {
@@ -251,7 +251,7 @@ impl<'s> Parser<'s> {
 
 	/// Skip a comment up to (not including) the newline.
 	pub(super) fn skip_comment(&mut self) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let buf: &'s [u8] = self.buf;
 			let rest = &buf[self.pos.min(buf.len())..];
 			if let Some(n) = rest.iter().position(|&c| c == b'\n') {

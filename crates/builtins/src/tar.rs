@@ -62,7 +62,7 @@ use std::{
 use ::tar::{Archive, Builder, EntryType, Header};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use jiff::tz::TimeZone;
-use omp_vfs::{BlockingFs, FileId, FileTime, Metadata, OpenOptions, Permissions};
+use continuum_vfs::{BlockingFs, FileId, FileTime, Metadata, OpenOptions, Permissions};
 
 use crate::{
 	host::{
@@ -501,7 +501,7 @@ fn stream_failure(host: &mut Host, archive: &OsStr, what: &str, err: &io::Error)
 	if host.sigpipe_hit() {
 		return 2;
 	}
-	if omp_vfs::is_cancelled(err) || host.is_cancelled() {
+	if continuum_vfs::is_cancelled(err) || host.is_cancelled() {
 		return INTERRUPTED_EXIT_CODE;
 	}
 	if err.kind() == ErrorKind::UnexpectedEof || err.to_string().contains("entire block") {
@@ -620,14 +620,14 @@ fn join_member(parent: &[u8], child: &[u8]) -> Vec<u8> {
 fn safer_prefix_len(name: &[u8]) -> usize {
 	let mut prefix = drive_prefix_len(name);
 	let mut p = prefix;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(p < name.len()) {
 			return Some(());
 		}
 		if name[p..].starts_with(b"..") && (p + 2 == name.len() || name[p + 2] == b'/') {
 			prefix = p + 2;
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(p < name.len()) {
 				return Some(());
 			}
@@ -639,7 +639,7 @@ fn safer_prefix_len(name: &[u8]) -> usize {
 		});
 		None
 	});
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(prefix < name.len() && name[prefix] == b'/') {
 			return Some(());
 		}
@@ -678,7 +678,7 @@ fn strip_components(name: &[u8], strip: usize) -> Option<Vec<&[u8]>> {
 fn fnmatch(pattern: &[u8], name: &[u8]) -> bool {
 	let (mut p, mut n) = (0, 0);
 	let mut backtrack: Option<(usize, usize)> = None;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(n < name.len()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -729,7 +729,7 @@ fn bracket(pattern: &[u8], start: usize, c: u8) -> Option<(bool, usize)> {
 	let mut matched = false;
 	let mut first = true;
 	{
-		omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 		let &b = pattern.get(i)?;
 		if b == b']' && !first {
 			return Some(std::ops::ControlFlow::Break(()));
@@ -805,7 +805,7 @@ fn operand_path(host: &Host, base: Option<&Path>, name: &OsStr) -> PathBuf {
 		Some(base)
 			if !path.is_absolute()
 				&& !os_bytes_lossy(name).starts_with(b"/")
-				&& !omp_vfs::is_virtual_path(path) =>
+				&& !continuum_vfs::is_virtual_path(path) =>
 		{
 			base.join(path)
 		},
@@ -1006,7 +1006,7 @@ impl Lister {
 /// Where the archive bytes go.
 enum Sink {
 	Stdout(StreamWriter),
-	File(BufWriter<omp_vfs::File>),
+	File(BufWriter<continuum_vfs::File>),
 }
 
 impl Write for Sink {
@@ -1166,7 +1166,7 @@ fn append_named<W: Write>(
 /// A file's data as the archive records it: exactly `remaining` bytes, zero
 /// padded when the file shrinks or fails to read.
 struct FileData {
-	file:      omp_vfs::File,
+	file:      continuum_vfs::File,
 	remaining: u64,
 	missing:   u64,
 	error:     Option<io::Error>,
@@ -1179,14 +1179,14 @@ impl Read for FileData {
 			return Ok(0);
 		}
 		if self.cancel.load(Ordering::Relaxed) {
-			return Err(omp_vfs::cancelled());
+			return Err(continuum_vfs::cancelled());
 		}
 		let want = buf.len().min(usize::try_from(self.remaining).unwrap_or(usize::MAX));
 		let buf = &mut buf[..want];
 		let read = if self.error.is_some() || self.missing > 0 {
 			0
 		} else {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				match self.file.read(buf) {
 					Ok(read) => return Some(read),
 					Err(err) if err.kind() == ErrorKind::Interrupted => {},
@@ -1402,7 +1402,7 @@ impl Creator<'_> {
 
 	fn add(&mut self, host: &mut Host, path: &Path, member: Vec<u8>, display: Vec<u8>) -> io::Result<()> {
 		if self.cancel.load(Ordering::Relaxed) {
-			return Err(omp_vfs::cancelled());
+			return Err(continuum_vfs::cancelled());
 		}
 		if self.config.excluded(&member) {
 			return Ok(());
@@ -1581,7 +1581,7 @@ impl Creator<'_> {
 fn open_input(mut source: Box<dyn Read>, explicit: Option<Compression>) -> io::Result<Box<dyn Read>> {
 	let mut prefix = [0u8; 6];
 	let mut filled = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(filled < prefix.len()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -1853,9 +1853,9 @@ impl Reader<'_> {
 fn copy_member(data: &mut impl Read, out: &mut impl Write, cancel: &AtomicBool, size: u64) -> io::Result<()> {
 	let mut buffer = [0u8; 8192];
 	let mut copied = 0;
-	match omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+	match continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		if cancel.load(Ordering::Relaxed) {
-			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(omp_vfs::cancelled()))));
+			return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(continuum_vfs::cancelled()))));
 		}
 		let read = match data.read(&mut buffer) {
 			Ok(0) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
@@ -1898,7 +1898,7 @@ impl Extractor {
 		let Some((last, parents)) = parts.split_last() else {
 			return Ok(path);
 		};
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(parents), |part| -> Result<std::ops::ControlFlow<_>, String> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(parents), |part| -> Result<std::ops::ControlFlow<_>, String> {
 			path.push(bytes_to_path(part));
 			match self.fs.symlink_metadata(&path) {
 				Ok(metadata) if metadata.is_dir() => {},
@@ -2118,9 +2118,9 @@ impl Extractor {
 			},
 		};
 		let mut write_error = None;
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			if cancel.load(Ordering::Relaxed) {
-				return Some(std::ops::ControlFlow::Break(Err(omp_vfs::cancelled())));
+				return Some(std::ops::ControlFlow::Break(Err(continuum_vfs::cancelled())));
 			}
 			let read = match data.read(&mut self.buffer) {
 				Ok(0) => return Some(std::ops::ControlFlow::Continue(())),

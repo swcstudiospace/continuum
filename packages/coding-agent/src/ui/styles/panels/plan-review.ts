@@ -1,11 +1,11 @@
 /** The plan review: one fullscreen box drawn by {@link PlanReviewModel.frame}, with its pointer handling. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
-import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter } from "@swcstudio/continuum-tui/term/paint";
+import { defineRoleWidget } from "@swcstudio/continuum-tui/term/widgets";
 import type { PlanReviewModel } from "../../overlays/panels/plan-review-model";
 import { termOf } from "./common";
 
-const ROLE = "omp.planReview";
+const ROLE = "continuum.planReview";
 
 function reviewOf(node: UiNode): PlanReviewModel | undefined {
 	return termOf<{ review: PlanReviewModel }>(node).review;

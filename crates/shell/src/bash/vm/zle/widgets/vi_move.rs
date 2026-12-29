@@ -72,7 +72,7 @@ pub fn vi_forward_char(ed: &mut Editor) -> i32 {
 		return 1;
 	}
 	let mut n = ed.zmod.mult;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(n > 0 && ed.cs < lim) {
 			return Some(());
 		}
@@ -92,7 +92,7 @@ pub fn vi_backward_char(ed: &mut Editor) -> i32 {
 		return 1;
 	}
 	let mut n = ed.zmod.mult;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(n > 0 && ed.cs > 0) {
 			return Some(());
 		}
@@ -127,7 +127,7 @@ pub fn vi_end_of_line(ed: &mut Editor) -> i32 {
 	}
 	// zsh's cursor may go one past the end here.
 	let mut cs = ed.cs;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if n <= 0 {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -178,7 +178,7 @@ pub fn vi_goto_column(ed: &mut Editor) -> i32 {
 			n -= 1;
 		}
 		ed.cs = x;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(ed.cs < y && n > 0) {
 				return Some(());
 			}
@@ -189,7 +189,7 @@ pub fn vi_goto_column(ed: &mut Editor) -> i32 {
 	} else {
 		ed.cs = y;
 		n = -n;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(ed.cs > x && n > 0) {
 				return Some(());
 			}
@@ -222,7 +222,7 @@ pub fn vi_match_bracket(ed: &mut Editor) -> i32 {
 	if ed.ls.virangeflag {
 		ed.mark = ed.cs;
 	}
-	let (me, oth, dir) = match omp_continuum::unfold(|| {
+	let (me, oth, dir) = match continuum_kernel::unfold(|| {
 		if ed.cs == len || ed.line[ed.cs] == '\n' {
 			ed.cs = ocs;
 			return Some(std::ops::ControlFlow::Break(1));
@@ -249,7 +249,7 @@ pub fn vi_match_bracket(ed: &mut Editor) -> i32 {
 	}
 	let mut ct = 1;
 	let mut off = false;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if ct <= 0 {
 			return Some(());
 		}
@@ -342,7 +342,7 @@ pub fn vi_find_char(vi: &mut ViState, ed: &mut Editor, repeat: bool) -> i32 {
 		}
 	}
 	if let std::ops::ControlFlow::Break(value) = (0..n).try_for_each(|_| {
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			if vi.vfinddir > 0 {
 				utils::inccs(ed);
 			} else if ed.cs == 0 {
@@ -574,13 +574,13 @@ pub fn vi_forward_word(ed: &mut Editor) -> i32 {
 	}
 	let len = ed.line.len();
 	let mut n = ed.zmod.mult;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if n <= 0 {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		n -= 1;
 		let cc = wordclass(at(&ed.line, ed.cs));
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(ed.cs != len && wordclass(ed.line[ed.cs]) == cc) {
 				return Some(());
 			}
@@ -591,7 +591,7 @@ pub fn vi_forward_word(ed: &mut Editor) -> i32 {
 			return Some(std::ops::ControlFlow::Break(0));
 		}
 		let mut nl = u8::from(at(&ed.line, ed.cs) == '\n');
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(ed.cs != len && nl < 2 && inblank(ed.line[ed.cs])) {
 				return Some(());
 			}
@@ -614,12 +614,12 @@ pub fn vi_forward_blank_word(ed: &mut Editor) -> i32 {
 	}
 	let len = ed.line.len();
 	let mut n = ed.zmod.mult;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if n <= 0 {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		n -= 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ed.cs == len || inblank(ed.line[ed.cs]) {
 				return Some(());
 			}
@@ -630,7 +630,7 @@ pub fn vi_forward_blank_word(ed: &mut Editor) -> i32 {
 			return Some(std::ops::ControlFlow::Break(0));
 		}
 		let mut nl = u8::from(at(&ed.line, ed.cs) == '\n');
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(ed.cs != len && nl < 2 && inblank(ed.line[ed.cs])) {
 				return Some(());
 			}
@@ -653,7 +653,7 @@ pub fn vi_forward_blank_word_end(ed: &mut Editor) -> i32 {
 	}
 	let len = ed.line.len();
 	(0..ed.zmod.mult).for_each(|_| {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ed.cs == len {
 				return Some(());
 			}
@@ -665,7 +665,7 @@ pub fn vi_forward_blank_word_end(ed: &mut Editor) -> i32 {
 			ed.cs = pos;
 			None
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ed.cs == len {
 				return Some(());
 			}
@@ -692,7 +692,7 @@ pub fn vi_forward_word_end(ed: &mut Editor) -> i32 {
 	}
 	let len = ed.line.len();
 	(0..ed.zmod.mult).for_each(|_| {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ed.cs == len {
 				return Some(());
 			}
@@ -708,7 +708,7 @@ pub fn vi_forward_word_end(ed: &mut Editor) -> i32 {
 			let mut pos = ed.cs;
 			utils::incpos(ed, &mut pos);
 			let cc = wordclass(at(&ed.line, pos));
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				ed.cs = pos;
 				if ed.cs == len {
 					return Some(());
@@ -735,7 +735,7 @@ pub fn vi_backward_word(ed: &mut Editor) -> i32 {
 	}
 	(0..ed.zmod.mult).for_each(|_| {
 		let mut nl = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ed.cs == 0 {
 				return Some(());
 			}
@@ -753,7 +753,7 @@ pub fn vi_backward_word(ed: &mut Editor) -> i32 {
 		if ed.cs > 0 {
 			let mut pos = ed.cs;
 			let cc = wordclass(ed.line[pos]);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				ed.cs = pos;
 				if ed.cs == 0 {
 					return Some(());
@@ -777,7 +777,7 @@ pub fn vi_backward_blank_word(ed: &mut Editor) -> i32 {
 	}
 	(0..ed.zmod.mult).for_each(|_| {
 		let mut nl = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ed.cs == 0 {
 				return Some(());
 			}
@@ -794,7 +794,7 @@ pub fn vi_backward_blank_word(ed: &mut Editor) -> i32 {
 			ed.cs = pos;
 			None
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ed.cs == 0 {
 				return Some(());
 			}
@@ -816,14 +816,14 @@ pub fn vi_backward_word_end(ed: &mut Editor) -> i32 {
 		return negated(ed, vi_forward_word_end);
 	}
 	let mut n = ed.zmod.mult;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(n > 0 && ed.cs > 1) {
 			return Some(());
 		}
 		n -= 1;
 		let cc = wordclass(at(&ed.line, ed.cs));
 		utils::deccs(ed);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ed.cs == 0 {
 				return Some(());
 			}
@@ -834,7 +834,7 @@ pub fn vi_backward_word_end(ed: &mut Editor) -> i32 {
 			utils::deccs(ed);
 			None
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(ed.cs > 0 && iblank(ed.line[ed.cs])) {
 				return Some(());
 			}
@@ -853,14 +853,14 @@ pub fn vi_backward_blank_word_end(ed: &mut Editor) -> i32 {
 		return negated(ed, vi_forward_blank_word_end);
 	}
 	(0..ed.zmod.mult).for_each(|_| {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ed.cs == 0 || inblank(at(&ed.line, ed.cs)) {
 				return Some(());
 			}
 			utils::deccs(ed);
 			None
 		});
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(ed.cs > 0 && inblank(at(&ed.line, ed.cs))) {
 				return Some(());
 			}

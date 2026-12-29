@@ -269,7 +269,7 @@ pub fn draw_line(
 	match dir {
 		Dir::Up => {
 			let mut y = from.y - offset_from;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if y < to.y - offset_to {
 					return Some(());
 				}
@@ -280,7 +280,7 @@ pub fn draw_line(
 		},
 		Dir::Down => {
 			let mut y = from.y + offset_from;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if y > to.y + offset_to {
 					return Some(());
 				}
@@ -291,7 +291,7 @@ pub fn draw_line(
 		},
 		Dir::Left => {
 			let mut x = from.x - offset_from;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if x < to.x - offset_to {
 					return Some(());
 				}
@@ -302,7 +302,7 @@ pub fn draw_line(
 		},
 		Dir::Right => {
 			let mut x = from.x + offset_from;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if x > to.x + offset_to {
 					return Some(());
 				}
@@ -314,7 +314,7 @@ pub fn draw_line(
 		Dir::UpperLeft | Dir::UpperRight | Dir::LowerLeft | Dir::LowerRight => {
 			if dir == Dir::LowerRight && to.x - from.x <= 1 {
 				let mut y = from.y + offset_from;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if y > to.y + offset_to {
 						return Some(());
 					}
@@ -331,7 +331,7 @@ pub fn draw_line(
 			} else {
 				from.x - offset_from
 			};
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(if right { x <= to.x } else { x >= to.x }) {
 					return Some(());
 				}
@@ -341,7 +341,7 @@ pub fn draw_line(
 			});
 			let mut y = if down { from.y + 1 } else { from.y - 1 };
 			let end = to.y + if down { offset_to } else { -offset_to };
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(if down { y <= end } else { y >= end }) {
 					return Some(());
 				}
@@ -1141,7 +1141,7 @@ fn subgraph_title_cells(graph: &AsciiGraph, sg: SubgraphId) -> Vec<(i32, i32, Ce
 fn subgraph_depth(graph: &AsciiGraph, mut sg: SubgraphId) -> usize {
 	let mut depth = 0;
 	let mut seen = HashSet::new();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(seen.insert(sg)) {
 			return Some(());
 		}

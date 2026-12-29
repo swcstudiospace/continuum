@@ -1,5 +1,5 @@
 {
-	"name": "@oh-my-pi/pi-utils",
+	"name": "@swcstudio/continuum-utils",
 	"version": "19.8.15",
 	"description": "Shared utilities for pi packages",
 	"keywords": [
@@ -89,9 +89,9 @@
 		"fmt": "oxfmt --no-error-on-unmatched-pattern 'src/**/*.{ts,tsx}' '{test,bench,examples,scripts}/**/*.ts' '*.ts'"
 	},
 	"dependencies": {
-		"@oh-my-pi/omptype": "catalog:",
-		"@oh-my-pi/pi-continuum": "catalog:",
-		"@oh-my-pi/pi-natives": "catalog:"
+		"@swcstudio/continuum-schema": "catalog:",
+		"@swcstudio/continuum-kernel": "catalog:",
+		"@swcstudio/continuum-natives": "catalog:"
 	},
 	"devDependencies": {
 		"@types/bun": "catalog:"

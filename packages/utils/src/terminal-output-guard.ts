@@ -12,7 +12,7 @@
  * While the TUI owns the terminal, save a copy of each descriptor and dup2 a
  * redirect target over it; restore the saved copies whenever terminal
  * ownership is released (external editor, Ctrl+Z suspend, shutdown, crash
- * restore). This mirrors openai/codex#24459, but redirects to the omp log file
+ * restore). This mirrors openai/codex#24459, but redirects to the continuum log file
  * instead of /dev/null so diagnostics stay greppable and Bun native-crash
  * reports (which abort before any JS cleanup can restore fd 2) are preserved.
  *
@@ -35,7 +35,7 @@ import * as path from "node:path";
 import * as tty from "node:tty";
 import { ffi } from "./bun/builtin";
 import { getLogPath } from "./dirs";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const STDOUT_FILENO = 1;
 const STDERR_FILENO = 2;
@@ -109,7 +109,7 @@ function stderrSharesStdoutTerminal(): boolean {
 /**
  * A close-on-exec descriptor of the terminal fd 1 points at, opened once per
  * process and never redirected; null on Windows or when stdout is not a
- * terminal (`omp > file`, pipes).
+ * terminal (`continuum > file`, pipes).
  *
  * A TUI writes its output through this one so that {@link guardTerminalOutput}
  * may take fd 1 away from everyone else. It comes from `/dev/fd/1`, like the
@@ -142,7 +142,7 @@ export interface GuardTerminalOutputOptions {
 	stdout?: boolean;
 	/**
 	 * Redirect target path; defaults to the log file the rotating sink last
-	 * reported (see {@link setTerminalOutputRedirectTarget}), then today's omp
+	 * reported (see {@link setTerminalOutputRedirectTarget}), then today's continuum
 	 * log file, then /dev/null.
 	 */
 	redirectPath?: string;
@@ -183,7 +183,7 @@ export function guardTerminalOutput(options: GuardTerminalOutputOptions = {}): b
 	try {
 		const redirectPath = options.redirectPath ?? redirectTarget ?? getLogPath();
 		// getLogsDir() only computes the path; the logger creates it lazily, so
-		// on a fresh profile ~/.omp/logs may not exist yet. Create it here so
+		// on a fresh profile ~/.continuum/logs may not exist yet. Create it here so
 		// diagnostics land in the log instead of falling through to /dev/null.
 		fs.mkdirSync(path.dirname(redirectPath), { recursive: true });
 		redirectFd = fs.openSync(redirectPath, "a");

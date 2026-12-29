@@ -1,13 +1,13 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { hashPath, isEnoent, logger, resolveEquivalentPath } from "@oh-my-pi/pi-utils";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { hashPath, isEnoent, logger, resolveEquivalentPath } from "@swcstudio/continuum-utils";
 import { checkoutStem, type NewReply, newCheckout, removeCheckout } from "../ovnfs/checkouts";
 import { callSocket, OvnfsError, socketFeatures } from "../ovnfs/client";
 import { runningDaemon, startDaemon } from "../ovnfs/daemon";
 import type { OvnfsCheckout, SessionWorktree, WorktreeBackend } from "./backend";
 import { type OvnfsRecord, readOvnfsRecords, writeOvnfsRecord } from "./ovnfs-records";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 interface Checkout {
 	name: string;

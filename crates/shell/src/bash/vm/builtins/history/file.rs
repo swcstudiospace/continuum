@@ -172,7 +172,7 @@ fn flockhistfile(
 	let mut sleep_us: u64 = 0x10000;
 	let start = steps.now()?;
 	let end = start + 10;
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Pending> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Pending> {
 		match steps.ask(HistOp::Lock { path: fn_.into() })? {
 			Ok(_) => {
 				l.flock = true;
@@ -225,7 +225,7 @@ fn lockhistfile(
 	let mut sleep_us: u64 = 0x10000;
 	let mut ret = Lock::Ok;
 	let mut got = false;
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Pending> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Pending> {
 		match steps.ask(HistOp::Symlink { target: target.clone(), path: lock.clone() })? {
 			Ok(_) => {
 				got = true;
@@ -358,7 +358,7 @@ fn strtol0(s: &[u8]) -> (i64, usize) {
 	};
 	i += skip;
 	let mut n: i64 = 0;
-	omp_continuum::unfold(|| match s.get(i).and_then(|&c| char::from(c).to_digit(base)) {
+	continuum_kernel::unfold(|| match s.get(i).and_then(|&c| char::from(c).to_digit(base)) {
 		Some(d) => {
 			n = n.wrapping_mul(i64::from(base)).wrapping_add(i64::from(d));
 			i += 1;
@@ -376,7 +376,7 @@ fn readhistline(data: &[u8], mut pos: usize) -> Option<(Vec<u8>, usize)> {
 		return None;
 	}
 	let mut buf: Vec<u8> = Vec::new();
-	Some(omp_continuum::unfold(|| {
+	Some(continuum_kernel::unfold(|| {
 		let end = data[pos..].find_byte(b'\n').map(|i| pos + i);
 		let Some(nl) = end else {
 			// The last line, without its newline.
@@ -507,7 +507,7 @@ fn parse_file(h: &mut Hist, o: &FileOpts, data: &[u8], readflags: u32, tim: i64)
 	if h.tab.is_none() {
 		h.build_tab();
 	}
-	omp_continuum::unfold(|| match readhistline(data, pos) {
+	continuum_kernel::unfold(|| match readhistline(data, pos) {
 		Some((line, next)) => {
 			let fpos = pos;
 			pos = next;
@@ -652,7 +652,7 @@ pub fn savehistfile(
 		first = h
 			.gethistent(h.st.last.next_write_ev, 1)
 			.filter(|&i| i < h.entries.len());
-		omp_continuum::unfold(|| match first {
+		continuum_kernel::unfold(|| match first {
 			Some(i) if h.entries[i].flags & HIST_OLD != 0 => {
 				h.st.last.next_write_ev = h.entries[i].num + 1;
 				first = (i + 1 < h.entries.len()).then_some(i + 1);
@@ -739,7 +739,7 @@ pub fn savehistfile(
 		let mut out: Vec<u8> = Vec::new();
 		let mut start: Option<BString> = None;
 		let mut i = first.unwrap_or(0);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i < h.entries.len() && h.entries[i].num <= xcurhist) {
 				return Some(());
 			}

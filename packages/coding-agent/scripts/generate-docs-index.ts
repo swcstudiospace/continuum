@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
 import { Glob } from "bun";
-import { forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { forAwait } from "@swcstudio/continuum-kernel/unfold";
 import { stripDocBanner } from "../src/internal-urls/docs-index";
 
 const packageDir = path.resolve(import.meta.dir, "..");
@@ -13,7 +13,7 @@ export interface DocsIndexPayload {
 	readonly payload: string;
 }
 
-/** Build the exact two-line `omp://` docs embed from the source `docs` Markdown corpus. */
+/** Build the exact two-line `continuum://` docs embed from the source `docs` Markdown corpus. */
 export async function buildDocsIndexPayload(): Promise<DocsIndexPayload> {
 	const glob = new Glob("**/*.md");
 	const files: string[] = [];

@@ -1,12 +1,12 @@
 <p align="center"><img src="../../assets/brand/doc-header.svg" alt="Continuum" width="100%"></p>
 
-# @oh-my-pi/omp-stats
+# @swcstudio/continuum-stats
 
 Local observability dashboard for AI usage statistics.
 
 ## Features
 
-- **Session log parsing**: Reads JSONL session logs from `~/.omp/agent/sessions/`
+- **Session log parsing**: Reads JSONL session logs from `~/.continuum/agent/sessions/`
 - **SQLite aggregation**: Stats storage in `bun:sqlite`, with hourly rollups so any range queries in milliseconds
 - **Live web dashboard**: Opens instantly, ingests sessions in the background (newest first) and streams progress and updates to the page
 - **Incremental sync**: Only processes new/modified log entries; a watcher, and a poll of recent transcripts, re-sync them as they are written
@@ -45,16 +45,16 @@ continuum stats --summary
 continuum stats --json
 ```
 
-The dashboard answers to its `--host` name, IP addresses, `localhost`, single-label names, and `.localhost`, `.local`, `.internal`, `.home.arpa`, `.lan`, `.home`, `.corp`, `.localdomain` and Tailscale `.ts.net` names. Any other host name (for example a reverse proxy's or tunnel's domain) is refused to block DNS rebinding unless listed in `OMP_STATS_ALLOWED_HOSTS`; a `*.` entry allows that domain's subdomains:
+The dashboard answers to its `--host` name, IP addresses, `localhost`, single-label names, and `.localhost`, `.local`, `.internal`, `.home.arpa`, `.lan`, `.home`, `.corp`, `.localdomain` and Tailscale `.ts.net` names. Any other host name (for example a reverse proxy's or tunnel's domain) is refused to block DNS rebinding unless listed in `CONTINUUM_STATS_ALLOWED_HOSTS`; a `*.` entry allows that domain's subdomains:
 
 ```bash
-OMP_STATS_ALLOWED_HOSTS=stats.example.com,*.trycloudflare.com continuum stats --host 0.0.0.0
+CONTINUUM_STATS_ALLOWED_HOSTS=stats.example.com,*.trycloudflare.com continuum stats --host 0.0.0.0
 ```
 
 ### Programmatic
 
 ```typescript
-import { getDashboardStats, syncAllSessions } from "@oh-my-pi/omp-stats";
+import { getDashboardStats, syncAllSessions } from "@swcstudio/continuum-stats";
 
 // Sync session logs to database
 const { processed, files } = await syncAllSessions();
@@ -79,8 +79,8 @@ console.log(stats.byModel[0].avgTokensPerSecond);
 
 ## Data Storage
 
-- **Session logs**: `~/.omp/agent/sessions/` (JSONL files)
-- **Stats database**: `~/.omp/stats.db` (SQLite)
+- **Session logs**: `~/.continuum/agent/sessions/` (JSONL files)
+- **Stats database**: `~/.continuum/stats.db` (SQLite)
 
 Synchronization fetches file metadata and saved cursors in bounded batches and overlaps transcript reads, including on macOS without worker threads. Statistics and cursors commit atomically; unchanged files are skipped, and interrupted batches are retried without double-counting usage.
 

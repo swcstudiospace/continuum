@@ -55,7 +55,7 @@ pub fn source(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	// Internal entry point for a utility that already authorized these bytes.
 	// Without the host input this is an invalid option, never a path read.
 	if let [opt, file] = args
-		&& opt.as_slice() == b"--omp-source-snapshot"
+		&& opt.as_slice() == b"--continuum-source-snapshot"
 		&& let Some(snapshot) = ctx.vp.source_snapshot.clone()
 	{
 		return source_text(ctx, file, file, snapshot.path.as_bytes(), &[], &snapshot.bytes);
@@ -87,7 +87,7 @@ pub fn source(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		if let Some(search) = search {
 			let cwd = ctx.vp.cwd.clone();
 			let found = candidates(&search, file, &cwd, ctx.k.engine.config().platform, &[]);
-			path = omp_continuum::try_each(found, |cand| -> Result<_, Need> {
+			path = continuum_kernel::try_each(found, |cand| -> Result<_, Need> {
 				if let ProbeResult::Stat(Some(st)) =
 					ctx.probe(Probe::Stat { path: cand.clone(), follow: true })?
 					&& st.kind == StatKind::File
@@ -179,7 +179,7 @@ fn source_text(
 pub fn zsh_source(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	// Even if the evaluation switched modes, the private option must
 	// never become a filename lookup.
-	if matches!(args, [opt, _] if opt.as_slice() == b"--omp-source-snapshot") {
+	if matches!(args, [opt, _] if opt.as_slice() == b"--continuum-source-snapshot") {
 		return source(ctx, args);
 	}
 	let Some((file, rest)) = args.split_first() else {
@@ -215,7 +215,7 @@ pub fn zsh_source(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		let search = ctx.scalar(b"PATH")?.unwrap_or_default();
 		let separator = crate::bash::vm::probe::path_separator(ctx.k.engine.config().platform);
 		let dirs = search.split(|&c| c == separator);
-		path = omp_continuum::try_each(dirs, |dir| -> Result<_, Need> {
+		path = continuum_kernel::try_each(dirs, |dir| -> Result<_, Need> {
 			let cand = if dir.is_empty() || dir == b"." {
 				absolute(&cwd, file)
 			} else {
@@ -563,7 +563,7 @@ pub fn wait(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut status = 0;
 	let zsh = ctx.vp.mode.dialect() == crate::bash::ids::Dialect::Zsh;
 	// `Break(None)` ends the arguments, `Break(Some(_))` returns at once.
-	let ended = omp_continuum::try_each(args, |a| -> Result<_, Need> {
+	let ended = continuum_kernel::try_each(args, |a| -> Result<_, Need> {
 		if zsh && !a.iter().all(u8::is_ascii_digit) {
 			// zsh `bin_fg`: any other word is a job spec; a bad one ends
 			// the arguments with status 127.

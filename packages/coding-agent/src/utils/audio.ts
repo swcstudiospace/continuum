@@ -8,8 +8,8 @@
  * WAV files transcode to MP3 via system ffmpeg.
  */
 import * as path from "node:path";
-import type { AudioContent } from "@oh-my-pi/pi-ai";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
+import type { AudioContent } from "@swcstudio/continuum-ai";
+import { TempDir } from "@swcstudio/continuum-utils/temp";
 import { audioMimeForPath, isNativeResponsesAudioMime } from "./audio-preview";
 import {
 	findMediaBinary,
@@ -22,7 +22,7 @@ import {
 	VideoError,
 	waitForMediaProcess,
 } from "./video";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const MP3_MIME = "audio/mpeg";
 

@@ -1,12 +1,12 @@
 import type {
 	ToolResultEvent as ExtensionToolResultEvent,
 	WriteToolResultEvent as ExtensionWriteToolResultEvent,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
 import type {
 	ToolResultEvent as HookToolResultEvent,
 	WriteToolResultEvent as HookWriteToolResultEvent,
-} from "@oh-my-pi/pi-coding-agent/extensibility/hooks/types";
-import type { WriteToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/write";
+} from "@swcstudio/continuum-coding-agent/extensibility/hooks/types";
+import type { WriteToolDetails } from "@swcstudio/continuum-coding-agent/tools/details/write";
 
 type Assert<T extends true> = T;
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : { left: A; right: B }) : { left: A; right: B };

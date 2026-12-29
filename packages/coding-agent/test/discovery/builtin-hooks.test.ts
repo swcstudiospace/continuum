@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type Hook, hookCapability } from "@oh-my-pi/pi-coding-agent/capability/hook";
-import { loadCapability } from "@oh-my-pi/pi-coding-agent/discovery";
+import { type Hook, hookCapability } from "@swcstudio/continuum-coding-agent/capability/hook";
+import { loadCapability } from "@swcstudio/continuum-coding-agent/discovery";
 import { SYMLINKS_USABLE } from "../helpers/symlink-support";
 import { useDiscoveryDirs, writeFile } from "../helpers/tcodingagen30-discovery-builtin";
 
@@ -11,8 +11,8 @@ const HOOK_SOURCE = `export default function(pi) {
 }`;
 
 describe("native hook discovery", () => {
-	const dirs = useDiscoveryDirs("omp-builtin-hooks-");
-	const hooksDir = () => path.join(dirs.project, ".omp", "hooks", "pre");
+	const dirs = useDiscoveryDirs("continuum-builtin-hooks-");
+	const hooksDir = () => path.join(dirs.project, ".continuum", "hooks", "pre");
 
 	async function discoveredHookPaths(): Promise<string[]> {
 		const result = await loadCapability<Hook>(hookCapability.id, { cwd: dirs.project, providers: ["native"] });

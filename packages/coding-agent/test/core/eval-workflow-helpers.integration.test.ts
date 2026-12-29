@@ -2,15 +2,15 @@
  * End-to-end exercise of the Python eval workflow helpers: log/phase status
  * events and local:// file helpers.
  *
- * Gated by `PI_PYTHON_INTEGRATION=1` so CI without a real Python interpreter
+ * Gated by `CONTINUUM_PYTHON_INTEGRATION=1` so CI without a real Python interpreter
  * (or sandboxes where subprocess spawning is restricted) does not fail.
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { disposeAllKernelSessions, executePythonWithKernel } from "@oh-my-pi/pi-coding-agent/eval/py/executor";
-import { PythonKernel } from "@oh-my-pi/pi-coding-agent/eval/py/kernel";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { disposeAllKernelSessions, executePythonWithKernel } from "@swcstudio/continuum-coding-agent/eval/py/executor";
+import { PythonKernel } from "@swcstudio/continuum-coding-agent/eval/py/kernel";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 /** Runs `lines` in a fresh kernel whose `local://` root is `<tmp>/local`; returns the result and that root. */
 async function runPython(tempDir: TempDir, lines: string[]) {
@@ -25,7 +25,7 @@ async function runPython(tempDir: TempDir, lines: string[]) {
 	}
 }
 
-describe.skipIf(Bun.env.PI_PYTHON_INTEGRATION !== "1")("python eval workflow helpers", () => {
+describe.skipIf(Bun.env.CONTINUUM_PYTHON_INTEGRATION !== "1")("python eval workflow helpers", () => {
 	afterEach(() => disposeAllKernelSessions());
 
 	it("log and phase emit status events", async () => {

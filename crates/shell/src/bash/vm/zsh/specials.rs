@@ -842,7 +842,7 @@ pub fn restore_locals(ex: &mut Expander<'_, '_>) -> X<()> {
 	let Some(z) = state::scope_zsh(ex.cx.store, ex.vp, top)? else {
 		return Ok(());
 	};
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(&z.specials),
 		|name| -> X<std::ops::ControlFlow<_>> {
 			let Some(Some(var)) = state::scope_var(ex.cx.store, ex.vp, top, name)? else {
@@ -989,7 +989,7 @@ pub fn get(ex: &mut Expander<'_, '_>, sp: Special) -> X<Option<PValue>> {
 			}
 			if let Some(top) = state::func_scope(&ex.k.root, ex.cx.store, ex.vp)?
 				&& let std::ops::ControlFlow::Break(value) =
-					omp_continuum::try_each((0..=top).rev(), |i| -> X<std::ops::ControlFlow<_>> {
+					continuum_kernel::try_each((0..=top).rev(), |i| -> X<std::ops::ControlFlow<_>> {
 						let Some(f) = state::scope_func(ex.cx.store, ex.vp, i)? else {
 							return Ok(std::ops::ControlFlow::Continue(()));
 						};

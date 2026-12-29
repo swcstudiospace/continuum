@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { clearCustomApis } from "@oh-my-pi/pi-ai/api-registry";
-import { createMockModel, registerMockApi } from "@oh-my-pi/pi-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { clearCustomApis } from "@swcstudio/continuum-ai/api-registry";
+import { createMockModel, registerMockApi } from "@swcstudio/continuum-ai/providers/mock";
 import {
 	__providerInFlightForTesting,
 	configureProviderMaxInFlightRequests,
 	configureProviderSlotBroker,
 	stream,
 	streamSimple,
-} from "@oh-my-pi/pi-ai/stream";
-import type { Context, Model, RawSseEvent } from "@oh-my-pi/pi-ai/types";
+} from "@swcstudio/continuum-ai/stream";
+import type { Context, Model, RawSseEvent } from "@swcstudio/continuum-ai/types";
 import { textEvents } from "./helpers/tai10-anthropic";
 import { testModel } from "./helpers/uai2";
 

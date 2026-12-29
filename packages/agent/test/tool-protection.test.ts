@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { Tokenizer } from "@oh-my-pi/pi-agent-core";
-import { DEFAULT_PRUNE_CONFIG, pruneToolOutputs } from "@oh-my-pi/pi-agent-core/compaction/pruning";
-import { AGGRESSIVE_SHAKE_CONFIG, collectShakeRegions } from "@oh-my-pi/pi-agent-core/compaction/shake";
-import type { TextContent } from "@oh-my-pi/pi-ai";
+import { Tokenizer } from "@swcstudio/continuum-agent-core";
+import { DEFAULT_PRUNE_CONFIG, pruneToolOutputs } from "@swcstudio/continuum-agent-core/compaction/pruning";
+import { AGGRESSIVE_SHAKE_CONFIG, collectShakeRegions } from "@swcstudio/continuum-agent-core/compaction/shake";
+import type { TextContent } from "@swcstudio/continuum-ai";
 import { createAssistantMessage } from "./helpers";
 import { messageEntry, toolResult } from "./helpers/uagent2";
 

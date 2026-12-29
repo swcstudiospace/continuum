@@ -1,4 +1,4 @@
-import { unsetEnv } from "@oh-my-pi/pi-utils/unset-env";
+import { unsetEnv } from "@swcstudio/continuum-utils/unset-env";
 
 /** Set by Tern on the command it runs to wake a hibernated pane's program. */
 const HIBERNATE_RESUME_ENV = "TERN_HIBERNATE_RESUME";

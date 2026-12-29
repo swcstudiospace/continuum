@@ -244,7 +244,7 @@ pub fn notice(k: &Kernel, vp: &mut Vproc, bytes: &[u8]) {
 /// refuse a notice's few dozen).
 fn write_all(fd: &FdRef, mut bytes: &[u8]) {
 	let mut cx = Context::from_waker(Waker::noop());
-	let _ = omp_continuum::unfold(|| {
+	let _ = continuum_kernel::unfold(|| {
 		if bytes.is_empty() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -338,7 +338,7 @@ fn acquire(k: &mut Kernel, cx: &mut Cx<'_>) -> bool {
 	let mut mine = orig;
 	let mut last = mine;
 	let mut tries = 0;
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		let Some(term) = cx.host.terminal() else {
 			return Some(std::ops::ControlFlow::Break(false));
 		};
@@ -821,7 +821,7 @@ pub fn suspend(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc, sig: Signal) -> 
 	// Frames above the base move to the job; the shell pops stand-ins with
 	// the same kind and saved fds, so it returns from them as usual.
 	let mut moved: Vec<Frame> = Vec::new();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if vp.frames.len() <= base + 1 {
 			return Some(());
 		}
@@ -1534,7 +1534,7 @@ impl Shell {
 
 	/// Whether vproc `v` is `ancestor` or below it.
 	fn below(&self, mut v: Vpid, ancestor: Vpid) -> bool {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if v == ancestor {
 				return Some(true);
 			}

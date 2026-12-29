@@ -1,14 +1,14 @@
 import { expect, it } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { convertMessages } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { convertMessages } from "@swcstudio/continuum-ai/providers/openai-completions";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import { convertToLlm, INTERRUPTED_THINKING_MESSAGE_TYPE } from "../../src/session/messages";
 import { buildBranchContext } from "../../src/session/session-context";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { BlobStore } from "../../src/session/blob-store";
 import { prepareEntryForPersistence, TRUNCATION_NOTICE } from "../../src/session/session-persistence";
 import { assistantMsg } from "../utilities";
-import type { ProgressiveShakeItem, ShakeRegion } from "@oh-my-pi/pi-agent-core/compaction";
+import type { ProgressiveShakeItem, ShakeRegion } from "@swcstudio/continuum-agent-core/compaction";
 import type { SessionEntry, SessionMessageEntry } from "../../src/session/session-entries";
 import { projectShakeBranch, SHAKE_DELTA_TYPE, shakePlanDelta, type ShakeDelta } from "../../src/session/shake-delta";
 

@@ -1,8 +1,8 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The composer: the prompt field and its state.
  *
- * One `col` node (role `omp.editor`, `omp.editor.bash|python|btw-ask` in
+ * One `col` node (role `continuum.editor`, `continuum.editor.bash|python|btw-ask` in
  * a draft mode, tone `pending` while a turn runs) holding the `focus` row
  * (the viewing header, while a subagent is viewed), the `line` row (mode
  * chip and the `editor` field), the `bar` row (status facts the app slots
@@ -39,7 +39,7 @@ import {
 	type UiNode,
 	effect,
 	untrack,
-} from "@oh-my-pi/pi-tui";
+} from "@swcstudio/continuum-tui";
 import {
 	type EditorTerm,
 	type EditorTermRange,
@@ -47,7 +47,7 @@ import {
 	lastWrapWidth,
 	layoutText,
 	rowOf,
-} from "@oh-my-pi/pi-tui/term/painters/editor";
+} from "@swcstudio/continuum-tui/term/painters/editor";
 import {
 	lineEnd,
 	lineStart,
@@ -55,10 +55,10 @@ import {
 	previousBoundary,
 	wordEndAfter,
 	wordStartBefore,
-} from "@oh-my-pi/pi-tui/term/widgets/editor";
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { formatNumber } from "@oh-my-pi/pi-utils";
-import { isSingleGrapheme } from "@oh-my-pi/pi-utils/graphemes";
+} from "@swcstudio/continuum-tui/term/widgets/editor";
+import type { Effort } from "@swcstudio/continuum-catalog/effort";
+import { formatNumber } from "@swcstudio/continuum-utils";
+import { isSingleGrapheme } from "@swcstudio/continuum-utils/graphemes";
 import {
 	flattenRichText,
 	isRichTextAtom,
@@ -71,8 +71,8 @@ import {
 	type TspPickerLevel,
 	type TspSpan,
 	type TspText,
-} from "@oh-my-pi/pi-wire";
-import type { AudioContent } from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-wire";
+import type { AudioContent } from "@swcstudio/continuum-ai";
 import {
 	type AtomSymbols,
 	compactAudioAtoms,
@@ -84,7 +84,7 @@ import {
 	typedRichTextRanges,
 	type ParseTypedRichTextOptions,
 } from "../../atoms";
-import { terminalIdentity } from "@oh-my-pi/pi-tui/driver/session";
+import { terminalIdentity } from "@swcstudio/continuum-tui/driver/session";
 import "../styles/composer";
 import { CHIP_BAND_ROWS } from "../styles/composer/chips";
 import type { UnifiedMentionSnapshot } from "../../autocomplete/mentions/engine";
@@ -124,8 +124,8 @@ import {
 	type PositionedAtom,
 	type PositionedAttachment,
 } from "./atom-doc";
-import { untilAborted } from "@oh-my-pi/pi-utils/abortable";
-import * as logger from "@oh-my-pi/pi-utils/logger";
+import { untilAborted } from "@swcstudio/continuum-utils/abortable";
+import * as logger from "@swcstudio/continuum-utils/logger";
 import {
 	type AutocompleteProvider,
 	type AutocompleteResult,
@@ -141,7 +141,7 @@ import { holdText, SpaceHoldGesture, type SpaceHoldHandler } from "../../config/
 import { MAIN_AGENT_ID } from "../../registry/agent-hub-types";
 import type { CompactionMethod, PendingIdleCompactionReason } from "../../session/compaction/types";
 import { actionKbd, actionKey, formatTooltipKey } from "../keys/hints";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Action prefix of the viewing header's links: `focus:<agent id>` views that agent, the main
@@ -171,19 +171,19 @@ export interface ComposerState {
 	 * The draft's mode: code for a shell (`!` bash, `$` python) or a `/btw` side question (`?`).
 	 * Natively a chip stands in for the sigil (hidden: the caret stays after it, ⌫ there deletes it
 	 * whole) and the composer's role names the mode
-	 * (`omp.editor.<kind>`; btw's is `omp.editor.btw-ask`).
+	 * (`continuum.editor.<kind>`; btw's is `continuum.editor.btw-ask`).
 	 */
 	readonly shell?: { readonly kind: "bash" | "python" | "btw"; readonly excluded?: boolean };
-	/** Drafts go to the `/btw` note the user clicked, as its follow-ups: role `omp.editor.btw`, a `btw` chip that leads back to the chat. */
+	/** Drafts go to the `/btw` note the user clicked, as its follow-ups: role `continuum.editor.btw`, a `btw` chip that leads back to the chat. */
 	readonly btw?: boolean;
 	/** Drafts go to this `/tan` tangent, whose card the user clicked: a `tan <id>` chip that leads back to Main. */
 	readonly tangent?: string;
 	/**
 	 * The viewed subagent's lineage, outermost first and the viewed agent last; undefined on the main
-	 * session. Natively the viewing header (`omp.composer.focus`) names it over the draft.
+	 * session. Natively the viewing header (`continuum.composer.focus`) names it over the draft.
 	 */
 	readonly viewing?: readonly string[];
-	/** Sending the draft skips the ask waiting above the composer: natively Send reads Skip & send (`omp.composer.skip`). */
+	/** Sending the draft skips the ask waiting above the composer: natively Send reads Skip & send (`continuum.composer.skip`). */
 	readonly skipsAsk?: boolean;
 	/**
 	 * Compaction queued for the next user turn: the context line marks it ({@link Composer.pendingCompaction}).
@@ -1511,7 +1511,7 @@ export class Composer {
 	/** Who a leading agent mention addresses (the app's fleet); unset: drafts address nobody. */
 	readonly #addressee = signal<((id: string) => Addressee | undefined) | undefined>(undefined);
 
-	/** Who the composer sends this draft to (`omp.composer.to`), with activity for a single recipient. */
+	/** Who the composer sends this draft to (`continuum.composer.to`), with activity for a single recipient. */
 	readonly address: Accessor<(DraftAddress & Addressee) | undefined> = computed(() => {
 		const { text, atoms } = this.#document();
 		const address = draftAddress(text, atoms);
@@ -3290,7 +3290,7 @@ export class Composer {
 				return (
 					<row
 						key="mode"
-						role="omp.composer.mode"
+						role="continuum.composer.mode"
 						tone="accent"
 						align="center"
 						gap="xs"
@@ -3307,7 +3307,7 @@ export class Composer {
 				return (
 					<row
 						key="mode"
-						role="omp.composer.mode"
+						role="continuum.composer.mode"
 						tone="accent"
 						align="center"
 						gap="xs"
@@ -3322,15 +3322,15 @@ export class Composer {
 			if (!s) return null;
 			const title = s.excluded ? `${SHELL_TITLES[s.kind]} · not sent to the model` : SHELL_TITLES[s.kind];
 			return (
-				<row key="mode" role="omp.composer.mode" align="center" gap="xs" title={title}>
+				<row key="mode" role="continuum.composer.mode" align="center" gap="xs" title={title}>
 					{s.excluded && <icon key="excluded" name="eye-off" title="Not sent to the model" />}
 					<icon key="icon" name={SHELL_ICONS[s.kind]} />
 				</row>
 			);
 		};
 		// The viewing header while a subagent is focused: an eye, the agent's ancestors as links
-		// (`omp.composer.crumb`), the agent itself (`omp.composer.agent`), then the way back to the
-		// main session (`omp.composer.exit`, the interrupt key's keycap: Esc on an empty draft). Tern's
+		// (`continuum.composer.crumb`), the agent itself (`continuum.composer.agent`), then the way back to the
+		// main session (`continuum.composer.exit`, the interrupt key's keycap: Esc on an empty draft). Tern's
 		// tray reads it: the named agent's card is marked as viewed, and its MAIN bar runs the exit's click.
 		const viewingHeader = (): JSXNode => {
 			const viewing = this.#state().viewing;
@@ -3340,7 +3340,7 @@ export class Composer {
 			return (
 				<row
 					key="focus"
-					role="omp.composer.focus"
+					role="continuum.composer.focus"
 					align="center"
 					gap="xs"
 					title={`Viewing subagent ${agent}: what you send goes to it`}
@@ -3350,17 +3350,17 @@ export class Composer {
 					{viewing.slice(0, -1).map(id => (
 						<text
 							key={`crumb:${id}`}
-							role="omp.composer.crumb"
+							role="continuum.composer.crumb"
 							text={id}
 							wrap="none"
 							title={`View ${id}`}
 							actions={{ click: `${FOCUS_ACTION}${id}` }}
 						/>
 					))}
-					<text key="agent" role="omp.composer.agent" text={agent} wrap="none" />
+					<text key="agent" role="continuum.composer.agent" text={agent} wrap="none" />
 					<row
 						key="exit"
-						role="omp.composer.exit"
+						role="continuum.composer.exit"
 						align="center"
 						gap="xs"
 						title={`Back to the main session  ${back}`}
@@ -3373,7 +3373,7 @@ export class Composer {
 			);
 		};
 		// The addressee of a draft that starts with an agent's mention: sending goes to it, the
-		// viewed session stays (`omp.composer.to`; Esc or its clear button drops the address).
+		// viewed session stays (`continuum.composer.to`; Esc or its clear button drops the address).
 		const addressPart = (): JSXNode => {
 			const to = this.address();
 			if (!to) return null;
@@ -3383,16 +3383,16 @@ export class Composer {
 			return (
 				<row
 					key="to"
-					role="omp.composer.to"
+					role="continuum.composer.to"
 					propRef={recipient}
 					status={to.status}
 					align="center"
 					gap="xs"
 					title={`Sending to ${name} without leaving this view  ·  ${back} clears it`}
 				>
-					<text key="name" role="omp.composer.to.name" text={name} wrap="none" />
+					<text key="name" role="continuum.composer.to.name" text={name} wrap="none" />
 					{to.doing !== "" && (
-						<text key="doing" role="omp.composer.to.doing" text={to.doing} wrap="none" truncate="end" />
+						<text key="doing" role="continuum.composer.to.doing" text={to.doing} wrap="none" truncate="end" />
 					)}
 					<button
 						key="clear"
@@ -3411,7 +3411,7 @@ export class Composer {
 				<text
 					key="skip"
 					actions={{ click: "submit" }}
-					role="omp.composer.skip"
+					role="continuum.composer.skip"
 					text="Skip & send"
 					title="Send this message instead of answering the questions  ⏎"
 					tone="warning"
@@ -3420,7 +3420,7 @@ export class Composer {
 				<text
 					key="stop"
 					actions={{ click: "interrupt" }}
-					role="omp.composer.stop"
+					role="continuum.composer.stop"
 					text="Stop"
 					// Esc leaves a viewed subagent instead of stopping it: there the title names the agent, not the key.
 					title={this.#state().viewing ? `Stop ${this.#state().viewing?.at(-1)}` : "Stop  esc"}
@@ -3431,7 +3431,7 @@ export class Composer {
 					key="send"
 					actions={this.#options.dictating?.() ? undefined : { click: "submit" }}
 					keys={["enter"]}
-					role="omp.composer.send"
+					role="continuum.composer.send"
 					tone={this.#options.dictating?.() ? "muted" : undefined}
 					title={this.#options.dictating?.() ? "Finish dictation before sending" : "Send  ⏎"}
 				/>
@@ -3502,7 +3502,7 @@ export class Composer {
 				return (
 					<picker
 						key="complete"
-						role="omp.mention-picker"
+						role="continuum.mention-picker"
 						modal={false}
 						size="md"
 						density="snug"
@@ -3643,8 +3643,8 @@ export class Composer {
 				key="composer"
 				role={() => {
 					const kind = shell()?.kind;
-					if (kind) return `omp.editor.${kind === "btw" ? "btw-ask" : kind}`;
-					return this.#state().btw ? "omp.editor.btw" : "omp.editor";
+					if (kind) return `continuum.editor.${kind === "btw" ? "btw-ask" : kind}`;
+					return this.#state().btw ? "continuum.editor.btw" : "continuum.editor";
 				}}
 				tone={() => (this.#state().running ? "pending" : undefined)}
 				folded={() => (this.#faint() || this.#options.held?.() ? true : undefined)}
@@ -3663,13 +3663,13 @@ export class Composer {
 				{viewingHeader}
 				{addressPart}
 				{() => this.#slots().chips}
-				<row key="line" role="omp.composer.line" align="start" gap="sm">
+				<row key="line" role="continuum.composer.line" align="start" gap="sm">
 					{modeChip}
 					{field}
 				</row>
 				<row
 					key="bar"
-					role="omp.composer.bar"
+					role="continuum.composer.bar"
 					align="center"
 					gap="sm"
 					hostChips={() => this.#slots().hostChips?.()}

@@ -7,7 +7,7 @@
 import { describe, expect, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { PluginManager } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/manager";
+import { PluginManager } from "@swcstudio/continuum-coding-agent/extensibility/plugins/manager";
 import type { Subprocess } from "bun";
 import {
 	mockSpawn,
@@ -195,7 +195,7 @@ describe("PluginManager.install with git sources", () => {
 	// Runs the real CLI because Bun.spawn resolves bare names against the
 	// PATH the process started with, so only a fresh process sees a bun-less PATH.
 	test.skipIf(process.platform === "win32")(
-		"`omp install`/`uninstall` work without a bun executable on PATH (#15480)",
+		"`continuum install`/`uninstall` work without a bun executable on PATH (#15480)",
 		async () => {
 			const remote = await serveLocalGitPackage(env.root);
 			// The standalone binary targets machines without Bun: PATH offers only git (for the clone).
@@ -206,11 +206,11 @@ describe("PluginManager.install with git sources", () => {
 			await fs.mkdir(gitOnlyBin, { recursive: true });
 			await fs.mkdir(home, { recursive: true });
 			await fs.symlink(git, path.join(gitOnlyBin, "git"));
-			const omp = async (...args: string[]) => {
+			const continuum = async (...args: string[]) => {
 				const proc = Bun.spawn([process.execPath, cliEntry, ...args], {
 					cwd: home,
 					// Test runtime: keeps the child off the OS keychain.
-					env: { HOME: home, PATH: gitOnlyBin, NO_COLOR: "1", PI_TEST_RUNTIME: "1" },
+					env: { HOME: home, PATH: gitOnlyBin, NO_COLOR: "1", CONTINUUM_TEST_RUNTIME: "1" },
 					stdin: "ignore",
 					stdout: "pipe",
 					stderr: "pipe",
@@ -222,17 +222,17 @@ describe("PluginManager.install with git sources", () => {
 				]);
 				expect({ exitCode, output: stdout + stderr }).toMatchObject({ exitCode: 0 });
 			};
-			const installed = Bun.file(path.join(home, ".omp/plugins/node_modules/@test/pi-package/package.json"));
+			const installed = Bun.file(path.join(home, ".continuum/plugins/node_modules/@test/pi-package/package.json"));
 			try {
-				await omp("install", remote.spec);
+				await continuum("install", remote.spec);
 				expect((await installed.json()).version).toBe("1.0.0");
 
 				// Re-install of an existing git plugin goes through `bun pm cache` + `bun update`.
 				await remote.publish("2.0.0");
-				await omp("install", remote.spec);
+				await continuum("install", remote.spec);
 				expect((await installed.json()).version).toBe("2.0.0");
 
-				await omp("plugin", "uninstall", "@test/pi-package");
+				await continuum("plugin", "uninstall", "@test/pi-package");
 				expect(await installed.exists()).toBe(false);
 			} finally {
 				await remote.stop();
@@ -280,7 +280,7 @@ describe("PluginManager.install with git sources", () => {
 		mockSpawn(env, async cmd => {
 			if (cmd[1] !== "install") return;
 			await fs.rm(linkPath, { recursive: true, force: true });
-			await writePackage(env, "ida-mcp", { version: "2.0.0", omp: { extensions: ["./missing.ts"] } });
+			await writePackage(env, "ida-mcp", { version: "2.0.0", continuum: { extensions: ["./missing.ts"] } });
 		});
 
 		await expect(new PluginManager(env.root).upgrade("ida-mcp")).rejects.toThrow(/extension validation failed/);

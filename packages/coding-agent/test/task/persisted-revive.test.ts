@@ -1,60 +1,64 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { Agent, type AgentTool } from "@oh-my-pi/pi-agent-core";
-import { resolveThresholdTokens, shouldCompact } from "@oh-my-pi/pi-agent-core/compaction";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { createMockModel, type MockResponse, type MockResponseSource } from "@oh-my-pi/pi-ai/providers/mock";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { cfgAdvisorEnabled } from "@oh-my-pi/pi-coding-agent/advisor/settings";
-import type { EffectiveExtensionRoots } from "@oh-my-pi/pi-coding-agent/capability/types";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { parseModelPattern } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import type { PreparedExtension } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { IrcBus } from "@oh-my-pi/pi-coding-agent/irc/bus";
-import type { IrcMessage } from "@oh-my-pi/pi-coding-agent/irc/irc-types";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import { RpcSubagentRegistry } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-subagents";
-import type { RpcSubagentFrame } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-types";
+import { type } from "@swcstudio/continuum-schema";
+import { Agent, type AgentTool } from "@swcstudio/continuum-agent-core";
+import { resolveThresholdTokens, shouldCompact } from "@swcstudio/continuum-agent-core/compaction";
+import type { Model } from "@swcstudio/continuum-ai";
+import { createMockModel, type MockResponse, type MockResponseSource } from "@swcstudio/continuum-ai/providers/mock";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { cfgAdvisorEnabled } from "@swcstudio/continuum-coding-agent/advisor/settings";
+import type { EffectiveExtensionRoots } from "@swcstudio/continuum-coding-agent/capability/types";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { parseModelPattern } from "@swcstudio/continuum-coding-agent/config/model-resolver";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import type { PreparedExtension } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { IrcBus } from "@swcstudio/continuum-coding-agent/irc/bus";
+import type { IrcMessage } from "@swcstudio/continuum-coding-agent/irc/irc-types";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import { RpcSubagentRegistry } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-subagents";
+import type { RpcSubagentFrame } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-types";
 import {
 	AgentLifecycleManager,
 	type PersistedSubagentReviverFactory,
-} from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { type AgentRef, AgentRegistry, type RegisterInput } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { registerPersistedSubagents } from "@oh-my-pi/pi-coding-agent/registry/persisted-agents";
-import type { CreateAgentSessionOptions, CreateAgentSessionResult } from "@oh-my-pi/pi-coding-agent/sdk";
-import * as sdkModule from "@oh-my-pi/pi-coding-agent/sdk";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { cfgCompaction } from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import { type CustomMessage, convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { ModelMentionRegistry } from "@oh-my-pi/pi-coding-agent/session/model-mentions";
+} from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import {
+	type AgentRef,
+	AgentRegistry,
+	type RegisterInput,
+} from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { registerPersistedSubagents } from "@swcstudio/continuum-coding-agent/registry/persisted-agents";
+import type { CreateAgentSessionOptions, CreateAgentSessionResult } from "@swcstudio/continuum-coding-agent/sdk";
+import * as sdkModule from "@swcstudio/continuum-coding-agent/sdk";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { cfgCompaction } from "@swcstudio/continuum-coding-agent/session/context-settings";
+import { type CustomMessage, convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { ModelMentionRegistry } from "@swcstudio/continuum-coding-agent/session/model-mentions";
 import {
 	findRetryFallbackCandidates,
 	getRetryFallbackChains,
 	type RetryFallbackResolutionContext,
 	resolveRetryFallbackChainKey,
-} from "@oh-my-pi/pi-coding-agent/session/retry-fallback-chains";
-import type { SessionEntryBase, SessionInitEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { FileSessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import { spotlightAllowed } from "@oh-my-pi/pi-coding-agent/spotlight/access";
-import * as discoveryModule from "@oh-my-pi/pi-coding-agent/task/discovery";
-import * as executorModule from "@oh-my-pi/pi-coding-agent/task/executor";
-import { buildWakeRelayBody } from "@oh-my-pi/pi-coding-agent/task/executor";
-import { PerCallModelError, PerCallModelUnavailableError } from "@oh-my-pi/pi-coding-agent/task/model-approval";
-import { createPersistedSubagentReviverFactory } from "@oh-my-pi/pi-coding-agent/task/persisted-revive";
-import { cfgTaskMaxEffort } from "@oh-my-pi/pi-coding-agent/task/settings";
-import type { SingleResult } from "@oh-my-pi/pi-coding-agent/task/task-details";
-import type { AgentDefinition } from "@oh-my-pi/pi-coding-agent/task/types";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import type { ConfiguredThinkingLevel } from "@oh-my-pi/pi-coding-agent/utils/render-utils";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/retry-fallback-chains";
+import type { SessionEntryBase, SessionInitEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { FileSessionStorage } from "@swcstudio/continuum-coding-agent/session/session-storage";
+import { spotlightAllowed } from "@swcstudio/continuum-coding-agent/spotlight/access";
+import * as discoveryModule from "@swcstudio/continuum-coding-agent/task/discovery";
+import * as executorModule from "@swcstudio/continuum-coding-agent/task/executor";
+import { buildWakeRelayBody } from "@swcstudio/continuum-coding-agent/task/executor";
+import { PerCallModelError, PerCallModelUnavailableError } from "@swcstudio/continuum-coding-agent/task/model-approval";
+import { createPersistedSubagentReviverFactory } from "@swcstudio/continuum-coding-agent/task/persisted-revive";
+import { cfgTaskMaxEffort } from "@swcstudio/continuum-coding-agent/task/settings";
+import type { SingleResult } from "@swcstudio/continuum-coding-agent/task/task-details";
+import type { AgentDefinition } from "@swcstudio/continuum-coding-agent/task/types";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import type { ConfiguredThinkingLevel } from "@swcstudio/continuum-coding-agent/utils/render-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createAssistantMessage } from "../helpers/agent-session-setup";
 import { localSession } from "../helpers/local-session";
 import { createSessionDefaults } from "../helpers/session-defaults";
@@ -957,7 +961,7 @@ describe("persisted subagent revival", () => {
 		const cwd = makeTempDir();
 		for (const name of ["revive-alpha", "revive-beta", "revive-gamma"]) {
 			await Bun.write(
-				path.join(cwd, ".omp", "skills", name, "SKILL.md"),
+				path.join(cwd, ".continuum", "skills", name, "SKILL.md"),
 				`---\nname: ${name}\ndescription: ${name} skill\n---\n${name} body\n`,
 			);
 		}

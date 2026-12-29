@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
-import { ptree, TempDir } from "@oh-my-pi/pi-utils";
+import { ptree, TempDir } from "@swcstudio/continuum-utils";
 import {
 	buildRemoteCommand,
 	closeConnection,
@@ -48,7 +48,7 @@ async function callsFor(destination: string): Promise<string[]> {
 }
 
 beforeAll(async () => {
-	binDir = TempDir.createSync("omp-ssh-control-path-");
+	binDir = TempDir.createSync("continuum-ssh-control-path-");
 	fakeSsh = binDir.join("ssh");
 	logPath = binDir.join("calls.log");
 	userMaster = binDir.join("user-master");
@@ -77,7 +77,7 @@ describe.skipIf(process.platform === "win32")("ssh_config ControlPath (#15974)",
 	it.each(["cfg-host", "idle-host"])(
 		"honors a user's configured socket without starting or stopping its master (%s)",
 		async destination => {
-			const host = { name: `omp-test-15974-${destination}`, host: destination };
+			const host = { name: `continuum-test-15974-${destination}`, host: destination };
 			await ensureConnection(host);
 			if (destination === "idle-host") await Bun.write(userMaster, "");
 			const args = await buildRemoteCommand(host, "true");
@@ -92,7 +92,7 @@ describe.skipIf(process.platform === "win32")("ssh_config ControlPath (#15974)",
 	);
 
 	it("never starts, checks, or stops a master when multiplexing is off (#17532)", async () => {
-		const host = { name: "omp-test-17532", host: "iso-host", multiplexing: false };
+		const host = { name: "continuum-test-17532", host: "iso-host", multiplexing: false };
 		await ensureConnection(host);
 		const args = await buildRemoteCommand(host, "true");
 		await closeConnection(host.name);
@@ -103,7 +103,7 @@ describe.skipIf(process.platform === "win32")("ssh_config ControlPath (#15974)",
 		expect(args.some(arg => arg.startsWith("Control"))).toBe(false);
 	});
 
-	it("keeps omp's socket when ssh_config sets no ControlPath or `none`", async () => {
+	it("keeps continuum's socket when ssh_config sets no ControlPath or `none`", async () => {
 		for (const name of ["plain-host", "none-host"]) {
 			const args = await buildRemoteCommand({ name, host: name }, "true", { platform: "linux" });
 			expect(args).toContain(`ControlPath=${getControlPathTemplate()}`);

@@ -1,5 +1,5 @@
 import type { Database, SQLQueryBindings } from "bun:sqlite";
-import { logger, withLoopPhase } from "@oh-my-pi/pi-utils";
+import { logger, withLoopPhase } from "@swcstudio/continuum-utils";
 import { transaction } from "../../db";
 import { toUtcIso } from "../../util/datetime";
 import { generateId } from "../../util/ids";
@@ -31,7 +31,7 @@ import type {
 	TrustTier,
 	Veracity,
 } from "./types";
-import { BREAK, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 type Row = Record<string, unknown>;
 type EventPayload = Omit<BeamEvent, "type" | "sessionId" | "timestamp">;

@@ -2,13 +2,13 @@
  * The panel transcript: right-aligned user cards with tab chips, full-width replies, Claude-style step groups,
  * the working row, compaction progress and jump-to-latest. Laid out for a narrow column at every width.
  */
-import { Markdown, StreamingMarkdown } from "@oh-my-pi/collab-web/src/components/transcript/Markdown";
-import { ThinkingBlock } from "@oh-my-pi/collab-web/src/components/transcript/ThinkingBlock";
-import type { Notice } from "@oh-my-pi/collab-web/src/lib/client";
-import { messageText } from "@oh-my-pi/collab-web/src/lib/format";
-import { ToolView } from "@oh-my-pi/collab-web/src/tool-render";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
-import type { ImageContent, SessionEntry } from "@oh-my-pi/pi-wire";
+import { Markdown, StreamingMarkdown } from "@swcstudio/continuum-collab-web/src/components/transcript/Markdown";
+import { ThinkingBlock } from "@swcstudio/continuum-collab-web/src/components/transcript/ThinkingBlock";
+import type { Notice } from "@swcstudio/continuum-collab-web/src/lib/client";
+import { messageText } from "@swcstudio/continuum-collab-web/src/lib/format";
+import { ToolView } from "@swcstudio/continuum-collab-web/src/tool-render";
+import { each } from "@swcstudio/continuum-kernel/unfold";
+import type { ImageContent, SessionEntry } from "@swcstudio/continuum-wire";
 import { compactionLabel } from "../../../coding-agent/src/session/compaction/labels";
 import { portableCompactionSymbols } from "../../../coding-agent/src/session/compaction/portable-symbols";
 import {
@@ -295,7 +295,7 @@ const Reply = memo(function Reply(props: {
 		}
 		const link = event.target.closest<HTMLAnchorElement>("a[href]");
 		if (link !== null) {
-			// Links open beside the page omp is working in, never over it and never stealing focus.
+			// Links open beside the page continuum is working in, never over it and never stealing focus.
 			event.preventDefault();
 			void chrome.tabs.create({ url: link.href, active: false });
 		}
@@ -742,7 +742,7 @@ export function Transcript(props: TranscriptProps): ReactNode {
 	);
 }
 
-/** Every screenshot of the latest turn with what omp did on it, for GIF export. */
+/** Every screenshot of the latest turn with what continuum did on it, for GIF export. */
 export function latestRunShots(items: readonly TimelineItem[]): { image: ImageContent; step: Step }[] {
 	const from = items.findLastIndex(item => item.kind === "user") + 1;
 	const shots: { image: ImageContent; step: Step }[] = [];

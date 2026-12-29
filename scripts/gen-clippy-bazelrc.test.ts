@@ -13,7 +13,7 @@ import { $ } from "bun";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const repoRoot = path.join(import.meta.dir, "..");
 const script = path.join(import.meta.dir, "gen-clippy-bazelrc.ts");
@@ -37,7 +37,7 @@ test("check reports every opted-in crate, including ones the strict query omits"
 });
 
 test("coverage ignores stray files and requires a real top-level lint_config attribute", async () => {
-	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-clippy-coverage-"));
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-clippy-coverage-"));
 	try {
 		await writeCrate(
 			root,
@@ -91,7 +91,7 @@ test("coverage ignores stray files and requires a real top-level lint_config att
 });
 
 test("coverage flags opted-in binaries not scheduled by ci.yml and passes once scheduled", async () => {
-	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-clippy-ci-schedule-"));
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-clippy-ci-schedule-"));
 	try {
 		const ciYamlPath = path.join(root, ".github", "workflows", "ci.yml");
 		const repoCiYaml = await Bun.file(path.join(repoRoot, ".github", "workflows", "ci.yml")).text();

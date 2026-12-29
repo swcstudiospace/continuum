@@ -73,7 +73,7 @@ impl Worker {
 			vec![]
 		};
 		let system_audio = cfg!(any(target_os = "macos", target_os = "windows", target_os = "linux"))
-			&& !omp_voice::loopback::backend_status().starts_with("Unsupported");
+			&& !continuum_voice::loopback::backend_status().starts_with("Unsupported");
 		#[cfg(target_os = "macos")]
 		let system_audio = system_audio && super::system_audio::macos_unavailable().is_none();
 		Ok(DesktopFeatureCapabilities {

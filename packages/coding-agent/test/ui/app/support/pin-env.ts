@@ -35,14 +35,14 @@ const SCRUB = [
 	"SSH_CLIENT",
 	"NO_COLOR",
 	"FORCE_COLOR",
-	"PI_FORCE_HYPERLINKS",
-	"PI_NOTIFICATIONS",
+	"CONTINUUM_FORCE_HYPERLINKS",
+	"CONTINUUM_NOTIFICATIONS",
 ];
 for (const key of SCRUB) delete process.env[key];
 process.env.TERM = "xterm-256color";
 process.env.COLORTERM = "truecolor";
-process.env.PI_FORCE_IMAGE_PROTOCOL = "off";
-process.env.PI_NO_HYPERLINKS = "1";
+process.env.CONTINUUM_FORCE_IMAGE_PROTOCOL = "off";
+process.env.CONTINUUM_NO_HYPERLINKS = "1";
 process.env.TZ = "UTC";
 // Text attributes: chalk decides its color level from FORCE_COLOR before anything else. Without it a
 // non-TTY capture drops bold/italic/underline/strike/inverse/dim, unlike a real terminal.

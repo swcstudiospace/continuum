@@ -10,7 +10,7 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { $which } from "@oh-my-pi/pi-utils";
+import { $which } from "@swcstudio/continuum-utils";
 import type { Env } from "./mux/detect";
 import type { TerminalNotification } from "./notify";
 
@@ -41,10 +41,10 @@ export function hasLinuxDesktopSession(
 
 /**
  * Whether a bell-only notification should also go out as a D-Bus toast: a
- * Linux desktop session is reachable and `PI_NO_DESKTOP_NOTIFY=1` is not set.
+ * Linux desktop session is reachable and `CONTINUUM_NO_DESKTOP_NOTIFY=1` is not set.
  */
 export function shouldDeliverDesktopNotification(env: Env, platform: NodeJS.Platform = process.platform): boolean {
-	return env.PI_NO_DESKTOP_NOTIFY !== "1" && hasLinuxDesktopSession(platform, env);
+	return env.CONTINUUM_NO_DESKTOP_NOTIFY !== "1" && hasLinuxDesktopSession(platform, env);
 }
 
 let cachedNotifier: DesktopNotifier | null | undefined;

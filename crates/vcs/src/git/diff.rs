@@ -598,7 +598,7 @@ fn pair_gitlink_renames(changes: &mut Vec<FileChange>) {
 		mode.is_some_and(|mode| mode.kind() == gix::objs::tree::EntryKind::Commit)
 	};
 	let mut index = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if index >= changes.len() {
 			return Some(());
 		}
@@ -869,7 +869,7 @@ fn parse_numstat_count(raw: &str) -> Option<u32> {
 fn parse_numstat_z(stdout: &str) -> Vec<NumstatEntry> {
 	let mut entries = Vec::new();
 	let mut parts = stdout.split('\0');
-	omp_continuum::unfold(|| match parts.next() {
+	continuum_kernel::unfold(|| match parts.next() {
 		Some(record) => {
 			if record.is_empty() {
 				return None;
@@ -921,7 +921,7 @@ fn render_changes(
 		.map_err(|err| Error::backend("git diff", err))?;
 	let mut out = Vec::with_capacity(changes.len());
 	let mut total = 0usize;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(changes),
 		|change| -> Result<std::ops::ControlFlow<_>> {
 			if let Some(input_limit) = max_input_bytes {
@@ -1280,7 +1280,7 @@ impl<'a> FunctionContext<'a> {
 		if wanted < self.lines {
 			*self = Self::default();
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.lines < wanted && self.offset <= data.len()) {
 				return Some(());
 			}
@@ -1446,8 +1446,9 @@ fn append_binary_block(
 	budget: Option<RenderBudget>,
 ) -> Result<()> {
 	let _ = writeln!(out, "{kind} {size}");
-	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::try_each(compressed.chunks(52), |line| -> Result<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
+		compressed.chunks(52),
+		|line| -> Result<std::ops::ControlFlow<_>> {
 			let len = line.len();
 			out.push(if len <= 26 {
 				char::from(b'A' + u8::try_from(len - 1).unwrap_or(0))
@@ -1484,7 +1485,8 @@ fn append_binary_block(
 				})));
 			}
 			Ok(std::ops::ControlFlow::Continue(()))
-		})? {
+		},
+	)? {
 		return value;
 	}
 	out.push('\n');
@@ -1506,7 +1508,7 @@ fn git_delta(source: &[u8], target: &[u8], max_size: usize) -> Option<Vec<u8>> {
 		return None;
 	}
 	let mut bits = 4_u32;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if (1_usize << bits) >= entry_count / 4 {
 			return Some(());
 		}
@@ -1557,7 +1559,7 @@ fn git_delta(source: &[u8], target: &[u8], max_size: usize) -> Option<Vec<u8>> {
 	let mut match_offset = 0_usize;
 	let mut match_size = 0_usize;
 
-	omp_continuum::try_unfold(|| {
+	continuum_kernel::try_unfold(|| {
 		if position >= target.len() {
 			return Some(std::ops::ControlFlow::Break(()));
 		}
@@ -1573,7 +1575,7 @@ fn git_delta(source: &[u8], target: &[u8], max_size: usize) -> Option<Vec<u8>> {
 					return std::ops::ControlFlow::Break(());
 				}
 				let mut length = 0;
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(length < available
 						&& source[entry.offset + length] == target[position + length])
 					{
@@ -1608,7 +1610,7 @@ fn git_delta(source: &[u8], target: &[u8], max_size: usize) -> Option<Vec<u8>> {
 			match_size = 0;
 		} else {
 			if insert_count != 0 {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(match_offset != 0
 						&& position != 0
 						&& source[match_offset - 1] == target[position - 1])
@@ -1706,14 +1708,14 @@ fn cull_delta_bucket(bucket: &mut Vec<DeltaEntry>) {
 	let mut kept = Vec::with_capacity(64);
 	let mut accumulator = 0_isize;
 	let mut index = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(index < original_len && kept.len() < 64) {
 			return Some(());
 		}
 		accumulator += (original_len - 64) as isize;
 		kept.push(bucket[index]);
 		index += 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(accumulator > 0 && index < original_len) {
 				return Some(());
 			}
@@ -1727,7 +1729,7 @@ fn cull_delta_bucket(bucket: &mut Vec<DeltaEntry>) {
 }
 
 fn push_delta_varint(out: &mut Vec<u8>, mut value: usize) {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if value < 0x80 {
 			return Some(());
 		}

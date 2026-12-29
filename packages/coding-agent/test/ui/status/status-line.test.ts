@@ -4,11 +4,11 @@
  * composer placements, extension statuses and live modes.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { createRoot, setNativeRenderingForTest, signal } from "@oh-my-pi/pi-tui";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { SymbolPreset } from "@oh-my-pi/pi-tui/theme/schema";
+import { createRoot, setNativeRenderingForTest, signal } from "@swcstudio/continuum-tui";
+import { paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { SymbolPreset } from "@swcstudio/continuum-tui/theme/schema";
 import { getSegmentGalleryEntries } from "../../../src/cli/gallery-fixtures/segments";
 import type { StatusLineSegmentId } from "../../../src/config/status-line-schema";
 import type { StatusFacts } from "../../../src/ui/status/facts";
@@ -52,7 +52,7 @@ describe("status segment gallery", () => {
 
 	test("shows the selected child repository beside the workspace path", async () => {
 		const { symbols } = loadThemeSync("dark", { symbolPreset: "nerd" });
-		expect(await rows("path", 0, "nerd")).toEqual([`${symbols.icon("folder")} /workspace/oh-my-pi ↳ oh-my-pi`]);
+		expect(await rows("path", 0, "nerd")).toEqual([`${symbols.icon("folder")} /workspace/continuum ↳ continuum`]);
 	});
 
 	test("shows extension statuses only in the isolated segment", async () => {
@@ -168,7 +168,7 @@ test("a queued compaction marks its target on the context gauge, dotting the sha
 test("the draft's mode takes the brand's place, or leads a bar without one; natively the brand stays", () => {
 	const env = staticEnvironment(loadThemeSync("dark", { symbolPreset: "unicode" }));
 	const { symbols } = env.theme();
-	const brand = symbols.icon("omp");
+	const brand = symbols.icon("continuum");
 	const facts: StatusFacts = { ...corpusStatusFacts(), draft: { kind: "btw" } };
 	const keys = (leftSegments: StatusLineSegmentId[]) =>
 		statusSegs({ preset: "custom", leftSegments, rightSegments: [] }, facts).map(seg => seg.key);
@@ -238,7 +238,7 @@ test("the brand hides the profile when its segment opts out", () => {
 				placement: () => ({ bar: "full", gap: false, autocomplete: false }),
 			});
 			const bar = preview(undefined);
-			const brand = env.theme().symbols.icon("omp");
+			const brand = env.theme().symbols.icon("continuum");
 			expect(paintNode(env, bar, 40).rows.map(row => Bun.stripANSI(row).trim())).toEqual([`${brand}-work`]);
 			settings.set({ ...base, segmentOptions: { pi: { showProfile: false } } });
 			expect(paintNode(env, bar, 40).rows.map(row => Bun.stripANSI(row).trim())).toEqual([brand]);

@@ -20,7 +20,7 @@ These are the network flows that can happen during an ordinary interactive sessi
 |---|---|---|
 | Prompts, attached files/images, context files (`AGENTS.md`, `CLAUDE.md`), and tool results → Your active model provider (`api.anthropic.com`, `api.openai.com`, `generativelanguage.googleapis.com`, or custom `baseUrl`) | Required to generate responses. | Use a local engine (`ollama`, `llama.cpp`, `lm-studio`, `apple`), enable secret redaction (`secrets.enabled: true`), or pass `--no-context-files`. |
 | Provider API key or OAuth access token (and refresh token on OAuth renewal) → Your model provider (or custom `baseUrl`/proxy) | Authenticates your requests. | Keep refresh or access tokens off developer machines with `continuum auth-broker` or `continuum auth-gateway`. |
-| Anonymous install ID (`~/.omp/install-id`, random UUID v4) → Providers that expect device/session headers (Codex, derived device ID for Anthropic, OpenCode), your auth broker/gateway, and opt-in Auto-QA reports | Protocol compatibility and deduplication. Contains no hostname, username, or hardware ID. | Delete `~/.omp/install-id` to generate a new random UUID. |
+| Anonymous install ID (`~/.continuum/install-id`, random UUID v4) → Providers that expect device/session headers (Codex, derived device ID for Anthropic, OpenCode), your auth broker/gateway, and opt-in Auto-QA reports | Protocol compatibility and deduplication. Contains no hostname, username, or hardware ID. | Delete `~/.continuum/install-id` to generate a new random UUID. |
 | Model metadata requests → Authenticated providers' `/models` endpoints and `https://catalog.stencil.so/models.json.zstd` | Keeps model rosters, context limits, and pricing current. | Cached locally; hide unneeded providers with `disabledProviders`. |
 | Version check (version string & update channel only) → `https://build.stencil.so` (standalone binary) or release registry (package install) | Notifies you of new releases. These are upstream Oh My Pi release feeds; update a Continuum checkout with `git pull && bun setup`. | Set `startup.checkUpdate: false` (default `true`). Background auto-install (`update.auto`) is `false` by default. |
 | Plugin update check (only if marketplace plugins are installed) → Configured plugin registries | Notifies you of plugin updates. | Set `marketplace.autoUpdate: off` (default `notify`). |
@@ -32,7 +32,7 @@ These flows only run when you enable a feature, grant consent, or invoke a tool 
 | Feature | Destination | Default | What is sent and how to control it |
 |---|---|---|---|
 | **Web search & URL fetch** (`web_search`, `read <url>`) | Configured search/fetch providers, or keyless third-party services (Parallel, Exa, Firecrawl, Keenable, Perplexity, Jina reader, search engines) | `providers.webKeyless: true`, `providers.fetch: auto` | Search queries or requested URLs. Set `providers.webKeyless: false` to use only services you configured, and `providers.fetch: local` to fetch pages directly without third-party reader APIs. |
-| **Auto-QA tool bug reports** (`report_issue`) | `https://qa.omp.sh/v1/grievances` | Asks once before recording or pushing | Only sends concise tool bug descriptions (home paths rewritten to `~`, usernames to `<user>`) + install ID **after** you answer Yes to the consent popup. Answering No turns it off (`dev.autoqaConsent: denied`). Disable outright with `dev.autoqa: false` or `PI_AUTO_QA=0`. |
+| **Auto-QA tool bug reports** (`report_issue`) | `https://qa.omp.sh/v1/grievances` | Asks once before recording or pushing | Only sends concise tool bug descriptions (home paths rewritten to `~`, usernames to `<user>`) + install ID **after** you answer Yes to the consent popup. Answering No turns it off (`dev.autoqaConsent: denied`). Disable outright with `dev.autoqa: false` or `CONTINUUM_AUTO_QA=0`. |
 | **Session sharing** (`/share`, `continuum share`) | `https://my.omp.sh/s` (`share.store: blob`) or a secret GitHub Gist (`share.store: gist`) | Opt-in (manual command only) | Uploads an end-to-end encrypted session snapshot; the decryption key stays in the URL `#fragment`. Honors `share.redactSecrets: true` when `secrets.enabled: true`. Set `share.serverUrl` to self-host. |
 | **Live collaboration** (`/collab`) | `wss://my.omp.sh` (`collab.relayUrl`) | Opt-in (`collab.autoStart: off`) | Session traffic is end-to-end AES-256-GCM encrypted; the relay sees only room control envelopes, never plaintext prompts or code. Set `collab.relayUrl` to self-host. |
 | **Livestreaming & clips** (`continuum stream`, `continuum clip`) | `https://live.omp.sh` (requires Stencil login) | Opt-in (manual command only) | Sends rendered terminal screen rows (minus redacted secrets and `stream.redactPatterns`) and stream chat—not raw session JSONL. |
@@ -43,8 +43,8 @@ These flows only run when you enable a feature, grant consent, or invoke a tool 
 
 Unless you explicitly share, stream, collaborate, or send them inside a prompt to a remote model, these remain local on disk:
 
-- **Session transcripts:** `~/.omp/agent/sessions/` (JSONL conversation history).
-- **Credentials & local state:** `~/.omp/agent/agent.db` (and `approval-cache.db` for Ask-and-remember grants).
+- **Session transcripts:** `~/.continuum/agent/sessions/` (JSONL conversation history).
+- **Credentials & local state:** `~/.continuum/agent/agent.db` (and `approval-cache.db` for Ask-and-remember grants).
 - **Scratch files & spilled outputs:** `local://` session scratch directories.
 - **Memory databases & stats:** local memory backends and the `/stats` (`continuum stats`) dashboard (served locally on loopback).
 - **Project files:** files on disk are only read when you or a tool inspect them; only the content actually placed into a turn is sent to the model provider.
@@ -54,7 +54,7 @@ Unless you explicitly share, stream, collaborate, or send them inside a prompt t
 Turn on built-in secret obfuscation (`secrets.enabled: true`, off by default) to scrub credentials from prompts, tool results, and replay text before they are sent to any model provider or `/share` upload:
 
 ```yaml
-# ~/.omp/agent/config.yml
+# ~/.continuum/agent/config.yml
 secrets:
   enabled: true
 ```
@@ -63,7 +63,7 @@ When enabled, Continuum automatically detects:
 
 - environment variables whose names match common secret patterns (`KEY`, `SECRET`, `TOKEN`, `PASSWORD`, `PASS`, `AUTH`, `CREDENTIAL`, `PRIVATE`, `OAUTH`) with values at least 8 characters long, plus passwords embedded in connection URLs (such as `DATABASE_URL`);
 - built-in credential formats (GitHub, GitLab, OpenAI, Anthropic, AWS, Google, Slack, npm, Stripe, Hugging Face, SendGrid, JWTs, Bearer tokens, and PEM private keys); and
-- custom entries from `~/.omp/agent/secrets.yml` (global) and `.omp/secrets.yml` (project).
+- custom entries from `~/.continuum/agent/secrets.yml` (global) and `.continuum/secrets.yml` (project).
 
 Custom entries support two modes:
 
@@ -71,7 +71,7 @@ Custom entries support two modes:
 - `replace`: one-way substitution with a fixed string (never restored).
 
 ```yaml
-# .omp/secrets.yml
+# .continuum/secrets.yml
 - type: plain
   content: github_pat_abc123def456
   friendlyName: GitHub Token
@@ -95,7 +95,7 @@ Three launch flags (and matching settings) stop auxiliary features—such as `fi
 
 > **Warning:** `--offline` only constrains auxiliary model routing. It does **not** block `bash`, `eval`, `web_search`, `read <url>`, or MCP servers from making network connections.
 
-For a locked-down local or air-gapped setup with a local model engine (such as `ollama` or `llama.cpp`), combine these settings in `~/.omp/agent/config.yml`:
+For a locked-down local or air-gapped setup with a local model engine (such as `ollama` or `llama.cpp`), combine these settings in `~/.continuum/agent/config.yml`:
 
 ```yaml
 startup:
@@ -123,7 +123,7 @@ You can verify Continuum's network behavior directly on your own machine:
 
 1. Check your effective settings with `continuum config get startup.checkUpdate`, `continuum config get providers.webKeyless`, and `continuum config get secrets.enabled`.
 2. Route a test launch through a local inspecting proxy (`HTTPS_PROXY=http://127.0.0.1:8080 continuum -p "hello"`) or monitor connections with your OS firewall (`lsof -i`, Little Snitch, or `tcpdump`).
-3. Inspect `~/.omp/agent/` to see what Continuum persists locally.
+3. Inspect `~/.continuum/agent/` to see what Continuum persists locally.
 
 ## Related
 

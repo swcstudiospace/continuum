@@ -50,7 +50,7 @@
 			"path": "./packages/natives"
 		},
 		{
-			"path": "./packages/omptype"
+			"path": "./packages/schema"
 		},
 		{
 			"path": "./packages/snapcompact"

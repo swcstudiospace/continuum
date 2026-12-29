@@ -2,19 +2,19 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "bun:te
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
 import { createCheckoutNotice } from "../../src/edit/checkout-notice";
 import { initWorktreeFixture } from "../helpers/git-worktree";
 import { SYMLINKS_USABLE } from "../helpers/symlink-support";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EditTool, getEditStore } from "@oh-my-pi/pi-coding-agent/edit";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EditTool, getEditStore } from "@swcstudio/continuum-coding-agent/edit";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { editToolPresenter } from "../../src/ui/tools/edit";
 import { printRows } from "../../src/ui/print-rows";
 import { ToolBlock, ToolCall, type ToolCallResult } from "../../src/ui/transcript/tool-block";
 import { toolCall } from "../helpers/tool-text";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 
 const restoreTheme = currentTheme();
 afterAll(() => setCurrentTheme(restoreTheme));
@@ -123,7 +123,7 @@ function diffRows(diff: string, options: CardOptions = {}, details: { path?: str
 
 describe("edit tool card", () => {
 	it("names the sibling Git worktree edited without modifying the session checkout", async () => {
-		using temp = TempDir.createSync("omp-edit-checkout-");
+		using temp = TempDir.createSync("continuum-edit-checkout-");
 		const f = await checkoutFixture(temp);
 		expect((await f.replace(f.target)).rendered).toContain(checkoutNotice);
 		expect(await Bun.file(f.target).text()).toBe("after\n");
@@ -134,7 +134,7 @@ describe("edit tool card", () => {
 	});
 
 	it.skipIf(!SYMLINKS_USABLE)("attributes symlinked sessions and writes but not deletion of a symlink", async () => {
-		using temp = TempDir.createSync("omp-edit-symlink-");
+		using temp = TempDir.createSync("continuum-edit-symlink-");
 		const f = await checkoutFixture(temp);
 		const alias = temp.join("alias");
 		await fs.symlink(f.cwd, alias);
@@ -153,7 +153,7 @@ describe("edit tool card", () => {
 	});
 
 	it("attributes moves between two sibling worktrees, to the session, and from the session", async () => {
-		using temp = TempDir.createSync("omp-edit-move-");
+		using temp = TempDir.createSync("continuum-edit-move-");
 		const f = await checkoutFixture(temp, true);
 		const release = path.join(f.paths.release, "moved.txt");
 		const local = path.join(f.cwd, "returned.txt");
@@ -168,7 +168,7 @@ describe("edit tool card", () => {
 	});
 
 	it("does not report a worktree edit on a hashline no-op", async () => {
-		using temp = TempDir.createSync("omp-edit-noop-");
+		using temp = TempDir.createSync("continuum-edit-noop-");
 		const f = await checkoutFixture(temp);
 		const result = await f.edit([f.target, lesson, "PUT 1.=1:\n+before"]);
 		expect(result.details?.checkoutNotice).toBeUndefined();
@@ -178,7 +178,7 @@ describe("edit tool card", () => {
 	it.skipIf(!SYMLINKS_USABLE)(
 		"keeps a batched symlink move's notice even if a later removal deletes the referent",
 		async () => {
-			using temp = TempDir.createSync("omp-edit-batch-");
+			using temp = TempDir.createSync("continuum-edit-batch-");
 			const f = await checkoutFixture(temp);
 			await fs.symlink(f.target, path.join(f.cwd, "dest-link.txt"));
 			const result = await f.edit(["lesson.txt", lesson, "MV dest-link.txt"], [f.target, lesson, "REM"]);
@@ -194,7 +194,7 @@ describe("edit tool card", () => {
 	});
 
 	it("does not fail a completed edit when session HEAD is unreadable during checkout attribution", async () => {
-		using temp = TempDir.createSync("omp-edit-unreadable-head-");
+		using temp = TempDir.createSync("continuum-edit-unreadable-head-");
 		const f = await checkoutFixture(temp);
 		const { cwd, target } = f;
 
@@ -430,7 +430,7 @@ describe("edit tool card", () => {
 	});
 
 	it("shortens home paths in preview and final error displays", () => {
-		const home = path.join(os.tmpdir(), "omp-edit-home");
+		const home = path.join(os.tmpdir(), "continuum-edit-home");
 		const target = path.join(home, "repo", "a.txt");
 		const spy = vi.spyOn(os, "homedir").mockReturnValue(home);
 		try {

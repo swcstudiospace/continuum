@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { requestDebugAction } from "@oh-my-pi/pi-coding-agent/cli/debug-cli";
-import { processStartTime } from "@oh-my-pi/pi-coding-agent/daemon/children";
+import { requestDebugAction } from "@swcstudio/continuum-coding-agent/cli/debug-cli";
+import { processStartTime } from "@swcstudio/continuum-coding-agent/daemon/children";
 import {
 	checkDebugTarget,
 	DEFAULT_DEBUG_REQUEST,
@@ -11,10 +11,10 @@ import {
 	debugRequestPath,
 	parseDebugRequest,
 	parseDebugResult,
-} from "@oh-my-pi/pi-coding-agent/debug/debug-request";
-import { type DebugActionRunner, handleDebugSignal } from "@oh-my-pi/pi-coding-agent/debug/debug-signal";
-import { parseCpuProfile } from "@oh-my-pi/pi-coding-agent/utils/cpuprofile";
-import { isPidAlive, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/debug/debug-request";
+import { type DebugActionRunner, handleDebugSignal } from "@swcstudio/continuum-coding-agent/debug/debug-signal";
+import { parseCpuProfile } from "@swcstudio/continuum-coding-agent/utils/cpuprofile";
+import { isPidAlive, TempDir } from "@swcstudio/continuum-utils";
 
 const PID = 424242;
 
@@ -47,7 +47,7 @@ describe("handleDebugSignal", () => {
 	let reportsDir: string;
 
 	beforeEach(async () => {
-		tmp = await TempDir.create("omp-debug-signal-");
+		tmp = await TempDir.create("continuum-debug-signal-");
 		dir = path.join(tmp.path(), "debug");
 		reportsDir = path.join(tmp.path(), "reports");
 	});
@@ -151,12 +151,12 @@ describe("handleDebugSignal", () => {
 	});
 });
 
-describe("omp debug target check", () => {
+describe("continuum debug target check", () => {
 	let tmp: TempDir;
 	let child: Bun.Subprocess;
 
 	beforeEach(async () => {
-		tmp = await TempDir.create("omp-debug-target-");
+		tmp = await TempDir.create("continuum-debug-target-");
 		// A live process without the handler: SIGUSR2 would kill it.
 		child = Bun.spawn(["sleep", "30"], { stdout: "ignore", stderr: "ignore" });
 	});

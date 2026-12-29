@@ -128,7 +128,7 @@ fn parse_message_with_arrows<'a>(
 	arrows: &[&'static str],
 ) -> Option<ParsedMessage<'a>> {
 	let mut sender = Cursor::new(line);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if sender.peek().is_none_or(|ch| ch.is_whitespace()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -179,7 +179,7 @@ fn parse_message_suffix<'a>(cursor: &mut Cursor<'a>) -> Option<(Option<char>, &'
 
 fn parse_message_receiver<'a>(cursor: &mut Cursor<'a>) -> Option<(&'a str, &'a str)> {
 	let receiver_start = cursor.pos();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if cursor.peek().is_none_or(|ch| ch.is_whitespace()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}

@@ -8,7 +8,7 @@
  * signature tests substitute for a synthetic stream. The injectable process
  * output hooks live here too.
  */
-import type { ResolvedThinkingLevel } from "@oh-my-pi/pi-agent-core";
+import type { ResolvedThinkingLevel } from "@swcstudio/continuum-agent-core";
 import type {
 	Api,
 	ApiKeyResolver,
@@ -18,10 +18,10 @@ import type {
 	Context,
 	Model,
 	SimpleStreamOptions,
-} from "@oh-my-pi/pi-ai";
-import { buildModelProviderPriorityRank } from "@oh-my-pi/pi-catalog/identity";
-import { getProjectDir, logger } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+} from "@swcstudio/continuum-ai";
+import { buildModelProviderPriorityRank } from "@swcstudio/continuum-catalog/identity";
+import { getProjectDir, logger } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import type { ApiKeyResolverModel } from "../config/api-key-resolver";
 import { ModelRegistry } from "../config/model-registry";
 import { formatModelString, getModelMatchPreferences, resolveCliModel } from "../config/model-resolver";
@@ -30,7 +30,7 @@ import type { LiveBoardOutput } from "../modes/view-model/chrome/live-board";
 import type { AuthStorage } from "../session/auth-storage";
 import { discoverAuthStorage, loadCliExtensionProviders } from "../sdk";
 import { concreteThinkingLevel, resolveThinkingLevelForModel } from "../thinking/levels";
-import { type Returned, BREAK, each, forAwait, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, forAwait, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Process output hooks a benchmark command writes through; tests override them to capture output. */
 export interface BenchOutputDeps {

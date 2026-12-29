@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import type { FetchImpl, Model } from "@oh-my-pi/pi-ai/types";
+import type { FetchImpl, Model } from "@swcstudio/continuum-ai/types";
 import {
 	resetRequestCompressionForTesting,
 	wrapFetchForRequestCompression,
-} from "@oh-my-pi/pi-ai/utils/request-compression";
-import type { Api } from "@oh-my-pi/pi-catalog/types";
+} from "@swcstudio/continuum-ai/utils/request-compression";
+import type { Api } from "@swcstudio/continuum-catalog/types";
 import { testModel } from "./helpers/uai7";
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages?beta=true";

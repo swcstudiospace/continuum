@@ -36,7 +36,7 @@ const moduleWithResolver = Module as unknown as { default?: ResolveFilenameModul
 const resolver = moduleWithResolver.default ?? moduleWithResolver;
 
 async function tempDir() {
-	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-runtime-install-"));
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-runtime-install-"));
 	tempDirs.push(root);
 	return root;
 }
@@ -309,7 +309,7 @@ test("terminates a running install's tree when the process quits", async () => {
 
 // #10120: process crashes and legacy mkdir locks must not wedge later installs.
 describe("ensureRuntimeInstalled install lock", () => {
-	const probe = "omp-runtime-fixture";
+	const probe = "continuum-runtime-fixture";
 
 	async function fixture() {
 		const root = await tempDir();
@@ -431,7 +431,7 @@ describe("ensureRuntimeInstalled install lock", () => {
 		// materialize the missing dependency.
 		await fs.mkdir(path.join(runtimeDir, "node_modules", probe), { recursive: true });
 		await Bun.write(path.join(runtimeDir, "node_modules", probe, "package.json"), "{}");
-		const secondProbe = "omp-runtime-second-probe";
+		const secondProbe = "continuum-runtime-second-probe";
 		const secondSrc = path.join(path.dirname(runtimeDir), `${secondProbe}-dependency`);
 		await Bun.write(path.join(secondSrc, "package.json"), JSON.stringify({ name: secondProbe, version: "1.0.0" }));
 		await install({
@@ -445,7 +445,7 @@ describe("ensureRuntimeInstalled install lock", () => {
 	test("invalidates partially extracted node_modules when install times out during postinstall", async () => {
 		const root = await tempDir();
 		const runtimeDir = path.join(root, "runtime");
-		const hangingName = "omp-runtime-hanging-postinstall";
+		const hangingName = "continuum-runtime-hanging-postinstall";
 		const hangingSrc = path.join(root, "hanging-pkg");
 		await Bun.write(
 			path.join(hangingSrc, "package.json"),

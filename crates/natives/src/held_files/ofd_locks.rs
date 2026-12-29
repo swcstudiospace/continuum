@@ -5,7 +5,7 @@
 //! APIs close with raw syscalls, and extension or eval code runs through them.
 //! An open-file-description (OFD) lock belongs to one open file description and
 //! survives every other close. OFD and POSIX locks conflict with each other, so
-//! omp processes on either kind still exclude one another.
+//! continuum processes on either kind still exclude one another.
 //!
 //! SQLite's unix VFS calls `fcntl` and `close` through its `aSyscall` table,
 //! the table `xSetSystemCall` overrides. Bun links SQLite statically and
@@ -18,9 +18,9 @@
 //! - Every lock request on a descriptor is applied, as the matching `F_OFD_*`
 //!   command, to one private descriptor of the same inode (`/proc/self/fd`
 //!   reopened). One open file description per inode keeps POSIX's per-process
-//!   semantics inside omp: locks taken through one connection's descriptor and
-//!   released through another's are the same locks, and the process never
-//!   conflicts with itself.
+//!   semantics inside continuum: locks taken through one connection's
+//!   descriptor and released through another's are the same locks, and the
+//!   process never conflicts with itself.
 //! - SQLite's closes are counted per inode; the private descriptor closes with
 //!   the last descriptor SQLite took a lock through, releasing what that close
 //!   would have released under POSIX (the WAL-index `DMS` lock, notably).
@@ -209,7 +209,7 @@ fn find_table() -> Option<&'static [SyscallEntry]> {
 	if let std::ops::ControlFlow::Break(value) =
 		exe.iter().filter(|s| s.writable).try_for_each(|segment| {
 			let mut at = segment.start.next_multiple_of(align_of::<usize>());
-			if omp_continuum::unfold(|| {
+			if continuum_kernel::unfold(|| {
 				if at + STRIDE * TABLE_NAMES.len() > segment.end {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}
@@ -544,7 +544,8 @@ mod tests {
 	}
 
 	fn temp_files(test: &str, count: usize) -> (PathBuf, Vec<File>) {
-		let dir = std::env::temp_dir().join(format!("pi-natives-ofd-{test}-{}", std::process::id()));
+		let dir =
+			std::env::temp_dir().join(format!("continuum-natives-ofd-{test}-{}", std::process::id()));
 		let _ = std::fs::remove_dir_all(&dir);
 		std::fs::create_dir_all(&dir).unwrap();
 		let files = (0..count)

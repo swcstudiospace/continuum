@@ -7,8 +7,8 @@ on:
          - "packages/**"
          - "crates/**"
          - "scripts/**"
-         - ".omp/tools/**"
-         - ".omp/tests/**"
+         - ".continuum/tools/**"
+         - ".continuum/tests/**"
          - "bazel/**"
          - "MODULE.bazel"
          - "MODULE.bazel.lock"
@@ -37,13 +37,13 @@ on:
          - "patches/**"
          - ".github/**"
    pull_request:
-      branches: [main, omp2]
+      branches: [main, continuum2]
       paths:
          - "packages/**"
          - "crates/**"
          - "scripts/**"
-         - ".omp/tools/**"
-         - ".omp/tests/**"
+         - ".continuum/tools/**"
+         - ".continuum/tests/**"
          - "bazel/**"
          - "MODULE.bazel"
          - "MODULE.bazel.lock"
@@ -106,7 +106,7 @@ env:
    # previous self-hosted microVM runners, which put several cases
    # (model-registry refresh, session fork, credential bridge) over the 30 s
    # default on shared hosts; 120 s still catches a real hang.
-   OMP_TEST_TIMEOUT: "120"
+   CONTINUUM_TEST_TIMEOUT: "120"
 
 permissions:
    contents: read
@@ -188,7 +188,7 @@ jobs:
 
    check:
       name: Lint, type check & web build
-      runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-22.04' || 'vmon-large/from=omp-ci' }}
+      runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-22.04' || 'vmon-large/from=continuum-ci' }}
       steps:
          - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
          - uses: ./.github/actions/bun-install
@@ -206,7 +206,7 @@ jobs:
                 *) echo "::error::unsupported arch $(uname -m)"; exit 1 ;;
               esac
               name="cargo-deny-$ver-$arch-unknown-linux-musl"
-              # vmon's omp-ci template keeps the binary a previous run of this
+              # vmon's continuum-ci template keeps the binary a previous run of this
               # step installed. GitHub release assets go through outages;
               # crates.io keeps the job independent of them at the cost of a
               # source build.
@@ -225,7 +225,7 @@ jobs:
               # cache. PR runs use a fresh GitHub-hosted runner (see runs-on
               # above) with no prior cargo work, so nothing populates the index
               # for our own graph and resolution fails. Non-PR events land on
-              # vmon, whose omp-ci template bakes a warm Cargo registry (only
+              # vmon, whose continuum-ci template bakes a warm Cargo registry (only
               # crates added since the template build download). Fetch first.
               cargo fetch --locked
               cargo deny --locked --offline check licenses sources
@@ -271,7 +271,7 @@ jobs:
    rust_validate:
       name: Validate Rust workspace (bazel)
       if: github.event_name != 'pull_request'
-      runs-on: vmon-large/from=omp-ci
+      runs-on: vmon-large/from=continuum-ci
       steps:
          - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
          - uses: ./.github/actions/bun-install
@@ -286,7 +286,7 @@ jobs:
          # Clippy scope mirrors `cargo clippy --workspace` (libraries only, no
          # test targets) plus the strict/default split: crates with
          # `[lints] workspace = true` get the workspace policy.
-         # omp-builtins allows every clippy group in its own manifest (ported
+         # continuum-builtins allows every clippy group in its own manifest (ported
          # uutils/jaq code) but is still held to zero rustc warnings;
          # Cargo honors that via `[lints]`, Bazel via the clippy-ported config.
          - name: Clippy (workspace lint policy on opted-in crates)
@@ -297,7 +297,7 @@ jobs:
            run: |
               bazelisk query "kind('rust_library|rust_shared_library', //crates/... - (//crates/ast/... + //crates/edit/... + //crates/iso/... + //crates/natives/... + //crates/shell/... + //crates/vcs/... + //crates/voice/... + //crates/xfs/...) - //crates/builtins/...)" \
                 | xargs bazelisk --bazelrc="${{ steps.cache.outputs.rc }}" build --config=clippy --
-         - name: Clippy (manifest allows on ported omp-builtins)
+         - name: Clippy (manifest allows on ported continuum-builtins)
            run: |
               bazelisk query "kind('rust_library|rust_shared_library', //crates/builtins/...)" \
                 | xargs bazelisk --bazelrc="${{ steps.cache.outputs.rc }}" build --config=clippy-ported --
@@ -324,7 +324,7 @@ jobs:
    # with required checks.
    native_addons:
       name: Build native addons (bazel)
-      runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-22.04' || 'vmon-large/from=omp-ci' }}
+      runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-22.04' || 'vmon-large/from=continuum-ci' }}
       # actions: write lets main prune superseded addon cache entries.
       permissions:
          contents: read
@@ -361,14 +361,14 @@ jobs:
            shell: bash
            run: |
               set -euo pipefail
-              tarball="$(npm view @oh-my-pi/pi-natives-linux-x64@latest dist.tarball)"
+              tarball="$(npm view @swcstudio/continuum-natives-linux-x64@latest dist.tarball)"
               echo "Fetching $tarball"
               curl -fsSL --retry 3 "$tarball" | tar -xz -C "$RUNNER_TEMP"
               mkdir -p ci-natives/natives-linux-x64
-              # Leaves through 19.4.x named the addon pi_natives.linux-x64-baseline.node.
-              for addon in pi_natives.linux-x64.node pi_natives.linux-x64-baseline.node; do
+              # Leaves through 19.4.x named the addon continuum_natives.linux-x64-baseline.node.
+              for addon in continuum_natives.linux-x64.node continuum_natives.linux-x64-baseline.node; do
                 if [ -f "$RUNNER_TEMP/package/$addon" ]; then
-                  cp "$RUNNER_TEMP/package/$addon" ci-natives/natives-linux-x64/pi_natives.linux-x64.node
+                  cp "$RUNNER_TEMP/package/$addon" ci-natives/natives-linux-x64/continuum_natives.linux-x64.node
                   break
                 fi
               done
@@ -450,7 +450,7 @@ jobs:
               }
               EOF
               bun "$RUNNER_TEMP/smoke-addons.js" \
-                "$PWD/ci-natives/natives-linux-x64/pi_natives.linux-x64.node"
+                "$PWD/ci-natives/natives-linux-x64/continuum_natives.linux-x64.node"
          # Only main saves: an entry saved on any other ref is readable by
          # that ref alone yet counts against the shared 10 GB repo quota,
          # whose LRU eviction has already cost the darwin release archives.
@@ -523,7 +523,7 @@ jobs:
    native_addons_cross:
       name: Build native addons (bazel, cross targets)
       if: github.event_name != 'pull_request'
-      runs-on: vmon-large/from=omp-ci
+      runs-on: vmon-large/from=continuum-ci
       steps:
          - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
          - id: cache
@@ -559,11 +559,11 @@ jobs:
          - name: Verify Apple Foundation Models bridge
            run: |
               set -euo pipefail
-              addon=bazel-bin/natives-darwin-arm64/pi_natives.darwin-arm64.node
-              # The bridge is embedded as a separate dylib (module OmpAppleFm),
+              addon=bazel-bin/natives-darwin-arm64/continuum_natives.darwin-arm64.node
+              # The bridge is embedded as a separate dylib (module ContinuumAppleFm),
               # never linked: a linked Swift runtime crashes the addon on load
               # on older macOS.
-              grep -aqF OmpAppleFm "$addon" ||
+              grep -aqF ContinuumAppleFm "$addon" ||
                  { echo "::error::Darwin arm64 addon was built without the Apple Foundation Models bridge"; exit 1; }
               dylibs="$(llvm-objdump --macho --dylibs-used "$addon")"
               if grep -E 'libswift|FoundationModels' <<< "$dylibs"; then
@@ -588,7 +588,7 @@ jobs:
 
    test_coding_agent_native:
       name: "Test coding-agent native/unit (TS) ${{ matrix.shard }}"
-      runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-22.04' || 'vmon-large/from=omp-ci' }}
+      runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-22.04' || 'vmon-large/from=continuum-ci' }}
       needs: [native_addons]
       if: ${{ !cancelled() && needs.native_addons.result == 'success' }}
       timeout-minutes: 25
@@ -600,7 +600,7 @@ jobs:
       # limit the longest bucket should not be the one left waiting (probe
       # run 36238796966 queued it 1.9 min behind the shorter buckets).
       # No required check keys on this job name (branch protection and
-      # rulesets are off for main/omp2), so the per-shard names are safe.
+      # rulesets are off for main/continuum2), so the per-shard names are safe.
       strategy:
          fail-fast: false
          matrix:
@@ -613,13 +613,13 @@ jobs:
               targets: linux-x64
          - name: Test coding-agent native/unit bucket
            env:
-              OMP_TEST_CONCURRENCY: "4"
-              OMP_TEST_SHARD: ${{ matrix.shard }}
+              CONTINUUM_TEST_CONCURRENCY: "4"
+              CONTINUUM_TEST_SHARD: ${{ matrix.shard }}
            run: bun run ci:test:coding-agent:native
 
    test_workspace:
       name: Test TS workspace fast
-      runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-22.04' || 'vmon-large/from=omp-ci' }}
+      runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-22.04' || 'vmon-large/from=continuum-ci' }}
       needs: [native_addons]
       if: ${{ !cancelled() && needs.native_addons.result == 'success' }}
       timeout-minutes: 20
@@ -631,12 +631,12 @@ jobs:
               targets: linux-x64
          - name: Test workspace packages (TS)
            env:
-              OMP_TEST_CONCURRENCY: "4"
+              CONTINUUM_TEST_CONCURRENCY: "4"
            run: bun run ci:test:ts:workspace
 
    test_coding_agent_singleton:
       name: Test coding-agent singleton/global-state (TS)
-      runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-22.04' || 'vmon-large/from=omp-ci' }}
+      runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-22.04' || 'vmon-large/from=continuum-ci' }}
       needs: [native_addons]
       if: ${{ !cancelled() && needs.native_addons.result == 'success' }}
       timeout-minutes: 20
@@ -653,7 +653,7 @@ jobs:
 
    test_ts_native:
       name: Test TS native/integration packages
-      runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-22.04' || 'vmon-large/from=omp-ci' }}
+      runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-22.04' || 'vmon-large/from=continuum-ci' }}
       needs: [native_addons]
       if: ${{ !cancelled() && needs.native_addons.result == 'success' }}
       timeout-minutes: 25
@@ -664,15 +664,15 @@ jobs:
            with:
               targets: linux-x64
          - name: Install project-local TUI debug tool dependencies
-           run: bun install --cwd .omp/tools --frozen-lockfile
+           run: bun install --cwd .continuum/tools --frozen-lockfile
          - name: Test native/TUI/browser-ish packages (TS)
            env:
-              OMP_TEST_CONCURRENCY: "4"
+              CONTINUUM_TEST_CONCURRENCY: "4"
            run: bun run ci:test:ts:native
 
    test_coding_agent_ui:
       name: Test coding-agent UI/TUI (TS)
-      runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-22.04' || 'vmon-large/from=omp-ci' }}
+      runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-22.04' || 'vmon-large/from=continuum-ci' }}
       needs: [native_addons]
       if: ${{ !cancelled() && needs.native_addons.result == 'success' }}
       timeout-minutes: 25
@@ -684,12 +684,12 @@ jobs:
               targets: linux-x64
          - name: Test coding-agent UI/TUI bucket
            env:
-              OMP_TEST_CONCURRENCY: "2"
+              CONTINUUM_TEST_CONCURRENCY: "2"
            run: bun run ci:test:coding-agent:ui
 
    test_coding_agent_runtime:
       name: Test coding-agent runtime/session (TS)
-      runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-22.04' || 'vmon-large/from=omp-ci' }}
+      runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-22.04' || 'vmon-large/from=continuum-ci' }}
       needs: [native_addons]
       if: ${{ !cancelled() && needs.native_addons.result == 'success' }}
       timeout-minutes: 25
@@ -703,12 +703,12 @@ jobs:
            # Runtime/session tests import native-backed barrels too; keep this
            # separate for concurrency, not as a native-free guardrail.
            env:
-              OMP_TEST_CONCURRENCY: "4"
+              CONTINUUM_TEST_CONCURRENCY: "4"
            run: bun run ci:test:coding-agent:runtime
 
    test_smoke:
       name: Test CLI smoke (TS)
-      runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-22.04' || 'vmon-large/from=omp-ci' }}
+      runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-22.04' || 'vmon-large/from=continuum-ci' }}
       needs: [native_addons]
       if: ${{ !cancelled() && needs.native_addons.result == 'success' }}
       timeout-minutes: 15
@@ -723,7 +723,7 @@ jobs:
 
    install_methods:
       name: Install method smoke tests
-      runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-22.04' || 'vmon-large/from=omp-ci' }}
+      runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-22.04' || 'vmon-large/from=continuum-ci' }}
       needs: [native_addons]
       if: ${{ !cancelled() && needs.native_addons.result == 'success' }}
       steps:
@@ -734,7 +734,7 @@ jobs:
               targets: linux-x64
          - name: Install method smoke tests
            env:
-              OMP_INSTALL_TEST_SKIP_NATIVE_BUILD: "1"
+              CONTINUUM_INSTALL_TEST_SKIP_NATIVE_BUILD: "1"
            run: bun run ci:test:install-methods
 
    # Aggregates every validation job so publish-side release jobs gate on one
@@ -873,7 +873,7 @@ jobs:
          - name: Sign Windows native addon
            if: matrix.platform == 'win32' && needs.release_metadata.outputs.signing != 'skip'
            continue-on-error: ${{ needs.release_metadata.outputs.signing != 'required' }}
-           run: bun scripts/codesign.ts sign "packages/natives/native/pi_natives.${{ matrix.native_targets }}.node"
+           run: bun scripts/codesign.ts sign "packages/natives/native/continuum_natives.${{ matrix.native_targets }}.node"
          # macOS native addons must be Developer ID-signed and notarized
          # before being embedded: the standalone binary extracts the addon to
          # disk at runtime, and a browser-spawned native host can be the
@@ -890,14 +890,14 @@ jobs:
               APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
               APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
               APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-           run: bash scripts/ci-macos-sign.sh "packages/natives/native/pi_natives.${{ matrix.native_targets }}.node"
+           run: bash scripts/ci-macos-sign.sh "packages/natives/native/continuum_natives.${{ matrix.native_targets }}.node"
          # The npm leaves ship these exact signed bytes (release_native_leaves).
          - name: Upload embedded native addon
            if: matrix.platform != 'linux'
            uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
            with:
               name: natives-release-${{ matrix.target_id }}
-              path: packages/natives/native/pi_natives.${{ matrix.native_targets }}.node
+              path: packages/natives/native/continuum_natives.${{ matrix.native_targets }}.node
               if-no-files-found: error
          - name: Build release binary
            env:
@@ -925,7 +925,7 @@ jobs:
          - name: Upload release binary artifact
            uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
            with:
-              name: omp-binary-${{ matrix.target_id }}
+              name: continuum-binary-${{ matrix.target_id }}
               path: ${{ matrix.binary_path }}
          # Every leg generates the viewer from the same commit and pins it into
          # its binary; bundling is deterministic, so all legs pin identical bytes.
@@ -934,7 +934,7 @@ jobs:
            if: matrix.target_id == 'linux-x64'
            uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
            with:
-              name: omp-export-viewer
+              name: continuum-export-viewer
               # Common root packages/coding-agent keeps both relative paths.
               path: |
                  packages/coding-agent/export-assets/*.js
@@ -985,7 +985,7 @@ jobs:
       steps:
          - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
            with:
-              name: omp-binary-${{ matrix.target_id }}
+              name: continuum-binary-${{ matrix.target_id }}
               path: binaries
          - name: Smoke release binary
            if: runner.os != 'Windows' && !matrix.alpine
@@ -998,7 +998,7 @@ jobs:
               # macOS: pin the smoke home under RUNNER_TEMP so the next step
               # can inspect the addon the binary extracts and loads there.
               if [ "$RUNNER_OS" = macOS ]; then
-                runtime_dir="$RUNNER_TEMP/omp-smoke"
+                runtime_dir="$RUNNER_TEMP/continuum-smoke"
                 mkdir -p "$runtime_dir"
               else
                 runtime_dir="$(mktemp -d)"
@@ -1035,10 +1035,10 @@ jobs:
               SIGNING: ${{ needs.release_metadata.outputs.signing }}
            run: |
               set -euo pipefail
-              runtime_dir="$RUNNER_TEMP/omp-smoke"
+              runtime_dir="$RUNNER_TEMP/continuum-smoke"
               # macOS runners ship bash 3.2: no mapfile.
               addons=()
-              while IFS= read -r addon; do addons+=("$addon"); done < <(find "$runtime_dir" -type f -name 'pi_natives.*.node')
+              while IFS= read -r addon; do addons+=("$addon"); done < <(find "$runtime_dir" -type f -name 'continuum_natives.*.node')
               if ((${#addons[@]} == 0)); then
                 if [ "$SIGNING" = required ]; then
                   echo "::error::--smoke-test left no native addon under $runtime_dir to check"
@@ -1069,7 +1069,7 @@ jobs:
               # there; the binary reuses an addon of the right size in place,
               # so only a notarized Developer ID signature lets this pass.
               if [ "$MACOS_SIGNING" = true ]; then
-                quarantine_dir="$RUNNER_TEMP/omp-smoke-quarantined"
+                quarantine_dir="$RUNNER_TEMP/continuum-smoke-quarantined"
                 rm -rf "$quarantine_dir"
                 for addon in "${addons[@]}"; do
                   copy="$quarantine_dir/${addon#"$runtime_dir"/}"
@@ -1126,7 +1126,7 @@ jobs:
                 if ($null -eq $signature.TimeStamperCertificate) { throw "Missing Authenticode timestamp on $Path" }
               }
               Assert-StencilSigned $env:BINARY
-              $runtimeDir = Join-Path $env:RUNNER_TEMP "omp-smoke"
+              $runtimeDir = Join-Path $env:RUNNER_TEMP "continuum-smoke"
               $env:HOME = Join-Path $runtimeDir "home"
               $env:USERPROFILE = $env:HOME
               $env:LOCALAPPDATA = Join-Path $runtimeDir "local"
@@ -1137,14 +1137,14 @@ jobs:
               & $env:BINARY --smoke-test
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               # The addon the binary wrote under the smoke HOME and loaded.
-              $addons = @(Get-ChildItem -LiteralPath $runtimeDir -Recurse -File -Filter 'pi_natives.*.node')
+              $addons = @(Get-ChildItem -LiteralPath $runtimeDir -Recurse -File -Filter 'continuum_natives.*.node')
               if ($addons.Count -eq 0) {
                 if ($env:SIGNING -eq 'required') { throw "--smoke-test left no native addon under $runtimeDir to check" }
                 Write-Output "::warning::--smoke-test left no native addon under $runtimeDir to check"
               }
               foreach ($addon in $addons) { Assert-StencilSigned $addon.FullName }
 
-   # Publishes the six @oh-my-pi/pi-natives-<tag> leaf packages once
+   # Publishes the six @swcstudio/continuum-natives-<tag> leaf packages once
    # validation passes and every binary built. Runs on one linux runner: leaf
    # publishing is platform-agnostic file packaging (gen-npm-packages reads
    # packages/natives/native), so no per-platform runners are needed.
@@ -1158,7 +1158,7 @@ jobs:
       needs: [release_metadata, release_gate, release_binary, release_smoke]
       runs-on: ubuntu-22.04
       # Publishing to npm or Homebrew reaches users without the signed manifest
-      # `omp update` checks, so a maintainer approves it: npm trusts only runs
+      # `continuum update` checks, so a maintainer approves it: npm trusts only runs
       # in this environment (scripts/setup-npm-trust.ts).
       environment: release
       # id-token lets npm mint the OIDC token for trusted publishing.
@@ -1177,13 +1177,13 @@ jobs:
               node-version: "24"
               registry-url: "https://registry.npmjs.org"
          # Trusted publishing needs npm >= 11.5.1; the pin keeps releases off
-         # whatever npm setup-node bundles. OMP_NPM_NODE is resolved here,
+         # whatever npm setup-node bundles. CONTINUUM_NPM_NODE is resolved here,
          # before `bun run` puts its node → Bun shim first on PATH: npm under
          # Bun ran out of memory publishing the 141 MB linux-x64 leaf (v19.4.0).
          - name: Install npm and pin its Node runtime
            run: |
               npm install -g npm@11.17.0
-              echo "OMP_NPM_NODE=$(command -v node)" >> "$GITHUB_ENV"
+              echo "CONTINUUM_NPM_NODE=$(command -v node)" >> "$GITHUB_ENV"
          - name: Restore bun store
            id: bun-cache
            uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -1222,7 +1222,7 @@ jobs:
            if: ${{ env.MACOS_SIGNING == 'true' }}
            run: |
               for tag in darwin-x64 darwin-arm64; do
-                addon="packages/natives/native/pi_natives.$tag.node"
+                addon="packages/natives/native/continuum_natives.$tag.node"
                 if ! grep -qaF 'Developer ID Application: ' "$addon"; then
                   echo "::error::$addon carries no Developer ID signature"
                   exit 1
@@ -1303,7 +1303,7 @@ jobs:
          - name: Download release binaries
            uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
            with:
-              pattern: omp-binary-*
+              pattern: continuum-binary-*
               path: packages/coding-agent/binaries
               merge-multiple: true
          - run: bun install --frozen-lockfile
@@ -1315,8 +1315,8 @@ jobs:
          - name: Generate checksums
            run: |
               bun run ci:release:checksums SHA256SUMS.txt \
-                packages/coding-agent/binaries/omp-* \
-                packages/browser-relay/dist/omp-browser-relay-extension.zip \
+                packages/coding-agent/binaries/* \
+                packages/browser-relay/dist/continuum-browser-relay-extension.zip \
                 LICENSE NOTICE
          # SHA256SUMS.txt.p7s: a detached, timestamped CMS signature from the
          # Stencil Labs, Inc. code signing certificate, for checks without gh.
@@ -1335,8 +1335,8 @@ jobs:
               tag_name: ${{ needs.release_metadata.outputs.release-tag }}
               prerelease: ${{ needs.release_metadata.outputs.channel == 'canary' }}
               files: |
-                 packages/coding-agent/binaries/omp-*
-                 packages/browser-relay/dist/omp-browser-relay-extension.zip
+                 packages/coding-agent/binaries/*
+                 packages/browser-relay/dist/continuum-browser-relay-extension.zip
                  LICENSE
                  NOTICE
                  SHA256SUMS.txt
@@ -1344,34 +1344,9 @@ jobs:
               body_path: release-notes.md
               generate_release_notes: true
 
-   # Publish independently so a branch permission failure cannot block npm or
-   # build.stencil.so. Serialize publishers and never move the branch backwards.
-   release_nix:
-      name: Update prebuilt Nix flake
-      if: ${{ needs.release_metadata.outputs.is-release == 'true' && !cancelled() &&
-         needs.release_github.result == 'success' &&
-         needs.release_metadata.outputs.channel == 'stable' }}
-      needs: [release_metadata, release_github]
-      runs-on: ubuntu-22.04
-      timeout-minutes: 10
-      concurrency:
-         group: nix-release
-         cancel-in-progress: false
-      permissions:
-         contents: write
-      steps:
-         - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-         - name: Publish nix-release from release checksums
-           env:
-              GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-              RELEASE_TAG: ${{ needs.release_metadata.outputs.release-tag }}
-           run: |
-              gh release download "$RELEASE_TAG" --pattern SHA256SUMS.txt
-              bash nix/release.sh "$RELEASE_TAG" SHA256SUMS.txt
-
    # Publishes the release binaries to build.stencil.so, which serves them
-   # (with binary patches between releases) to `omp update`, the install
-   # scripts' binary mode, and the Homebrew formula. Canary tags upload to the
+   # (with binary patches between releases) to `continuum update` and the
+   # Homebrew formula. Canary tags upload to the
    # canary channel (derived script-side). Also publishes the integrity-pinned
    # shared HTML export viewer before npm consumers can reference its URL.
    # Not gated on skip_npm: binary clients never read npm.
@@ -1398,18 +1373,18 @@ jobs:
          - name: Download release binaries
            uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
            with:
-              pattern: omp-binary-*
+              pattern: continuum-binary-*
               path: packages/coding-agent/binaries
               merge-multiple: true
          - name: Download shared export viewer
            uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
            with:
-              name: omp-export-viewer
+              name: continuum-export-viewer
               path: packages/coding-agent
          # Dependency-free script (bun APIs + curl), so no `bun install`. It signs
          # the manifest updaters trust, whatever the signing mode, before uploading.
          - name: Publish to build.stencil.so
-           run: bun scripts/ci-build-upload.ts "${{ needs.release_metadata.outputs.release-tag }}" packages/coding-agent/binaries/omp-*
+           run: bun scripts/ci-build-upload.ts "${{ needs.release_metadata.outputs.release-tag }}" packages/coding-agent/binaries/*
 
    release_npm:
       name: Publish to npm
@@ -1446,11 +1421,11 @@ jobs:
            with:
               node-version: "24"
               registry-url: "https://registry.npmjs.org"
-         # See release_native_leaves for the pin and OMP_NPM_NODE.
+         # See release_native_leaves for the pin and CONTINUUM_NPM_NODE.
          - name: Install npm and pin its Node runtime
            run: |
               npm install -g npm@11.17.0
-              echo "OMP_NPM_NODE=$(command -v node)" >> "$GITHUB_ENV"
+              echo "CONTINUUM_NPM_NODE=$(command -v node)" >> "$GITHUB_ENV"
          - name: Restore bun store
            id: bun-cache
            uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -1488,7 +1463,7 @@ jobs:
               if-no-files-found: ignore
               retention-days: 7
 
-   # Regenerate the Homebrew tap formula (can1357/homebrew-tap) from the build
+   # Regenerate the Homebrew tap formula (swcstudiospace/homebrew-tap) from the build
    # release_build just published to build.stencil.so and push it; the formula
    # downloads from there. release_smoke already ran those binaries on their
    # own platforms. No-ops when HOMEBREW_TAP_DEPLOY_KEY is unset, so a release
@@ -1515,19 +1490,19 @@ jobs:
            if: env.HAS_TAP_KEY == 'true'
            uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
            with:
-              repository: can1357/homebrew-tap
+              repository: swcstudiospace/homebrew-tap
               ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
               path: homebrew-tap
          - name: Regenerate and push the formula
            if: env.HAS_TAP_KEY == 'true'
            run: |
-              bun scripts/ci-update-brew-formula.ts "${{ needs.release_metadata.outputs.release-tag }}" --out homebrew-tap/Formula/omp.rb
+              bun scripts/ci-update-brew-formula.ts "${{ needs.release_metadata.outputs.release-tag }}" --out homebrew-tap/Formula/continuum.rb
               cd homebrew-tap
-              if git diff --quiet -- Formula/omp.rb; then
+              if git diff --quiet -- Formula/continuum.rb; then
                 echo "formula already up to date for ${{ needs.release_metadata.outputs.release-tag }}"
                 exit 0
               fi
               git -c user.name="github-actions[bot]" \
                   -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-                  commit -m "omp ${{ needs.release_metadata.outputs.release-tag }}" -- Formula/omp.rb
+                  commit -m "continuum ${{ needs.release_metadata.outputs.release-tag }}" -- Formula/continuum.rb
               git push origin HEAD:main

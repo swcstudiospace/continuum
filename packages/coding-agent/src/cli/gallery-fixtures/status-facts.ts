@@ -52,7 +52,7 @@ export const GALLERY_PROMPT_CACHE = {
 		reason: { kind: "model", from: "Claude Opus 4.5", to: "Claude Sonnet 4.5" },
 		warming: undefined,
 	},
-	// A provider whose lifetime omp does not track (logged-in Codex): only its replies say what it read.
+	// A provider whose lifetime continuum does not track (logged-in Codex): only its replies say what it read.
 	persistentHit: {
 		...PROMPT_CACHE_WARM,
 		ttlMs: undefined,
@@ -103,7 +103,7 @@ export function galleryStatusFacts(overrides: Partial<StatusFacts> = {}): Status
 		autoCompact: true,
 		compaction: { thresholdPercent: 90, speculationPercent: null },
 		speculation: "idle",
-		cwd: "/workspace/oh-my-pi",
+		cwd: "/workspace/continuum",
 		git: {
 			branch: "gallery/reference",
 			status: { staged: 2, unstaged: 3, untracked: 1 },

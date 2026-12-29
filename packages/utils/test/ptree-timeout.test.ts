@@ -2,7 +2,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Process, ProcessStatus } from "@oh-my-pi/pi-natives";
+import { Process, ProcessStatus } from "@swcstudio/continuum-natives";
 import {
 	AbortError,
 	ChildProcess,
@@ -11,7 +11,7 @@ import {
 	NonZeroExitError,
 	spawn,
 	TimeoutError,
-} from "@oh-my-pi/pi-utils/ptree";
+} from "@swcstudio/continuum-utils/ptree";
 
 const UNSHARE = ["unshare", "--user", "--map-root-user", "--mount", "--propagation", "private"];
 const quiet = { stdin: "ignore", stdout: "ignore", stderr: "ignore" } as const;
@@ -65,7 +65,7 @@ async function cleaningOrphan(fn: (report: (pid: number | undefined) => void) =>
 async function runSupervisor(prefix: string[], script: string, command: string[]) {
 	const child = Bun.spawn([...prefix, process.execPath, "-e", script], {
 		cwd: "/tmp",
-		env: { ...Bun.env, BUN_BE_BUN: "1", OMP_PTREE_SUBREAPER_COMMAND: JSON.stringify(command) },
+		env: { ...Bun.env, BUN_BE_BUN: "1", CONTINUUM_PTREE_SUBREAPER_COMMAND: JSON.stringify(command) },
 		stdin: "ignore",
 		stdout: "pipe",
 		stderr: "pipe",
@@ -178,7 +178,7 @@ describe("ptree timeout", () => {
 	});
 
 	it.skipIf(notLinux)("falls back after the first libc soname is unavailable", async () => {
-		const script = createLinuxSubreaperScript(["libc.so.omp-missing", "libc.so.6", "libc.so"]);
+		const script = createLinuxSubreaperScript(["libc.so.continuum-missing", "libc.so.6", "libc.so"]);
 		const result = await runSupervisor([], script, [
 			process.execPath,
 			"-e",

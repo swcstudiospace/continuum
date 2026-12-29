@@ -1,12 +1,12 @@
 /**
  * agy 1.5.9's native consumer credential format (cli/backend/auth token storage).
  * Only host-owned --gemini-dir directories are read/written here. The encrypted
- * omp credential store remains the durable owner of exported OAuth grants.
+ * continuum credential store remains the durable owner of exported OAuth grants.
  */
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { withFileLock } from "@oh-my-pi/pi-utils";
+import { withFileLock } from "@swcstudio/continuum-utils";
 import { REMOTE_REFRESH_SENTINEL } from "../../auth/types";
 import * as AIError from "../../error";
 import type { OAuthCredentials } from "../../registry/oauth/types";
@@ -145,7 +145,7 @@ export function agyCredentialVersion(apiKey: string): string {
 }
 
 /**
- * Apply ONLY to agy's subprocess, never omp or host-executed tools.
+ * Apply ONLY to agy's subprocess, never continuum or host-executed tools.
  * Both markers select file-only token storage for the process lifetime, so agy
  * neither reads nor writes the user's global keychain, including during login
  * and refresh. agy 1.5.16+ honors AGY_CLI_FORCE_FILE_TOKEN_STORAGE; on macOS it
@@ -154,7 +154,7 @@ export function agyCredentialVersion(apiKey: string): string {
  * sshDetector checks for a nonempty value (it does not open the path).
  */
 export function agyCredentialEnv(): Record<string, string> {
-	return { SSH_TTY: "omp-agy-file-auth", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" };
+	return { SSH_TTY: "continuum-agy-file-auth", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" };
 }
 
 /**

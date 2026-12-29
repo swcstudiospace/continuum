@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const cliEntry = path.resolve(import.meta.dir, "../../src/cli.ts");
 
@@ -9,8 +9,8 @@ async function spot(cwd: string, url: URL, stdin: string) {
 		cwd,
 		env: {
 			...process.env,
-			PI_CODING_AGENT_DIR: cwd,
-			PI_SPOTLIGHT_EXPERIMENT: "1",
+			CONTINUUM_CODING_AGENT_DIR: cwd,
+			CONTINUUM_SPOTLIGHT_EXPERIMENT: "1",
 			STENCIL_SPOTLIGHT_URL: url.href,
 			STENCIL_API_KEY: "test-key",
 		},
@@ -27,7 +27,7 @@ async function spot(cwd: string, url: URL, stdin: string) {
 }
 
 test("spot ranks all nonblank lines together and reports file-aligned heat and usage", async () => {
-	using dir = TempDir.createSync("omp-spot-");
+	using dir = TempDir.createSync("continuum-spot-");
 	const lines = Array.from({ length: 5_123 }, (_, i) => (i % 7 === 0 ? " \t" : `row ${i}`));
 	lines[1] = `${"a".repeat(4_500)} needle`;
 	const items = lines.filter(line => line.trim());
@@ -68,7 +68,7 @@ test("spot ranks all nonblank lines together and reports file-aligned heat and u
 });
 
 test.each(["", " \t\r\n\n"])("spot rejects empty or blank input %j without a ranking request", async stdin => {
-	using dir = TempDir.createSync("omp-spot-empty-");
+	using dir = TempDir.createSync("continuum-spot-empty-");
 	let calls = 0;
 	const server = Bun.serve({
 		hostname: "127.0.0.1",

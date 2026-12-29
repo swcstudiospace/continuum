@@ -3,8 +3,9 @@ import * as path from "node:path";
 import { parseEnv } from "node:util";
 import { getAgentDir, getConfigRootDir, getProjectDir, refreshDirsFromEnv } from "./dirs";
 import { homeDir, launchProjectDir } from "./dotenv-pin";
+import { adoptLegacyEnv } from "./legacy-env";
 import { isBunTestRuntime } from "./test-runtime";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export * from "./test-runtime";
 export * from "./worker-host";
@@ -135,7 +136,7 @@ function readLaunchEnv(): ReadonlyMap<string, string> | undefined {
 }
 
 const launchEnvValues = readLaunchEnv();
-const projectEnvNamesLoadedByOmp = new Set<string>();
+const projectEnvNamesLoadedByContinuum = new Set<string>();
 
 function expandDotenvValues(values: Record<string, string>, env: Record<string, string>): Record<string, string> {
 	const expanded: Record<string, string> = {};
@@ -220,9 +221,9 @@ function filterChildShellEnvInternal(
 			}
 			return;
 		}
-		if (runtimeLaunchEnvValues || projectEnvNamesLoadedByOmp.has(key)) {
+		if (runtimeLaunchEnvValues || projectEnvNamesLoadedByContinuum.has(key)) {
 			// Strong provenance: the launch environment is known and this name is
-			// absent from it, or OMP itself injected the value — either way it came
+			// absent from it, or CONTINUUM itself injected the value — either way it came
 			// from a project dotenv file, not the parent shell.
 			const value = result[key];
 			if (value !== undefined) onDotenvValue?.(value);
@@ -266,8 +267,8 @@ export function getDotenvEnvValues(
 
 /**
  * Parses a complete .env file with the runtime's dotenv grammar, then retains
- * only shell-identifier names and spawn-safe values before mirroring valid
- * `OMP_` variables to their `PI_` aliases.
+ * only shell-identifier names and spawn-safe values before filling unset `CONTINUUM_`
+ * names from their legacy spellings ({@link adoptLegacyEnv}).
  */
 export function parseEnvFile(filePath: string): Record<string, string> {
 	const result: Record<string, string> = {};
@@ -281,13 +282,7 @@ export function parseEnvFile(filePath: string): Record<string, string> {
 		// File doesn't exist or can't be read - return empty result
 	}
 
-	// OMP_ overrides PI_
-	each(forInKeys(result), k => {
-		if (k.startsWith("OMP_")) {
-			result[`PI_${k.slice(4)}`] = result[k];
-		}
-	});
-
+	adoptLegacyEnv(result);
 	return result;
 }
 
@@ -305,16 +300,16 @@ each(Object.keys(Bun.env), key => {
 });
 
 /**
- * `OTEL_*` values from OMP's own (non-project) dotenv files: the agent dir,
- * config root, and home `.env`. Those files configure OMP's exporter (endpoint,
+ * `OTEL_*` values from CONTINUUM's own (non-project) dotenv files: the agent dir,
+ * config root, and home `.env`. Those files configure CONTINUUM's exporter (endpoint,
  * auth headers, GenAI content capture), so the values are kept here instead of
  * in `Bun.env`/`process.env`: no child process or in-process extension
- * inherits them. Read through {@link $otelEnv}; {@link withOmpOtelEnv} exposes
+ * inherits them. Read through {@link $otelEnv}; {@link withContinuumOtelEnv} exposes
  * them to the OpenTelemetry SDK for the synchronous span of its construction.
  *
  * Keys are folded with {@link foldOtelEnvName}.
  */
-const ompOtelEnvFileValues = new Map<string, string>();
+const continuumOtelEnvFileValues = new Map<string, string>();
 
 /**
  * Environment names compare case-insensitively on Windows, so a file that spells
@@ -327,7 +322,7 @@ function foldOtelEnvName(name: string, platform: NodeJS.Platform): string {
 }
 
 /**
- * @internal Loader seam, exported for tests only. Claims an `OTEL_*` entry from one of OMP's own dotenv files: the value is
+ * @internal Loader seam, exported for tests only. Claims an `OTEL_*` entry from one of CONTINUUM's own dotenv files: the value is
  * kept in a private map, never in the process environment. Returns `false` for
  * any other name, which the caller handles as usual.
  *
@@ -337,30 +332,30 @@ function foldOtelEnvName(name: string, platform: NodeJS.Platform): string {
  *
  * @param platform - Name-folding semantics; injectable for tests.
  */
-export function claimOmpOtelEnvFileEntry(
+export function claimContinuumOtelEnvFileEntry(
 	name: string,
 	value: string,
 	platform: NodeJS.Platform = process.platform,
 ): boolean {
 	const key = foldOtelEnvName(name, platform);
 	if (!key.startsWith("OTEL_")) return false;
-	if (!Bun.env[name] && !ompOtelEnvFileValues.get(key)) ompOtelEnvFileValues.set(key, value);
+	if (!Bun.env[name] && !continuumOtelEnvFileValues.get(key)) continuumOtelEnvFileValues.set(key, value);
 	return true;
 }
 
 /**
- * `OTEL_*` lookup for OMP's own telemetry: the live environment wins (a shell
- * export or project `.env`), then OMP's own `.env` files. Use this instead of
- * `process.env` for any `OTEL_*` setting OMP reads itself.
+ * `OTEL_*` lookup for CONTINUUM's own telemetry: the live environment wins (a shell
+ * export or project `.env`), then CONTINUUM's own `.env` files. Use this instead of
+ * `process.env` for any `OTEL_*` setting CONTINUUM reads itself.
  */
 export function $otelEnv(name: string): string | undefined {
 	const live = Bun.env[name];
 	if (live) return live;
-	return ompOtelEnvFileValues.get(foldOtelEnvName(name, process.platform)) ?? live;
+	return continuumOtelEnvFileValues.get(foldOtelEnvName(name, process.platform)) ?? live;
 }
 
 /**
- * Runs `fn` with OMP's `.env`-sourced `OTEL_*` values temporarily present in
+ * Runs `fn` with CONTINUUM's `.env`-sourced `OTEL_*` values temporarily present in
  * `process.env` (only for names with no live value), then removes them again in
  * a `finally`. For code that reads the environment itself, such as the
  * OpenTelemetry SDK constructors.
@@ -368,9 +363,9 @@ export function $otelEnv(name: string): string | undefined {
  * Synchronous only: awaiting inside would let other code, including child
  * process spawns, run while the values are set.
  */
-export function withOmpOtelEnv<T>(fn: () => T): T {
+export function withContinuumOtelEnv<T>(fn: () => T): T {
 	const previous = new Map<string, string | undefined>();
-	each(ompOtelEnvFileValues, ([name, value]) => {
+	each(continuumOtelEnvFileValues, ([name, value]) => {
 		if (process.env[name]) return;
 		previous.set(name, process.env[name]);
 		process.env[name] = value;
@@ -388,15 +383,15 @@ export function withOmpOtelEnv<T>(fn: () => T): T {
 each([projectEnv, agentEnv, piEnv, homeEnv], file => {
 	each(forInKeys(file), key => {
 		if (isMacosMallocStackLoggingEnvName(key)) return;
-		if (file !== projectEnv && claimOmpOtelEnvFileEntry(key, file[key])) return;
+		if (file !== projectEnv && claimContinuumOtelEnvFileEntry(key, file[key])) return;
 		if (!Bun.env[key]) {
 			Bun.env[key] = file[key];
-			if (file === projectEnv) projectEnvNamesLoadedByOmp.add(key);
+			if (file === projectEnv) projectEnvNamesLoadedByContinuum.add(key);
 		}
 	});
 });
 
-// Directory-affecting keys (XDG_*_HOME, and in default mode PI_CODING_AGENT_DIR)
+// Directory-affecting keys (XDG_*_HOME, and in default mode CONTINUUM_CODING_AGENT_DIR)
 // may have just arrived from the profile/agent `.env` applied above. The dirs
 // resolver cached its paths at module load — before this file ran — so rebuild
 // it now from the updated env. `getAgentDir()` already located the `.env` from
@@ -406,7 +401,7 @@ refreshDirsFromEnv();
 /**
  * Intentional re-export of Bun.env.
  *
- * All users should import this env module (import { $env } from "@oh-my-pi/pi-utils")
+ * All users should import this env module (import { $env } from "@swcstudio/continuum-utils")
  * before using environment variables. This ensures that .env files have been loaded and
  * overrides (project, home) have been applied, so $env always reflects the correct values.
  */
@@ -547,11 +542,11 @@ export function getDbBusyTimeoutMs(): number {
  * binary. Detects via the embedded virtual-filesystem path markers
  * (`$bunfs`, `~BUN`, or its URL-encoded form `%7EBUN`) in `import.meta.url`,
  * which Bun rewrites for every module bundled into the executable. The
- * `PI_COMPILED` env var (set by the build script's `--define`) is checked
+ * `CONTINUUM_COMPILED` env var (set by the build script's `--define`) is checked
  * first for cheap fast-path detection.
  */
 export function isCompiledBinary(): boolean {
-	if (process.env.PI_COMPILED || Bun.env.PI_COMPILED) return true;
+	if (process.env.CONTINUUM_COMPILED || Bun.env.CONTINUUM_COMPILED) return true;
 	const url = import.meta.url;
 	return url.includes("$bunfs") || url.includes("~BUN") || url.includes("%7EBUN");
 }

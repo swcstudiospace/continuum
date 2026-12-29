@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { Effort, type Message } from "@oh-my-pi/pi-ai";
-import type { MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { cfgPrewalkEnabled } from "@oh-my-pi/pi-coding-agent/session/settings";
-import { executeBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-registry";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { Effort, type Message } from "@swcstudio/continuum-ai";
+import type { MockResponse } from "@swcstudio/continuum-ai/providers/mock";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { cfgPrewalkEnabled } from "@swcstudio/continuum-coding-agent/session/settings";
+import { executeBuiltinSlashCommand } from "@swcstudio/continuum-coding-agent/slash-commands/builtin-registry";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { sonnet, toolCallResponse, useSessionHarness } from "./helpers/agent-session-8";
 
 const isCustom = (customType: string) => (message: AgentMessage) =>

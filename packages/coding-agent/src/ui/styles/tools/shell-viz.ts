@@ -5,11 +5,11 @@
  * semantic tokens (dimmed while another leaf runs), with a hanging indent
  * when the text wraps. Split presentations draw both panes.
  */
-import { sanitizeText } from "@oh-my-pi/pi-utils";
-import { replaceTabs, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import type { ShellVizPresentation, ShellVizRow, ShellVizSegment } from "@oh-my-pi/pi-wire";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { sanitizeText } from "@swcstudio/continuum-utils";
+import { replaceTabs, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import type { ShellVizPresentation, ShellVizRow, ShellVizSegment } from "@swcstudio/continuum-wire";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Untrusted shell text made safe for one row. */
 export function shellVizText(text: string): string {

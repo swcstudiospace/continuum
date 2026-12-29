@@ -179,7 +179,7 @@ See [Voice](/docs/voice).
 Shortcuts live in their own file, not in your settings file:
 
 ```text
-~/.omp/agent/keybindings.yml
+~/.continuum/agent/keybindings.yml
 ```
 
 Each line maps an ID from the tables above to one key, a list of keys, or an empty list:
@@ -238,7 +238,7 @@ Vim editing is off by default. Turn on **Vim Editing Mode** in `/settings`, or s
 | `Ctrl+Enter` does nothing in Windows Terminal | Use `Ctrl+Q`. |
 | `Ctrl+V` does not paste an image on Windows | The terminal takes the key. Use `Alt+V`. |
 | `Alt+Up` does nothing in macOS Terminal | Terminal uses Option to type special characters. Use `Shift+Up`. |
-| A remap has no effect | Check that the file is `keybindings.yml` in `~/.omp/agent`, that the ID matches a table above exactly, and that you restarted Continuum. |
+| A remap has no effect | Check that the file is `keybindings.yml` in `~/.continuum/agent`, that the ID matches a table above exactly, and that you restarted Continuum. |
 | A key does something else | Another surface has focus. Press `Esc` to close it and try again. |
 | The key never reaches Continuum | Your terminal, multiplexer, or desktop uses it. Change that binding or pick another key in Continuum. |
 

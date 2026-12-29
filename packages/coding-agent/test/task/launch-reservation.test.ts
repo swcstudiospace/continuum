@@ -6,10 +6,10 @@ import {
 	AgentLifecycleManager,
 	LAUNCH_CLEANUP_DEADLINE_MS,
 	releaseLaunchAfter,
-} from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { runSubprocess } from "@oh-my-pi/pi-coding-agent/task/executor";
-import { runIsolatedSubprocess } from "@oh-my-pi/pi-coding-agent/task/isolation-runner";
+} from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { runSubprocess } from "@swcstudio/continuum-coding-agent/task/executor";
+import { runIsolatedSubprocess } from "@swcstudio/continuum-coding-agent/task/isolation-runner";
 import { taskResult } from "../helpers/Ucodingagen10";
 import { executorOptions, fakeSession, mockCreateAgentSession } from "../helpers/ucodingagen9";
 
@@ -19,7 +19,7 @@ let artifactsDir: string;
 beforeEach(async () => {
 	AgentRegistry.resetGlobalForTests();
 	AgentLifecycleManager.resetGlobalForTests();
-	artifactsDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-launch-reservation-"));
+	artifactsDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-launch-reservation-"));
 });
 
 afterEach(async () => {

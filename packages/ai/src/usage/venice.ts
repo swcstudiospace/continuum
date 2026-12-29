@@ -1,5 +1,5 @@
-import { toNumber } from "@oh-my-pi/pi-catalog/utils";
-import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
+import { toNumber } from "@swcstudio/continuum-catalog/utils";
+import { isRecord } from "@swcstudio/continuum-utils/type-guards";
 import { ProviderHttpError } from "../error";
 import type {
 	UsageFetchContext,

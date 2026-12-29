@@ -3,8 +3,8 @@
  * leaves the client. Resolved policy may declare the host's limits
  * (`max-image-dimension` / `max-image-payload-bytes`).
  */
-import { resolveManyImageMaxEdge } from "@oh-my-pi/pi-catalog/compat/image-tokenization";
-import { logger } from "@oh-my-pi/pi-utils";
+import { resolveManyImageMaxEdge } from "@swcstudio/continuum-catalog/compat/image-tokenization";
+import { logger } from "@swcstudio/continuum-utils";
 import {
 	type Context,
 	type ImageContent,
@@ -13,7 +13,7 @@ import {
 	messageImageBlocks,
 	type UserContentBlock,
 } from "../types";
-import { BREAK, each, iterateAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, iterateAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const ANTHROPIC_MANY_IMAGE_THRESHOLD = 20;
 const ANTHROPIC_MANY_IMAGE_MAX_DIMENSION = 2000;

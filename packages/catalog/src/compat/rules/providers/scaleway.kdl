@@ -170,7 +170,7 @@ provider "scaleway" {
 		thinking-efforts "low" "medium" "high"
 	}
 	// Mistral Medium 3.5 documents none/high only; the server default
-	// (medium) is not a valid tier, so the omp default pins high.
+	// (medium) is not a valid tier, so the continuum default pins high.
 	models "mistral-medium-3.5-128b" {
 		thinking-upgrade-neutral #true
 		thinking-efforts "high"

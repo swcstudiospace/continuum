@@ -1,8 +1,8 @@
 /** `chrome.storage.local` as React state: the panel's settings, shortcuts and per-host suggestions. */
-import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
+import { isRecord } from "@swcstudio/continuum-utils/type-guards";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type PanelSettings, SETTINGS_KEY, SHORTCUTS_KEY, type Shortcut, SUGGESTIONS_KEY } from "../messages";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Settings a fresh install starts with. */
 export const DEFAULT_SETTINGS: PanelSettings = {

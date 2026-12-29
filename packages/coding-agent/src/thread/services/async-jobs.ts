@@ -42,7 +42,7 @@ import {
 } from "./async-jobs-protocol";
 import { RemoteAsyncJobManager } from "./async-jobs-remote";
 import { ignoreSettle, PeerCleanups } from "./support";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 registerRpcError("AsyncJobError", message => new AsyncJobError(message));
 

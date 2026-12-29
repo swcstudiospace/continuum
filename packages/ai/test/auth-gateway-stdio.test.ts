@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { clearCustomApis } from "@oh-my-pi/pi-ai/api-registry";
-import { createAuthGatewayRouter, serveAuthGatewayStdio } from "@oh-my-pi/pi-ai/auth-gateway";
-import { AuthStorage } from "@oh-my-pi/pi-ai/auth-storage";
-import { createMockModel, registerMockApi } from "@oh-my-pi/pi-ai/providers/mock";
-import type { Api, Model } from "@oh-my-pi/pi-ai/types";
+import { clearCustomApis } from "@swcstudio/continuum-ai/api-registry";
+import { createAuthGatewayRouter, serveAuthGatewayStdio } from "@swcstudio/continuum-ai/auth-gateway";
+import { AuthStorage } from "@swcstudio/continuum-ai/auth-storage";
+import { createMockModel, registerMockApi } from "@swcstudio/continuum-ai/providers/mock";
+import type { Api, Model } from "@swcstudio/continuum-ai/types";
 
 /** Serves `lines` through `route`; the parsed output lines. */
 async function serve(lines: string[], route: (req: Request) => Promise<Response>): Promise<unknown[]> {

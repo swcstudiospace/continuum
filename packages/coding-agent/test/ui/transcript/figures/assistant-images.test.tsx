@@ -1,12 +1,12 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { expect, test } from "bun:test";
-import { createRoot, signal, type UiNode } from "@oh-my-pi/pi-tui";
-import { TerminalImages } from "@oh-my-pi/pi-tui/driver/images/store";
-import { registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
-import { driverImages } from "@oh-my-pi/pi-tui/term/backend";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { createRoot, signal, type UiNode } from "@swcstudio/continuum-tui";
+import { TerminalImages } from "@swcstudio/continuum-tui/driver/images/store";
+import { registerBlob } from "@swcstudio/continuum-tui/native/blobs";
+import { driverImages } from "@swcstudio/continuum-tui/term/backend";
+import { paintNode, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 import "../../../../src/ui/styles/messages";
 import { KITTY } from "../messages/harness";
 
@@ -17,7 +17,7 @@ test("assistant images draw through the terminal's images, else as `[Image: mime
 	createRoot(dispose => {
 		const blob = registerBlob(Buffer.from(PNG_1PX, "base64"), "image/png");
 		const node = (
-			<col role="omp.assistant">
+			<col role="continuum.assistant">
 				<image key="i0" blob={blob} w={16} h={32} alt="image/png" />
 			</col>
 		) as UiNode;

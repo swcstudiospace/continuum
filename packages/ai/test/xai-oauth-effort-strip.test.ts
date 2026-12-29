@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { buildParams, type OpenAIResponsesOptions } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import type { Context } from "@oh-my-pi/pi-ai/types";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { buildParams, type OpenAIResponsesOptions } from "@swcstudio/continuum-ai/providers/openai-responses";
+import type { Context } from "@swcstudio/continuum-ai/types";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { getSupportedEfforts } from "@swcstudio/continuum-catalog/model-thinking";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { assistantMessage } from "./helpers/uai2";
 
 const params = (provider: string, id: string, options?: OpenAIResponsesOptions, context?: Context) =>

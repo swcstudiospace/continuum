@@ -371,7 +371,7 @@ reuse the same fullwidth pipe (`｜`, U+FF5C), but the body is an Anthropic-styl
 ## Continuum / pi converter behavior
 
 The repository's `deepseek` dialect is an **owned in-band converter**, not a
-vLLM parser wrapper. Select it with `PI_DIALECT=deepseek` or the agent's
+vLLM parser wrapper. Select it with `CONTINUUM_DIALECT=deepseek` or the agent's
 `dialect`/`getDialect` configuration. When tools are present, the agent appends
 the dialect guide and compact tool catalog to the system prompt, removes
 native provider tools from the request, re-encodes prior calls/results with

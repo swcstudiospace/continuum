@@ -117,7 +117,7 @@ pub fn mkundoent(ed: &mut Editor) {
 		.take_while(|(a, b)| a == b)
 		.count();
 	let mut suf = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(suf < sh - pre && ed.line[ll - 1 - suf] == u.lastline[lastll - 1 - suf]) {
 			return Some(());
 		}
@@ -279,7 +279,7 @@ pub fn undo(h: &mut dyn UndoHost, arg: Option<&[u8]>) -> i32 {
 	let last_change = arg.map_or(-1, zstrtol0);
 	handleundo(h.ed());
 	h.ed().undo.ensure_tail();
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		let u = &h.ed().undo;
 		if u.cur == 0 {
 			return Some(std::ops::ControlFlow::Break(1));
@@ -316,7 +316,7 @@ pub fn undo(h: &mut dyn UndoHost, arg: Option<&[u8]>) -> i32 {
 pub fn redo(h: &mut dyn UndoHost) -> i32 {
 	handleundo(h.ed());
 	h.ed().undo.ensure_tail();
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		let u = &h.ed().undo;
 		if u.cur + 1 >= u.changes.len() {
 			return Some(std::ops::ControlFlow::Break(1));
@@ -346,7 +346,7 @@ pub fn viundochange(h: &mut dyn UndoHost, arg: Option<&[u8]>) -> i32 {
 	h.ed().undo.ensure_tail();
 	let u = &h.ed().undo;
 	if u.cur + 1 < u.changes.len() {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let cur = h.ed().undo.cur;
 			applychange(h, cur);
 			let u = &mut h.ed().undo;
@@ -369,7 +369,7 @@ pub fn mergeundo(ed: &mut Editor) {
 	let u = &mut ed.undo;
 	let mut i = u.cur;
 	// current = curchange->prev, while it and its prev exist.
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i >= 2 && u.changes[i - 1].changeno > u.vistartchange + 1) {
 			return Some(());
 		}

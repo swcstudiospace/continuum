@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { findFreeCdpPort } from "@oh-my-pi/pi-coding-agent/tools/browser/attach";
+import { findFreeCdpPort } from "@swcstudio/continuum-coding-agent/tools/browser/attach";
 import {
 	encodeNativeFrame,
 	NATIVE_FRAME_LIMIT,
@@ -10,18 +10,21 @@ import {
 	type NativeHostIo,
 	serveNativeHost,
 	spawnRpcChild,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/relay/native-host";
-import { resolveSessionCwd } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/panel-sessions";
-import { requestRelayRestart, waitForRelayExtension } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/probe";
-import { RELAY_RESTART_PATH } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/protocol";
-import * as dirs from "@oh-my-pi/pi-utils/dirs";
+} from "@swcstudio/continuum-coding-agent/tools/browser/relay/native-host";
+import { resolveSessionCwd } from "@swcstudio/continuum-coding-agent/tools/browser/relay/panel-sessions";
+import {
+	requestRelayRestart,
+	waitForRelayExtension,
+} from "@swcstudio/continuum-coding-agent/tools/browser/relay/probe";
+import { RELAY_RESTART_PATH } from "@swcstudio/continuum-coding-agent/tools/browser/relay/protocol";
+import * as dirs from "@swcstudio/continuum-utils/dirs";
 import type { FromNativeHost, ToNativeHost } from "../../../browser-relay/extension/messages";
 import { discoverRelayEndpoints } from "../../src/tools/browser/relay/discovery";
 import { extensionIdForPath } from "../../src/tools/browser/relay/extension-files";
 import * as wslNetworking from "../../src/tools/browser/relay/wsl-networking";
 
 /**
- * Stand-in for `omp --mode rpc`: announces protocol v2, answers negotiation, echoes `echo` commands with the protocol
+ * Stand-in for `continuum --mode rpc`: announces protocol v2, answers negotiation, echoes `echo` commands with the protocol
  * they were answered under, emits one oversized line (`big`) and one rpc_chunk-split frame (`chunked`), and exits 3
  * with a stderr note on `quit`.
  */
@@ -40,10 +43,10 @@ for await (const bytes of Bun.stdin.stream()) {
 			protocol = 2;
 			await out(JSON.stringify({ id: command.id, type: "response", command: "negotiate_protocol", success: true, data: { protocolVersion: 2 } }));
 		} else if (command.type === "echo") {
-			await out(JSON.stringify({ type: "response", command: "echo", success: true, data: { cwd: process.cwd(), relay: process.env.PI_BROWSER_RELAY, protocol } }));
+			await out(JSON.stringify({ type: "response", command: "echo", success: true, data: { cwd: process.cwd(), relay: process.env.CONTINUUM_BROWSER_RELAY, protocol } }));
 		} else if (command.type === "browser") {
-			const response = await fetch(process.env.PI_PANEL_RELAY_URL + "/json/version");
-			await out(JSON.stringify({ type: "response", command: "browser", data: { url: process.env.PI_PANEL_RELAY_URL, status: response.status } }));
+			const response = await fetch(process.env.CONTINUUM_PANEL_RELAY_URL + "/json/version");
+			await out(JSON.stringify({ type: "response", command: "browser", data: { url: process.env.CONTINUUM_PANEL_RELAY_URL, status: response.status } }));
 		} else if (command.type === "big") {
 			await out(JSON.stringify({ type: "message_update", text: "é".repeat(600_000) }));
 		} else if (command.type === "chunked") {
@@ -82,7 +85,7 @@ interface Harness {
 }
 
 async function startHost(relayPort = 0, heartbeatTimeoutMs?: number): Promise<Harness> {
-	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-native-host-"));
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-native-host-"));
 	cleanups.push(() => fs.rm(dir, { recursive: true, force: true }));
 	const script = path.join(dir, "fake-rpc.ts");
 	await Bun.write(script, FAKE_RPC);
@@ -242,7 +245,7 @@ describe("native host", () => {
 
 	it("refuses a missing directory without spawning", async () => {
 		const host = await startHost();
-		const missing = path.join(os.tmpdir(), `omp-missing-${Date.now()}`);
+		const missing = path.join(os.tmpdir(), `continuum-missing-${Date.now()}`);
 		startChat(host, missing);
 		await host.done;
 		expect(host.spawnedIn).toEqual([]);
@@ -298,7 +301,7 @@ test("chat child discovers its browser over the chat port, not the terminal rela
 });
 
 async function discoveryFixture(mode?: "mirrored" | "nat" | "wsl1" | "unknown") {
-	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-relay-record-"));
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-relay-record-"));
 	const registry = spyOn(dirs, "getBrowserRelayInstallRegistryFile").mockReturnValue(path.join(dir, "installs.json"));
 	const networking = spyOn(wslNetworking, "getWslNetworkingMode").mockReturnValue(mode);
 	cleanups.push(async () => {
@@ -309,9 +312,9 @@ async function discoveryFixture(mode?: "mirrored" | "nat" | "wsl1" | "unknown") 
 	return (record: string) => path.join(dir, "endpoints", record);
 }
 
-/** Register `count` omp installs in a throwaway registry, the only extensions a relay admits; returns their ids. */
+/** Register `count` continuum installs in a throwaway registry, the only extensions a relay admits; returns their ids. */
 async function registeredExtensionIds(count: number): Promise<string[]> {
-	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-relay-installs-"));
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-relay-installs-"));
 	const registryFile = path.join(dir, "installs.json");
 	const installs = Array.from({ length: count }, (_, i) => ({
 		dir: path.join(dir, `extension-${i}`),
@@ -405,7 +408,7 @@ describe("native host relay link", () => {
 		expect(await waitForRelayExtension(cdpUrl)).toBe("unreachable");
 	}, 20_000);
 
-	it("gives way only to a newer omp's restart, and then exits so Chrome starts the next host", async () => {
+	it("gives way only to a newer continuum's restart, and then exits so Chrome starts the next host", async () => {
 		const port = await findFreeCdpPort();
 		const cdpUrl = relayURL(port);
 		const host = await linkedHost(port, "browser");

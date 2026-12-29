@@ -5,8 +5,8 @@
  * sources (MCP manager, session tools).
  */
 import * as path from "node:path";
-import { arkToWireSchema, isArkSchema } from "@oh-my-pi/pi-ai/utils/schema";
-import { normalizePathForComparison } from "@oh-my-pi/pi-utils";
+import { arkToWireSchema, isArkSchema } from "@swcstudio/continuum-ai/utils/schema";
+import { CONFIG_DIR_NAME, LEGACY_CONFIG_DIR_NAME, normalizePathForComparison } from "@swcstudio/continuum-utils";
 import {
 	sanitizeDisplayField,
 	sanitizeDisplayLine,
@@ -31,7 +31,7 @@ import {
 	type ExtensionState,
 	isShadowedExtension,
 } from "../../../extensibility/inventory/types";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 export type { ExtensionInspectorSource, LiveToolRecord };
 
@@ -219,12 +219,12 @@ function pathParts(filePath: string): string[] {
 		.filter(part => part.length > 0 && part !== ".");
 }
 
-/** For project items: the directory holding their `.omp`. */
+/** For project items: the directory holding their `.continuum`. */
 function projectHint(ext: Extension): string | undefined {
 	if (ext.source.level !== "project") return undefined;
 	const parts = pathParts(ext.path);
-	const omp = parts.lastIndexOf(".omp");
-	const parent = omp > 0 ? parts[omp - 1] : undefined;
+	const configDir = Math.max(parts.lastIndexOf(CONFIG_DIR_NAME), parts.lastIndexOf(LEGACY_CONFIG_DIR_NAME));
+	const parent = configDir > 0 ? parts[configDir - 1] : undefined;
 	return parent && parent !== "." ? parent : undefined;
 }
 

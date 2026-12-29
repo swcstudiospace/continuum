@@ -652,7 +652,7 @@ pub(crate) fn copy_local(
 	let (dst_tree, dst_rel) = dst;
 	let user_only = !ns.sender && ns.root <= 0;
 	let dst_mode = local_mode(dst_tree, dst_rel, follow)?.unwrap_or(0);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(list_names(src_tree, src_rel, follow, ctx.logger)?), |name| -> io::Result<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(list_names(src_tree, src_rel, follow, ctx.logger)?), |name| -> io::Result<std::ops::ControlFlow<_>> {
 		if ns.screened(&name, ctx.filter, user_only) {
 			return Ok(std::ops::ControlFlow::Continue(()));
 		}
@@ -685,7 +685,7 @@ fn diff_sets(snd: &XattrSet, mut states: Option<&mut [XState]>, rec: &XattrSet, 
 		return true;
 	}
 	let (mut i, mut j) = (0, 0);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(i < snd.items.len()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -919,7 +919,7 @@ impl XattrSender {
 		let role = self.role;
 		let sent = ndx.and_then(|ndx| self.sets.get_mut(ndx as usize)).ok_or_else(internal_data_error)?;
 		let mut num = 0i32;
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, RsyncError> {
 			let rel_pos = r.read_varint().map_err(RsyncError::from_stream)?;
 			if rel_pos == 0 {
 				return Ok(std::ops::ControlFlow::Break(()));
@@ -1047,7 +1047,7 @@ impl XattrReceiver {
 		let mut entries: Vec<(Vec<u8>, Vec<u8>, Option<u64>, u32)> = Vec::new();
 		let mut total: u64 = 0;
 		let mut need_sort = !self.ns.linux;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(1..=count as u32, |num| -> Result<std::ops::ControlFlow<_>, RsyncError> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(1..=count as u32, |num| -> Result<std::ops::ControlFlow<_>, RsyncError> {
 			let name_len = read_varint_size(r, MAX_WIRE_XATTR_NAMELEN, "xattr name_len", role)?;
 			let datum_len = read_varint_size(r, MAX_WIRE_XATTR_DATALEN, "xattr datum_len", role)? as u64;
 			let dget_len =
@@ -1178,7 +1178,7 @@ impl XattrReceiver {
 		let entry = self.sets.get_mut(ndx as usize).ok_or_else(internal_data_error)?;
 		let mut num = 0i32;
 		let mut got = false;
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, RsyncError> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<()>, RsyncError> {
 			let rel_pos = r.read_varint().map_err(RsyncError::from_stream)?;
 			if rel_pos == 0 {
 				return Ok(std::ops::ControlFlow::Break(()));
@@ -1580,7 +1580,7 @@ mod tests {
 
 	fn scratch() -> (tempfile::TempDir, Tree) {
 		let dir = tempfile::tempdir().unwrap();
-		let tree = Tree::open(&omp_vfs::BlockingFs::native(), dir.path(), &TreeOpts::default()).unwrap();
+		let tree = Tree::open(&continuum_vfs::BlockingFs::native(), dir.path(), &TreeOpts::default()).unwrap();
 		(dir, tree)
 	}
 

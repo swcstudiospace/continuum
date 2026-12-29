@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { PluginManager } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/manager";
+import { PluginManager } from "@swcstudio/continuum-coding-agent/extensibility/plugins/manager";
 import {
 	mockSpawn,
 	simulateInstall,
@@ -22,7 +22,7 @@ function extensionPackage(
 	peerDependencies?: Record<string, string>,
 ): [Record<string, unknown>, Record<string, string>] {
 	return [
-		{ version, peerDependencies, omp: { extensions: ["./dist/extension.ts"] } },
+		{ version, peerDependencies, continuum: { extensions: ["./dist/extension.ts"] } },
 		{ "dist/extension.ts": source },
 	];
 }
@@ -89,7 +89,7 @@ describe("PluginManager.install load validation", () => {
 		["the extension cannot resolve its dependencies", ...brokenPackage("1.0.0"), /missing-peer/],
 		[
 			"the manifest declares a missing extension entry",
-			{ version: "1.0.0", omp: { extensions: ["./dist/valid.ts", "./dist/missing.ts"] } },
+			{ version: "1.0.0", continuum: { extensions: ["./dist/valid.ts", "./dist/missing.ts"] } },
 			{ "dist/valid.ts": okSource("valid-ext") },
 			/dist\/missing\.ts/,
 		],
@@ -155,7 +155,10 @@ describe("PluginManager.install load validation", () => {
 		await writePackage(
 			env,
 			"git-plugin",
-			{ ...manifest, omp: { extensions: ["./dist/extension.ts"], features: { keep: { description: "keep me" } } } },
+			{
+				...manifest,
+				continuum: { extensions: ["./dist/extension.ts"], features: { keep: { description: "keep me" } } },
+			},
 			files,
 		);
 		mockSpawn(env, cmd => Bun.write(bunLock(), `# bun.lock\n"git-plugin": "github:org/plugin#sha-${cmd[1]}"\n`));

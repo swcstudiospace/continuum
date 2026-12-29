@@ -11,7 +11,7 @@
  * research experiments, generated code and vendored code are not source.
  */
 import * as path from "node:path";
-import { each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { each, first, unfold } from "@swcstudio/continuum-kernel/unfold";
 import { ts } from "ts-morph";
 
 const ROOT = path.resolve(import.meta.dir, "../..");
@@ -33,7 +33,7 @@ const SOURCES = [
 	"site/{src,scripts}/**/*.{ts,tsx,js}",
 	"infra/**/*.py",
 	"bazel/**/*.py",
-	".omp/{tools,skills}/**/*.{ts,js,py}",
+	".continuum/{tools,skills}/**/*.{ts,js,py}",
 ];
 // `syntax/suites/` is a `#[cfg(test)]` module: test corpora and the scripts that regenerate them.
 const NOT_SOURCE =
@@ -465,7 +465,7 @@ async function main(update: boolean): Promise<number> {
 				return ++shown >= 20 ? true : undefined;
 			});
 		});
-		process.stdout.write("Use @oh-my-pi/pi-continuum (unfold, first, drive, generate) instead of a loop.\n");
+		process.stdout.write("Use @swcstudio/continuum-kernel (unfold, first, drive, generate) instead of a loop.\n");
 		return 1;
 	}
 	const stale = Object.entries(baseline).filter(([file, allowed]) => (counts.get(file) ?? 0) < allowed);

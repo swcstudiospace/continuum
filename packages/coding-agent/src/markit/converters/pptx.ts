@@ -1,6 +1,6 @@
 // Adapted from markit-ai (MIT). See ../NOTICE.
 import * as path from "node:path";
-import { ZipPackage } from "@oh-my-pi/pi-utils/ar";
+import { ZipPackage } from "@swcstudio/continuum-utils/ar";
 import { type ConversionResult, type Converter, type StreamInfo, streamMatches } from "../types";
 import {
 	childElements,
@@ -11,8 +11,8 @@ import {
 	readRelationships,
 	readXmlPart,
 } from "./xml";
-import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
-import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { flatMapLazy } from "@swcstudio/continuum-kernel/generate";
+import { type Break, BREAK, each, eachAsync, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const EXTENSIONS = [".pptx"];
 const MIMETYPES = ["application/vnd.openxmlformats-officedocument.presentationml.presentation"];

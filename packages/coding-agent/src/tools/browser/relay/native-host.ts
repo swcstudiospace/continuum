@@ -1,10 +1,10 @@
 /**
- * Chrome native messaging host behind the omp extension (`omp browser-relay native-host`): its chats and its relay.
+ * Chrome native messaging host behind the continuum extension (`continuum browser-relay native-host`): its chats and its relay.
  *
  * Chrome starts one host per `chrome.runtime.connectNative` port and talks to it over stdio: every message is a
  * uint32 little-endian byte length followed by that many bytes of UTF-8 JSON. stdout carries only those frames; logs
  * go to stderr. The first extension message picks the port's job:
- * - `open{cwd}`: a chat. The host starts `omp --mode rpc` there and relays rpc JSON lines both ways until either side
+ * - `open{cwd}`: a chat. The host starts `continuum --mode rpc` there and relays rpc JSON lines both ways until either side
  *   goes away. It negotiates rpc protocol v2 itself, ahead of any extension command, and reassembles its `rpc_chunk`
  *   frames, so the extension always sees whole logical lines and large responses (a transcript full of screenshots,
  *   the model list) arrive intact.
@@ -13,7 +13,7 @@
  * Chrome caps host→extension messages at 1 MiB, so long lines go out as `chunk` frames.
  */
 import * as fs from "node:fs/promises";
-import { errorMessage, isRecord, readLines } from "@oh-my-pi/pi-utils";
+import { errorMessage, isRecord, readLines } from "@swcstudio/continuum-utils";
 import { RpcFrameDecoder } from "../../../modes/rpc/rpc-frame";
 import { resolveCliEntryCmd } from "../../../subprocess/worker-client";
 import type { RelaySocket } from "./bridge";
@@ -30,7 +30,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Largest encoded frame the host writes; under Chrome's 1 MiB host→extension cap with headroom. */
 export const NATIVE_FRAME_LIMIT = 900 * 1024;
@@ -42,15 +42,15 @@ const STDERR_TAIL_BYTES = 8 * 1024;
 const KILL_GRACE_MS = 3_000;
 /** How long the extension may stay silent before the host assumes it died and stops the rpc child. The extension pings
  * every minute; Chrome drops the port when a service worker dies, but a survived port (worker
- * killed without a clean disconnect) would otherwise leave an orphaned `omp --mode rpc` running forever. */
+ * killed without a clean disconnect) would otherwise leave an orphaned `continuum --mode rpc` running forever. */
 const HEARTBEAT_TIMEOUT_MS = 5 * 60_000;
 /** How often the watchdog rechecks the extension's last heartbeat. */
 const WATCHDOG_TICK_MS = 30_000;
 /** Request id of the host's own protocol negotiation; its response is not forwarded. */
-const NEGOTIATE_ID = "omp-native-host:negotiate";
+const NEGOTIATE_ID = "continuum-native-host:negotiate";
 const frameDecoder = new TextDecoder();
 
-/** A spawned `omp --mode rpc` as the host drives it. */
+/** A spawned `continuum --mode rpc` as the host drives it. */
 export interface RpcChild {
 	pid: number;
 	stdout: ReadableStream<Uint8Array>;
@@ -78,7 +78,7 @@ export interface NativeHostIo {
 	log(message: string): void;
 }
 
-/** Entry for `omp browser-relay native-host`: serves Chrome on this process's stdio. */
+/** Entry for `continuum browser-relay native-host`: serves Chrome on this process's stdio. */
 export async function runNativeHost(relayPort = 0): Promise<void> {
 	const command = [...resolveCliEntryCmd(), "--mode", "rpc"];
 	let flushed = Promise.resolve();
@@ -103,14 +103,19 @@ export async function runNativeHost(relayPort = 0): Promise<void> {
 
 /**
  * Starts `command` in `cwd` with an environment for a headless panel session: the browser tool drives the user's
- * Chrome through the relay and nothing else (`PI_BROWSER_RELAY=only`), whatever the configured default: the user
- * watching the panel sees every tab the session opens. `PI_SESSION_ORIGIN=chrome` marks its sessions as the panel's,
+ * Chrome through the relay and nothing else (`CONTINUUM_BROWSER_RELAY=only`), whatever the configured default: the user
+ * watching the panel sees every tab the session opens. `CONTINUUM_SESSION_ORIGIN=chrome` marks its sessions as the panel's,
  * which keeps them out of the terminal's resume picker and `--continue`.
  */
 export function spawnRpcChild(command: readonly string[], cwd: string, relayUrl: string): RpcChild {
 	const child = Bun.spawn([...command], {
 		cwd,
-		env: { ...process.env, PI_BROWSER_RELAY: "only", PI_PANEL_RELAY_URL: relayUrl, PI_SESSION_ORIGIN: "chrome" },
+		env: {
+			...process.env,
+			CONTINUUM_BROWSER_RELAY: "only",
+			CONTINUUM_PANEL_RELAY_URL: relayUrl,
+			CONTINUUM_SESSION_ORIGIN: "chrome",
+		},
 		stdin: "pipe",
 		stdout: "pipe",
 		stderr: "pipe",

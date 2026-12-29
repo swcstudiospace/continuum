@@ -2,7 +2,7 @@
 
 # Natives media + system utilities
 
-This document covers the media/system/conversion exports in `@oh-my-pi/pi-natives`: audio capture/playback and live WebRTC media, terminal SIXEL conversion, SVG rasterization, snapcompact PNG rendering, HTML/PDF conversion, clipboard access, token counting, DeviceCheck, macOS appearance/power helpers, and work profiling.
+This document covers the media/system/conversion exports in `@swcstudio/continuum-natives`: audio capture/playback and live WebRTC media, terminal SIXEL conversion, SVG rasterization, snapcompact PNG rendering, HTML/PDF conversion, clipboard access, token counting, DeviceCheck, macOS appearance/power helpers, and work profiling.
 
 ## Implementation files
 
@@ -14,7 +14,7 @@ This document covers the media/system/conversion exports in `@oh-my-pi/pi-native
 - `crates/natives/src/svg.rs`
 - `crates/natives/src/pdf.rs`
 - `crates/natives/src/web.rs`
-- `crates/web/` (the `omp-web` reader engine)
+- `crates/web/` (the `continuum-web` reader engine)
 - `crates/natives/src/clipboard.rs`
 - `crates/natives/src/tokens.rs`
 - `crates/natives/src/utok/` (embedded tokenizer implementation and vocabularies)
@@ -59,7 +59,7 @@ There is no native `PhotonImage` class or `image.rs` in the addon. General-purpo
 - `AudioCapture.open(sampleRate, callback)` starts opening the default microphone off the JS thread and returns an `AudioCaptureOpening`: `wait()` resolves with the `AudioCapture`, which delivers low-latency mono `Float32Array` PCM chunks at the requested logical rate; `cancel()` stops waiting, releases `callback`, and closes a microphone the OS opens later. Opens run one at a time, since the OS can hold one indefinitely (macOS behind an unanswered permission prompt). `stop()` immediately releases capture.
 - `AudioPlayback(sampleRate)` opens the default speaker. `write(samples)` queues mono `Float32Array` PCM in order; `setGain(gain)` changes render-time gain even for queued samples; `end()` drains and closes, while `stop()` discards queued audio immediately.
 - `LiveWebRtcPeer(onEvent, onLevel, onFailure)` owns a WebRTC peer for Codex live media. `createOffer()` returns SDP, `acceptAnswer(sdp)` applies the remote answer, and `waitForOpen(timeoutMs?)` waits for the `oai-events` data channel (default 20 seconds). `pushAudio(samples)` accepts 16 kHz mono PCM with a bounded queue; muted input and input that would overflow the queue are dropped. `setMuted()` controls transmission and discards partial muted frames; `close()` asynchronously tears down media, data channel, peer, and playback.
-- The N-API modules adapt callbacks/buffers; device discovery, conversion, playback, WebRTC, and Opus media live in `omp-voice`. The TypeScript host owns authenticated signaling and sideband protocol handling.
+- The N-API modules adapt callbacks/buffers; device discovery, conversion, playback, WebRTC, and Opus media live in `continuum-voice`. The TypeScript host owns authenticated signaling and sideband protocol handling.
 
 ### SIXEL image encoding (`sixel`)
 
@@ -90,13 +90,13 @@ SIXEL accepts PNG, JPEG, WebP, GIF, and BMP. Invalid target dimensions (`0` widt
 
 ### HTML conversion (`renderHtml`, `Reader`)
 
-The reader engine lives in the pure `omp-web` crate (`crates/web`) and is bound
+The reader engine lives in the pure `continuum-web` crate (`crates/web`) and is bound
 through `crates/natives/src/web.rs`; it performs no network access.
 
 - **JS input boundary**: `renderHtml(html, options?)` accepts an HTML `string`
   plus optional `{ format?: "markdown" | "text"; mode?: "auto" | "full"; hidden?: "drop" | "reachable" | "all"; images?: boolean; width?: number; baseUrl?: string }`.
 - **Rust conversion boundary**: rendering is scheduled on the native blocking
-  pool through `omp-web`; there is no timeout/abort option on this export.
+  pool through `continuum-web`; there is no timeout/abort option on this export.
 - **Output boundary**: Markdown or plain text `string` promise.
 
 Conversion behavior:
@@ -158,7 +158,7 @@ To add a counter for a model without a published tokenizer, see [How to implemen
 - `detectMacOSAppearance()` returns `"dark"`, `"light"`, or `null` on non-macOS.
 - `MacAppearanceObserver.start(callback)` returns a handle with `stop()`; on macOS it reports the initial appearance, then changes via distributed notifications plus a 2-second polling fallback, deduplicating repeated values. On non-macOS it is a no-op observer.
 - `PowerAssertion.start(options?)` returns a handle with idempotent `stop()` and drop-time release. It uses IOKit on macOS, a login1 `sleep` inhibitor on Linux for `idle`/`system` (plus best-effort ScreenSaver inhibition for `display`), and thread-affine execution state on Windows. Unsupported platforms receive a no-op handle.
-- Options are `{ reason?, idle?, system?, user?, display? }`; the default reason is `"omp agent session"`. If no boolean is true, idle-sleep prevention is enabled even when `idle: false` was supplied. `user` is macOS-only. Linux login1 failures reject, while display-inhibitor failures are soft.
+- Options are `{ reason?, idle?, system?, user?, display? }`; the default reason is `"continuum agent session"`. If no boolean is true, idle-sleep prevention is enabled even when `idle: false` was supplied. `user` is macOS-only. Linux login1 failures reject, while display-inhibitor failures are soft.
 
 ### Work profiling (`prof`)
 

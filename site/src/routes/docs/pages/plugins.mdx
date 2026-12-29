@@ -199,7 +199,7 @@ Changes to plugins do not always reach a session that is already running.
 | Symptom | Fix |
 |---|---|
 | A marketplace adds, but no plugins appear | Run `/marketplace update <name>`, then `/marketplace discover <name>`. Use the name the catalog declares, which can differ from the repository name. |
-| The catalog cannot be found | The repository needs `.omp-plugin/marketplace.json` or `.claude-plugin/marketplace.json` at its root. Start a relative local path with `./`. |
+| The catalog cannot be found | The repository needs `.continuum-plugin/marketplace.json` or `.claude-plugin/marketplace.json` at its root. Start a relative local path with `./`. |
 | An installed plugin does nothing | Run `/marketplace installed` to confirm the name and scope, then `/reload keep`. Restart Continuum if the plugin adds hooks or tools. |
 | `/marketplace update` did not change the plugin | It only fetches the catalog. Run `/marketplace upgrade name@marketplace`. |
 | `continuum plugin install name@marketplace` looks for an npm package | Add the marketplace first with `continuum plugin marketplace add`. Check the name with `continuum plugin marketplace list`. |

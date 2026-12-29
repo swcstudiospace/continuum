@@ -16,29 +16,28 @@ try {
  */
 import type * as WorkerThreads from "node:worker_threads";
 import type { MessagePort } from "node:worker_threads";
-import type { CliConfig, CommandMetadata } from "@oh-my-pi/pi-utils/cli";
-import type * as Postmortem from "@oh-my-pi/pi-utils/postmortem";
+import type { CliConfig, CommandMetadata } from "@swcstudio/continuum-utils/cli";
+import type * as Postmortem from "@swcstudio/continuum-utils/postmortem";
 import {
 	CLI_NAME,
 	getActiveProfile,
 	MIN_BUN_VERSION,
 	normalizeProfileName,
 	profileOwningPath,
-	resolveProfileEnv,
 	setProfile,
 	VERSION,
-} from "@oh-my-pi/pi-utils/dirs";
+} from "@swcstudio/continuum-utils/dirs";
 
-import { materializeDatalessFiles } from "@oh-my-pi/pi-utils/dataless-files";
-import { adoptJitDump } from "@oh-my-pi/pi-utils/jit-dump";
-import { raiseInteractiveQos } from "@oh-my-pi/pi-utils/process-qos";
+import { materializeDatalessFiles } from "@swcstudio/continuum-utils/dataless-files";
+import { adoptJitDump } from "@swcstudio/continuum-utils/jit-dump";
+import { raiseInteractiveQos } from "@swcstudio/continuum-utils/process-qos";
 import {
 	declareWorkerHostEntry,
 	installWorkerInbox,
 	isWorkerHostSelector,
 	SHELL_PROCESS_SELECTOR,
-} from "@oh-my-pi/pi-utils/worker-host";
-import { installSqliteLockShim } from "@oh-my-pi/pi-natives/sqlite-locks";
+} from "@swcstudio/continuum-utils/worker-host";
+import { installSqliteLockShim } from "@swcstudio/continuum-natives/sqlite-locks";
 import { commands, resolveCliArgv } from "./cli-commands";
 import type * as LaunchArgs from "./cli/args";
 import { isNativeShell, runNativeShell } from "./cli/native-shell";
@@ -69,7 +68,7 @@ import type * as SessionLeaseClient from "./session/lease-client";
 import type * as WorkerClient from "./subprocess/worker-client";
 import { captureHibernationWake } from "./utils/hibernation-wake";
 import { captureProgramResumeToken, getProgramResumeToken } from "./utils/program-resume-token";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 // Capture OSC7577_TOKEN and Tern's hibernation wake into memory and remove them
 // from process.env before any subprocess, worker, or tool can inherit them.
@@ -83,11 +82,11 @@ if (Bun.semver.order(Bun.version, MIN_BUN_VERSION) < 0) {
 	process.exit(1);
 }
 
-/** Herdr recognizes this agent only by omp's process name. */
-const PROCESS_NAME = process.env.HERDR_ENV === "1" ? "omp" : CLI_NAME;
+/** Herdr recognizes this agent only by the process name `omp`. rename:keep */
+const PROCESS_NAME = process.env.HERDR_ENV === "1" ? "omp" : CLI_NAME; // rename:keep
 
 // On Windows `process.title` is the shared console title, not a process name
-// (see `setProcessName`): every omp child would retitle the pane's tab.
+// (see `setProcessName`): every continuum child would retitle the pane's tab.
 if (process.platform !== "win32") {
 	try {
 		process.title = PROCESS_NAME;
@@ -99,8 +98,8 @@ if (process.platform !== "win32") {
 // (`B:\~BUN\root\cli.js`) but registers the main path with forward slashes
 // (`B:/~BUN/root/cli.js`), so Bun's internal match fails. `bun build --compile`
 // CLI builds are unaffected. A compiled binary's entry module is by definition
-// the process entry, so the define-folded PI_COMPILED marker stands in.
-const isProcessEntry = import.meta.main || process.env.PI_COMPILED === "true";
+// the process entry, so the define-folded CONTINUUM_COMPILED marker stands in.
+const isProcessEntry = import.meta.main || process.env.CONTINUUM_COMPILED === "true";
 const supervised = isProcessEntry && Bun.isMainThread && attachRestartSupervisor();
 
 /**
@@ -133,28 +132,28 @@ async function beginPrepaint(argv: readonly string[]): Promise<boolean> {
 /** Complete the OS-visible process-name setup after speculative first paint. */
 async function setFullProcessName(): Promise<void> {
 	// Latency boundary: bun:ffi/node:os are unnecessary before the first frame.
-	const { setProcessName } = await import("@oh-my-pi/pi-utils/process-name");
+	const { setProcessName } = await import("@swcstudio/continuum-utils/process-name");
 	setProcessName(PROCESS_NAME);
 }
 
-/** Install PI_PROXY handling before any command implementation can make a provider request. */
+/** Install CONTINUUM_PROXY handling before any command implementation can make a provider request. */
 async function installNetworkBootstrap(): Promise<void> {
 	// Latency boundary: proxy socket/error modules are unnecessary before the first frame.
-	const { installGlobalProxyFetch } = await import("@oh-my-pi/pi-ai/utils/proxy");
+	const { installGlobalProxyFetch } = await import("@swcstudio/continuum-ai/utils/proxy");
 	installGlobalProxyFetch();
 }
 
 // Worker-host entry declaration (Worker threads and worker subprocesses
 // re-enter `Bun.main` with a hidden argv selector instead of loading separate
 // worker entrypoints) happens inside `runCli` after profile bootstrap:
-// `@oh-my-pi/pi-utils/env` eagerly loads `.env` from the agent directory at
+// `@swcstudio/continuum-utils/env` eagerly loads `.env` from the agent directory at
 // import time, so it must not be imported before `setProfile` runs.
 
 async function showHelp(config: CliConfig<CommandMetadata>): Promise<void> {
 	// Root help historically loads the selected profile's environment. The
 	// lazily loaded help module imports it statically after profile bootstrap.
 	const [{ renderRootHelp }, { getExtraHelpText }] = await Promise.all([
-		import("@oh-my-pi/pi-utils/cli"),
+		import("@swcstudio/continuum-utils/cli"),
 		import("./cli/help-extra"),
 	]);
 	renderRootHelp(config);
@@ -174,7 +173,7 @@ async function showHelp(config: CliConfig<CommandMetadata>): Promise<void> {
  * tarball installs all exercise it on every CI run.
  */
 async function runSmokeTest(): Promise<void> {
-	const { smokeTestSpotlightWorker, smokeTestSyncWorker, startServer } = await import("@oh-my-pi/omp-stats");
+	const { smokeTestSpotlightWorker, smokeTestSyncWorker, startServer } = await import("@swcstudio/continuum-stats");
 	const { smokeTestTinyTitleWorker } = await import("./tiny/title-client");
 	const { smokeTestSttWorker } = await import("./stt/asr-client");
 	const { smokeTestTtsWorker } = await import("./tts/tts-client");
@@ -232,14 +231,14 @@ async function runSmokeTest(): Promise<void> {
 	process.stdout.write("smoke-test: ok\n");
 }
 
-const TINY_WORKER_ARG = "__omp_worker_tiny_inference";
-const STATS_SYNC_WORKER_ARG = "__omp_worker_stats_sync";
-const STATS_SPOTLIGHT_WORKER_ARG = "__omp_worker_stats_spotlight";
-const TAB_WORKER_ARG = "__omp_worker_tab";
-const JS_EVAL_WORKER_ARG = "__omp_worker_js_eval";
-const JS_EVAL_PROCESS_ARG = "__omp_worker_js_eval_process";
-const STT_WORKER_ARG = "__omp_worker_stt";
-const TTS_WORKER_ARG = "__omp_worker_tts";
+const TINY_WORKER_ARG = "__continuum_worker_tiny_inference";
+const STATS_SYNC_WORKER_ARG = "__continuum_worker_stats_sync";
+const STATS_SPOTLIGHT_WORKER_ARG = "__continuum_worker_stats_spotlight";
+const TAB_WORKER_ARG = "__continuum_worker_tab";
+const JS_EVAL_WORKER_ARG = "__continuum_worker_js_eval";
+const JS_EVAL_PROCESS_ARG = "__continuum_worker_js_eval_process";
+const STT_WORKER_ARG = "__continuum_worker_stt";
+const TTS_WORKER_ARG = "__continuum_worker_tts";
 
 async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
 	if (arg === TINY_WORKER_ARG) {
@@ -261,8 +260,8 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
 			pending.push(event);
 		};
 		scope.onmessage = buffer;
-		if (arg === STATS_SYNC_WORKER_ARG) await import("@oh-my-pi/omp-stats/sync-worker");
-		else await import("@oh-my-pi/omp-stats/spotlight-worker");
+		if (arg === STATS_SYNC_WORKER_ARG) await import("@swcstudio/continuum-stats/sync-worker");
+		else await import("@swcstudio/continuum-stats/spotlight-worker");
 		const handler = scope.onmessage;
 		if (handler && handler !== buffer) {
 			each(pending, event => {
@@ -307,7 +306,7 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
 		// putting an await ahead of the subprocess message handler.
 		const { startJsEvalProcess }: typeof JsProcessEntry = require("./eval/js/process-entry");
 		// The .js subpath is the package's unconditional export for synchronous loading.
-		const { interceptUnhandledRejections }: typeof Postmortem = require("@oh-my-pi/pi-utils/postmortem.js");
+		const { interceptUnhandledRejections }: typeof Postmortem = require("@swcstudio/continuum-utils/postmortem.js");
 		// The JS evaluator forwards user-controlled payloads (tool-call args,
 		// display outputs); a non-serializable one must fail that cell, not
 		// SIGKILL the kernel and erase the eval session's state.
@@ -377,7 +376,7 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
 	}
 	if (arg === AUTO_UPDATE_WORKER_ARG) {
 		// Selector boundary keeps the updater graph out of ordinary startup. The worker
-		// downloads releases, so it needs the PI_PROXY handling ordinary commands get.
+		// downloads releases, so it needs the CONTINUUM_PROXY handling ordinary commands get.
 		await installNetworkBootstrap();
 		const { runAutoUpdateWorker } = await import("./cli/auto-update");
 		await runAutoUpdateWorker();
@@ -487,9 +486,9 @@ async function runIpcSubprocessWorker<In, Out>(
 
 /**
  * Hidden subcommand that boots the ONNX tiny-model worker for one model over
- * stdin/stdout; the daemon's `infer` units host it, shared by every omp
+ * stdin/stdout; the daemon's `infer` units host it, shared by every continuum
  * process on the machine. It exists so `onnxruntime-node` (loaded transitively by
- * `@huggingface/transformers`) never runs in an omp address space — its NAPI
+ * `@huggingface/transformers`) never runs in an continuum address space — its NAPI
  * finalizer segfaults Bun on Windows (issue #1606).
  */
 async function runTinyWorker(): Promise<void> {
@@ -545,7 +544,10 @@ function canRestartFromTerminal(argv: string[]): boolean {
 
 /** Run the CLI with the given argv (no `process.argv` prefix). */
 export async function runCli(argv: string[]): Promise<void> {
-	// `omp zsh|bash|sh [args...]`: the whole argv belongs to the shell (`--help`,
+	// A daemon of a release before the rename re-execs into this build with its own selector spelling.
+	if (argv[0]?.startsWith("__omp_worker_"))
+		argv = [argv[0].replace("__omp_worker_", "__continuum_worker_"), ...argv.slice(1)]; // rename:keep
+	// `continuum zsh|bash|sh [args...]`: the whole argv belongs to the shell (`--help`,
 	// `--profile`, `-c` included), so it dispatches before profile bootstrap,
 	// prepaint, network setup and the command table.
 	if (isNativeShell(argv[0])) {
@@ -578,28 +580,28 @@ export async function runCli(argv: string[]): Promise<void> {
 			}
 			setProfile(extracted.profile);
 		} else if (owner !== undefined) {
-			const inherited = resolveProfileEnv(process.env.OMP_PROFILE, process.env.PI_PROFILE);
+			const inherited = normalizeProfileName(process.env.CONTINUUM_PROFILE);
 			if (inherited !== undefined && inherited !== owner) {
 				process.stderr.write(`Resuming in profile "${owner}", which owns the session file (not "${inherited}")\n`);
 			}
 			setProfile(owner);
 		} else {
-			// No explicit --profile: activate any OMP_PROFILE/PI_PROFILE inherited
+			// No explicit --profile: activate any CONTINUUM_PROFILE inherited
 			// from the environment. Module-load resolution deliberately swallows an
 			// invalid value to avoid an uncaught throw before this try/catch is in
 			// scope (see `readProfileFromEnvSafe` in dirs.ts), and callers may set
-			// OMP_PROFILE after importing this module (profile aliases/tests). Surfacing
-			// validation here turns `OMP_PROFILE=.. omp --version` into a clean error;
+			// CONTINUUM_PROFILE after importing this module (profile aliases/tests). Surfacing
+			// validation here turns `CONTINUUM_PROFILE=.. continuum --version` into a clean error;
 			// calling setProfile keeps every later path helper on the env-selected
 			// profile instead of the default agent directory.
-			setProfile(resolveProfileEnv(process.env.OMP_PROFILE, process.env.PI_PROFILE));
+			setProfile(normalizeProfileName(process.env.CONTINUUM_PROFILE));
 		}
 		if (extracted.aliasName !== undefined) {
 			// Command boundary: shell/path setup is used only by --alias.
 			const { installProfileAlias, resolveProfileAliasCommandFromProcess } = await import("./cli/profile-alias");
 			const profile = extracted.profile ?? getActiveProfile();
 			if (!profile) {
-				throw new Error("--alias requires --profile <name> or OMP_PROFILE");
+				throw new Error("--alias requires --profile <name> or CONTINUUM_PROFILE");
 			}
 			const result = await installProfileAlias({
 				profile,
@@ -690,7 +692,7 @@ export async function runCli(argv: string[]): Promise<void> {
 	if (isProcessEntry && !helpOrVersion) installSqliteLockShim();
 	let stopStartupComposer: (() => void) | undefined;
 	if (
-		!process.env.PI_TIMING &&
+		!process.env.CONTINUUM_TIMING &&
 		process.stdin.isTTY === true &&
 		process.stdout.isTTY === true &&
 		(await beginPrepaint(resolvedArgv))
@@ -709,7 +711,7 @@ export async function runCli(argv: string[]): Promise<void> {
 	}
 
 	try {
-		const { run } = await import("@oh-my-pi/pi-utils/cli");
+		const { run } = await import("@swcstudio/continuum-utils/cli");
 		// --help and --version are handled by run() directly; --license returned above.
 		// Everything else that isn't a known subcommand routes to "launch".
 		const resolved = resolveCliArgv(resolvedArgv);
@@ -737,9 +739,9 @@ export async function runCli(argv: string[]): Promise<void> {
 // their entry with `import.meta.main === false`, so the worker-host dispatch
 // is admitted via `!Bun.isMainThread`.
 if (isProcessEntry || !Bun.isMainThread) {
-	const postmortem: typeof Postmortem = require("@oh-my-pi/pi-utils/postmortem.js");
+	const postmortem: typeof Postmortem = require("@swcstudio/continuum-utils/postmortem.js");
 	postmortem.installProcessHandlers();
-	// A one-shot CLI run (`omp --help | head`, `omp --version | true`, `omp <sub> | grep -m1`)
+	// A one-shot CLI run (`continuum --help | head`, `continuum --version | true`, `continuum <sub> | grep -m1`)
 	// whose stdout consumer closes before the write drains gets an EPIPE that Bun surfaces as
 	// an unhandled rejection. Treat a vanished stdout peer as an ordinary Unix disconnect
 	// (graceful exit) rather than the fatal path. Interactive launches register their own
@@ -750,7 +752,7 @@ if (isProcessEntry || !Bun.isMainThread) {
 	postmortem.reportUnsettledEntry(entry, () => runningCommand);
 	entry.catch(async error => {
 		// Failure boundary: inspector/postmortem is irrelevant to successful startup.
-		const { fatal } = await import("@oh-my-pi/pi-utils/postmortem");
+		const { fatal } = await import("@swcstudio/continuum-utils/postmortem");
 		fatal(error);
 	});
 }

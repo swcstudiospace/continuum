@@ -57,7 +57,7 @@ import type {
 	RememberOptions,
 	SleepResult,
 } from "./types";
-import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export { clipRecallContent } from "./recall";
 export { initBeam } from "./schema";

@@ -24,7 +24,7 @@ pub(super) fn open() -> io::Result<File> {
 		.truncate(false)
 		.mode(0o600)
 		.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-		.open(format!("/tmp/.omp-desktop-presenter-{uid}.lock"))?;
+		.open(format!("/tmp/.continuum-desktop-presenter-{uid}.lock"))?;
 	let meta = file.metadata()?;
 	if !meta.is_file() || meta.uid() != uid || meta.nlink() != 1 || meta.mode() & 0o077 != 0 {
 		return Err(io::Error::new(io::ErrorKind::PermissionDenied, "unsafe annotation lock file"));
@@ -48,7 +48,7 @@ fn open() -> io::Result<File> {
 			return Err(io::Error::other("cannot locate current user's local app data"));
 		}
 		let mut n = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(*p.add(n) != 0) {
 				return Some(());
 			}
@@ -57,7 +57,7 @@ fn open() -> io::Result<File> {
 		});
 		let dir = OsString::from_wide(std::slice::from_raw_parts(p, n));
 		CoTaskMemFree(p.cast());
-		PathBuf::from(dir).join(".omp-desktop-presenter.lock")
+		PathBuf::from(dir).join(".continuum-desktop-presenter.lock")
 	};
 	OpenOptions::new()
 		.read(true)

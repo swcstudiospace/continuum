@@ -1,12 +1,15 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { DiffSide, DiffStream } from "@oh-my-pi/pi-natives";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { DiffSide, DiffStream } from "@swcstudio/continuum-natives";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { sanitizeText } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
-import { buildLineSelectionPatch, type DiffBuildOptions } from "@oh-my-pi/pi-coding-agent/cli/git-tui/model/diff-pane";
-import type { ChangedFile, FileContents } from "@oh-my-pi/pi-coding-agent/cli/git-tui/model/state";
+import {
+	buildLineSelectionPatch,
+	type DiffBuildOptions,
+} from "@swcstudio/continuum-coding-agent/cli/git-tui/model/diff-pane";
+import type { ChangedFile, FileContents } from "@swcstudio/continuum-coding-agent/cli/git-tui/model/state";
 import { GitModel } from "../src/cli/git-tui/state";
 import { DiffPaneModel } from "../src/ui/apps/git/diff-pane-model";
 import { buildDiffDocument } from "../src/ui/apps/git/document";

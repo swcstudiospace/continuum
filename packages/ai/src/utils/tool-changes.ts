@@ -1,6 +1,6 @@
 import type { Context, Tool } from "../types";
 import { toolWireSchema } from "./schema";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** What an earlier request in the transcript changed after its history, as recorded on its response. */
 export interface ToolTurn {

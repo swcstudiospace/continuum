@@ -2,22 +2,22 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { MissingApiKeyError } from "@oh-my-pi/pi-ai/error";
-import type { SpeechRequest, SpeechResult } from "@oh-my-pi/pi-ai/speech";
-import { type GeneratedProvider, getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
+import type { Model } from "@swcstudio/continuum-ai";
+import { MissingApiKeyError } from "@swcstudio/continuum-ai/error";
+import type { SpeechRequest, SpeechResult } from "@swcstudio/continuum-ai/speech";
+import { type GeneratedProvider, getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
 import {
 	ShellSpeechHost,
 	type ShellSpeechServices,
 	type ShellSpeechSession,
-} from "@oh-my-pi/pi-coding-agent/tts/shell-speech";
-import type { TtsStreamHandle, TtsStreamOptions } from "@oh-my-pi/pi-coding-agent/tts/tts-client";
-import type { VocalizerPlayer } from "@oh-my-pi/pi-coding-agent/tts/vocalizer";
-import { encodeWav } from "@oh-my-pi/pi-coding-agent/tts/wav";
-import { ShellSpeechOp } from "@oh-my-pi/pi-natives";
+} from "@swcstudio/continuum-coding-agent/tts/shell-speech";
+import type { TtsStreamHandle, TtsStreamOptions } from "@swcstudio/continuum-coding-agent/tts/tts-client";
+import type { VocalizerPlayer } from "@swcstudio/continuum-coding-agent/tts/vocalizer";
+import { encodeWav } from "@swcstudio/continuum-coding-agent/tts/wav";
+import { ShellSpeechOp } from "@swcstudio/continuum-natives";
 
 function requireModel(provider: GeneratedProvider, id: string): Model {
 	const model = getBundledModel(provider, id);
@@ -133,7 +133,7 @@ let tempDir: string;
 
 beforeEach(async () => {
 	authStorage = await AuthStorage.create(":memory:");
-	tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-shell-speech-"));
+	tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-shell-speech-"));
 });
 
 afterEach(() => {

@@ -1,8 +1,8 @@
 /**
  * The loader opens `.node` candidates with `process.dlopen`; Bun's `require` cut paths at `?`, so an addon
- * under such a `PI_NATIVES_DIR` or `HOME` failed with "Cannot find module". Each row loads the host addon
+ * under such a `CONTINUUM_NATIVES_DIR` or `HOME` failed with "Cannot find module". Each row loads the host addon
  * through a copy of the real loader in a child process (`loadNative` runs once per process), so the only
- * addon it can find is the one the row names. `PI_COMPILED=1` gives the compiled binary's candidate order.
+ * addon it can find is the one the row names. `CONTINUUM_COMPILED=1` gives the compiled binary's candidate order.
  */
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
@@ -79,7 +79,7 @@ let addon = "";
 
 beforeAll(async () => {
 	if (!hasHostAddon) return;
-	root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-natives-path-chars-"));
+	root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-natives-path-chars-"));
 	loaderDir = path.join(root, "loader");
 	await fs.mkdir(path.join(loaderDir, "native"), { recursive: true });
 	for (const file of [
@@ -110,8 +110,8 @@ afterAll(async () => {
 });
 
 async function probe(env: Record<string, string>): Promise<ProbeResult> {
-	const childEnv: Record<string, string | undefined> = { ...process.env, PI_COMPILED: "1", ...env };
-	for (const key of ["PI_NATIVES_DIR", "XDG_DATA_HOME"]) {
+	const childEnv: Record<string, string | undefined> = { ...process.env, CONTINUUM_COMPILED: "1", ...env };
+	for (const key of ["CONTINUUM_NATIVES_DIR", "XDG_DATA_HOME"]) {
 		if (!(key in env)) delete childEnv[key];
 	}
 	const { stdout, stderr, exitCode } = await spawnText([process.execPath, path.join(loaderDir, "probe.ts")], {
@@ -122,7 +122,7 @@ async function probe(env: Record<string, string>): Promise<ProbeResult> {
 	return JSON.parse(stdout);
 }
 
-/** Probes a `PI_NATIVES_DIR` named `dirname` whose versioned directory holds `contents` (the addon by default). */
+/** Probes a `CONTINUUM_NATIVES_DIR` named `dirname` whose versioned directory holds `contents` (the addon by default). */
 async function probeNativesDir(dirname: string, extraEnv: Record<string, string> = {}, contents?: string) {
 	const nativesDir = path.join(root, `natives-${dirname}`);
 	const addonPath = path.join(nativesDir, packageJson.version, hostAddonFilename);
@@ -130,7 +130,7 @@ async function probeNativesDir(dirname: string, extraEnv: Record<string, string>
 	if (contents === undefined) await fs.copyFile(addon, addonPath);
 	else await Bun.write(addonPath, contents);
 	try {
-		const env = { PI_NATIVES_DIR: nativesDir, HOME: path.join(root, `home-of-${dirname}`), ...extraEnv };
+		const env = { CONTINUUM_NATIVES_DIR: nativesDir, HOME: path.join(root, `home-of-${dirname}`), ...extraEnv };
 		return { addonPath, result: await probe(env) };
 	} finally {
 		await fs.rm(nativesDir, { recursive: true, force: true });
@@ -139,14 +139,14 @@ async function probeNativesDir(dirname: string, extraEnv: Record<string, string>
 
 describe.skipIf(!hasHostAddon)("the addon loads from a directory whose path holds", () => {
 	for (const [label, dirname] of CHARACTER_DIRS) {
-		it(`${label}: a PI_NATIVES_DIR that holds the addon`, async () => {
+		it(`${label}: a CONTINUUM_NATIVES_DIR that holds the addon`, async () => {
 			const { addonPath, result } = await probeNativesDir(dirname);
 			expect(result).toMatchObject({ ok: true, path: addonPath });
 		}, 60_000);
 
 		it(`${label}: a HOME the embedded addon is extracted under`, async () => {
 			const home = path.join(root, `home-${dirname}`);
-			const versionedDir = path.join(home, ".omp", "natives", packageJson.version);
+			const versionedDir = path.join(home, ".continuum", "natives", packageJson.version);
 			await fs.mkdir(versionedDir, { recursive: true });
 			const bytes = await Bun.file(addon).bytes();
 			const hash = Bun.hash.xxHash64(bytes).toString(16);

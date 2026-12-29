@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const SECRET_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 

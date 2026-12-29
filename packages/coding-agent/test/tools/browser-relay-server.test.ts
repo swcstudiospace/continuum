@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { findFreeCdpPort } from "@oh-my-pi/pi-coding-agent/tools/browser/attach";
+import { findFreeCdpPort } from "@swcstudio/continuum-coding-agent/tools/browser/attach";
 import * as path from "node:path";
-import { extensionIdForPath } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/extension-files";
-import { relayCdpClientsOf } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/probe";
-import { type RelayServer, startRelayServer } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/server";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { extensionIdForPath } from "@swcstudio/continuum-coding-agent/tools/browser/relay/extension-files";
+import { relayCdpClientsOf } from "@swcstudio/continuum-coding-agent/tools/browser/relay/probe";
+import { type RelayServer, startRelayServer } from "@swcstudio/continuum-coding-agent/tools/browser/relay/server";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const EXTENSION_HELLO = {
 	t: "hello",
@@ -161,8 +161,8 @@ describe("browser relay discovery endpoint", () => {
 });
 
 describe("browser relay extension origin", () => {
-	it("lets only a registered omp install connect from an extension origin", async () => {
-		using tmp = TempDir.createSync("omp-relay-origin-");
+	it("lets only a registered continuum install connect from an extension origin", async () => {
+		using tmp = TempDir.createSync("continuum-relay-origin-");
 		const installDir = path.join(tmp.path(), "extension-copy");
 		const registryFile = path.join(tmp.path(), "installs.json");
 		await Bun.write(

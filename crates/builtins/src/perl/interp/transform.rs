@@ -173,7 +173,7 @@ impl Interp<'_> {
 	/// Literals have already been checked for constant overloading by the caller.
 	fn topic_arithmetic<'a>(&self, mut expr: &Expr, steps: &'a mut [(Binary, Num)]) -> Option<&'a [(Binary, Num)]> {
 		let mut len = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match &expr.kind {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match &expr.kind {
 			ExprKind::Binary(op @ (Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Mod | Binary::Pow), lhs, rhs) => {
 			let step = steps.get_mut(len)?;
 			let operand = match rhs.kind {
@@ -338,7 +338,7 @@ impl Interp<'_> {
 		let mut order: Vec<_> = (0..values.len()).collect();
 		let mut scratch = Vec::with_capacity(order.len());
 		let mut width = 1;
-		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			if !(width < order.len()) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -347,7 +347,7 @@ impl Interp<'_> {
 				let (left, right) = pair.split_at(width.min(pair.len()));
 				let mut l = 0;
 				let mut r = 0;
-				omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> { match (left.get(l), right.get(r)) {
+				continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> { match (left.get(l), right.get(r)) {
 					(Some(&a), Some(&b)) => {
 					let ordering = if let Some(fast) = &fast { fast.cmp(a, b) }
 					else { self.sort_compare(&values[a], &values[b], call.slot.as_ref(), cv.as_ref())? };
@@ -376,7 +376,7 @@ impl Interp<'_> {
 		let limit = (keys.len() / 2).min(65536) as u64;
 		let mut lo = i64::MAX;
 		let mut hi = i64::MIN;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(keys.chunks(4096), |chunk| -> PResult<std::ops::ControlFlow<_>> {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(keys.chunks(4096), |chunk| -> PResult<std::ops::ControlFlow<_>> {
 			self.poll()?;
 			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(chunk).try_for_each(|key| {
 				let Num::Int(n) = *key else { return std::ops::ControlFlow::Break(Ok(None)); };
@@ -479,7 +479,7 @@ impl Interp<'_> {
 fn reorder(mut values: Vec<Sv>, mut order: Vec<usize>) -> Vec<Sv> {
 	(0..order.len()).for_each(|start| {
 		let mut dst = start;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let src = std::mem::replace(&mut order[dst], dst);
 			if src == start { return Some(()); }
 			values.swap(dst, src);

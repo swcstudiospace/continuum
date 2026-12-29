@@ -1,12 +1,12 @@
 /**
- * Redis key prefixes that contain Redis glob syntax, on a real Redis named by `OMP_TEST_REDIS_URL`.
+ * Redis key prefixes that contain Redis glob syntax, on a real Redis named by `CONTINUUM_TEST_REDIS_URL`.
  * Each case writes under two prefixes tagged with a new hex id and removes their keys afterwards.
  */
 import { describe, expect, it } from "bun:test";
-import { RedisSessionStorage } from "@oh-my-pi/pi-coding-agent/session/redis-session-storage";
+import { RedisSessionStorage } from "@swcstudio/continuum-coding-agent/session/redis-session-storage";
 import { RedisClient } from "bun";
 
-const redisUrl = process.env.OMP_TEST_REDIS_URL || undefined;
+const redisUrl = process.env.CONTINUUM_TEST_REDIS_URL || undefined;
 const dir = "/literal";
 const ownFile = `${dir}/own.jsonl`;
 const ownBody = "own session\n";
@@ -38,8 +38,8 @@ describe.skipIf(!redisUrl)("RedisSessionStorage prefixes with Redis glob syntax"
 	] as const) {
 		it(`keeps a project${construct}: session across refresh and imports no lookalike prefix`, async () => {
 			const id = Bun.randomUUIDv7().replaceAll("-", "").slice(-12);
-			const own = `omp-test-${id}-project${construct}:`;
-			const neighbor = `omp-test-${id}-project${lookalike}:`;
+			const own = `continuum-test-${id}-project${construct}:`;
+			const neighbor = `continuum-test-${id}-project${lookalike}:`;
 			const admin = new RedisClient(redisUrl);
 			try {
 				const peer = await RedisSessionStorage.create({ client: admin, prefix: neighbor });
@@ -54,7 +54,7 @@ describe.skipIf(!redisUrl)("RedisSessionStorage prefixes with Redis glob syntax"
 				expect(await admin.get(`${neighbor}file:${neighborFile}`)).toBe(neighborBody);
 			} finally {
 				// The id is hex, so the pattern's only glob syntax is its final `*`.
-				await deleteMatching(admin, `omp-test-${id}-*`);
+				await deleteMatching(admin, `continuum-test-${id}-*`);
 				admin.close();
 			}
 		});

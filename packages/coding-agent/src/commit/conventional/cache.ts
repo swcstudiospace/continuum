@@ -1,8 +1,8 @@
 import { Database } from "bun:sqlite";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { Usage } from "@oh-my-pi/pi-ai";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import type { Usage } from "@swcstudio/continuum-ai";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const SCHEMA_VERSION = 3;
 const PRUNE_DIVISOR = 64;

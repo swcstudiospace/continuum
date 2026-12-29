@@ -728,7 +728,7 @@ fn choose<M: Menus>(
 ) -> Result<Leaf<M::Node>, Refusal> {
 	let mut menu = menu.clone();
 	let mut walked: Vec<String> = Vec::with_capacity(path.len());
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		path.iter().enumerate(),
 		|(depth, label)| -> Result<std::ops::ControlFlow<_>, Refusal> {
 			let entries = menus.items(&menu).map_err(|error| Refusal {
@@ -847,7 +847,7 @@ pub(crate) fn poll<T>(
 	mut probe: impl FnMut() -> Option<T>,
 ) -> CoreResult<Option<T>> {
 	let deadline = clock::now() + timeout;
-	return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		if let Some(value) = probe() {
 			return Ok(std::ops::ControlFlow::Break(Ok(Some(value))));
 		}
@@ -936,7 +936,7 @@ impl Menus for AxMenus {
 		let y = frame.origin.y + frame.size.height / 2.0;
 		let mut element = hit_test(app, x, y)?;
 		if let std::ops::ControlFlow::Break(()) =
-			omp_continuum::try_each(0..MAX_ASCENT, |_| -> Option<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_each(0..MAX_ASCENT, |_| -> Option<std::ops::ControlFlow<_>> {
 				if copy_string(&element, "AXRole").as_deref() == Some("AXMenu") {
 					return Some(std::ops::ControlFlow::Break(()));
 				}
@@ -1052,7 +1052,7 @@ impl MenuClosedWatch {
 impl ClosedWatch for MenuClosedWatch {
 	fn closed(&mut self) -> bool {
 		let mode = CFString::from_static_str(MENU_CLOSED_MODE);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(CFRunLoop::run_in_mode(Some(&mode), 0.0, true) == CFRunLoopRunResult::HandledSource) {
 				return Some(());
 			}

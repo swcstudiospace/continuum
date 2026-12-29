@@ -1,17 +1,22 @@
 import type { AstEditToolDetails } from "./details/ast-edit";
 import { earlierCalls, OBSERVED_BY } from "./earlier-calls";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import type {
 	AgentTool,
 	AgentToolContext,
 	AgentToolResult,
 	AgentToolUpdateCallback,
 	ToolApprovalDecision,
-} from "@oh-my-pi/pi-agent-core";
-import type { ToolExample } from "@oh-my-pi/pi-ai";
-import { type AstReplaceChange, type AstReplaceFileChange, astEdit, type ShellFilesystem } from "@oh-my-pi/pi-natives";
+} from "@swcstudio/continuum-agent-core";
+import type { ToolExample } from "@swcstudio/continuum-ai";
+import {
+	type AstReplaceChange,
+	type AstReplaceFileChange,
+	astEdit,
+	type ShellFilesystem,
+} from "@swcstudio/continuum-natives";
 
-import { $envpos, isRecord, prompt, untilAborted } from "@oh-my-pi/pi-utils";
+import { $envpos, isRecord, prompt, untilAborted } from "@swcstudio/continuum-utils";
 import { getEditStore } from "../edit/store";
 import { normalizeToLF } from "../edit/normalize";
 import { InternalUrlRouter, sessionResolveContext } from "../internal-urls";
@@ -36,11 +41,11 @@ import {
 	resolveToolSearchScope,
 } from "./path-utils";
 import { capParseErrors, formatCodeFrameLine, formatParseErrors } from "../utils/render-utils";
-import { formatCount } from "@oh-my-pi/pi-utils";
+import { formatCount } from "@swcstudio/continuum-utils";
 import { PREVIEW_PENDING_NOTICE, queueResolveHandler } from "./resolve";
 import { ToolError } from "./tool-errors";
 import { toolResult } from "./tool-result";
-import { type Returned, each, eachAsync, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, eachAsync, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const astEditOpSchema = type({
 	pat: type("string").describe("ast pattern"),
@@ -295,7 +300,7 @@ export class AstEditTool implements AgentTool<typeof astEditSchema, AstEditToolD
 				seenPatterns.add(pat);
 			});
 			const normalizedRewrites = Object.fromEntries(ops);
-			const maxFiles = $envpos("PI_MAX_AST_FILES", 1000);
+			const maxFiles = $envpos("CONTINUUM_MAX_AST_FILES", 1000);
 
 			const resolveContext = sessionResolveContext(this.session, { signal });
 			// Internal URLs resolve inside the native rewrite, bounded by the tier this call was approved at.

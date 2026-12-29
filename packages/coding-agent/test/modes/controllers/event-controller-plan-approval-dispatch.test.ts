@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "bun:test";
-import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { PROPOSE_COMMAND_NAME } from "@oh-my-pi/pi-coding-agent/tools/details/resolve";
+import { EventController } from "@swcstudio/continuum-coding-agent/modes/controllers/event-controller";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { PROPOSE_COMMAND_NAME } from "@swcstudio/continuum-coding-agent/tools/details/resolve";
 import { createInteractiveModeContext } from "../../helpers/interactive-mode-context";
 import { sessionEvents, toolEnd, useControllerEnv } from "../../helpers/ucodingagen14";
 

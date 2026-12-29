@@ -5,7 +5,7 @@ import {
 	CompactionCancelledError,
 	type CompactionOutcome,
 	ManualCompactionNoOpError,
-} from "@oh-my-pi/pi-agent-core/compaction";
+} from "@swcstudio/continuum-agent-core/compaction";
 import {
 	getEnvApiKey,
 	getProviderDetails,
@@ -15,15 +15,15 @@ import {
 	type UsageLimit,
 	type UsageReport,
 	usageSubscriptionPlan,
-} from "@oh-my-pi/pi-ai";
-import { createRoot, type JSXNode, signal, type UiNode, untrack } from "@oh-my-pi/pi-tui";
-import { classifyMultiplexer, type MultiplexerId } from "@oh-my-pi/pi-tui/driver/mux/detect";
-import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { renderBlock } from "@oh-my-pi/pi-tui/term/render";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { formatDuration, logger, Snowflake, sanitizeText } from "@oh-my-pi/pi-utils";
-import type { TspText } from "@oh-my-pi/pi-wire";
-import { getActiveProfile, getConfigDirName } from "@oh-my-pi/pi-utils/dirs";
+} from "@swcstudio/continuum-ai";
+import { createRoot, type JSXNode, signal, type UiNode, untrack } from "@swcstudio/continuum-tui";
+import { classifyMultiplexer, type MultiplexerId } from "@swcstudio/continuum-tui/driver/mux/detect";
+import { staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { renderBlock } from "@swcstudio/continuum-tui/term/render";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { formatDuration, logger, Snowflake, sanitizeText } from "@swcstudio/continuum-utils";
+import type { TspText } from "@swcstudio/continuum-wire";
+import { getActiveProfile, getConfigDirName } from "@swcstudio/continuum-utils/dirs";
 import { unsavedModelPresetWarning } from "../../config/model-presets";
 import { type BashResult, isPersistentShellCdCommand } from "../../exec/bash-executor";
 import { type LoadedCustomShare, loadCustomShare } from "../../export/custom-share";
@@ -89,7 +89,7 @@ import {
 	formatCodexUsageReportLabel,
 	limitMatchesActiveAccount,
 } from "../../slash-commands/helpers/active-oauth-account";
-import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
+import { providerDisplayName } from "@swcstudio/continuum-catalog/compat/auth";
 import { formatCompactQuota } from "../../advisor/advisor-config-types";
 import { resolveTernPane, type TernPane } from "../../tools/browser/tern/kind";
 import { TernError, type TernErrorKind, type TernForked, TernSocketClient } from "../../tools/browser/tern/wire";
@@ -158,9 +158,9 @@ import {
 	reportTextView,
 	successLineView,
 } from "./command-views";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { bold } from "@oh-my-pi/pi-tui/theme/theme";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { bold } from "@swcstudio/continuum-tui/theme/theme";
 import {
 	type Break,
 	type Returned,
@@ -171,7 +171,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** How long `/fork` waits for Tern to open the fork's pane. */
 const TERN_FORK_TIMEOUT_MS = 10_000;
@@ -203,7 +203,7 @@ interface ForkTerminalDependencies {
  * Startup flags the fork child re-supplies from the parent's live state
  * (`--profile`, `--model`, `--thinking`, `--prompt-cache-key`) or that would
  * re-point it at a stale scope (`--config`/`--cwd`/`--provider`; the child
- * gets the effective overlays via `PI_CONFIG_FILES` and the session cwd).
+ * gets the effective overlays via `CONTINUUM_CONFIG_FILES` and the session cwd).
  * `--resume-prefix` names the parent's launcher wrapper, which the child does not run under.
  */
 const FORK_LAUNCH_OVERRIDES: Readonly<Record<string, true>> = {
@@ -230,6 +230,13 @@ function forkScopeEnvCommand(scope: Readonly<Record<string, string | undefined>>
 	each(Object.entries(scope), ([name, value]) => {
 		if (value) assignments.push(`${name}=${value}`);
 		else unset.push("-u", name);
+		if (!name.startsWith("CONTINUUM_")) return;
+		// A multiplexer server's stale legacy spelling would be adopted by the child, or read by its hooks.
+		each(["OMP_", "PI_"], prefix => {
+			// rename:keep
+			const legacy = `${prefix}${name.slice("CONTINUUM_".length)}`;
+			if (!(legacy in scope)) unset.push("-u", legacy);
+		});
 	});
 	return ["env", ...unset, ...assignments];
 }
@@ -483,7 +490,7 @@ export class CommandController {
 		try {
 			// Lazy: the stats dashboard (server + sqlite) loads on demand only,
 			// matching src/cli/stats-cli.ts, to keep CLI startup fast.
-			const { formatStatsDashboardUrl, startServer } = await import("@oh-my-pi/omp-stats");
+			const { formatStatsDashboardUrl, startServer } = await import("@swcstudio/continuum-stats");
 			const { hostname, port } = await startServer();
 			const url = `${formatStatsDashboardUrl(hostname, port)}/#/traces?s=${encodeURIComponent(sessionFile)}`;
 			this.openInBrowser(url);
@@ -1129,7 +1136,7 @@ export class CommandController {
 		}));
 		this.#showSheet(node, dispose, {
 			page: false,
-			role: "omp.overlay.hotkeys",
+			role: "continuum.overlay.hotkeys",
 			head: "Keyboard shortcuts",
 			focus: node,
 		});
@@ -1746,12 +1753,13 @@ export class CommandController {
 			// Pin only non-secret scope variables.
 			const command = [
 				...forkScopeEnvCommand({
-					PI_CODING_AGENT_DIR: this.ctx.settings.getAgentDir(),
-					PI_CONFIG_DIR: getConfigDirName(),
-					OMP_PROFILE: activeProfile,
-					PI_PROFILE: activeProfile,
-					PI_CONFIG_FILES: this.ctx.settings.getConfigFiles().join(path.delimiter),
-					PI_CODING_AGENT_SESSION_DIR: environment.PI_CODING_AGENT_SESSION_DIR,
+					CONTINUUM_CODING_AGENT_DIR: this.ctx.settings.getAgentDir(),
+					PI_CODING_AGENT_DIR: this.ctx.settings.getAgentDir(), // rename:keep
+					CONTINUUM_CONFIG_DIR: getConfigDirName(),
+					CONTINUUM_PROFILE: activeProfile,
+					PI_PROFILE: activeProfile, // rename:keep
+					CONTINUUM_CONFIG_FILES: this.ctx.settings.getConfigFiles().join(path.delimiter),
+					CONTINUUM_CODING_AGENT_SESSION_DIR: environment.CONTINUUM_CODING_AGENT_SESSION_DIR,
 					XDG_DATA_HOME: environment.XDG_DATA_HOME,
 					XDG_STATE_HOME: environment.XDG_STATE_HOME,
 					XDG_CACHE_HOME: environment.XDG_CACHE_HOME,
@@ -1792,7 +1800,7 @@ export class CommandController {
 	}
 
 	/**
-	 * Write the session file a fork opened in another terminal reads as its omp starts. The file is
+	 * Write the session file a fork opened in another terminal reads as its continuum starts. The file is
 	 * otherwise created only by the first reply, so a fork during the first turn would find none.
 	 * Resolves false when the session is not persisted at all (`--no-session`).
 	 */
@@ -1803,7 +1811,7 @@ export class CommandController {
 	}
 
 	/**
-	 * `/fork` inside Tern pane `tern`: ask Tern to run `omp --fork` of this session in a new pane beside
+	 * `/fork` inside Tern pane `tern`: ask Tern to run `continuum --fork` of this session in a new pane beside
 	 * this one, or for `window` in a new tab after this one's, which keeps the original session (a Tern
 	 * from before fork tabs opens a pane). Resolves undefined once the fork is Tern's, else why Tern did
 	 * not take it (an unsaved session, Tern unreachable or without `fork`, or Tern refusing it) for bare
@@ -2997,7 +3005,7 @@ export function renderUsageReports(
 			lines.push(`  ${uiTheme.fg("dim", truncateToWidth(`${boundedLabel}${status}`, availableWidth - 2))}`);
 		});
 
-		// Provider-wide disclaimers (e.g. "OMP-observed spend only") render once
+		// Provider-wide disclaimers (e.g. "CONTINUUM-observed spend only") render once
 		// above the per-account sections instead of duplicating onto every limit.
 		const providerNotes = [...new Set(providerReports.flatMap(report => report.notes ?? []))];
 		if (providerNotes.length > 0) {

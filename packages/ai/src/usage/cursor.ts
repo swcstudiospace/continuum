@@ -1,6 +1,6 @@
-import { quotaTierFor } from "@oh-my-pi/pi-catalog/compat/behavior";
-import { CURSOR_DEFAULT_BASE_URL } from "@oh-my-pi/pi-catalog/wire/cursor";
-import { toNumber } from "@oh-my-pi/pi-catalog/utils";
+import { quotaTierFor } from "@swcstudio/continuum-catalog/compat/behavior";
+import { CURSOR_DEFAULT_BASE_URL } from "@swcstudio/continuum-catalog/wire/cursor";
+import { toNumber } from "@swcstudio/continuum-catalog/utils";
 import {
 	cursorConnectRequest,
 	cursorSessionHeaders,
@@ -20,7 +20,7 @@ import type {
 } from "../usage";
 import { isRecord } from "../utils";
 import { DAY_MS, parseIsoTimestamp, usageStatus } from "./shared";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 function parseTimestamp(value: unknown): number | undefined {
 	const numeric = toNumber(value);

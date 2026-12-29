@@ -2,8 +2,8 @@
  * Composing `TspText`: one line of spans out of parts that keep their own
  * tokens, for facts where only some of the text is styled (a struck price).
  */
-import type { TspSpan, TspText } from "@oh-my-pi/pi-wire";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import type { TspSpan, TspText } from "@swcstudio/continuum-wire";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * `parts` joined by `sep`, all in the `tone` tokens; a part's own tokens

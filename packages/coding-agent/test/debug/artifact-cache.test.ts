@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { clearArtifactCache, getArtifactCacheStats } from "@oh-my-pi/pi-coding-agent/debug/report-bundle";
+import { clearArtifactCache, getArtifactCacheStats } from "@swcstudio/continuum-coding-agent/debug/report-bundle";
 import { cleanupTempDirs, tempDir } from "../helpers/tcodingagen38";
 
 afterEach(cleanupTempDirs);
@@ -35,7 +35,7 @@ const exists = (target: string) =>
 
 describe("artifact cache", () => {
 	it("removes a stale session's spills and the folders they leave empty, but keeps transcripts and project folders", async () => {
-		const root = await tempDir("omp-artifact-cache-");
+		const root = await tempDir("continuum-artifact-cache-");
 		const stale = await session(root, "-old-project", "stale", 60);
 		const fresh = await session(root, "-old-project", "fresh", 1);
 		await age(path.join(root, "-old-project"), 60);
@@ -48,7 +48,7 @@ describe("artifact cache", () => {
 	});
 
 	it("keeps artifacts of a session whose transcript was written recently", async () => {
-		const root = await tempDir("omp-artifact-cache-");
+		const root = await tempDir("continuum-artifact-cache-");
 		const resumed = await session(root, "-project", "resumed", 60);
 		await age(`${resumed}.jsonl`, 0);
 
@@ -57,7 +57,7 @@ describe("artifact cache", () => {
 	});
 
 	it("reports spills, not transcripts, in the stats", async () => {
-		const root = await tempDir("omp-artifact-cache-");
+		const root = await tempDir("continuum-artifact-cache-");
 		await session(root, "-a", "one", 40);
 		await session(root, "-b", "two", 2);
 		await Bun.write(path.join(root, "-b", "no-artifacts.jsonl"), "{}\n".repeat(100));
@@ -74,7 +74,7 @@ describe("artifact cache", () => {
 	 * non-spill files, spill names outside spill roots, and symlinks.
 	 */
 	it("removes only current and legacy tool-output spills from a stale session", async () => {
-		const root = await tempDir("omp-artifact-cache-");
+		const root = await tempDir("continuum-artifact-cache-");
 		const project = path.join(root, "-project");
 		const stale = path.join(project, "stale");
 		const transcriptName = "stale.jsonl";
@@ -146,7 +146,7 @@ describe("artifact cache", () => {
 	});
 
 	it("counts only spills and agrees with the clear", async () => {
-		const root = await tempDir("omp-artifact-cache-");
+		const root = await tempDir("continuum-artifact-cache-");
 		const project = path.join(root, "-project");
 		const now = Math.floor(Date.now() / 1000) * 1000;
 		const fixtures: { name: string; days: number; spills: Record<string, string> }[] = [
@@ -190,8 +190,8 @@ describe("artifact cache", () => {
 
 	/** Clearing a stale session removes spill backups without touching files in symlinked folders. */
 	it("removes a spill's replacement backup and does not follow a symlinked folder", async () => {
-		const root = await tempDir("omp-artifact-cache-");
-		const outside = await tempDir("omp-artifact-cache-outside-");
+		const root = await tempDir("continuum-artifact-cache-");
+		const outside = await tempDir("continuum-artifact-cache-outside-");
 		const project = path.join(root, "-project");
 		const stale = path.join(project, "stale");
 		const transcript = `${stale}.jsonl`;
@@ -230,7 +230,7 @@ describe("artifact cache", () => {
 
 	/** A recent subagent transcript keeps the whole session fresh for clearing and stats. */
 	it("keeps a session whose resumed subagent wrote its transcript recently", async () => {
-		const root = await tempDir("omp-artifact-cache-");
+		const root = await tempDir("continuum-artifact-cache-");
 		const stale = path.join(root, "-project", "stale");
 		const transcript = `${stale}.jsonl`;
 		const spill = path.join(stale, "local", "1.log");

@@ -1,4 +1,4 @@
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const ACP_TERMINAL_AUTH_FLAG = "--acp-terminal-auth";
 

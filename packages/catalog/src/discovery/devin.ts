@@ -1,4 +1,4 @@
-import { logger, slugify } from "@oh-my-pi/pi-utils";
+import { logger, slugify } from "@swcstudio/continuum-utils";
 import { collapseVariants, type EffortVariantFamily } from "../compat/collapse";
 import { Effort, STANDARD_EFFORTS } from "../effort";
 import type { DevinCompat, FetchImpl, ModelCost, ModelSpec } from "../types";
@@ -15,7 +15,7 @@ import {
 	ModelDimensionKind,
 } from "./devin-proto";
 import { create, toBinary } from "./protobuf";
-import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, each, first } from "@swcstudio/continuum-kernel/unfold";
 
 const DEVIN_GET_CLI_MODEL_CONFIGS_PATH = "/exa.api_server_pb.ApiServerService/GetCliModelConfigs";
 
@@ -228,7 +228,7 @@ function collectDevinFamilyLane(lanes: Map<string, DevinFamilyLane>, config: Cli
 	// effort label; its explicit Thinking axis decides whether the route is off.
 	if (thinking === false) effort = "off";
 
-	// Family label as an OMP id: "GPT-5.6 Sol" -> "gpt-5-6-sol".
+	// Family label as an CONTINUUM id: "GPT-5.6 Sol" -> "gpt-5-6-sol".
 	const baseId = slugify(label);
 	if (!baseId) return;
 	const laneId = `${baseId}${oneMillionContext ? "-1m" : ""}${fast ? "-fast" : ""}`;
@@ -427,7 +427,7 @@ function devinModelSpec(
 /**
  * Whether `uid` is a Fusion pairing `fusion-<lead>-sidekick-<sidekick>`. The
  * native client runs the lead as an ordinary chat uid and pairs the sidekick
- * locally; omp runs no sidekick, so a pairing only re-lists its lead pinned to
+ * locally; continuum runs no sidekick, so a pairing only re-lists its lead pinned to
  * one effort. Accounts receive every lead × sidekick combination (1000+ rows),
  * all duplicates of the lead families. The bare `fusion` composite and
  * `fusion-sidekick-*` uids name no lead and are not pairings.

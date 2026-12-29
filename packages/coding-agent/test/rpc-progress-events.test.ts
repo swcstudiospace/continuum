@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
-import { RpcClient } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-client";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { RpcClient } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-client";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 test("manual RPC compaction opens and closes its own progress events on success and skip", async () => {
-	using dir = TempDir.createSync("omp-rpc-progress-");
+	using dir = TempDir.createSync("continuum-rpc-progress-");
 	const rpc = new RpcClient({
 		command: [process.execPath, `${import.meta.dir}/fixtures/progress-events-rpc-agent.ts`],
 		cwd: dir.path(),
-		env: { PI_CODING_AGENT_DIR: dir.path(), PI_NO_TITLE: "1" },
+		env: { CONTINUUM_CODING_AGENT_DIR: dir.path(), CONTINUUM_NO_TITLE: "1" },
 	});
 	const events: AgentSessionEvent[] = [];
 	rpc.onSessionEvent(event => {

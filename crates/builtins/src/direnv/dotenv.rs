@@ -125,7 +125,7 @@ pub(super) fn parse<'a>(
 /// Whether `value`, which starts with `quote`, has no unescaped closing one.
 fn unclosed(value: &str, quote: char) -> bool {
 	let mut chars = value.chars().skip(1).peekable();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match chars.next() {
 		Some(c) => {
 		if c == '\\' {
 			chars.next_if_eq(&quote);
@@ -162,7 +162,7 @@ fn unquote<'a>(
 	// A backslash escapes the character after it; `\$` waits for `expand`.
 	let mut value = String::with_capacity(quoted.len());
 	let mut chars = quoted.chars().peekable();
-	omp_continuum::unfold(|| match chars.next() {
+	continuum_kernel::unfold(|| match chars.next() {
 		Some(c) => {
 		match chars.peek() {
 			Some(&next) if c == '\\' && next != '$' => {
@@ -208,7 +208,7 @@ fn expand_references<'a>(
 	let bytes = text.as_bytes();
 	let mut copied = 0;
 	let mut at = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(at < bytes.len()) {
 			return Some(());
 		}

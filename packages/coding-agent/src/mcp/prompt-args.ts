@@ -1,5 +1,5 @@
 import type { MCPPromptArgument } from "./types";
-import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const ARGUMENT_NAME_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 

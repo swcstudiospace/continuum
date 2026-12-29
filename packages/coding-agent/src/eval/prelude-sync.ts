@@ -1,5 +1,5 @@
 /** Shape shared by the JS and Python prelude snippets synchronized into an eval VM before a cell. */
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export interface PreludeSnippet {
 	name: string;

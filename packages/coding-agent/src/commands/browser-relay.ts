@@ -1,7 +1,7 @@
 /**
- * `omp browser-relay` — drive the user's own Chrome tabs.
+ * `continuum browser-relay` — drive the user's own Chrome tabs.
  */
-import { Args, Command, Flags } from "@oh-my-pi/pi-utils/cli";
+import { Args, Command, Flags } from "@swcstudio/continuum-utils/cli";
 import { BROWSER_RELAY_ACTIONS, runBrowserRelayCommand } from "../cli/browser-relay-cli";
 import { browserRelayHelp } from "../cli/command-help";
 
@@ -19,7 +19,7 @@ export default class BrowserRelay extends Command {
 
 	static flags = {
 		dir: Flags.string({
-			description: "Extension install directory (install; default ~/.omp/browser-relay/extension)",
+			description: "Extension install directory (install; default ~/.continuum/browser-relay/extension)",
 		}),
 		"no-chrome": Flags.boolean({
 			description: "Skip the unattended install into Chrome and print the manual steps",

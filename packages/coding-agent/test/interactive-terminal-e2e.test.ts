@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import type { AssistantMessage, ToolResultMessage } from "@oh-my-pi/pi-ai";
+import type { AssistantMessage, ToolResultMessage } from "@swcstudio/continuum-ai";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { interactiveFixture } from "./helpers/ucodingagen25";
 
@@ -27,17 +27,17 @@ describe("libkitty end-to-end", () => {
 		const pending = fixture.mode.getUserInput();
 		await fixture.term.settle();
 
-		fixture.term.type("hi there omp");
+		fixture.term.type("hi there continuum");
 		await fixture.term.settle();
 		fixture.term.press("enter");
 		const input = await pending;
-		expect(input.text).toBe("hi there omp");
+		expect(input.text).toBe("hi there continuum");
 
 		// The optimistic user-message block must be on the physical screen now,
 		// before any assistant output exists.
-		await fixture.term.waitFor(() => viewport().some(row => row.includes("hi there omp")));
+		await fixture.term.waitFor(() => viewport().some(row => row.includes("hi there continuum")));
 		const rows = viewport();
-		const hits = rows.filter(row => row.includes("hi there omp"));
+		const hits = rows.filter(row => row.includes("hi there continuum"));
 		if (hits.length !== 1) dump("viewport after submit", rows);
 		expect(hits.length).toBe(1);
 	});

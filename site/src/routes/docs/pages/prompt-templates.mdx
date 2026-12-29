@@ -13,7 +13,7 @@ Both act only when you type them. For instructions the model should pick up on i
 
 ## Create a template
 
-Create `.omp/prompts/review-change.md` in your project:
+Create `.continuum/prompts/review-change.md` in your project:
 
 ```md
 ---
@@ -40,8 +40,8 @@ The file name becomes the command, `/review-change`. Continuum replaces `$1` wit
 
 | Scope | Location |
 |---|---|
-| Project | `.omp/prompts/` in the directory you start Continuum from |
-| User | `~/.omp/agent/prompts/` |
+| Project | `.continuum/prompts/` in the directory you start Continuum from |
+| User | `~/.continuum/agent/prompts/` |
 
 Any `.md` file in these folders, or in a subfolder, becomes a command. Only the file name counts: `prompts/frontend/review.md` and `prompts/backend/review.md` both define `/review`, so give each file a unique name.
 
@@ -119,7 +119,7 @@ Continuum also turns Markdown files in a `commands` folder into slash commands. 
 
 | Feature | `prompts/` | `commands/` |
 |---|---|---|
-| Location | `.omp/prompts/`, `~/.omp/agent/prompts/` | `.omp/commands/`, `~/.omp/agent/commands/` |
+| Location | `.continuum/prompts/`, `~/.continuum/agent/prompts/` | `.continuum/commands/`, `~/.continuum/agent/commands/` |
 | Subfolders | Scanned | Not scanned |
 | Same name in project and user folders | The user file wins | The project file wins |
 | Hint shown after the command name | No | `argument-hint` in the frontmatter |
@@ -198,9 +198,9 @@ continuum config set magicKeywords.ultrathink false   # one keyword
 
 | Symptom | Fix |
 |---|---|
-| A template does not appear when you type `/`. | Check that the file ends in `.md` and is in `.omp/prompts/` of the directory you started Continuum from, or in `~/.omp/agent/prompts/`. Then start a new session. |
+| A template does not appear when you type `/`. | Check that the file ends in `.md` and is in `.continuum/prompts/` of the directory you started Continuum from, or in `~/.continuum/agent/prompts/`. Then start a new session. |
 | A template is hidden by another command. | A built-in command, an extension command, or a `commands` file has the same name. Rename the template. |
-| The project template does not override your user template. | In `prompts/`, the user file wins. Rename one, or move the project file to `.omp/commands/`, where the project file wins. |
+| The project template does not override your user template. | In `prompts/`, the user file wins. Rename one, or move the project file to `.continuum/commands/`, where the project file wins. |
 | Running a template fails with **Handlebars syntax is no longer supported**. | Replace block tags with the Jinja-style forms in the table above. |
 | An argument with spaces is split. | Wrap it in quotes: `/review-change auth "error handling"`. |
 | `$@` repeats the first argument. | `$@` is every argument. Use `$@[2:]` for the rest. |

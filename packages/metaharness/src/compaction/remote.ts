@@ -6,9 +6,9 @@
  * runner re-attaches to their logs (see `followJsonl`).
  */
 import * as path from "node:path";
-import { readLines } from "@oh-my-pi/pi-utils";
+import { readLines } from "@swcstudio/continuum-utils";
 import type { Subprocess } from "bun";
-import { forAwait, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { forAwait, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=4"];
 

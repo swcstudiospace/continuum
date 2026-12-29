@@ -12,9 +12,9 @@ import type {
 	AgentToolUpdateCallback,
 	ToolApprovalDecision,
 	ToolTier,
-} from "@oh-my-pi/pi-agent-core";
-import type { UserContentBlock } from "@oh-my-pi/pi-ai";
-import type { ShellFsDirEntry } from "@oh-my-pi/pi-natives";
+} from "@swcstudio/continuum-agent-core";
+import type { UserContentBlock } from "@swcstudio/continuum-ai";
+import type { ShellFsDirEntry } from "@swcstudio/continuum-natives";
 import type { Settings } from "../config/settings";
 import type { Rule } from "../capability/rule";
 import type { Skill } from "../extensibility/skills";
@@ -524,7 +524,7 @@ export interface ProtocolHandler {
 	 */
 	locateSync?(url: InternalUrl, context?: ResolveContext): string | undefined;
 	/**
-	 * Expand a virtual container URL (e.g. `omp://`) into its searchable
+	 * Expand a virtual container URL (e.g. `continuum://`) into its searchable
 	 * leaf documents for `grep`/`find`. Leaf `url`s must round-trip through `resolve`.
 	 */
 	enumerate?(url: InternalUrl, context?: ResolveContext): Promise<Array<{ url: string; content: string }>>;

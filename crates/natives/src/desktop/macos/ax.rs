@@ -565,14 +565,16 @@ fn read_key_focus(app: &AXUIElement) -> (KeyFocus, Option<CFRetained<AXUIElement
 /// element's own.
 pub(super) fn innermost_window_id(element: &AXUIElement) -> Option<(u32, bool)> {
 	let mut current = element.retain();
-	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::try_each(0..MAX_ANCESTRY_DEPTH, |depth| -> Option<std::ops::ControlFlow<_>> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
+		0..MAX_ANCESTRY_DEPTH,
+		|depth| -> Option<std::ops::ControlFlow<_>> {
 			if let Some(id) = window_id(&current) {
 				return Some(std::ops::ControlFlow::Break(Some((id, depth == 0))));
 			}
 			current = copy_element(&current, "AXParent")?;
 			Some(std::ops::ControlFlow::Continue(()))
-		})? {
+		},
+	)? {
 		return value;
 	}
 	None
@@ -968,7 +970,7 @@ fn nearest_matching<E>(
 ) -> Option<E> {
 	let mut current = element;
 	if let std::ops::ControlFlow::Break(()) =
-		omp_continuum::try_each(0..MAX_ANCESTRY_DEPTH, |_| -> Option<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_each(0..MAX_ANCESTRY_DEPTH, |_| -> Option<std::ops::ControlFlow<_>> {
 			if is_match(&current) {
 				return Some(std::ops::ControlFlow::Break(()));
 			}
@@ -1112,7 +1114,7 @@ fn attached_window(
 	let mut candidates = Vec::new();
 	let mut visited = 0usize;
 	let mut truncated = false;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			match queue.pop_front() {
 				Some((element, depth)) => {
@@ -2763,7 +2765,7 @@ fn write_number<F: NumberField>(field: &mut F, target: NumberTarget) -> CoreResu
 	// The settle time starts once the setter has answered: a setter that took
 	// the whole budget still leaves the app its interval to apply the value.
 	let deadline = field.now() + NUMBER_SETTLE;
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		// An app that removes or rebuilds the control once its value changes
 		// leaves the ref dead: no later read can answer, so this ends now.
 		let Ok(actual) = field.value() else {

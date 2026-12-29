@@ -1,14 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import type { UsageProvider, UsageReport } from "@oh-my-pi/pi-ai";
-import { unregisterOAuthProvider } from "@oh-my-pi/pi-ai/oauth";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { ExtensionRuntime, loadExtensionFromFactory } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
-import type { ProviderConfig } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { UsageProvider, UsageReport } from "@swcstudio/continuum-ai";
+import { unregisterOAuthProvider } from "@swcstudio/continuum-ai/oauth";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import {
+	ExtensionRuntime,
+	loadExtensionFromFactory,
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions/runner";
+import type { ProviderConfig } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { initializeRunnerForTest } from "./helpers/sdk-bare-session";
 
 const testProviderConfig: ProviderConfig = {
@@ -41,11 +44,11 @@ function extensionHost() {
 const replacement = "https://replacement.example.invalid/v1";
 
 describe("extension provider registration rollback", () => {
-	test("supportsCatalogRule tells an extension which directives this omp accepts", async () => {
+	test("supportsCatalogRule tells an extension which directives this continuum accepts", async () => {
 		const { load } = extensionHost();
 		const answers: boolean[] = [];
 		await load(pi => {
-			for (const name of ["side-turn-cache", "from-a-newer-omp", "toString"]) {
+			for (const name of ["side-turn-cache", "from-a-newer-continuum", "toString"]) {
 				answers.push(pi.supportsCatalogRule(name));
 			}
 		});

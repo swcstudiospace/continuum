@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getAgentDir, isEnoent, withLoopPhase } from "@oh-my-pi/pi-utils";
+import { getAgentDir, isEnoent, withLoopPhase } from "@swcstudio/continuum-utils";
 import { getMemoryRoot } from "../memories";
 import { getMnemopiSessionState, type MnemopiScopedMemoryHit, type MnemopiSessionStateApi } from "../mnemopi/state";
 import memoryDoc from "../prompts/internal-urls/memory.md" with { type: "text" };
@@ -25,7 +25,7 @@ import type {
 } from "./types";
 
 import { cfgMemoryBackend } from "../memory-backend/settings";
-import { type Returned, each, first, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_MEMORY_FILE = "memory_summary.md";
 const MEMORY_NAMESPACE = "root";

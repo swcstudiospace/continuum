@@ -4,8 +4,8 @@ import { setImmediate } from "node:timers/promises";
 import { abortableSource } from "./abortable";
 import { parseStreamingJson } from "./json-parse";
 import { isWhitespace } from "./json-lexer";
-import { type Break, BREAK, each, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
-import { emit, end as finish, generate, generateAsync } from "@oh-my-pi/pi-continuum/generate";
+import { type Break, BREAK, each, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
+import { emit, end as finish, generate, generateAsync } from "@swcstudio/continuum-kernel/generate";
 
 const LF = 0x0a;
 const CR = 0x0d;

@@ -1,5 +1,5 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
-import type { ExtensionFactory } from "@oh-my-pi/pi-coding-agent";
+/** @jsxImportSource @swcstudio/continuum-tui */
+import type { ExtensionFactory } from "@swcstudio/continuum-coding-agent";
 
 /** Draws a muted note under every assistant thinking block (display only). */
 const extension: ExtensionFactory = pi => {

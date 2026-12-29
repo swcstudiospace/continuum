@@ -1,24 +1,32 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { signal, type UiNode } from "@oh-my-pi/pi-tui";
+import { signal, type UiNode } from "@swcstudio/continuum-tui";
 import type {
 	FramePlan,
 	InputEvent,
 	ReplayListener,
 	TerminalCapabilities,
 	TerminalDriver,
-} from "@oh-my-pi/pi-tui/driver/contract";
-import { batch, createRoot, effect } from "@oh-my-pi/pi-tui/reactive";
-import { createSurface, settle } from "@oh-my-pi/pi-tui/surface";
-import { TermBackend } from "@oh-my-pi/pi-tui/term/backend";
-import { TranscriptDocument, type TranscriptEntry, transcriptIndex } from "@oh-my-pi/pi-tui/term/transcript-document";
-import { plainRows } from "@oh-my-pi/pi-tui/testing/cells";
-import { compactDiffText, renderDiff, renderDiffHunks, wrapDiffRow } from "@oh-my-pi/pi-tui/text/diff";
-import { renderMarkdown, renderMarkdownFrame, speculativeStreamingSource } from "@oh-my-pi/pi-tui/text/markdown/index";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
-import { $which } from "@oh-my-pi/pi-utils";
-import type { TspDiffHunk } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-tui/driver/contract";
+import { batch, createRoot, effect } from "@swcstudio/continuum-tui/reactive";
+import { createSurface, settle } from "@swcstudio/continuum-tui/surface";
+import { TermBackend } from "@swcstudio/continuum-tui/term/backend";
+import {
+	TranscriptDocument,
+	type TranscriptEntry,
+	transcriptIndex,
+} from "@swcstudio/continuum-tui/term/transcript-document";
+import { plainRows } from "@swcstudio/continuum-tui/testing/cells";
+import { compactDiffText, renderDiff, renderDiffHunks, wrapDiffRow } from "@swcstudio/continuum-tui/text/diff";
+import {
+	renderMarkdown,
+	renderMarkdownFrame,
+	speculativeStreamingSource,
+} from "@swcstudio/continuum-tui/text/markdown/index";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
+import { $which } from "@swcstudio/continuum-utils";
+import type { TspDiffHunk } from "@swcstudio/continuum-wire";
 import type { KittyTerminal } from "kitty-vt-wasm";
 import { Vt } from "../driver-output/vt";
 import { terminalCapabilities } from "../helpers/Utui1";

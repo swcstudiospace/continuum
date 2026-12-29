@@ -72,7 +72,7 @@ pub fn lower_into<'a>(buf: &'a mut String, text: &str) -> &'a str {
 pub fn strip_ansi(input: &str) -> String {
 	let mut out = String::with_capacity(input.len());
 	let mut chars = input.chars().peekable();
-	omp_continuum::unfold(|| match chars.next() {
+	continuum_kernel::unfold(|| match chars.next() {
 		Some(ch) => {
 			if ch == '\x1b' && chars.peek().is_some_and(|next| *next == '[') {
 				let _ = chars.next();

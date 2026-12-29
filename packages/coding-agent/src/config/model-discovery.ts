@@ -5,20 +5,20 @@
  * `discoverModelsByProviderType` with a `DiscoveryContext`; built-in provider
  * discovery lives in pi-catalog's provider-models.
  */
-import { type ApiKey, withAuth } from "@oh-my-pi/pi-ai/auth-retry";
-import { classifyNetworkCause } from "@oh-my-pi/pi-ai/error";
-import { getAppleFoundationModelsAvailability } from "@oh-my-pi/pi-ai/providers/apple-foundation-models";
-import type { Api, FetchImpl, Model, RemoteCompactionConfig } from "@oh-my-pi/pi-ai/types";
-import { buildDiscoveredModel, buildModel } from "@oh-my-pi/pi-catalog/build";
-import { hasModelScopedEffortLadder, resolveModelPolicy } from "@oh-my-pi/pi-catalog/compat/resolve";
-import { AmbiguousIdentityError } from "@oh-my-pi/pi-catalog/compat/taxonomy";
+import { type ApiKey, withAuth } from "@swcstudio/continuum-ai/auth-retry";
+import { classifyNetworkCause } from "@swcstudio/continuum-ai/error";
+import { getAppleFoundationModelsAvailability } from "@swcstudio/continuum-ai/providers/apple-foundation-models";
+import type { Api, FetchImpl, Model, RemoteCompactionConfig } from "@swcstudio/continuum-ai/types";
+import { buildDiscoveredModel, buildModel } from "@swcstudio/continuum-catalog/build";
+import { hasModelScopedEffortLadder, resolveModelPolicy } from "@swcstudio/continuum-catalog/compat/resolve";
+import { AmbiguousIdentityError } from "@swcstudio/continuum-catalog/compat/taxonomy";
 import {
 	getBundledModelReferenceIndex,
 	inheritReferenceInput,
 	inheritReferenceThinking,
 	resolveModelReference,
 	stripBracketedModelIdAffixes,
-} from "@oh-my-pi/pi-catalog/identity";
+} from "@swcstudio/continuum-catalog/identity";
 import {
 	fetchLiteLLMRichModels,
 	fetchLmStudioNativeModelMetadata,
@@ -29,22 +29,22 @@ import {
 	OPENROUTER_BASE_URL,
 	perTokenPricingCost,
 	resolveLiteLLMApi,
-} from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
+} from "@swcstudio/continuum-catalog/provider-models/openai-compat";
 import {
 	type AdvertisedReasoning,
 	withAdvertisedEfforts,
-} from "@oh-my-pi/pi-catalog/provider-models/advertised-reasoning";
+} from "@swcstudio/continuum-catalog/provider-models/advertised-reasoning";
 import {
 	type KindApiKind,
 	type ModelKind,
 	type ModelSpec,
 	type OpenAICompat,
 	runnerApiKind,
-} from "@oh-my-pi/pi-catalog/types";
-import { Effort, STANDARD_EFFORTS, type StandardEffort } from "@oh-my-pi/pi-catalog/effort";
-import { ollamaJudgeSpec } from "@oh-my-pi/pi-catalog/provider-models/ollama";
-import { parseServiceTierIds } from "@oh-my-pi/pi-catalog/utils";
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/types";
+import { Effort, STANDARD_EFFORTS, type StandardEffort } from "@swcstudio/continuum-catalog/effort";
+import { ollamaJudgeSpec } from "@swcstudio/continuum-catalog/provider-models/ollama";
+import { parseServiceTierIds } from "@swcstudio/continuum-catalog/utils";
+import { isRecord, logger } from "@swcstudio/continuum-utils";
 import type { ProviderDiscovery } from "./models-config-schema";
 import { resolveProviderEndpointType } from "./provider-endpoint-type";
 import {
@@ -56,7 +56,7 @@ import {
 	firstAsync,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 // Default cap on `max_tokens` for auto-discovered models that do not advertise
 // their own output limit (OpenAI-models-list, Ollama, llama.cpp, new-api/
@@ -686,7 +686,7 @@ async function discoverOpenRouterModels(
 
 /**
  * Offers Apple's on-device model when the in-process bridge reports it usable;
- * an ineligible device, disabled Apple Intelligence, or an omp build without
+ * an ineligible device, disabled Apple Intelligence, or an continuum build without
  * the bridge yields no models.
  */
 async function discoverAppleFoundationModels(providerConfig: DiscoveryProviderConfig): Promise<Model<Api>[]> {

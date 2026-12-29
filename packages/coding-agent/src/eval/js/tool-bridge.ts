@@ -3,10 +3,10 @@ import {
 	type AgentToolResult,
 	type AgentToolUpdateCallback,
 	validateAgentToolArguments,
-} from "@oh-my-pi/pi-agent-core";
-import { type ImageContent, toolWireSchema } from "@oh-my-pi/pi-ai";
-import { formatDuration, isRecord } from "@oh-my-pi/pi-utils";
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-agent-core";
+import { type ImageContent, toolWireSchema } from "@swcstudio/continuum-ai";
+import { formatDuration, isRecord } from "@swcstudio/continuum-utils";
+import { INTENT_FIELD } from "@swcstudio/continuum-wire";
 import type { ToolSession } from "../../tools";
 import { committedTodoPhases } from "../../tools/todo";
 import { parseMCPProgress } from "../../tools/mcp-progress";
@@ -46,7 +46,7 @@ import {
 } from "../../mcp/eval-namespaces";
 import type { JsStatusEvent } from "./shared/types";
 import type { FileChange } from "../../tools/file-changes";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export type { JsStatusEvent } from "./shared/types";
 
@@ -439,7 +439,7 @@ async function runSessionTool(
 				}
 			: undefined;
 	try {
-		// An omp session tool bounds its own work (bash/task/wait carry timeouts), so it pauses the cell's
+		// An continuum session tool bounds its own work (bash/task/wait carry timeouts), so it pauses the cell's
 		// runtime-work watchdog instead of letting a slow call kill the VM; an external MCP server may never
 		// answer, so its calls stay charged to the cell. The turn's signal reaches both. Without a status
 		// sink the pause wrapper is a no-op.

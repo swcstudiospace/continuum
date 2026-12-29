@@ -1,11 +1,11 @@
 import { afterAll, afterEach, describe, expect, test, vi } from "bun:test";
 import * as path from "node:path";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { buildSessionOptions } from "@oh-my-pi/pi-coding-agent/main";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { buildSessionOptions } from "@swcstudio/continuum-coding-agent/main";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 
 // An id the startup catalog lacks may still come from an extension or account discovery, so
@@ -107,7 +107,7 @@ test("print-mode suggestions for a provider-qualified miss never list other prov
 test("print mode warns on stderr naming a stale configured default and its replacement", async () => {
 	using home = TempDir.createSync("pi-cli-stale-default-");
 	await Bun.write(
-		home.join(".omp", "agent", "config.yml"),
+		home.join(".continuum", "agent", "config.yml"),
 		"modelRoles:\n  default: anthropic/claude-sonnet-9-9\nretry:\n  enabled: false\n",
 	);
 	// The fallback model's request fails at the dead proxy; stop the run once the warning is out.
@@ -122,7 +122,7 @@ test("print mode warns on stderr naming a stale configured default and its repla
 /** Closed local port: every request through it is refused at once. */
 const DEAD_PROXY = "http://127.0.0.1:9";
 
-/** `omp -p` in an isolated `home`, with the online discovery pass failing fast at a dead proxy. */
+/** `continuum -p` in an isolated `home`, with the online discovery pass failing fast at a dead proxy. */
 function spawnPrintCli(home: string, args: string[], env: Record<string, string>) {
 	return Bun.spawn(
 		[
@@ -147,7 +147,7 @@ function spawnPrintCli(home: string, args: string[], env: Record<string, string>
 				HTTP_PROXY: DEAD_PROXY,
 				HTTPS_PROXY: DEAD_PROXY,
 				// Test runtime: keeps the child off the OS keychain.
-				PI_TEST_RUNTIME: "1",
+				CONTINUUM_TEST_RUNTIME: "1",
 				...env,
 			},
 			stdin: "ignore",

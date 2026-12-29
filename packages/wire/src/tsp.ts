@@ -127,7 +127,7 @@ export type TspEffect = "shimmer" | "pulse" | "none";
  * One styled run of text. `s` holds space-separated semantic tokens
  * (`muted`, `dim`, `strong`, `em`, `accent`, `success`, `warning`, `error`,
  * `info`, `code`, `mono`, `path`, `key`, `link`, `num`, `ins`, `del`, `mark`,
- * `strike`, `typo`, `icon`, `hide`) or omp theme token names (`thinkingText`,
+ * `strike`, `typo`, `icon`, `hide`) or continuum theme token names (`thinkingText`,
  * `toolTitle`, …). `del` is deleted text in the deletion color; `strike` only
  * strikes the run through, in whatever color it has (a list price the plan
  * covers). `mark` highlights (a match, the selected row); `typo` is a
@@ -280,77 +280,77 @@ export interface TspColProps {
 	 * while the keys are elsewhere in the document (a question above it).
 	 */
 	folded?: boolean;
-	/** On a transcript block (`omp.assistant`, a read group's `omp.tool.read`): when it began, in the program's own ms clock. */
+	/** On a transcript block (`continuum.assistant`, a read group's `continuum.tool.read`): when it began, in the program's own ms clock. */
 	at?: number;
 	/**
-	 * On `omp.assistant`: the reply stopped short (aborted; an Esc interrupt draws no label). The host's work
+	 * On `continuum.assistant`: the reply stopped short (aborted; an Esc interrupt draws no label). The host's work
 	 * fold takes it as no answer and leaves the work before it open.
 	 */
 	interrupted?: boolean;
-	/** On `omp.tray`: a counter the program bumps to move keyboard focus into the tray (acted on a change, never on first sight). */
+	/** On `continuum.tray`: a counter the program bumps to move keyboard focus into the tray (acted on a change, never on first sight). */
 	focus?: number;
-	/** On `omp.tray`: the `ref` of the card its `omp.tray.peek` child belongs to. */
+	/** On `continuum.tray`: the `ref` of the card its `continuum.tray.peek` child belongs to. */
 	peek?: string;
-	/** On `omp.tray` (sent while it has cards): what the main agent is doing. */
+	/** On `continuum.tray` (sent while it has cards): what the main agent is doing. */
 	main?: TspTrayMain;
 	/**
-	 * On `omp.tray`: it holds only finished work (nothing queued, running or failed). The host keeps a
+	 * On `continuum.tray`: it holds only finished work (nothing queued, running or failed). The host keeps a
 	 * quiet tray out of sight until the user asks for it.
 	 */
 	quiet?: boolean;
 	/**
-	 * On `omp.tray`: an `agents.open` action on the tray opens the agent hub, as the HUD pill's agents
+	 * On `continuum.tray`: an `agents.open` action on the tray opens the agent hub, as the HUD pill's agents
 	 * segment does. A host that shows no tray (a phone) opens the hub so; without it, it lists the
 	 * tray's agents itself.
 	 */
 	hub?: boolean;
-	/** On `omp.tray`: accepts grouped `tray.batch.*` actions with a JSON array of card refs. */
+	/** On `continuum.tray`: accepts grouped `tray.batch.*` actions with a JSON array of card refs. */
 	batch?: boolean;
-	/** On `omp.tray.card`: offers a session-only model switch for this agent. */
+	/** On `continuum.tray.card`: offers a session-only model switch for this agent. */
 	switchModel?: boolean;
-	/** On `omp.tray.card`: what the card stands for. */
+	/** On `continuum.tray.card`: what the card stands for. */
 	item?: TspTrayItem;
-	/** On `omp.tray.card` and `omp.tray.peek`: the item's id (an agent id, a job id, or `done`). */
+	/** On `continuum.tray.card` and `continuum.tray.peek`: the item's id (an agent id, a job id, or `done`). */
 	ref?: string;
-	/** On `omp.tray.card`: the item's state. */
+	/** On `continuum.tray.card`: the item's state. */
 	status?: TspTrayStatus;
 	/**
-	 * On an agent's `omp.tray.card` while `running`: the call it is in only waits on its own agents or
+	 * On an agent's `continuum.tray.card` while `running`: the call it is in only waits on its own agents or
 	 * jobs (`wait`, `vibe_wait`), so it does no work of its own until that call returns.
 	 */
 	waiting?: boolean;
-	/** On an agent's `omp.tray.card`: epoch ms of its last operation (its latest tool call start, or when it settled). */
+	/** On an agent's `continuum.tray.card`: epoch ms of its last operation (its latest tool call start, or when it settled). */
 	acted?: number;
-	/** On `omp.tray.card`: `false` when its closer look would add nothing to its face (`tray.peek` on it is ignored). */
+	/** On `continuum.tray.card`: `false` when its closer look would add nothing to its face (`tray.peek` on it is ignored). */
 	look?: boolean;
-	/** On the done `omp.tray.card`: how many finished agents it stands for (the host's counts per state add it up). */
+	/** On the done `continuum.tray.card`: how many finished agents it stands for (the host's counts per state add it up). */
 	count?: number;
-	/** On `omp.tape`: epoch ms the time axis starts at (the first item's start). */
+	/** On `continuum.tape`: epoch ms the time axis starts at (the first item's start). */
 	start?: number;
-	/** On `omp.tape`: epoch ms of the live edge, when the node was built. */
+	/** On `continuum.tape`: epoch ms of the live edge, when the node was built. */
 	now?: number;
-	/** On `omp.tape`: the cursor follows the live edge. */
+	/** On `continuum.tape`: the cursor follows the live edge. */
 	follow?: boolean;
-	/** On `omp.tape.lane`: the item's name. */
+	/** On `continuum.tape.lane`: the item's name. */
 	name?: string;
-	/** On `omp.tape.lane`: what the lane stands for. */
+	/** On `continuum.tape.lane`: what the lane stands for. */
 	kind?: TspFleetKind;
-	/** On `omp.tape.lane`: a dim line after its name (`6m 08s · $0.34`, `bg_4 · bash`). */
+	/** On `continuum.tape.lane`: a dim line after its name (`6m 08s · $0.34`, `bg_4 · bash`). */
 	meta?: string;
 }
-/** What an `omp.tray.card` stands for. */
+/** What an `continuum.tray.card` stands for. */
 export type TspTrayItem = "agent" | "job" | "done";
 /**
- * The state of a fleet item (an `omp.tray.card`, an `omp.tape.lane`, a receipt, a mention), in urgency
+ * The state of a fleet item (an `continuum.tray.card`, an `continuum.tape.lane`, a receipt, a mention), in urgency
  * order: `failed` (▲), `queued` (○), `running` (●), `done` (✓), `stopped` (■, killed, cancelled or aborted).
  */
 export type TspTrayStatus = "failed" | "queued" | "running" | "done" | "stopped";
 /** What a fleet item is: a subagent or a background job. */
 export type TspFleetKind = "agent" | "job";
-/** How an `omp.tape.span` went, or `run` while it is in flight (open, no `t1`). */
+/** How an `continuum.tape.span` went, or `run` while it is in flight (open, no `t1`). */
 export type TspTapeState = "run" | "ok" | "err";
 /**
- * A timed shell invocation. The Work Tape highlights at most one under its parent `omp.tape.span`.
+ * A timed shell invocation. The Work Tape highlights at most one under its parent `continuum.tape.span`.
  */
 export interface TspTapeCommand {
 	/** Epoch ms it began. */
@@ -365,7 +365,7 @@ export interface TspTapeCommand {
 	/** How many times it ran, when more than once. */
 	runs?: number;
 }
-/** What an `omp.tape.span` acted on: a door the Tape's inspector opens (a file at the pane's cwd, a thread, a URL). */
+/** What an `continuum.tape.span` acted on: a door the Tape's inspector opens (a file at the pane's cwd, a thread, a URL). */
 export interface TspFleetTarget {
 	kind: "file" | "agent" | "job" | "url";
 	value: string;
@@ -373,7 +373,7 @@ export interface TspFleetTarget {
 	line?: number;
 }
 /**
- * The main agent on `omp.tray`: `idle` once it has yielded (no turn runs, or the run waits only on
+ * The main agent on `continuum.tray`: `idle` once it has yielded (no turn runs, or the run waits only on
  * outside work); `waiting` while every call it executes only blocks on its agents or jobs (a `wait`,
  * a `vibe_wait`, a `task` call running an agent inline), or its last calls were such and it has
  * started nothing else since; `working` otherwise.
@@ -387,33 +387,33 @@ export interface TspRowProps {
 	justify?: "start" | "between" | "end";
 	wrap?: boolean;
 	/**
-	 * On `omp.tray.ev`, `omp.agent.tail` rows, `omp.tape.span` and `omp.tape.cmd`: how the operation went, or `run`
+	 * On `continuum.tray.ev`, `continuum.agent.tail` rows, `continuum.tape.span` and `continuum.tape.cmd`: how the operation went, or `run`
 	 * while it is in flight.
 	 */
 	state?: TspTapeState;
 	/**
-	 * On `omp.tray.done.item`: the finished agent's id. On `omp.composer.to` and `omp.fleet.sent`: the
+	 * On `continuum.tray.done.item`: the finished agent's id. On `continuum.composer.to` and `continuum.fleet.sent`: the
 	 * addressed agent's id.
 	 */
 	ref?: string;
 	/**
-	 * On `omp.tray.done.item`: how the agent ended (`done`, `failed`, `stopped`), which colors its dot. On
-	 * `omp.composer.to`: the addressed agent's state.
+	 * On `continuum.tray.done.item`: how the agent ended (`done`, `failed`, `stopped`), which colors its dot. On
+	 * `continuum.composer.to`: the addressed agent's state.
 	 */
 	status?: TspTrayStatus;
-	/** On `omp.tape.span` and `omp.tape.cmd`: epoch ms it began. */
+	/** On `continuum.tape.span` and `continuum.tape.cmd`: epoch ms it began. */
 	t0?: number;
-	/** On `omp.tape.span` and `omp.tape.cmd`: epoch ms it ended; absent while it is open. */
+	/** On `continuum.tape.span` and `continuum.tape.cmd`: epoch ms it ended; absent while it is open. */
 	t1?: number;
-	/** On `omp.tape.span`: what happened, as a short sentence ("Edit dialog.css"). On `omp.tape.cmd`: its source. */
+	/** On `continuum.tape.span`: what happened, as a short sentence ("Edit dialog.css"). On `continuum.tape.cmd`: its source. */
 	label?: string;
-	/** On `omp.tape.cmd`: how many times it ran, when more than once. */
+	/** On `continuum.tape.cmd`: how many times it ran, when more than once. */
 	runs?: number;
-	/** On `omp.tape.span`: what it acted on. */
+	/** On `continuum.tape.span`: what it acted on. */
 	target?: TspFleetTarget;
-	/** On `omp.tape.span`: the tool the call ran (`read`, `bash`); absent on a result or a job's life. */
+	/** On `continuum.tape.span`: the tool the call ran (`read`, `bash`); absent on a result or a job's life. */
 	tool?: string;
-	/** On a composer's bar (`omp.composer.bar`): which of the terminal's own chips it shows; absent: all of them. */
+	/** On a composer's bar (`continuum.composer.bar`): which of the terminal's own chips it shows; absent: all of them. */
 	hostChips?: readonly TspHostChip[];
 }
 export interface TspCardProps {
@@ -432,16 +432,16 @@ export interface TspCardProps {
 	inset?: boolean;
 	/** `bare`: no ring, fill or insets — a plain head row over the body, for grouped/compact presentations inside another frame. */
 	variant?: "bare";
-	/** An attachment chip (`omp.composer.chip`): what it attaches. */
+	/** An attachment chip (`continuum.composer.chip`): what it attaches. */
 	kind?: "image" | "video" | "audio" | "paste";
-	/** A pasted-text chip (`omp.composer.chip`): the full pasted text. */
+	/** A pasted-text chip (`continuum.composer.chip`): the full pasted text. */
 	expansion?: string;
 }
 export interface TspSectionProps {
 	head?: TspText;
 	collapsible?: boolean;
 	collapsed?: boolean;
-	/** A finished thinking section (`omp.thinking*`): how long it thought, in ms, like a tool card's `took`. */
+	/** A finished thinking section (`continuum.thinking*`): how long it thought, in ms, like a tool card's `took`. */
 	took?: number;
 }
 export interface TspRuleProps {
@@ -493,7 +493,7 @@ export interface TspDocComment {
  * (`comment`): edits arrive as `change` events with the full source, comments as `comment`/`uncomment`.
  */
 export interface TspDocProps {
-	/** Markdown source in omp's dialect; the document's own current source is a no-op. */
+	/** Markdown source in continuum's dialect; the document's own current source is a no-op. */
 	text?: string;
 	/** Double-click enters in-place editing; Esc or a press outside leaves it. */
 	edit?: boolean;
@@ -596,8 +596,8 @@ export interface TspMathProps {
 	text?: string;
 	display?: boolean;
 }
-/** Images the terminal ships (`image.p.builtin`): `omp` is omp's gradient mark. */
-export type TspBuiltinImage = "omp";
+/** Images the terminal ships (`image.p.builtin`): `continuum` is continuum's gradient mark. */
+export type TspBuiltinImage = "continuum";
 export interface TspImageProps {
 	/** Content address (sha256 hex) of a blob sent with verb `b`. */
 	blob?: string;
@@ -982,7 +982,7 @@ export interface TspPickerItem {
 	node?: "user" | "assistant" | "tool" | "marker";
 	depth?: number;
 	open?: boolean;
-	/** Leading glyph slot for tree/timeline rows (omp role → icon, e.g. `omp.tool.grep`). */
+	/** Leading glyph slot for tree/timeline rows (continuum role → icon, e.g. `continuum.tool.grep`). */
 	role?: string;
 	title?: string;
 }
@@ -1379,8 +1379,8 @@ export interface TspAgentProps {
 	collapsible?: boolean;
 	collapsed?: boolean;
 	/**
-	 * Unfolded inline as a thread (`tray.thread`, a mention click): its children are `omp.agent.tail`,
-	 * `omp.agent.out` and `omp.agent.acts`.
+	 * Unfolded inline as a thread (`tray.thread`, a mention click): its children are `continuum.agent.tail`,
+	 * `continuum.agent.out` and `continuum.agent.acts`.
 	 */
 	open?: boolean;
 	/** A counter bumped to ask the host to scroll the row into view and focus it (acted on a change, never on first sight). */
@@ -1707,7 +1707,7 @@ export type TspQuery =
 	| { q: "hello"; v: readonly number[]; app: string; ver?: string; features?: readonly string[] }
 	| { q: "blobs"; ids: readonly string[] }
 	/**
-	 * Live audio (`live-audio` in both `hello.features`): `live-offer` binds the omp-generated media
+	 * Live audio (`live-audio` in both `hello.features`): `live-offer` binds the continuum-generated media
 	 * connection token `call` to an `audio-endpoints` viewer, its owner, and returns that viewer's SDP
 	 * offer; the other queries for `call` go to the same owner.
 	 */
@@ -1813,7 +1813,7 @@ export type TspEvent =
 	 * makes it smaller).
 	 */
 	| { ev: "change"; sf: string; id: string; value: TspPicture }
-	/** An edited pasted-text attachment chip (`omp.composer.chip` `kind="paste"`): `value` replaces its text. */
+	/** An edited pasted-text attachment chip (`continuum.composer.chip` `kind="paste"`): `value` replaces its text. */
 	| { ev: "change"; sf: string; id: string; value: string }
 	/** The user edited a `doc` (~300 ms after typing pauses, and when editing ends): `text` is its full new source. */
 	| { ev: "change"; sf: string; id: string; text: string }

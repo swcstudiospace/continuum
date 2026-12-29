@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
-import { $env, $flag } from "@oh-my-pi/pi-utils";
+import { $env, $flag } from "@swcstudio/continuum-utils";
 import { awsSharedFilePaths, hasConfiguredAwsProfile } from "../utils/aws-profile";
 import { AUTHENTICATED_SENTINEL } from "./types";
-import { BREAK, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, first } from "@swcstudio/continuum-kernel/unfold";
 
 export interface AwsBedrockProviderOptions extends Readonly<Record<string, unknown>> {
 	/** AWS region used in the service endpoint and SigV4 credential scope. */

@@ -4,7 +4,7 @@ import {
 	type SessionTitleSlotEntry,
 	type SessionTitleSource,
 } from "./session-entries";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const utf8Encoder = new TextEncoder();
 

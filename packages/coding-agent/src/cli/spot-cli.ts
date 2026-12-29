@@ -1,9 +1,9 @@
 /**
- * `omp spot`: Stencil Spotlight's attention over the lines of one file (or of
+ * `continuum spot`: Stencil Spotlight's attention over the lines of one file (or of
  * text piped on stdin), printed with each line heat-tinted by its score.
  */
-import { formatBytes, formatDuration, formatNumber, mixHex } from "@oh-my-pi/pi-utils";
-import chalk, { type ChalkInstance } from "@oh-my-pi/pi-utils/chalk";
+import { formatBytes, formatDuration, formatNumber, mixHex } from "@swcstudio/continuum-utils";
+import chalk, { type ChalkInstance } from "@swcstudio/continuum-utils/chalk";
 import { Settings } from "../config/settings";
 import { closeDaemonClient } from "../daemon/client";
 import { InternalUrlFilesystem } from "../internal-urls/url-filesystem";
@@ -15,7 +15,7 @@ import { cfgSpotlightThinking } from "../spotlight/settings";
 import { encodeHeat, heatRanks } from "../tools/details/spotlight";
 import { decodeText, lines as splitLines, readText, ReadTextError, type ReadText } from "../tools/jfind/text";
 import { replaceTabs, truncateToWidth } from "../utils/text-width";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface SpotCommandArgs {
 	/** File to score; unset or `-` reads stdin. */
@@ -203,7 +203,7 @@ function readFailure(label: string, error: ReadTextError): string {
 	return error.message;
 }
 
-/** Run `omp spot`: read the file or stdin, rank its lines with Spotlight, and print them heat-tinted (or emit JSON). */
+/** Run `continuum spot`: read the file or stdin, rank its lines with Spotlight, and print them heat-tinted (or emit JSON). */
 export async function runSpotCommand(cmd: SpotCommandArgs): Promise<void> {
 	// Unset reads stdin.
 	const path = cmd.path === "-" ? undefined : cmd.path;

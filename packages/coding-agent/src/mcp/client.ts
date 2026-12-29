@@ -9,8 +9,8 @@
  */
 import * as path from "node:path";
 import * as url from "node:url";
-import { type } from "@oh-my-pi/omptype";
-import { configBaseDir, getProjectDir, isRecord, logger, untilAborted, withTimeout } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import { configBaseDir, getProjectDir, isRecord, logger, untilAborted, withTimeout } from "@swcstudio/continuum-utils";
 import { workerEnvFromParent } from "../subprocess/worker-client";
 import { MCPTransportError } from "./errors";
 import {
@@ -19,7 +19,7 @@ import {
 	type McpHostAccess,
 	type McpServerSpec,
 	type McpUpstreamStatus,
-	OmpMeta,
+	ContinuumMeta,
 } from "./host/contract";
 import { HostLink, type HostLinkReattach } from "./link";
 import {
@@ -67,7 +67,7 @@ import {
 	iterateAsync,
 	returning,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Default linger of an unleased modern unit: the `mcp.idleStopMinutes` default. */
 export const MCP_DEFAULT_IDLE_MS = 300_000;
@@ -75,7 +75,7 @@ export const MCP_DEFAULT_IDLE_MS = 300_000;
 /** Round trips one logical call may take before the server is considered stuck asking for input. */
 const MCP_MAX_ROUND_TRIPS = 8;
 
-/** The single root omp exposes for a working directory. */
+/** The single root continuum exposes for a working directory. */
 export function projectRoots(cwd: string): MCPRoot[] {
 	return [{ uri: url.pathToFileURL(cwd).href, name: path.basename(cwd) }];
 }
@@ -87,7 +87,7 @@ export function projectRoots(cwd: string): MCPRoot[] {
  * replaced by the agent directory: `npx`, `bun` and `python -m` servers load
  * code from where they start. The server still learns the project from its roots.
  *
- * @throws on a server type omp does not know.
+ * @throws on a server type continuum does not know.
  */
 export function buildServerSpec(config: MCPServerConfig, cwd?: string): McpServerSpec {
 	const timeoutMs = resolveMCPTimeoutMs(config.timeout);
@@ -395,7 +395,7 @@ export class MCPConnectionTimeoutError extends Error {
  */
 function catalogParams(connection: MCPServerConnection, cursor?: string): Record<string, unknown> {
 	const params: Record<string, unknown> = {
-		_meta: { [OmpMeta.cache]: connection.live ? MCP_NO_STORE : MCP_STALE_OK },
+		_meta: { [ContinuumMeta.cache]: connection.live ? MCP_NO_STORE : MCP_STALE_OK },
 	};
 	if (cursor !== undefined) params.cursor = cursor;
 	return params;
@@ -466,7 +466,7 @@ export async function discoverServer(
 /**
  * Connect to an MCP server through the MCP host.
  * Bounded by the server's timeout (30 seconds by default) so a server that
- * cannot be probed does not block startup; set OMP_MCP_TIMEOUT_MS=0 to disable.
+ * cannot be probed does not block startup; set CONTINUUM_MCP_TIMEOUT_MS=0 to disable.
  *
  * @throws MCPConnectionTimeoutError past the bound; otherwise the host's or server's failure.
  */

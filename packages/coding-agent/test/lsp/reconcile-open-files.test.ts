@@ -8,9 +8,9 @@ import {
 	endPendingDiskWrite,
 	reconcileOpenFilesFromDisk,
 	refreshFile,
-} from "@oh-my-pi/pi-coding-agent/lsp/client";
-import type { LspClient } from "@oh-my-pi/pi-coding-agent/lsp/types";
-import { fileToUri } from "@oh-my-pi/pi-coding-agent/lsp/uri";
+} from "@swcstudio/continuum-coding-agent/lsp/client";
+import type { LspClient } from "@swcstudio/continuum-coding-agent/lsp/types";
+import { fileToUri } from "@swcstudio/continuum-coding-agent/lsp/uri";
 import { rejectionOf } from "../helpers/rejection";
 
 /** Minimal client double: open files, a diagnostics map, and a frame sink. */
@@ -43,7 +43,7 @@ type OpenFile = { version: number; languageId: string; lastUsedAt?: number };
 
 /** A temp dir holding `name` (written with `text` unless undefined), open in a fake client; dispose with `using`. */
 async function openFile(name: string, text: string | undefined, info: Partial<OpenFile> = {}) {
-	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-reconcile-open-"));
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-reconcile-open-"));
 	const file = path.join(dir, name);
 	if (text !== undefined) await fs.writeFile(file, text);
 	const uri = fileToUri(file);
@@ -61,7 +61,7 @@ async function openFile(name: string, text: string | undefined, info: Partial<Op
 
 describe("reconcileOpenFilesFromDisk", () => {
 	test("re-syncs an open document whose disk text changed, then stays quiet once in sync", async () => {
-		// Edited outside OMP: a project-wide rename would compute ranges against the server's stale overlay (#15772).
+		// Edited outside CONTINUUM: a project-wide rename would compute ranges against the server's stale overlay (#15772).
 		using f = await openFile("b.ts", "const respond = 1;\n", { lastUsedAt: 0 });
 		expect(await reconcileOpenFilesFromDisk(f.client)).toBe(1);
 		const didChange = f.frames.filter(frame => frame.includes("didChange"));
@@ -77,7 +77,7 @@ describe("reconcileOpenFilesFromDisk", () => {
 	test("re-syncs an unchanged file when the server's text diverged from it since the last sync", async () => {
 		using f = await openFile("c.ts", "export const y = 2;\n");
 		expect(await reconcileOpenFilesFromDisk(f.client)).toBe(1);
-		// An OMP change synced other text to the server; the file on disk did not change.
+		// An CONTINUUM change synced other text to the server; the file on disk did not change.
 		const info = f.client.openFiles.get(f.uri);
 		if (!info) throw new Error("Expected the document to stay open");
 		info.syncedHash = 0;
@@ -85,7 +85,7 @@ describe("reconcileOpenFilesFromDisk", () => {
 		expect(f.count("didChange")).toBe(2);
 	});
 
-	test("closes an open document deleted outside OMP", async () => {
+	test("closes an open document deleted outside CONTINUUM", async () => {
 		using f = await openFile("consumer.py", undefined);
 		expect(await reconcileOpenFilesFromDisk(f.client)).toBe(0);
 		expect(f.count("textDocument/didClose")).toBe(1);
@@ -105,7 +105,7 @@ describe("reconcileOpenFilesFromDisk", () => {
 });
 
 describe("refreshFile", () => {
-	test("keeps a missing document open while an OMP write to it is pending", async () => {
+	test("keeps a missing document open while an CONTINUUM write to it is pending", async () => {
 		// A new file's overlay is synced before the write commits it, so ENOENT means "not written yet".
 		using f = await openFile("new.ts", undefined);
 		beginPendingDiskWrite(f.file);

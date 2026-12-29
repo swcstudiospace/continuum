@@ -14,9 +14,9 @@
  * canvas.draw(face, { x: 30, y: 10, roll: 12, yaw: -20 }, surface);
  * const rows = canvas.rows("truecolor");
  */
-import { FG_DEFAULT, fgSgr, type ColorDepth } from "@oh-my-pi/pi-tui/theme/color";
-import { type RGB, rgbToHex } from "@oh-my-pi/pi-utils/color";
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { FG_DEFAULT, fgSgr, type ColorDepth } from "@swcstudio/continuum-tui/theme/color";
+import { type RGB, rgbToHex } from "@swcstudio/continuum-utils/color";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** How many cell widths a row is tall. */
 export const ASPECT = 2;

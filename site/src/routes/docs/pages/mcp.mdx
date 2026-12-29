@@ -52,9 +52,9 @@ The one-line form takes these flags:
 
 | Scope | File |
 |---|---|
-| This project | `.omp/mcp.json` |
-| Every project | `~/.omp/agent/mcp.json` |
-| A named profile | `~/.omp/profiles/<name>/agent/mcp.json` |
+| This project | `.continuum/mcp.json` |
+| Every project | `~/.continuum/agent/mcp.json` |
+| A named profile | `~/.continuum/profiles/<name>/agent/mcp.json` |
 
 A file with one local server and one remote server:
 
@@ -92,7 +92,7 @@ A server takes either `command` or `url`, not both.
 
 Continuum reads server definitions from these places, highest priority first:
 
-1. `.omp/mcp.json` in the project, then your user `mcp.json`.
+1. `.continuum/mcp.json` in the project, then your user `mcp.json`.
 2. Installed Continuum extension packages.
 3. `.claude/mcp.json` or `.claude/.mcp.json` in the project.
 4. Installed [plugins](/docs/plugins) that declare MCP servers, and `.codex/config.toml` in the project.
@@ -137,7 +137,7 @@ For a remote server that uses OAuth, leave the token out and run:
 
 Continuum opens the sign-in page and stores the credential with your other sign-ins, not in `mcp.json`. Run `/mcp unauth acme` to remove it.
 
-Credentials are tied to your profile and the server URL. A team can commit a server definition to `.omp/mcp.json`, and each person signs in as themselves.
+Credentials are tied to your profile and the server URL. A team can commit a server definition to `.continuum/mcp.json`, and each person signs in as themselves.
 
 If the provider needs a registered client or specific scopes, add an `oauth` block:
 
@@ -244,7 +244,7 @@ You can ask Continuum to connect a server without editing any file: "Mount the M
 | `mcp.notifications` | `false` | Add resource updates from servers to the conversation. |
 | `mcp.notificationDebounceMs` | `500` | How long Continuum groups resource updates before it adds them. |
 
-`OMP_MCP_TIMEOUT_MS` overrides every per-server `timeout` for one Continuum process.
+`CONTINUUM_MCP_TIMEOUT_MS` overrides every per-server `timeout` for one Continuum process.
 
 ## Stay safe
 

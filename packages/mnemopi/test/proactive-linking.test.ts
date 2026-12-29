@@ -1,11 +1,15 @@
 import { environment, owned } from "./helpers/Umnemopi1";
 import { afterEach, describe, expect, it } from "bun:test";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import "./setup";
-import { configureRecallFeatures } from "@oh-my-pi/pi-mnemopi/config";
-import { BeamMemory } from "@oh-my-pi/pi-mnemopi/core/beam";
-import { type EpisodicGraph, MAX_LINKS_PER_TYPE, type RelatedMemory } from "@oh-my-pi/pi-mnemopi/core/episodic-graph";
-import { Mnemopi } from "@oh-my-pi/pi-mnemopi/core/memory";
+import { configureRecallFeatures } from "@swcstudio/continuum-mnemopi/config";
+import { BeamMemory } from "@swcstudio/continuum-mnemopi/core/beam";
+import {
+	type EpisodicGraph,
+	MAX_LINKS_PER_TYPE,
+	type RelatedMemory,
+} from "@swcstudio/continuum-mnemopi/core/episodic-graph";
+import { Mnemopi } from "@swcstudio/continuum-mnemopi/core/memory";
 import { transaction } from "../src/db";
 
 const previousProactive = process.env.MNEMOPI_PROACTIVE_LINKING;

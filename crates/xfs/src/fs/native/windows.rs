@@ -237,7 +237,7 @@ pub(crate) fn list(
 ) -> io::Result<()> {
 	let buf = aligned_buf(&mut s.buf, LIST_BUF);
 	let mut restart = true;
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		let mut iosb = IO_STATUS_BLOCK::default();
 		// SAFETY: `buf` is 8-aligned and writable for the length passed.
 		let status = unsafe {
@@ -269,7 +269,7 @@ pub(crate) fn list(
 			return Some(Err(win_error(ERROR_INVALID_DATA)));
 		}
 		let mut off = 0;
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			if off + FDI_FILE_NAME > n {
 				return Some(std::ops::ControlFlow::Break(Err(win_error(ERROR_INVALID_DATA))));
 			}
@@ -389,10 +389,10 @@ pub(crate) fn read_at(h: &Handle, buf: &mut [u8], off: u64) -> io::Result<usize>
 
 /// Identity of an open file, read from its handle rather than from the path it
 /// was opened by.
-pub(crate) fn handle_metadata(h: &Handle) -> io::Result<omp_vfs::Metadata> {
+pub(crate) fn handle_metadata(h: &Handle) -> io::Result<continuum_vfs::Metadata> {
 	use std::os::windows::io::AsHandle;
 	let owned = h.as_handle().try_clone_to_owned()?;
-	omp_vfs::Metadata::from_file(&std::fs::File::from(owned))
+	continuum_vfs::Metadata::from_file(&std::fs::File::from(owned))
 }
 
 pub(crate) fn stat(s: &mut Scratch, path: &Path, follow: bool) -> io::Result<FileInfo> {

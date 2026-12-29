@@ -1,18 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { unregisterCustomApis } from "@oh-my-pi/pi-ai/api-registry";
-import { createMockModel, registerMockApi } from "@oh-my-pi/pi-ai/providers/mock";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import type { ThinkingConfig } from "@oh-my-pi/pi-catalog/types";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import * as sdk from "@oh-my-pi/pi-coding-agent/sdk";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { runStructuredSubagent } from "@oh-my-pi/pi-coding-agent/task/structured-subagent";
-import type { TaskEffort } from "@oh-my-pi/pi-coding-agent/thinking/levels";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { Model } from "@swcstudio/continuum-ai";
+import { unregisterCustomApis } from "@swcstudio/continuum-ai/api-registry";
+import { createMockModel, registerMockApi } from "@swcstudio/continuum-ai/providers/mock";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import type { ThinkingConfig } from "@swcstudio/continuum-catalog/types";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import * as sdk from "@swcstudio/continuum-coding-agent/sdk";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { runStructuredSubagent } from "@swcstudio/continuum-coding-agent/task/structured-subagent";
+import type { TaskEffort } from "@swcstudio/continuum-coding-agent/thinking/levels";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { mockDiscovery, taskSession, testAgent } from "../helpers/Ucodingagen10";
 
 const perCallSettings = (model: Model, extra: Record<string, unknown> = {}) =>
@@ -42,7 +42,7 @@ async function runWorker(options: {
 	const run = ++runs;
 	const sourceId = `executor-exact-model-${run}`;
 	const agentId = `ExactModel${run}`;
-	const dir = await TempDir.create("omp-executor-exact-model-");
+	const dir = await TempDir.create("continuum-executor-exact-model-");
 	const cwd = dir.path();
 	const authStorage = await AuthStorage.create(":memory:");
 	cleanups.push(async () => {

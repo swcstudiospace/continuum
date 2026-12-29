@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, it, vi } from "bun:test";
-import type { AuthStorage } from "@oh-my-pi/pi-ai";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { buildRequestBody, searchTavily } from "@oh-my-pi/pi-coding-agent/web/search/providers/tavily";
+import type { AuthStorage } from "@swcstudio/continuum-ai";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { buildRequestBody, searchTavily } from "@swcstudio/continuum-coding-agent/web/search/providers/tavily";
 import { createInMemoryAuthStorage } from "../../helpers/agent-session-setup";
 
 const catalogAuthStorage = createInMemoryAuthStorage();

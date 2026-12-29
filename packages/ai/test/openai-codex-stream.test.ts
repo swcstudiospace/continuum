@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "bun:test";
 import { scheduler } from "node:timers/promises";
-import { type } from "@oh-my-pi/omptype";
-import { completeSimple, streamSimple } from "@oh-my-pi/pi-ai";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import * as codexAttestation from "@oh-my-pi/pi-ai/providers/openai-codex-attestation";
+import { type } from "@swcstudio/continuum-schema";
+import { completeSimple, streamSimple } from "@swcstudio/continuum-ai";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import * as codexAttestation from "@swcstudio/continuum-ai/providers/openai-codex-attestation";
 import {
 	buildTransformedCodexRequestBody,
 	createOpenAICodexCompatibilityMetadata,
@@ -12,13 +12,13 @@ import {
 	type OpenAICodexResponsesOptions,
 	prewarmOpenAICodexResponses,
 	streamOpenAICodexResponses,
-} from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
+} from "@swcstudio/continuum-ai/providers/openai-codex-responses";
 import {
 	getCodexProviderSessionState,
 	getOpenAICodexTransportDetails,
 	getOpenAICodexWebSocketDebugStats,
 	resetOpenAICodexHistoryAfterCompaction,
-} from "@oh-my-pi/pi-ai/providers/openai-codex-state";
+} from "@swcstudio/continuum-ai/providers/openai-codex-state";
 import type {
 	AssistantMessage,
 	AssistantMessageEvent,
@@ -27,11 +27,11 @@ import type {
 	Model,
 	Tool,
 	ToolResultMessage,
-} from "@oh-my-pi/pi-ai/types";
-import { extractProviderRetryHint } from "@oh-my-pi/pi-ai/utils/retry-after";
-import { validateToolArguments } from "@oh-my-pi/pi-ai/utils/validation";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { isRecord } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/types";
+import { extractProviderRetryHint } from "@swcstudio/continuum-ai/utils/retry-after";
+import { validateToolArguments } from "@swcstudio/continuum-ai/utils/validation";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { withEnv } from "./helpers";
 import {
 	CHATGPT_BACKEND,
@@ -1132,12 +1132,16 @@ describe("openai-codex streaming", () => {
 	});
 
 	it.each([
-		["the provider proxy", { PI_PROXY_CODEX_PROXY_TEST: "socks5://127.0.0.1:7890" }, "socks5://127.0.0.1:7890"],
+		[
+			"the provider proxy",
+			{ CONTINUUM_PROXY_CODEX_PROXY_TEST: "socks5://127.0.0.1:7890" },
+			"socks5://127.0.0.1:7890",
+		],
 		["HTTPS_PROXY", { HTTPS_PROXY: "http://127.0.0.1:7890" }, "http://127.0.0.1:7890"],
 		["ALL_PROXY", { ALL_PROXY: "socks5://127.0.0.1:7891" }, "socks5://127.0.0.1:7891"],
 		[
 			"NO_PROXY bypass",
-			{ PI_PROXY_CODEX_PROXY_TEST: "http://127.0.0.1:7890", NO_PROXY: "chatgpt.com:443" },
+			{ CONTINUUM_PROXY_CODEX_PROXY_TEST: "http://127.0.0.1:7890", NO_PROXY: "chatgpt.com:443" },
 			undefined,
 		],
 	] as const)("passes %s to websocket handshakes", async (_name, env, expected) => {
@@ -1810,7 +1814,7 @@ describe("openai-codex streaming", () => {
 
 		expect(await cacheKey({ promptCacheKey: "disabled-cache", cacheRetention: "none" })).toBeUndefined();
 		expect(await cacheKey({ sessionId: "disabled-session", cacheRetention: "none" })).toBeUndefined();
-		await withEnv({ PI_CACHE_RETENTION: "none" }, async () => {
+		await withEnv({ CONTINUUM_CACHE_RETENTION: "none" }, async () => {
 			expect(await cacheKey({ sessionId: "environment-session" })).toBeUndefined();
 			expect(await cacheKey({ promptCacheKey: "explicit-cache", cacheRetention: "short" })).toBe("explicit-cache");
 		});

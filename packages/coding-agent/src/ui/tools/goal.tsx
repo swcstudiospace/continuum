@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Goal: `Goal set "objective" budget 50K` for calls; results show the goal's
  * status, its objective, its token/time usage and a completion report.
@@ -6,12 +6,12 @@
  * Terminal look: `goal` (`src/ui/styles/tools/goal.ts`): one line while
  * pending, then a card on the status background.
  */
-import type { TspSpan } from "@oh-my-pi/pi-wire";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
+import type { TspSpan } from "@swcstudio/continuum-wire";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
 import type { ToolPresenter, ToolView } from "./contract";
 import { resultText } from "./default";
 import { registerToolPresenter } from "./registry";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Goal args. */
 export interface GoalArgs {
@@ -116,7 +116,7 @@ export const goalPresenter: ToolPresenter<GoalArgs, GoalDetails> = {
 			return {
 				label: head(op),
 				tone: "error",
-				body: <text role="omp.tool.error" spans={[{ s: "error", t: message }]} wrap="word" />,
+				body: <text role="continuum.tool.error" spans={[{ s: "error", t: message }]} wrap="word" />,
 				term: {
 					look: "goal",
 					result: true,

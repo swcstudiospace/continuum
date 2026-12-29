@@ -3,7 +3,7 @@
  * settings-panel order; `config/all-settings.ts` registers every domain.
  */
 import { combine, register, type SettingValueOf } from "../config/registry";
-import { DEFAULT_SKILLS_URL } from "@oh-my-pi/pi-wire/skillshare";
+import { DEFAULT_SKILLS_URL } from "@swcstudio/continuum-wire/skillshare";
 
 const EMPTY_STRING_ARRAY: string[] = [];
 
@@ -34,7 +34,7 @@ export const cfgDisabledExtensions = combine(
 	({ disabled, enabled }) => (enabled.length === 0 ? disabled : disabled.filter(id => !enabled.includes(id))),
 );
 
-// Skill registry (omp skill)
+// Skill registry (continuum skill)
 export const cfgSkillsRegistryUrl = register({
 	id: "skills.registryUrl",
 	type: "string",
@@ -105,7 +105,7 @@ export const cfgSkillsIncludeSkills = register({
 	default: EMPTY_STRING_ARRAY,
 });
 
-/** Skill discovery options (`skills.*` except the `omp skill` registry URL). */
+/** Skill discovery options (`skills.*` except the `continuum skill` registry URL). */
 export const cfgSkills = combine({
 	enabled: cfgSkillsEnabled,
 	enableSkillCommands: cfgSkillsEnableSkillCommands,
@@ -201,7 +201,7 @@ export const cfgExtensionTranscriptPresenters = register({
 	},
 });
 
-/** Allow `omp plugin doctor` to import and initialize enabled plugins' extension modules. */
+/** Allow `continuum plugin doctor` to import and initialize enabled plugins' extension modules. */
 export const cfgPluginsDoctorLoadExtensions = register({
 	id: "plugins.doctor.loadExtensions",
 	type: "boolean",

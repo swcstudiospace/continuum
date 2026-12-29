@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { clearCache, readDirEntries } from "@oh-my-pi/pi-coding-agent/capability/fs";
-import type { Rule } from "@oh-my-pi/pi-coding-agent/capability/rule";
-import { OmfgController } from "@oh-my-pi/pi-coding-agent/modes/controllers/omfg-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { Shell } from "@oh-my-pi/pi-coding-agent/ui/shell/index";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { clearCache, readDirEntries } from "@swcstudio/continuum-coding-agent/capability/fs";
+import type { Rule } from "@swcstudio/continuum-coding-agent/capability/rule";
+import { OmfgController } from "@swcstudio/continuum-coding-agent/modes/controllers/omfg-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { Shell } from "@swcstudio/continuum-coding-agent/ui/shell/index";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { assistantMessage } from "../../helpers/ucodingagen14";
 
 type RunEphemeralTurn = (args: {
@@ -67,10 +67,16 @@ function createHarness(runEphemeralTurn: RunEphemeralTurn, hasModel = true) {
 		showStatus: vi.fn(),
 		showError: vi.fn(),
 		showHookInput: vi.fn(async () => undefined),
-		showHookSelector: vi.fn(async () => "This project (.omp/rules)"),
+		showHookSelector: vi.fn(async () => "This project (.continuum/rules)"),
 		showHookConfirm: vi.fn(async () => true),
 	} as unknown as InteractiveModeContext;
-	return { ctx, shell, rulesDir: path.join(projectDir, ".omp", "rules"), ttsrAddRule, registered: registered.promise };
+	return {
+		ctx,
+		shell,
+		rulesDir: path.join(projectDir, ".continuum", "rules"),
+		ttsrAddRule,
+		registered: registered.promise,
+	};
 }
 
 describe("OmfgController", () => {

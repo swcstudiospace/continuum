@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 
-import { formatBytes, procmgr } from "@oh-my-pi/pi-utils";
+import { formatBytes, procmgr } from "@swcstudio/continuum-utils";
 import { Settings } from "../../config/settings";
 import { executeBash, sessionShellEnv } from "../../exec/bash-executor";
 import type { ToolDefinition } from "../../extensibility/extensions";
@@ -31,7 +31,7 @@ import { NO_ACTIVE_SESSION_ERROR, openActiveSession } from "../storage";
 import type { AutoresearchToolFactoryOptions } from "../types";
 import type { ASIData, RunDetails, RunExperimentProgressDetails } from "../tool-details";
 import { DEFAULT_HARNESS_COMMAND, HARNESS_FILENAME } from "../tool-details";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const runExperimentSchema = type({
 	"timeout_seconds?": type("number").describe("timeout in seconds (default 600)"),

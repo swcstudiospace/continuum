@@ -49,41 +49,41 @@ accepted = ["MPL-2.0"]
 accepted = ["MPL-2.0"]
 
 # First-party workspace crates.
-[omp-ast]
+[continuum-ast]
 accepted = ["AGPL-3.0-only"]
 
-[omp-builtins]
+[continuum-builtins]
 accepted = ["AGPL-3.0-only"]
 
-[omp-continuum]
+[continuum-kernel]
 accepted = ["AGPL-3.0-only"]
 
-[omp-edit]
+[continuum-edit]
 accepted = ["AGPL-3.0-only"]
 
-[omp-iso]
+[continuum-iso]
 accepted = ["AGPL-3.0-only"]
 
-[omp-natives]
+[continuum-natives]
 accepted = ["AGPL-3.0-only"]
 
-[omp-predict]
+[continuum-predict]
 accepted = ["AGPL-3.0-only"]
 
-[omp-shell]
+[continuum-shell]
 accepted = ["AGPL-3.0-only"]
 
-[omp-vcs]
+[continuum-vcs]
 accepted = ["AGPL-3.0-only"]
 
-[omp-vfs]
+[continuum-vfs]
 accepted = ["AGPL-3.0-only"]
 
-[omp-voice]
+[continuum-voice]
 accepted = ["AGPL-3.0-only"]
 
-[omp-web]
+[continuum-web]
 accepted = ["AGPL-3.0-only"]
 
-[omp-xfs]
+[continuum-xfs]
 accepted = ["AGPL-3.0-only"]

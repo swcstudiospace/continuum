@@ -1,7 +1,7 @@
-import { $which, isRecord } from "@oh-my-pi/pi-utils";
+import { $which, isRecord } from "@swcstudio/continuum-utils";
 import { ToolError } from "../tools/tool-errors";
 import { FORGE_NON_INTERACTIVE_ENV, type ForgeCliResult, type ForgeCliSpec, runForgeCli } from "./forge-cli";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Options shaping `gh` failure messages and output handling. */
 export interface GhCommandOptions {

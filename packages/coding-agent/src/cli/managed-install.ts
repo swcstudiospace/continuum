@@ -1,19 +1,16 @@
 /**
- * Installs another app keeps: an app that manages omp's executables or its
+ * Installs another app keeps: an app that manages continuum's executables or its
  * WebKit engine (Tern) puts `manager.json` (`{"manager": "tern", "name":
  * "Tern"}`) in the root it installs them in, two folders above each one
- * (`<root>/versions/<version>`, `<root>/bin/omp.exe`), and updates them
- * itself. `omp update` and omp's engine install leave such installs alone.
+ * (`<root>/versions/<version>`, `<root>/bin/continuum.exe`), and updates them
+ * itself. `continuum update` and continuum's engine install leave such installs alone.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { isCompiledBinary } from "@oh-my-pi/pi-utils/env";
+import { isRecord } from "@swcstudio/continuum-utils";
+import { isCompiledBinary } from "@swcstudio/continuum-utils/env";
 
-/**
- * Continuum publishes no release downloads yet. The updater's release sources are upstream Oh My
- * Pi's, so installing from them would replace Continuum with it.
- */
+/** Continuum publishes no releases yet, so the updater has nothing to install. */
 export const RELEASES_PUBLISHED: boolean = false;
 
 /** Source checkouts (including `bun link`) update through git, not the installer. */

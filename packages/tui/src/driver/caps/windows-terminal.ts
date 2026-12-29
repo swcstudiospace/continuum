@@ -10,10 +10,10 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { isEnoent, logger } from "@swcstudio/continuum-utils";
 import type { Env } from "../mux/detect";
 import { isWsl } from "./env";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** WT's default font size in points. */
 const DEFAULT_FONT_SIZE_PT = 12;

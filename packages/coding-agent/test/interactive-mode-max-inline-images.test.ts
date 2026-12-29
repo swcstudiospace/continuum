@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgTuiMaxInlineImages } from "@oh-my-pi/pi-coding-agent/modes/settings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgTuiMaxInlineImages } from "@swcstudio/continuum-coding-agent/modes/settings";
 import { useModeHarness } from "./helpers/tcodingagen19";
 
 /** `tui.maxInlineImages` bounds the terminal's live inline images; 0 lifts the bound (#20843). */

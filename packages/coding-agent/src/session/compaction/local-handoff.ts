@@ -1,12 +1,12 @@
-import { isExcludedFromContext, isSyntheticToolResultMessage } from "@oh-my-pi/pi-agent-core";
-import { extractFileOpsFromMessage } from "@oh-my-pi/pi-agent-core/compaction";
-import type { AssistantMessage, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { computeFileLists, createFileOps } from "@oh-my-pi/snapcompact";
+import { isExcludedFromContext, isSyntheticToolResultMessage } from "@swcstudio/continuum-agent-core";
+import { extractFileOpsFromMessage } from "@swcstudio/continuum-agent-core/compaction";
+import type { AssistantMessage, ToolResultMessage } from "@swcstudio/continuum-ai";
+import { computeFileLists, createFileOps } from "@swcstudio/continuum-snapcompact";
 import { operatorTitleText } from "../messages";
 import type { SessionEntry } from "../session-entries";
 import type { SessionManager } from "../session-manager";
 import { contentToText } from "../session-history-format";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Saves the local handoff of a branch as a session artifact without calling a model.

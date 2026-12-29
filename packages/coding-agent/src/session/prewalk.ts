@@ -4,11 +4,11 @@ import {
 	type AgentToolResult,
 	type AgentTurnEndContext,
 	ThinkingLevel,
-} from "@oh-my-pi/pi-agent-core";
-import { invalidateMessageCache } from "@oh-my-pi/pi-agent-core/compaction";
-import type { Model, ToolResultMessage } from "@oh-my-pi/pi-ai";
-import { getUpstreamPin, modelsAreEqual, routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
-import { logger, prompt } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-agent-core";
+import { invalidateMessageCache } from "@swcstudio/continuum-agent-core/compaction";
+import type { Model, ToolResultMessage } from "@swcstudio/continuum-ai";
+import { getUpstreamPin, modelsAreEqual, routedModelsAreEqual } from "@swcstudio/continuum-catalog/models";
+import { logger, prompt } from "@swcstudio/continuum-utils";
 import type { AutoPrewalkDecision } from "../auto-prewalk/classifier";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import { formatModelString, formatModelStringWithRouting } from "../config/model-resolver";
@@ -34,7 +34,7 @@ import { PREWALK_PLAN_MESSAGE_TYPE } from "./messages";
 import { PREWALK_MODEL_CHANGE_ROLE } from "./session-entries";
 import type { SessionManager } from "./session-manager";
 import { cfgPrewalkAuto, cfgPrewalkAutoTarget, cfgPrewalkEscalateTimeoutMs, PREWALK_INITIAL_TARGET } from "./settings";
-import { type Break, BREAK, first, firstAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, first, firstAsync, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 const PREWALK_CONTINUE_MESSAGE_TYPE = "prewalk-continue";
 const PREWALK_CHECKLIST_MESSAGE_TYPE = "prewalk-checklist";
 const MAX_PREWALK_CONTINUE_NUDGES = 2;

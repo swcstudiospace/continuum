@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { TempDir } from "@swcstudio/continuum-utils";
 import * as path from "node:path";
 
 import { runBun } from "./helpers/Ucodingagen30";
@@ -8,7 +8,7 @@ import { runBun } from "./helpers/Ucodingagen30";
 const cliEntry = path.resolve(import.meta.dir, "../src/cli.ts");
 
 async function launch(args: string[]): Promise<{ exitCode: number; stderr: string }> {
-	using dir = TempDir.createSync("omp-preset-flag-");
+	using dir = TempDir.createSync("continuum-preset-flag-");
 	return runBun([cliEntry, "--no-session", ...args], dir.path());
 }
 

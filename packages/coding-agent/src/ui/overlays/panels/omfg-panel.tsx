@@ -1,11 +1,11 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The `/omfg` sheet: a complaint turned into a TTSR rule. Head (spinner while working), status, the candidate
  * rule as it streams (or the error), and the footer: escape cancels while working, dismisses once ended.
  */
-import { type JSXNode, signal, untrack } from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { TspTone } from "@oh-my-pi/pi-wire";
+import { type JSXNode, signal, untrack } from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { TspTone } from "@swcstudio/continuum-wire";
 import { sanitizeDisplayText } from "../../../extensibility/inventory/display-text";
 import "../../styles/panels/omfg";
 import { Hints } from "./common";
@@ -80,7 +80,7 @@ export function OmfgPanel(props: OmfgPanelProps): JSXNode {
 	const status = (name: string) => currentTheme().symbols.symbol(name);
 	return (
 		<col
-			role="omp.overlay.omfg"
+			role="continuum.overlay.omfg"
 			gap="sm"
 			tone={() => ending()?.tone}
 			term={{ title: `/omfg${complaint.trim() ? ` ${complaint.replace(/\s+/g, " ").trim()}` : ""}` }}
@@ -91,7 +91,7 @@ export function OmfgPanel(props: OmfgPanelProps): JSXNode {
 				return true;
 			}}
 		>
-			<row role="omp.sheet.head" align="center" gap="sm">
+			<row role="continuum.sheet.head" align="center" gap="sm">
 				{() => !state.end() && <spinner />}
 				<text lines={1} truncate="end" spans={[{ s: "accent", t: "/omfg" }, { t: ` ${complaint}` }]} />
 			</row>

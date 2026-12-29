@@ -1,12 +1,12 @@
 /** The plugin selector (`plugins`): a rounded frame around the search row and the plugin select list. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { definePickerLook, PICKER_HOVER, pickerTerm } from "@oh-my-pi/pi-tui/term/painters/picker";
-import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { inputLine, selectList } from "@oh-my-pi/pi-tui/term/painters/prefs";
-import { nodeState } from "@oh-my-pi/pi-tui/term/widgets";
-import { spaces, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import type { TspPickerProps } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { definePickerLook, PICKER_HOVER, pickerTerm } from "@swcstudio/continuum-tui/term/painters/picker";
+import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import { inputLine, selectList } from "@swcstudio/continuum-tui/term/painters/prefs";
+import { nodeState } from "@swcstudio/continuum-tui/term/widgets";
+import { spaces, truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import type { TspPickerProps } from "@swcstudio/continuum-wire";
 
 /** Rows the selector lists before it scrolls. */
 export const PLUGIN_SELECTOR_ROWS = 20;

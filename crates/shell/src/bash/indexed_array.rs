@@ -53,7 +53,7 @@ impl IndexedArray {
 	/// Locate an index in the sorted sequence.
 	pub fn position(&self, index: i64) -> Result<usize, usize> {
 		let (mut lo, mut hi) = (0, self.len());
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if lo >= hi {
 				return Some(());
 			}

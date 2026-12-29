@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { ChangeJournal, type ChangeRecord } from "@oh-my-pi/pi-coding-agent/commit/selective/journal";
-import { CHANGE_BLOBS_DIR } from "@oh-my-pi/pi-coding-agent/session/artifacts-dir-entries";
+import { ChangeJournal, type ChangeRecord } from "@swcstudio/continuum-coding-agent/commit/selective/journal";
+import { CHANGE_BLOBS_DIR } from "@swcstudio/continuum-coding-agent/session/artifacts-dir-entries";
 import { cleanupTempDirs, tempDir as artifactsDir } from "./helpers/tcodingagen38";
 
 const FILE = "/repo/src/a.ts";

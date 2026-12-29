@@ -6,7 +6,7 @@
  * across every caller instead of spawning, and logging, one daemon per dial.
  */
 import * as fs from "node:fs/promises";
-import { errorMessage, isEnoent, isRecord } from "@oh-my-pi/pi-utils";
+import { errorMessage, isEnoent, isRecord } from "@swcstudio/continuum-utils";
 import { daemonDir, daemonEndpoint, daemonStartFailurePath, daemonTcpAddress } from "./paths";
 import { DAEMON_DIR_ENV, DAEMON_TCP_ENV } from "./protocol";
 
@@ -36,7 +36,7 @@ export class DaemonStartError extends Error {
 	}
 }
 
-/** Where the daemon listens: `OMP_DAEMON_TCP=host:port`, else its local endpoint. */
+/** Where the daemon listens: `CONTINUUM_DAEMON_TCP=host:port`, else its local endpoint. */
 export function daemonAddress(): string {
 	return daemonTcpAddress() ? `${DAEMON_TCP_ENV}=${process.env[DAEMON_TCP_ENV]}` : daemonEndpoint();
 }

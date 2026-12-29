@@ -1,10 +1,10 @@
 import { emitKeypressEvents, type Key } from "node:readline";
-import { Args, CliUsageError, Command, Flags } from "@oh-my-pi/pi-utils/cli";
+import { Args, CliUsageError, Command, Flags } from "@swcstudio/continuum-utils/cli";
 import { secretsHelp } from "../cli/command-help";
 import { isUnsafeSecretName } from "../secrets/detect";
 import { normalizeSecretId } from "../secrets/id";
 import { SecretStoreError, UserSecretStore } from "../secrets/store";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const USAGE =
 	"Use `continuum secrets [list]`, `continuum secrets add <name> [--stdin]`, `continuum secrets rm <name>`, or `continuum secrets rename <old> <new>`. Secret values are never accepted as arguments.";

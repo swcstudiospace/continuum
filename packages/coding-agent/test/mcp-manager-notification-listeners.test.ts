@@ -2,9 +2,9 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import type { MCPServerConfig, MCPStdioServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { isRecord, removeSyncWithRetries } from "@oh-my-pi/pi-utils";
+import { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import type { MCPServerConfig, MCPStdioServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { isRecord, removeSyncWithRetries } from "@swcstudio/continuum-utils";
 import { CUSTOM_NOTIFICATION_METHOD, CUSTOM_NOTIFICATION_PAYLOAD } from "./fixtures/notifications-mcp";
 
 const FIXTURE_PATH = path.join(import.meta.dir, "fixtures", "notifications-mcp.ts");
@@ -67,7 +67,7 @@ describe("MCPManager notification listeners", () => {
 	});
 
 	function newManager(): MCPManager {
-		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-mcp-notif-"));
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-mcp-notif-"));
 		dirs.push(dir);
 		const manager = new MCPManager(dir);
 		managers.push(manager);

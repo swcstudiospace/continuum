@@ -1,9 +1,9 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { Effort, type Model } from "@oh-my-pi/pi-ai";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { Effort, type Model } from "@swcstudio/continuum-ai";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import {
 	acquireModelRoleMutation,
 	applyModelPreset,
@@ -19,33 +19,33 @@ import {
 	saveModelPreset,
 	saveSessionModelPreset,
 	startupSessionModelPreset,
-} from "@oh-my-pi/pi-coding-agent/config/model-presets";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
+} from "@swcstudio/continuum-coding-agent/config/model-presets";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
 import {
 	formatModelString,
 	formatModelStringWithRouting,
 	resolveModelScope,
-} from "@oh-my-pi/pi-coding-agent/config/model-resolver";
+} from "@swcstudio/continuum-coding-agent/config/model-resolver";
 import {
 	cfgModelPreset,
 	cfgModelPresets,
 	cfgModelRoles,
 	type ModelPreset,
 	type SessionModelPreset,
-} from "@oh-my-pi/pi-coding-agent/config/model-settings";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { CfgProtocolHandler, setCfgApprovalHost } from "@oh-my-pi/pi-coding-agent/internal-urls/cfg-protocol";
-import { parseInternalUrl } from "@oh-my-pi/pi-coding-agent/internal-urls/parse";
-import type { InternalWriteResult } from "@oh-my-pi/pi-coding-agent/internal-urls/types";
-import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AgentSessionConfig } from "@oh-my-pi/pi-coding-agent/session/agent-session-types";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { cfgDefaultThinkingLevel } from "@oh-my-pi/pi-coding-agent/session/settings";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/config/model-settings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { CfgProtocolHandler, setCfgApprovalHost } from "@swcstudio/continuum-coding-agent/internal-urls/cfg-protocol";
+import { parseInternalUrl } from "@swcstudio/continuum-coding-agent/internal-urls/parse";
+import type { InternalWriteResult } from "@swcstudio/continuum-coding-agent/internal-urls/types";
+import { createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import { AgentRegistry } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AgentSessionConfig } from "@swcstudio/continuum-coding-agent/session/agent-session-types";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { cfgDefaultThinkingLevel } from "@swcstudio/continuum-coding-agent/session/settings";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { assistantMessage, sonnet, stubTool, useSessionHarness } from "./helpers/agent-session-9";
 import { bareSessionOptions } from "./helpers/sdk-bare-session";
 import { useSettingsSandbox, writeYaml } from "./helpers/tcodingagen35-settings";
@@ -138,8 +138,8 @@ describe("model presets", () => {
 		const dir = TempDir.createSync("pi-model-presets-project-");
 		tempDirs.push(dir);
 		const projectDir = path.join(dir.path(), "project");
-		fs.mkdirSync(path.join(projectDir, ".omp"), { recursive: true });
-		if (options.project) fs.writeFileSync(path.join(projectDir, ".omp", "config.yml"), options.project);
+		fs.mkdirSync(path.join(projectDir, ".continuum"), { recursive: true });
+		if (options.project) fs.writeFileSync(path.join(projectDir, ".continuum", "config.yml"), options.project);
 		const configFiles: string[] = [];
 		if (options.overlay) {
 			const overlayPath = path.join(dir.path(), "overlay.yml");
@@ -830,7 +830,7 @@ describe("model presets", () => {
 		},
 	);
 
-	describe("across omp instances sharing one config", () => {
+	describe("across continuum instances sharing one config", () => {
 		const box = useSettingsSandbox();
 
 		it("another instance's switch changes the preset new sessions start on, not a running session's roles", async () => {

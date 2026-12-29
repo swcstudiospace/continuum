@@ -1,8 +1,8 @@
 import type { Database, SQLQueryBindings, Statement } from "bun:sqlite";
-import { formatBytes } from "@oh-my-pi/pi-utils";
+import { formatBytes } from "@swcstudio/continuum-utils";
 import { replaceTabs, truncateToWidth } from "../utils/text-width";
 import { ToolError } from "./tool-errors";
-import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const SQLITE_MAGIC = new TextEncoder().encode("SQLite format 3\0");
 

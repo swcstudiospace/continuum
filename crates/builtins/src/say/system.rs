@@ -71,7 +71,7 @@ pub(super) const fn candidates(platform: Platform, to_file: bool) -> &'static [(
 
 /// The first of [`candidates`] present on this machine.
 pub(super) async fn find(host: &Host, platform: Platform, to_file: bool) -> Option<Synthesizer> {
-	omp_continuum::drive(candidates(platform, to_file).iter(), move |mut rest| async move {
+	continuum_kernel::drive(candidates(platform, to_file).iter(), move |mut rest| async move {
 		let Some(&(name, engine)) = rest.next() else {
 			return std::ops::ControlFlow::Break(None);
 		};
@@ -96,14 +96,14 @@ pub(super) async fn locate(host: &Host, name: &str) -> Option<PathBuf> {
 	}
 	let search_path = host.var("PATH")?.to_owned();
 	let runnable = &runnable;
-	omp_continuum::drive(std::env::split_paths(&search_path), move |mut dirs| async move {
+	continuum_kernel::drive(std::env::split_paths(&search_path), move |mut dirs| async move {
 		let Some(dir) = dirs.next() else {
 			return std::ops::ControlFlow::Break(None);
 		};
 		if dir.as_os_str().is_empty() {
 			return std::ops::ControlFlow::Continue(dirs);
 		}
-		match runnable(omp_vfs::join_path(&host.resolve(dir), Path::new(name))).await {
+		match runnable(continuum_vfs::join_path(&host.resolve(dir), Path::new(name))).await {
 			Some(found) => std::ops::ControlFlow::Break(Some(found)),
 			None => std::ops::ControlFlow::Continue(dirs),
 		}
@@ -146,9 +146,9 @@ const SAPI_SPEAK: &str = "\
 [Console]::InputEncoding = [Text.Encoding]::UTF8; \
 Add-Type -AssemblyName System.Speech; \
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
-if ($env:PI_SAY_VOICE) { try { $s.SelectVoice($env:PI_SAY_VOICE) } catch {} }; \
-if ($env:PI_SAY_RATE) { $s.Rate = [int]$env:PI_SAY_RATE }; \
-if ($env:PI_SAY_OUTPUT) { $s.SetOutputToWaveFile($env:PI_SAY_OUTPUT) }; \
+if ($env:CONTINUUM_SAY_VOICE) { try { $s.SelectVoice($env:CONTINUUM_SAY_VOICE) } catch {} }; \
+if ($env:CONTINUUM_SAY_RATE) { $s.Rate = [int]$env:CONTINUUM_SAY_RATE }; \
+if ($env:CONTINUUM_SAY_OUTPUT) { $s.SetOutputToWaveFile($env:CONTINUUM_SAY_OUTPUT) }; \
 $s.Speak([Console]::In.ReadToEnd()); \
 $s.Dispose()";
 
@@ -258,15 +258,15 @@ impl Synthesizer {
 			Engine::Sapi => {
 				let mut env = Vec::new();
 				if let Some(voice) = speech.voice {
-					env.push(("PI_SAY_VOICE", voice.to_owned()));
+					env.push(("CONTINUUM_SAY_VOICE", voice.to_owned()));
 				}
 				if let Some(rate) = rate {
 					// SAPI's rate runs -10..=10, tripling the speed across +10.
 					let steps = (f64::from(rate) / f64::from(DEFAULT_RATE)).ln() / 3f64.ln() * 10.0;
-					env.push(("PI_SAY_RATE", (steps.round().clamp(-10.0, 10.0) as i32).to_string()));
+					env.push(("CONTINUUM_SAY_RATE", (steps.round().clamp(-10.0, 10.0) as i32).to_string()));
 				}
 				if let Some(output) = speech.output {
-					env.push(("PI_SAY_OUTPUT", output.to_string_lossy().into_owned()));
+					env.push(("CONTINUUM_SAY_OUTPUT", output.to_string_lossy().into_owned()));
 				}
 				vec![Run { argv: powershell(&self.program, SAPI_SPEAK), env, stdin_text: true }]
 			},
@@ -435,9 +435,9 @@ mod tests {
 		assert_eq!(args(&runs[0])[..4], ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command"]);
 		assert!(!args(&runs[0])[4].contains("quoted"));
 		assert_eq!(runs[0].env, [
-			("PI_SAY_VOICE", "Microsoft Zira Desktop".to_owned()),
-			("PI_SAY_RATE", "10".to_owned()),
-			("PI_SAY_OUTPUT", "C:\\out.wav".to_owned()),
+			("CONTINUUM_SAY_VOICE", "Microsoft Zira Desktop".to_owned()),
+			("CONTINUUM_SAY_RATE", "10".to_owned()),
+			("CONTINUUM_SAY_OUTPUT", "C:\\out.wav".to_owned()),
 		]);
 	}
 }

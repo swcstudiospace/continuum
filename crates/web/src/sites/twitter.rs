@@ -157,7 +157,7 @@ fn system_prompt(target: &Target<'_>) -> Option<String> {
 				enabled = true;
 			} else if enabled {
 				let mut rest = line;
-				omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+				continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 					match rest.split_once("{{jsonStringify ") {
 						Some((literal, helper)) => {
 							out.push_str(literal);

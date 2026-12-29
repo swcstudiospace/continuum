@@ -1,7 +1,7 @@
-"""omp Binary Ninja worker: drives one headless BinaryView over an NDJSON socket protocol.
+"""continuum Binary Ninja worker: drives one headless BinaryView over an NDJSON socket protocol.
 
 Launched as `worker.py --socket PATH` (Unix socket) or `worker.py --port-file PATH` (loopback TCP;
-the bound port is written to PATH). The omp daemon connects, sends `{"token": $OMP_DISASM_WORKER_TOKEN}`
+the bound port is written to PATH). The continuum daemon connects, sends `{"token": $CONTINUUM_DISASM_WORKER_TOKEN}`
 as its first line, then speaks:
 
 Request:   {"id": int, "method": str, "params": dict}
@@ -118,7 +118,7 @@ class _Transport:
     ORPHAN_S = 600.0
 
     def __init__(self, args):
-        self._token = os.environ.pop("OMP_DISASM_WORKER_TOKEN", "")
+        self._token = os.environ.pop("CONTINUUM_DISASM_WORKER_TOKEN", "")
         self._listener = _listen(args)
         # Set by SIGTERM: the main loop saves and exits once the running request (if any) finishes.
         self._terminate = False
@@ -201,7 +201,7 @@ class _Transport:
         self._methods = methods
         self._close = close
         self._dirty = dirty
-        threading.Thread(target=self._accept_connections, name="omp-disasm-accept", daemon=True).start()
+        threading.Thread(target=self._accept_connections, name="continuum-disasm-accept", daemon=True).start()
         def step():
             if self._terminate:
                 return True
@@ -227,7 +227,7 @@ class _Transport:
             except OSError:
                 traceback.print_exc()
                 return True
-            threading.Thread(target=self._read_requests, args=(conn,), name="omp-disasm-conn", daemon=True).start()
+            threading.Thread(target=self._read_requests, args=(conn,), name="continuum-disasm-conn", daemon=True).start()
 
         unfold(step)
 

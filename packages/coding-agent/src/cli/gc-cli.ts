@@ -4,8 +4,8 @@ import * as path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip, createGzip } from "node:zlib";
-import { withStatsSyncLock } from "@oh-my-pi/omp-stats/aggregator";
-import { isCompressScratchPath } from "@oh-my-pi/omp-stats/parser";
+import { withStatsSyncLock } from "@swcstudio/continuum-stats/aggregator";
+import { isCompressScratchPath } from "@swcstudio/continuum-stats/parser";
 import {
 	errorMessage,
 	formatBytes,
@@ -24,7 +24,7 @@ import {
 	normalizePathForComparison,
 	pathExists,
 	readLines,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { Settings } from "../config/settings";
 import type { Setting } from "../config/registry";
 
@@ -79,7 +79,7 @@ import {
 	iterateAsync,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const BLOB_FILE_RE = /^([a-f0-9]{64})(?:\.[A-Za-z0-9][A-Za-z0-9._-]{0,31})?$/;
 const BLOB_REF_RE = /\bblob:sha256:([a-f0-9]{64})\b/gi;
@@ -875,7 +875,7 @@ async function runStaleGc(options: ResolvedGcOptions): Promise<StaleGcResult> {
  * Take the ownership lease of the session in `sessionFile`, or null while a
  * running process holds it (or the lease cannot be probed: an unknown owner is
  * treated as live). The lease is keyed by the header's session id. Undefined
- * when the file has no session header: omp writes the header with the first
+ * when the file has no session header: continuum writes the header with the first
  * bytes of a session, so no running writer owns such a file (and candidates
  * are past the write grace, so none is mid-write).
  */
@@ -1958,7 +1958,7 @@ async function runArchiveGc(
 	await eachAsync(options.track.each("Archiving sessions", candidates), async candidate => {
 		let leases: LeaseHandle[] | null = null;
 		try {
-			// Retaken since the scan, and held through the move so no omp process resumes the session mid-move.
+			// Retaken since the scan, and held through the move so no continuum process resumes the session mid-move.
 			leases = await tryAcquireArchiveLeases(candidate.session.path, sessionsRoot);
 			if (leases === null) {
 				result.skippedActive += 1;
@@ -2156,7 +2156,7 @@ async function runCompressGc(options: ResolvedGcOptions, archiveRoot: string): P
 		} catch (error) {
 			result.errors.push(`${transcript}: ${errorMessage(error)}`);
 		} finally {
-			// Held through the rewrite so no omp process resumes the session mid-swap.
+			// Held through the rewrite so no continuum process resumes the session mid-swap.
 			each(tree?.leases ?? [], held => {
 				held.release();
 			});

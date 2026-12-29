@@ -13,7 +13,7 @@ import {
 	isWasmLoaded,
 } from "../native/wasm.js";
 
-const WASM_PATH = path.resolve(import.meta.dir, "../native/pi_natives.wasm32-wasip1.wasm");
+const WASM_PATH = path.resolve(import.meta.dir, "../native/continuum_natives.wasm32-wasip1.wasm");
 const hasWasm = fs.existsSync(WASM_PATH);
 const wasmBytes = hasWasm ? new Uint8Array(fs.readFileSync(WASM_PATH)) : new Uint8Array();
 
@@ -125,9 +125,9 @@ describe.skipIf(!hasWasm)("wasm32-wasip1 live execution", () => {
 		}
 	});
 
-	it("loads the wasm artifact through loader-state when PI_NATIVES_WASM=1", () => {
-		const previous = process.env.PI_NATIVES_WASM;
-		process.env.PI_NATIVES_WASM = "1";
+	it("loads the wasm artifact through loader-state when CONTINUUM_NATIVES_WASM=1", () => {
+		const previous = process.env.CONTINUUM_NATIVES_WASM;
+		process.env.CONTINUUM_NATIVES_WASM = "1";
 		try {
 			disposeWasm();
 			const bindings = loaderState.loadNative();
@@ -138,8 +138,8 @@ describe.skipIf(!hasWasm)("wasm32-wasip1 live execution", () => {
 				stale: false,
 			});
 		} finally {
-			if (previous === undefined) delete process.env.PI_NATIVES_WASM;
-			else process.env.PI_NATIVES_WASM = previous;
+			if (previous === undefined) delete process.env.CONTINUUM_NATIVES_WASM;
+			else process.env.CONTINUUM_NATIVES_WASM = previous;
 			disposeWasm();
 		}
 	});

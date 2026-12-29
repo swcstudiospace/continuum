@@ -2,11 +2,11 @@
  * Custom model/provider config file handle and validation.
  */
 
-import type { FluentType } from "@oh-my-pi/omptype";
-import type { Api, ModelSpec } from "@oh-my-pi/pi-ai/types";
-import { AXES } from "@oh-my-pi/pi-catalog/compat/axes";
-import { type ModelKind, servedKinds } from "@oh-my-pi/pi-catalog/types";
-import { isRecord, once } from "@oh-my-pi/pi-utils";
+import type { FluentType } from "@swcstudio/continuum-schema";
+import type { Api, ModelSpec } from "@swcstudio/continuum-ai/types";
+import { AXES } from "@swcstudio/continuum-catalog/compat/axes";
+import { type ModelKind, servedKinds } from "@swcstudio/continuum-catalog/types";
+import { isRecord, once } from "@swcstudio/continuum-utils";
 import { ConfigFile } from "./config-file";
 import type { ModelsConfig, ProviderAuthMode, ProviderDiscovery } from "./models-config-schema";
 import {
@@ -22,7 +22,15 @@ import {
 	PROVIDER_ENDPOINT_TYPES,
 	resolveProviderApi,
 } from "./provider-endpoint-type";
-import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	forInKeys,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 export type ProviderValidationMode = "models-config" | "runtime-register";
 

@@ -1,25 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as bashExecutor from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
-import { cfgShellPath } from "@oh-my-pi/pi-coding-agent/exec/settings";
-import type { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as bashExecutor from "@swcstudio/continuum-coding-agent/exec/bash-executor";
+import { cfgShellPath } from "@swcstudio/continuum-coding-agent/exec/settings";
+import type { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
 import {
 	type BashSpawnContext,
 	type BashSpawnHook,
 	createBashTool,
-} from "@oh-my-pi/pi-coding-agent/extensibility/legacy-pi-coding-agent-shim";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { LeftoverProcessTracker } from "@oh-my-pi/pi-coding-agent/session/leftover-processes";
-import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { $which, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/extensibility/legacy-pi-coding-agent-shim";
+import { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { LeftoverProcessTracker } from "@swcstudio/continuum-coding-agent/session/leftover-processes";
+import type { SessionEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { $which, TempDir } from "@swcstudio/continuum-utils";
 import { createAssistantMessage, createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 
 const bashResult = {
@@ -194,23 +194,27 @@ describe("AgentSession bash session ownership", () => {
 		// Regression (secretsd session-token incident): an extension may mirror a variable
 		// into process.env and also inject it via its spawnHook. Diffing against process.env
 		// made it look unchanged and dropped it from the child shell's real (filtered) env.
-		const previousMirror = process.env.OMP_USER_SHELL_MIRROR;
-		process.env.OMP_USER_SHELL_MIRROR = "mirrored-value";
+		const previousMirror = process.env.CONTINUUM_USER_SHELL_MIRROR;
+		process.env.CONTINUUM_USER_SHELL_MIRROR = "mirrored-value";
 		try {
 			const spawnHook = vi.fn<BashSpawnHook>(spawn => ({
 				...spawn,
-				env: { ...spawn.env, OMP_USER_SHELL_ENV: "extension-value", OMP_USER_SHELL_MIRROR: "mirrored-value" },
+				env: {
+					...spawn.env,
+					CONTINUUM_USER_SHELL_ENV: "extension-value",
+					CONTINUUM_USER_SHELL_MIRROR: "mirrored-value",
+				},
 			}));
 			createUserShellSession(spawnHook);
-			const command = 'printf "%s|%s" "$OMP_USER_SHELL_ENV" "$OMP_USER_SHELL_MIRROR"';
+			const command = 'printf "%s|%s" "$CONTINUUM_USER_SHELL_ENV" "$CONTINUUM_USER_SHELL_MIRROR"';
 
 			const result = await session.executeBash(command, undefined, { useUserShell: true });
 
 			expect(result.output).toBe("extension-value|mirrored-value");
 			expect(spawnHook).toHaveBeenCalledWith(expect.objectContaining({ command, cwd: tempDir.path() }));
 		} finally {
-			if (previousMirror === undefined) delete process.env.OMP_USER_SHELL_MIRROR;
-			else process.env.OMP_USER_SHELL_MIRROR = previousMirror;
+			if (previousMirror === undefined) delete process.env.CONTINUUM_USER_SHELL_MIRROR;
+			else process.env.CONTINUUM_USER_SHELL_MIRROR = previousMirror;
 		}
 	});
 
@@ -219,7 +223,7 @@ describe("AgentSession bash session ownership", () => {
 		// in-place-mutating hook writes the injected variable into the cache, so on the next
 		// call it looks unchanged against the poisoned baseline and is silently dropped.
 		const cachedShellConfig = createUserShellSession(context => {
-			context.env.OMP_INJECTED_TOKEN = "injected-value";
+			context.env.CONTINUUM_INJECTED_TOKEN = "injected-value";
 			return context;
 		});
 		const executeBashSpy = vi.spyOn(bashExecutor, "executeBash").mockResolvedValue(bashResult);
@@ -228,12 +232,14 @@ describe("AgentSession bash session ownership", () => {
 		await session.executeBash("true", undefined, { useUserShell: true });
 
 		const forwarded = {
-			OMP_INJECTED_TOKEN: "injected-value",
-			PI_SESSION_ID: session.sessionManager.getSessionId(),
-			PI_SESSION_FILE: session.sessionManager.getSessionFile() ?? "",
+			CONTINUUM_INJECTED_TOKEN: "injected-value",
+			CONTINUUM_SESSION_ID: session.sessionManager.getSessionId(),
+			CONTINUUM_SESSION_FILE: session.sessionManager.getSessionFile() ?? "",
+			PI_SESSION_ID: session.sessionManager.getSessionId(), // rename:keep
+			PI_SESSION_FILE: session.sessionManager.getSessionFile() ?? "", // rename:keep
 		};
 		expect(executeBashSpy.mock.calls.map(call => call[1]?.env)).toEqual([forwarded, forwarded]);
-		expect(cachedShellConfig.env).not.toHaveProperty("OMP_INJECTED_TOKEN");
+		expect(cachedShellConfig.env).not.toHaveProperty("CONTINUUM_INJECTED_TOKEN");
 	});
 
 	it("does not run the shell environment hook when a user_bash handler replaces the result", async () => {
@@ -401,7 +407,7 @@ describe("AgentSession bash session ownership", () => {
 				: undefined,
 		);
 		const oldSessionId = session.sessionId;
-		const first = session.executeBash("PI_LEFT_SESSION_MARK=kept");
+		const first = session.executeBash("CONTINUUM_LEFT_SESSION_MARK=kept");
 		if (!pending) await first;
 
 		await session.newSession();
@@ -410,7 +416,7 @@ describe("AgentSession bash session ownership", () => {
 		await session.switchSession(oldSessionFile);
 
 		expect(session.sessionId).toBe(oldSessionId);
-		expect((await session.executeBash('printf "[%s]" "$PI_LEFT_SESSION_MARK"')).output).toBe("[]");
+		expect((await session.executeBash('printf "[%s]" "$CONTINUUM_LEFT_SESSION_MARK"')).output).toBe("[]");
 	});
 
 	it("cancels a user command aborted while its user_bash hook is pending", async () => {

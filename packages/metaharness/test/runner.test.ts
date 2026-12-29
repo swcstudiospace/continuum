@@ -40,35 +40,38 @@ describe("generic agent-arg / env passthrough", () => {
 		const cfg = parse("--agent-arg", "--prewalk", "--agent-arg", "--prewalk-into", "--agent-arg", "google/x");
 		expect(cfg.agentArgs).toEqual(["--prewalk", "--prewalk-into", "google/x"]);
 		const env = buildHarborEnv(cfg, "/tmp/models.yml", null, "test");
-		expect(JSON.parse(env.OMP_BENCH_AGENT_ARGS ?? "[]")).toEqual(cfg.agentArgs);
-		expect(buildHarborEnv(parse(), "/tmp/models.yml", null, "test").OMP_BENCH_AGENT_ARGS).toBeUndefined();
+		expect(JSON.parse(env.CONTINUUM_BENCH_AGENT_ARGS ?? "[]")).toEqual(cfg.agentArgs);
+		expect(buildHarborEnv(parse(), "/tmp/models.yml", null, "test").CONTINUUM_BENCH_AGENT_ARGS).toBeUndefined();
 	});
 
 	it("explicit --providers is authoritative; the default derives from the model", () => {
 		const providers = (...args: string[]) =>
-			buildHarborEnv(parse(...args), "/tmp/models.yml", null, "test").OMP_BENCH_GATEWAY_PROVIDERS?.split(",");
+			buildHarborEnv(parse(...args), "/tmp/models.yml", null, "test").CONTINUUM_BENCH_GATEWAY_PROVIDERS?.split(",");
 		expect(providers("--providers", "google")).toEqual(["google"]);
 		expect(providers()).toEqual(["anthropic"]);
 	});
 
-	it("forwards only explicit --env entries, never host PI_* values", () => {
-		const saved = { secret: process.env.PI_CLIPROXY_MANAGEMENT_KEY, prompt: process.env.PI_INTENT_PROMPT };
-		process.env.PI_CLIPROXY_MANAGEMENT_KEY = "host-secret";
-		process.env.PI_INTENT_PROMPT = "host prompt";
+	it("forwards only explicit --env entries, never host CONTINUUM_* values", () => {
+		const saved = {
+			secret: process.env.CONTINUUM_CLIPROXY_MANAGEMENT_KEY,
+			prompt: process.env.CONTINUUM_INTENT_PROMPT,
+		};
+		process.env.CONTINUUM_CLIPROXY_MANAGEMENT_KEY = "host-secret";
+		process.env.CONTINUUM_INTENT_PROMPT = "host prompt";
 		try {
-			const cfg = parse("--env", "SOME_FLAG=1", "--env", "OTHER=two words", "--env", "PI_INTENT_PROMPT");
+			const cfg = parse("--env", "SOME_FLAG=1", "--env", "OTHER=two words", "--env", "CONTINUUM_INTENT_PROMPT");
 			expect(collectForwardEnv(cfg)).toEqual({
 				SOME_FLAG: "1",
 				OTHER: "two words",
-				PI_INTENT_PROMPT: "host prompt",
+				CONTINUUM_INTENT_PROMPT: "host prompt",
 			});
 			const env = buildHarborEnv(parse(), "/tmp/models.yml", null, "test");
-			expect(env.OMP_BENCH_FORWARD_ENV).toBeUndefined();
+			expect(env.CONTINUUM_BENCH_FORWARD_ENV).toBeUndefined();
 		} finally {
-			if (saved.secret === undefined) delete process.env.PI_CLIPROXY_MANAGEMENT_KEY;
-			else process.env.PI_CLIPROXY_MANAGEMENT_KEY = saved.secret;
-			if (saved.prompt === undefined) delete process.env.PI_INTENT_PROMPT;
-			else process.env.PI_INTENT_PROMPT = saved.prompt;
+			if (saved.secret === undefined) delete process.env.CONTINUUM_CLIPROXY_MANAGEMENT_KEY;
+			else process.env.CONTINUUM_CLIPROXY_MANAGEMENT_KEY = saved.secret;
+			if (saved.prompt === undefined) delete process.env.CONTINUUM_INTENT_PROMPT;
+			else process.env.CONTINUUM_INTENT_PROMPT = saved.prompt;
 		}
 	});
 });
@@ -76,8 +79,8 @@ describe("generic agent-arg / env passthrough", () => {
 describe("--spotlight", () => {
 	const spotlightOf = (cfg: Config) => {
 		const env = buildHarborEnv(cfg, "/tmp/models.yml", null, "test");
-		const settings = JSON.parse(env.OMP_BENCH_SETTINGS ?? "{}") as Record<string, unknown>;
-		const forward = JSON.parse(env.OMP_BENCH_FORWARD_ENV ?? "{}") as Record<string, string>;
+		const settings = JSON.parse(env.CONTINUUM_BENCH_SETTINGS ?? "{}") as Record<string, unknown>;
+		const forward = JSON.parse(env.CONTINUUM_BENCH_FORWARD_ENV ?? "{}") as Record<string, string>;
 		return {
 			enabled: settings["spotlight.experiment.enabled"],
 			url: settings["spotlight.url"],
@@ -109,22 +112,22 @@ describe("install modes", () => {
 		expect(cfg.install).toBe("source");
 		const mount = { arch: "arm64", depsDir: "/tmp/deps", nodeModules: ["node_modules"] };
 		expect(buildHarborEnv(cfg, "/tmp/models.yml", null, "test", mount)).toMatchObject({
-			OMP_BENCH_INSTALL: "source",
-			OMP_BENCH_SOURCE_DIR: "/opt/omp/src",
-			OMP_BENCH_SOURCE_BUN: "/opt/omp/bin/bun",
-			OMP_BENCH_SOURCE_ARCH: "arm64",
+			CONTINUUM_BENCH_INSTALL: "source",
+			CONTINUUM_BENCH_SOURCE_DIR: "/opt/continuum/src",
+			CONTINUUM_BENCH_SOURCE_BUN: "/opt/continuum/bin/bun",
+			CONTINUUM_BENCH_SOURCE_ARCH: "arm64",
 		});
 	});
 
 	it("omits source mount env when no mount was prepared (binary/local runs)", () => {
-		const env = buildHarborEnv(parse("--install", "local"), "/tmp/models.yml", "/tmp/omp.tgz", "test");
-		expect(env.OMP_BENCH_INSTALL).toBe("local");
-		expect(env.OMP_BENCH_SOURCE_DIR).toBeUndefined();
-		expect(env.OMP_BENCH_SOURCE_ARCH).toBeUndefined();
+		const env = buildHarborEnv(parse("--install", "local"), "/tmp/models.yml", "/tmp/continuum.tgz", "test");
+		expect(env.CONTINUUM_BENCH_INSTALL).toBe("local");
+		expect(env.CONTINUUM_BENCH_SOURCE_DIR).toBeUndefined();
+		expect(env.CONTINUUM_BENCH_SOURCE_ARCH).toBeUndefined();
 	});
 
 	it("--tarball implies a local (tarball) install", () => {
-		expect(parse("--tarball", "/tmp/omp.tgz")).toMatchObject({ install: "local", build: false });
+		expect(parse("--tarball", "/tmp/continuum.tgz")).toMatchObject({ install: "local", build: false });
 	});
 });
 
@@ -155,7 +158,7 @@ describe("live-trial cost probe", () => {
 				message: { role: "assistant", usage: { input, output, cacheRead: 0, cost: { total: cost } } },
 			})}\n`;
 		const jobDir = tmpDir();
-		const log = path.join(jobDir, "task__abc", "agent", "omp.txt");
+		const log = path.join(jobDir, "task__abc", "agent", "continuum.txt");
 		fs.mkdirSync(path.dirname(log), { recursive: true });
 
 		// First flush: one complete event plus a partial line mid-write.
@@ -238,7 +241,9 @@ describe("resume", () => {
 			spotlight: true,
 		});
 		expect(cfg.gatewayUrl).toContain("192.168.64.1");
-		const settings = JSON.parse(buildHarborEnv(cfg, "/tmp/models.yml", null, "test").OMP_BENCH_SETTINGS ?? "{}");
+		const settings = JSON.parse(
+			buildHarborEnv(cfg, "/tmp/models.yml", null, "test").CONTINUUM_BENCH_SETTINGS ?? "{}",
+		);
 		expect(settings["spotlight.url"]).toBe("http://192.168.64.1:4000/v1/spotlight");
 	});
 

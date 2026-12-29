@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export async function listFiles(rootDir: string, subPath = ""): Promise<string[]> {
 	const entries = await fs.readdir(path.join(rootDir, subPath), { withFileTypes: true });

@@ -1,9 +1,9 @@
 /** `resolve`: the call as one wrapped status row; the result as a reverse-video banner in its tone. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { replaceTabs, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { replaceTabs, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import { bannerRow, nodePlain, spansOf, stillMark } from "./agent-common";
 import { bracketed, isActive } from "./frame";
 import { defineToolLook, type ToolProps, toolProps } from "./look";

@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "bun:test";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { planSteeredRequest } from "@oh-my-pi/pi-ai/providers/openai-codex/live-steering";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { planSteeredRequest } from "@swcstudio/continuum-ai/providers/openai-codex/live-steering";
 import {
 	type OpenAICodexResponsesOptions,
 	streamOpenAICodexResponses,
-} from "@oh-my-pi/pi-ai/providers/openai-codex-responses";
+} from "@swcstudio/continuum-ai/providers/openai-codex-responses";
 import type {
 	FetchImpl,
 	LiveSteerClaim,
@@ -14,7 +14,7 @@ import type {
 	ProviderSessionState,
 	ToolResultMessage,
 	UserMessage,
-} from "@oh-my-pi/pi-ai/types";
+} from "@swcstudio/continuum-ai/types";
 import { createCodexModel } from "./helpers";
 import {
 	CHATGPT_BACKEND,

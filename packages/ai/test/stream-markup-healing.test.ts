@@ -5,20 +5,31 @@ import {
 	getDialectDefinition,
 	type InbandScanEvent,
 	ThinkingInbandScanner,
-} from "@oh-my-pi/pi-ai/dialect";
-import { type OpenAICompletionsOptions, streamOpenAICompletions } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import { stream, streamSimple } from "@oh-my-pi/pi-ai/stream";
-import type { AssistantMessage, Context, FetchImpl, Model, ModelSpec, Tool, ToolCall } from "@oh-my-pi/pi-ai/types";
+} from "@swcstudio/continuum-ai/dialect";
+import {
+	type OpenAICompletionsOptions,
+	streamOpenAICompletions,
+} from "@swcstudio/continuum-ai/providers/openai-completions";
+import { stream, streamSimple } from "@swcstudio/continuum-ai/stream";
+import type {
+	AssistantMessage,
+	Context,
+	FetchImpl,
+	Model,
+	ModelSpec,
+	Tool,
+	ToolCall,
+} from "@swcstudio/continuum-ai/types";
 import {
 	isRefusedTextToolCall,
 	MarkupHealingScanner,
 	type StreamMarkupHealingPattern,
 	writesToolCallsAsText,
-} from "@oh-my-pi/pi-ai/utils/stream-markup-healing";
-import { validateToolArguments } from "@oh-my-pi/pi-ai/utils/validation";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel, getBundledModels } from "@oh-my-pi/pi-catalog/models";
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-ai/utils/stream-markup-healing";
+import { validateToolArguments } from "@swcstudio/continuum-ai/utils/validation";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel, getBundledModels } from "@swcstudio/continuum-catalog/models";
+import { INTENT_FIELD } from "@swcstudio/continuum-wire";
 import { minimaxTokenPlanOpenAIModel } from "./helpers";
 import { sseResponse } from "./helpers/tai12";
 
@@ -454,7 +465,7 @@ describe("MarkupHealingScanner DeepSeek template-token spellings", () => {
 	it.each([
 		[
 			"bash",
-			{ command: 'grep -c "<｜tool▁calls▁end｜>\\|<｜tool_call_begin｜>\\|<tool_call_end｜>" omp.log' },
+			{ command: 'grep -c "<｜tool▁calls▁end｜>\\|<｜tool_call_begin｜>\\|<tool_call_end｜>" continuum.log' },
 			"<｜tool_calls_end｜>",
 		],
 		["write", { content: "x <｜tool▁calls▁end｜> <｜tool▁call▁begin｜> <tool_call_end｜> y" }, "<｜tool▁call▁end｜>"],

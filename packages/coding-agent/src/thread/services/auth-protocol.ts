@@ -75,13 +75,13 @@ import type {
 	UsageProvider,
 	UsageReport,
 	SimpleStreamOptions,
-} from "@oh-my-pi/pi-ai";
+} from "@swcstudio/continuum-ai";
 import type {
 	ImageGenerationOptions,
 	ImageGenerationRequest,
 	ImageGenerationResult,
-} from "@oh-my-pi/pi-ai/images/types";
-import type { ModelRefreshStrategy } from "@oh-my-pi/pi-catalog/model-manager";
+} from "@swcstudio/continuum-ai/images/types";
+import type { ModelRefreshStrategy } from "@swcstudio/continuum-catalog/model-manager";
 import type {
 	ModelRegistryMirrorBatch,
 	ModelRegistryMirrorChange,

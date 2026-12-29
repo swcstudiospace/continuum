@@ -314,7 +314,7 @@ impl Cache {
 		if let Some(previous) = self.entries.remove(&key) {
 			self.retained_bytes -= previous.cost;
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(self.entries.len() >= self.max_entries
 				|| self.retained_bytes + cost > self.max_retained_bytes)
 			{
@@ -478,7 +478,7 @@ fn input_edit(old: &str, new: &str) -> InputEdit {
 		.zip(new_bytes[prefix..].iter().rev())
 		.take_while(|(a, b)| a == b)
 		.count();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(!old.is_char_boundary(old.len() - suffix) || !new.is_char_boundary(new.len() - suffix)) {
 			return Some(());
 		}

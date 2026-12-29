@@ -6,7 +6,7 @@
 import { MENTION_NAMESPACES, type MentionNamespace, type MentionNamespaceRule } from "./parse";
 import { MENTION_STYLES, type MentionCategoryStyle } from "./style";
 import type { MentionCategoryId, MentionQuery, MentionScopeId } from "./types";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** One scope: how the draft names it, what it searches and how it shows. */
 export interface MentionScopeDef {

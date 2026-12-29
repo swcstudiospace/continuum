@@ -2,7 +2,7 @@
  * Inline Markdown → one styled string (may hold `\n` from hard breaks and
  * soft line breaks; the block renderer wraps it).
  */
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import { languageKey } from "../../theme/symbols";
 import { SgrState, sgrParams } from "../ansi";
 import { languageFromPath } from "../lang";
@@ -11,7 +11,7 @@ import { visibleWidth } from "../width";
 import { INLINE_TAGS, type InlineTagToken, type LocationToken, type MathToken, type Token, type Tokens } from "./lexer";
 import { extensionLinkMarker } from "./links";
 import type { MarkdownStyles } from "./styles";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** How plain text is drawn where inline content sits. */
 export interface InlineContext {

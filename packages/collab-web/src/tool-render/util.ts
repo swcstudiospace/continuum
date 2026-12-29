@@ -2,9 +2,9 @@
  * Pure helpers shared by tool renderers. Host-agnostic; no DOM beyond
  * `globalThis` feature probes, no host package imports.
  */
-import { parseJsonStringArray } from "@oh-my-pi/pi-utils/json";
+import { parseJsonStringArray } from "@swcstudio/continuum-utils/json";
 import type { ToolResultImage, ToolResultLike } from "./types";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);

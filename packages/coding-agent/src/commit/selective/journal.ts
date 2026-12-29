@@ -18,11 +18,19 @@
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { ShellFileChange } from "@oh-my-pi/pi-natives";
-import { isEnoent, logger, parseJsonlLenient } from "@oh-my-pi/pi-utils";
+import type { ShellFileChange } from "@swcstudio/continuum-natives";
+import { isEnoent, logger, parseJsonlLenient } from "@swcstudio/continuum-utils";
 import { CHANGE_BLOBS_DIR, CHANGE_JOURNAL_FILE } from "../../session/artifacts-dir-entries";
 import { changedRegionsWithin, fromLines, toLines } from "./attribution";
-import { type Break, type Returned, BREAK, eachAsync, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	eachAsync,
+	first,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Larger snapshots are not stored; their record leaves the path without replayable history. */
 const MAX_SNAPSHOT_CHARS = 8 * 1024 * 1024;

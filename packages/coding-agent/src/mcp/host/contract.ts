@@ -19,20 +19,20 @@
  *   manager gets its own unit ({@link mcpUnitKey}), started on its first real
  *   request and stopped when that manager lets go.
  *
- * Beyond standard MCP the tunnel carries the `omp/*` methods and `_meta` keys
+ * Beyond standard MCP the tunnel carries the `continuum/*` methods and `_meta` keys
  * declared here.
  */
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import type { UnitPolicy } from "../../daemon/daemon-types";
-import { stableStringifyJson } from "@oh-my-pi/pi-utils";
+import { stableStringifyJson } from "@swcstudio/continuum-utils";
 import { MCPTransportError } from "../errors";
 import type { JsonRpcError, MCPRequestIdFormat } from "../types";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Daemon unit kind and `call` module name. */
 export const MCP_MODULE_KIND = "mcp";
 /** `mcp` module protocol version advertised in the daemon's caps. */
-export const MCP_MODULE_VERSION = 1;
+export const MCP_MODULE_VERSION = 2;
 
 /**
  * `call("mcp", MCP_RESOLVE_METHOD, McpServerSpec)`: the server's era, probing
@@ -192,39 +192,39 @@ export function mcpUnitPolicy(spec: McpServerSpec, era: McpEra, idleMs: number):
 // ── tunnel extensions ──────────────────────────────────────────────────────
 
 /** Private `_meta` keys on the tunnel; the host strips them before anything reaches an upstream. */
-export const OmpMeta = {
+export const ContinuumMeta = {
 	/**
 	 * Request hint on cacheable methods: {@link MCP_STALE_OK} or
 	 * {@link MCP_NO_STORE}. Without it a fresh entry is served from the store
 	 * and a stale one is refetched before the host answers.
 	 */
-	cache: "omp/cache",
+	cache: "continuum/cache",
 	/** Result flag: the entry served under {@link MCP_STALE_OK} was past its TTL. */
-	stale: "omp/stale",
+	stale: "continuum/stale",
 } as const;
 
 /**
- * {@link OmpMeta.cache} value: answer from the store even past the entry's
+ * {@link ContinuumMeta.cache} value: answer from the store even past the entry's
  * TTL, without starting the upstream; then revalidate in the background and
  * notify list-change subscribers if the content differs.
  */
 export const MCP_STALE_OK = "stale-ok";
 
 /**
- * {@link OmpMeta.cache} value: ask the server itself, whatever the store
+ * {@link ContinuumMeta.cache} value: ask the server itself, whatever the store
  * holds, and leave the store untouched. For connection tests and
  * authentication probes, whose point is the live answer.
  */
 export const MCP_NO_STORE = "no-store";
 
 /** Host → session notification carrying an {@link McpUpstreamStatus}: once on attach, then on every change. */
-export const MCP_STATUS_METHOD = "omp/status";
+export const MCP_STATUS_METHOD = "continuum/status";
 
 /**
  * Session → host notification: stop the upstream now and forget its crash
  * history; the next request starts a fresh one. Sent by a manual reconnect.
  */
-export const MCP_RESTART_METHOD = "omp/restart";
+export const MCP_RESTART_METHOD = "continuum/restart";
 
 /**
  * Session → host notification `{ roots: { uri: string; name?: string }[] }`:
@@ -232,7 +232,7 @@ export const MCP_RESTART_METHOD = "omp/restart";
  * `roots/list`. Modern upstreams ask through `input_required` and the session
  * answers itself.
  */
-export const MCP_ROOTS_METHOD = "omp/roots";
+export const MCP_ROOTS_METHOD = "continuum/roots";
 
 /** How an upstream went away. */
 export interface McpUpstreamExit {
@@ -385,7 +385,7 @@ export interface McpAttachment {
 
 /** Where the units live. One implementation fronts the daemon, the other runs them in this process. */
 export interface McpHostAccess {
-	/** True when units are shared with other omp processes. */
+	/** True when units are shared with other continuum processes. */
 	readonly shared: boolean;
 	/** The server's era, probing it once when unknown. */
 	resolve(spec: McpServerSpec, signal?: AbortSignal): Promise<McpResolveResult>;

@@ -1152,7 +1152,7 @@ mod sys {
 			}
 			let mut names = Vec::new();
 			let mut which = ACL_FIRST_ENTRY;
-			match omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, ReadError> {
+			match continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, ReadError> {
 				let mut entry: AclEntryT = ptr::null_mut();
 				// SAFETY: acl is valid; entry receives a borrowed entry pointer.
 				let rc = unsafe { acl_get_entry(acl.0, which, &mut entry) };
@@ -1229,7 +1229,7 @@ mod sys {
 			if acl.0.is_null() {
 				return Err(WriteError::Pack(": sys_acl_init()", last()));
 			}
-			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(names), |ida| -> Result<std::ops::ControlFlow<_>, WriteError> {
+			if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(names), |ida| -> Result<std::ops::ControlFlow<_>, WriteError> {
 				let mut entry: AclEntryT = ptr::null_mut();
 				// SAFETY: acl.0 is valid and may be reallocated in place by the call.
 				if unsafe { acl_create_entry(&mut acl.0, &mut entry) } != 0 {

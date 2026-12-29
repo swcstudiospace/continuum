@@ -1,6 +1,6 @@
 import { type MessagePort, parentPort } from "node:worker_threads";
-import { AuthStorage, type CredentialBlockStatus, type SessionRestrictionLease } from "@oh-my-pi/pi-ai";
-import { MissingApiKeyError } from "@oh-my-pi/pi-ai/error";
+import { AuthStorage, type CredentialBlockStatus, type SessionRestrictionLease } from "@swcstudio/continuum-ai";
+import { MissingApiKeyError } from "@swcstudio/continuum-ai/error";
 import { ModelRegistry } from "../../src/config/model-registry";
 import { anthropicSlowModeLanes } from "../../src/session/anthropic-slow-mode";
 import type { WorkerThreadLink } from "../../src/thread/protocol";

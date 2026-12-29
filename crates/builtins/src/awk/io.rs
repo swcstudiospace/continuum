@@ -116,7 +116,7 @@ impl RecordReader {
 		match sep {
 			RecordSep::Newline | RecordSep::Byte(_) => {
 				let byte = if let RecordSep::Byte(byte) = sep { *byte } else { b'\n' };
-				omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<bool>> {
+				continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<bool>> {
 					let data = &self.buf[self.start..];
 					if let Some(found) = memchr::memchr(byte, &data[self.scanned.min(data.len())..]) {
 						let len = self.scanned + found;
@@ -131,8 +131,8 @@ impl RecordReader {
 				})
 			},
 			RecordSep::Paragraph => {
-				omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
-					omp_continuum::unfold(|| {
+				continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+					continuum_kernel::unfold(|| {
 						if !(self.buf.get(self.start) == Some(&b'\n')) {
 							return Some(());
 						}
@@ -145,11 +145,11 @@ impl RecordReader {
 					Ok(std::ops::ControlFlow::Continue(()))
 				})?;
 				self.scanned = 0;
-				omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<bool>> {
+				continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<bool>> {
 					let data = &self.buf[self.start..];
 					let mut found = None;
 					let mut i = self.scanned.saturating_sub(1);
-					omp_continuum::unfold(|| match memchr::memchr(b'\n', &data[i..]) {
+					continuum_kernel::unfold(|| match memchr::memchr(b'\n', &data[i..]) {
 						Some(nl) => {
 							let at = i + nl;
 							if data.get(at + 1) == Some(&b'\n') {
@@ -172,11 +172,11 @@ impl RecordReader {
 					Ok(std::ops::ControlFlow::Continue(()))
 				})
 			},
-			RecordSep::Regex(regex) => omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<bool>> {
+			RecordSep::Regex(regex) => continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<bool>> {
 				let data = &self.buf[self.start..];
 				let mut from = 0;
 				let mut found = None;
-				omp_continuum::unfold(|| match regex.find_at(data, from) {
+				continuum_kernel::unfold(|| match regex.find_at(data, from) {
 					Some((s, e)) => {
 						if e > s {
 							found = Some((s, e));

@@ -1,12 +1,12 @@
-import type { SentImages } from "@oh-my-pi/pi-coding-agent/session/sent-images";
+import type { SentImages } from "@swcstudio/continuum-coding-agent/session/sent-images";
 import { afterEach, expect, it, vi } from "bun:test";
-import type { Context, ImageContent } from "@oh-my-pi/pi-ai";
+import type { Context, ImageContent } from "@swcstudio/continuum-ai";
 import * as fs from "node:fs";
-import { LiveImageUrlService } from "@oh-my-pi/pi-coding-agent/blob-broker/live-service";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { SnapcompactInlineTransformer } from "@oh-my-pi/pi-coding-agent/session/snapcompact-inline";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+import { LiveImageUrlService } from "@swcstudio/continuum-coding-agent/blob-broker/live-service";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { SnapcompactInlineTransformer } from "@swcstudio/continuum-coding-agent/session/snapcompact-inline";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { captureFetchBodies, LeanSessionKit } from "./helpers/sdk-lean-session";
 

@@ -123,7 +123,7 @@ fn xml_field(xml: &str, field: &str) -> Option<String> {
 	let close = format!("</d:{field}>");
 	let mut search = 0;
 	if let std::ops::ControlFlow::Break(value) =
-		omp_continuum::unfold(|| match crate::find_ignore_ascii_case(&xml[search..], &open) {
+		continuum_kernel::unfold(|| match crate::find_ignore_ascii_case(&xml[search..], &open) {
 			Some(offset) => {
 				let after_open = search + offset + open.len();
 				search = after_open;

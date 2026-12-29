@@ -7,9 +7,9 @@
  * messages queue until {@link FakeTern.pump}, as a real terminal answers
  * asynchronously; a {@link ManualClock} drives timers.
  */
-import type { InputEvent, TerminalCapabilities, TerminalDriver } from "@oh-my-pi/pi-tui/driver/contract";
-import type { NativeClock } from "@oh-my-pi/pi-tui/native/connection";
-import { TSP_KINDS, type TspEvent, type TspFrame, type TspNode, type TspOp } from "@oh-my-pi/pi-wire";
+import type { InputEvent, TerminalCapabilities, TerminalDriver } from "@swcstudio/continuum-tui/driver/contract";
+import type { NativeClock } from "@swcstudio/continuum-tui/native/connection";
+import { TSP_KINDS, type TspEvent, type TspFrame, type TspNode, type TspOp } from "@swcstudio/continuum-wire";
 
 export interface FakeTernOptions {
 	cols?: number;
@@ -425,7 +425,14 @@ export class FakeTern implements TerminalDriver {
 		this.input({ type: "tsp", verb: "r", params: {}, body: JSON.stringify(value) });
 	}
 
-	#receive(message: Received): void {
+	#receive(wire: Received): void {
+		// Frames carry the names Tern knows; tests read the program's own.
+		const message = {
+			...wire,
+			body: wire.body
+				.replace(/"(role":"|builtin":"|app":")omp(?=[."])/g, '"$1continuum')
+				.replace(/(data-role[~^|$*]?=(?:\\"|'))omp(?=[.'\\])/g, "$1continuum"),
+		}; // rename:keep
 		this.received.push(message);
 		const o = this.options;
 		switch (message.verb) {

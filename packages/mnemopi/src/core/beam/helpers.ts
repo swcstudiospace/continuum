@@ -1,10 +1,10 @@
 import type { Database, SQLQueryBindings } from "bun:sqlite";
-import { logger, withLoopPhase } from "@oh-my-pi/pi-utils";
+import { logger, withLoopPhase } from "@swcstudio/continuum-utils";
 import { sha256Hex16 } from "../../util/ids";
 import { currentEmbeddingModel, embed } from "../embeddings";
 import { getMnemopiRuntimeOptions, mnemopiDebugEnabled, withMnemopiRuntimeOptions } from "../runtime-options";
 import type { BeamMemoryState } from "./types";
-import { type Break, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, returning, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 function tableExists(db: Database, table: string): boolean {
 	try {

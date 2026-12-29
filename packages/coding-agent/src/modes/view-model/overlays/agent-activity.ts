@@ -1,7 +1,7 @@
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import type { AgentProgress } from "../../../task/task-details";
 import { shortenPath } from "../../../utils/render-utils";
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export type AgentActivityKind = "response" | "tool" | "irc" | "lifecycle";
 

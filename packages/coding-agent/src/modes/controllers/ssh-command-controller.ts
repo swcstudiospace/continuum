@@ -3,7 +3,7 @@
  *
  * Handles /ssh subcommands for managing SSH host configurations.
  */
-import { getProjectDir, getSSHConfigPath } from "@oh-my-pi/pi-utils";
+import { getProjectDir, getSSHConfigPath } from "@swcstudio/continuum-utils";
 import { reportTextView } from "./command-views";
 import { shortenPath } from "../../utils/render-utils";
 import { reset as resetCapabilities } from "../../capability";
@@ -14,8 +14,8 @@ import { parseNamedScopeArgs } from "../../slash-commands/helpers/parse";
 import { parseCommandArgs } from "../../utils/command-args";
 import type { InteractiveModeContext } from "../types";
 import { groupBySource, readScopeFlag, type ScopeValue, showCommandMessage } from "./command-controller-shared";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export class SSHCommandController {
 	constructor(private ctx: InteractiveModeContext) {}

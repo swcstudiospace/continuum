@@ -1,13 +1,13 @@
 import { afterAll, expect, it } from "bun:test";
 import * as path from "node:path";
-import { Settings, settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createSettingsHost } from "@oh-my-pi/pi-coding-agent/config/settings-ui";
-import { createPluginSettingsHost } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/settings-host";
-import { cfgExtendedContext } from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import { cfgTaskPerCallModelAllow } from "@oh-my-pi/pi-coding-agent/task/settings";
-import { cfgSearxngEndpoint } from "@oh-my-pi/pi-coding-agent/web/settings";
-import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { Settings, settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createSettingsHost } from "@swcstudio/continuum-coding-agent/config/settings-ui";
+import { createPluginSettingsHost } from "@swcstudio/continuum-coding-agent/extensibility/plugins/settings-host";
+import { cfgExtendedContext } from "@swcstudio/continuum-coding-agent/session/context-settings";
+import { cfgTaskPerCallModelAllow } from "@swcstudio/continuum-coding-agent/task/settings";
+import { cfgSearxngEndpoint } from "@swcstudio/continuum-coding-agent/web/settings";
+import { createTestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { SettingsWindow } from "../../src/ui/overlays/settings/settings";
 import { readYaml, useSettingsSandbox, writeYaml } from "../helpers/tcodingagen35-settings";
 
@@ -74,7 +74,7 @@ it.each([
 ])("shows the per-call allowlist editor = $shown when the $layer layer supplies it", async ({ layer, shown }) => {
 	if (layer === "project") {
 		await Bun.write(
-			path.join(box.cwd, ".omp", "settings.json"),
+			path.join(box.cwd, ".continuum", "settings.json"),
 			JSON.stringify({ task: { perCallModelAllow: ["mock/target"] } }),
 		);
 	}

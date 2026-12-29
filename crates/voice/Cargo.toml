@@ -1,5 +1,5 @@
 [package]
-name = "omp-voice"
+name = "continuum-voice"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,7 +11,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
-omp-continuum.workspace = true
+continuum-kernel.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
 flume.workspace = true

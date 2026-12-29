@@ -1,10 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getAgentDir, peekFile } from "@oh-my-pi/pi-utils";
+import { getAgentDir, peekFile } from "@swcstudio/continuum-utils";
 import { shortenPath } from "../utils/render-utils";
 import { ToolError } from "../tools/tool-errors";
 import type { DisasmBackend } from "./backend";
-import { type Break, BREAK, forAwait, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, forAwait, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Number of leading bytes needed by {@link isExecutableHeader} (a full 64-byte DOS header for PE). */
 export const EXECUTABLE_SNIFF_BYTES = 64;

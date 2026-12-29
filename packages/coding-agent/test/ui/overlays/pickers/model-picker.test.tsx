@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { expect, test } from "bun:test";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { bubbleEvent } from "@oh-my-pi/pi-tui/dispatch";
+import type { Model } from "@swcstudio/continuum-ai";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { bubbleEvent } from "@swcstudio/continuum-tui/dispatch";
 import { ModelPicker, type ModelPickerRegistry } from "../../../../src/ui/overlays/pickers/model-picker";
 import { mountOverlay } from "../../../helpers/overlay-terminal";
 import { model, MODELS, source } from "./model-fixtures";

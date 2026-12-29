@@ -2,15 +2,19 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, spyOn, test, vi } from "bun:test";
-import { ProviderHttpError, ValidationError } from "@oh-my-pi/pi-ai/error";
-import * as speech from "@oh-my-pi/pi-ai/speech";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { AudioChunkChannel, ttsClient } from "@oh-my-pi/pi-coding-agent/tts/tts-client";
-import { resolveVocalizerSpeechChain, Vocalizer, type VocalizerPlayer } from "@oh-my-pi/pi-coding-agent/tts/vocalizer";
-import { encodeWav } from "@oh-my-pi/pi-coding-agent/tts/wav";
-import { logger } from "@oh-my-pi/pi-utils";
+import { ProviderHttpError, ValidationError } from "@swcstudio/continuum-ai/error";
+import * as speech from "@swcstudio/continuum-ai/speech";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { AudioChunkChannel, ttsClient } from "@swcstudio/continuum-coding-agent/tts/tts-client";
+import {
+	resolveVocalizerSpeechChain,
+	Vocalizer,
+	type VocalizerPlayer,
+} from "@swcstudio/continuum-coding-agent/tts/vocalizer";
+import { encodeWav } from "@swcstudio/continuum-coding-agent/tts/wav";
+import { logger } from "@swcstudio/continuum-utils";
 import { createAssistantMessage } from "../helpers/agent-session-setup";
 
 let authStorage: AuthStorage;
@@ -18,7 +22,7 @@ let tempDir: string;
 
 beforeEach(async () => {
 	authStorage = await AuthStorage.create(":memory:");
-	tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-cloud-vocalizer-"));
+	tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-cloud-vocalizer-"));
 });
 
 afterEach(() => {

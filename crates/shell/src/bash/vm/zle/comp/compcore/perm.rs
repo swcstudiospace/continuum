@@ -27,7 +27,7 @@ fn zstrcmp(a: &[u8], b: &[u8], numeric: bool, coll: Option<&Collator>) -> Orderi
 	let ca = |k: usize| a.get(k).copied().unwrap_or(0);
 	let cb = |k: usize| b.get(k).copied().unwrap_or(0);
 	let (mut i, mut j) = (0usize, 0usize);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(ca(i) != 0 && cb(j) != 0) {
 			return Some(());
 		}
@@ -56,7 +56,7 @@ fn zstrcmp(a: &[u8], b: &[u8], numeric: bool, coll: Option<&Collator>) -> Orderi
 	};
 	if numeric {
 		let dig = |c: u8| c.is_ascii_digit();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(ca(i) == cb(j) && ca(i) != 0) {
 				return Some(());
 			}
@@ -65,7 +65,7 @@ fn zstrcmp(a: &[u8], b: &[u8], numeric: bool, coll: Option<&Collator>) -> Orderi
 			None
 		});
 		if dig(ca(i)) || dig(cb(j)) {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(i > 0 && j > 0 && dig(ca(i - 1))) {
 					return Some(());
 				}
@@ -74,21 +74,21 @@ fn zstrcmp(a: &[u8], b: &[u8], numeric: bool, coll: Option<&Collator>) -> Orderi
 				None
 			});
 			if dig(ca(i)) && dig(cb(j)) {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if ca(i) != b'0' {
 						return Some(());
 					}
 					i += 1;
 					None
 				});
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if cb(j) != b'0' {
 						return Some(());
 					}
 					j += 1;
 					None
 				});
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(dig(ca(i)) && ca(i) == cb(j)) {
 						return Some(());
 					}
@@ -98,7 +98,7 @@ fn zstrcmp(a: &[u8], b: &[u8], numeric: bool, coll: Option<&Collator>) -> Orderi
 				});
 				if dig(ca(i)) || dig(cb(j)) {
 					cmp = ca(i).cmp(&cb(j));
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(dig(ca(i)) && dig(cb(j))) {
 							return Some(());
 						}
@@ -196,13 +196,13 @@ pub fn makearray(
 	let uniq_consecutive = |l: &mut [Cmatch], rp: &mut Vec<usize>, n: &mut usize| {
 		let mut out = Vec::with_capacity(rp.len());
 		let mut ap = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if ap >= rp.len() {
 				return Some(());
 			}
 			out.push(rp[ap]);
 			let mut bp = ap;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(bp + 1 < rp.len() && matcheq(&l[rp[ap]], &l[rp[bp + 1]])) {
 					return Some(());
 				}
@@ -213,7 +213,7 @@ pub fn makearray(
 			ap = bp;
 			// Mark those that would show the same string in the list.
 			let mut dup = false;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(bp + 1 < rp.len()
 					&& l[rp[ap]].disp.is_none()
 					&& l[rp[bp + 1]].disp.is_none()
@@ -250,7 +250,7 @@ pub fn makearray(
 			// is that pointer, `asp` runs independently.
 			let mut base = 0usize;
 			let mut asp = 1usize;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if asp >= sp.len() {
 					return Some(());
 				}
@@ -261,7 +261,7 @@ pub fn makearray(
 					del = true;
 				} else if l[sp[ap]].disp.is_none() {
 					let mut dup = false;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(bp < sp.len() && l[sp[bp]].disp.is_none() && l[sp[ap]].str == l[sp[bp]].str)
 						{
 							return Some(());
@@ -358,7 +358,7 @@ pub fn permmatches_with(
 	let (nbrbeg, nbrend) = (c.tricky.nbrbeg, c.tricky.nbrend);
 	let mut gn = 1;
 	let mut g = c.core.amatches;
-	omp_continuum::unfold(|| match g {
+	continuum_kernel::unfold(|| match g {
 		Some(gid) => {
 			let gr = c.groups.get(gid);
 			if let Some(perm) = gr.perm
@@ -497,7 +497,7 @@ pub fn permmatches_with(
 /// (following `next`); `cm` also forgets the menu's current match.
 pub fn freematches(c: &mut Comp, g: Option<GId>, cm: bool) {
 	let mut g = g;
-	omp_continuum::unfold(|| match g {
+	continuum_kernel::unfold(|| match g {
 		Some(id) => {
 			g = c.groups.get(id).next;
 			c.groups.free(id);

@@ -15,7 +15,7 @@
  */
 import * as AIError from "../error";
 import type { PartialArg } from "./google-types";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** A JSONPath step: an object member name or an array index. */
 type Segment = string | number;

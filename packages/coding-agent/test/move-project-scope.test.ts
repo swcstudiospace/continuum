@@ -2,16 +2,16 @@ import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { closeExtensionParseCacheForTests } from "@oh-my-pi/pi-coding-agent/extensibility/plugins/legacy-pi-compat";
-import type { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
-import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { executeAcpBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/acp-builtins";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { closeExtensionParseCacheForTests } from "@swcstudio/continuum-coding-agent/extensibility/plugins/legacy-pi-compat";
+import type { MCPManager } from "@swcstudio/continuum-coding-agent/mcp/manager";
+import { createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { executeAcpBuiltinSlashCommand } from "@swcstudio/continuum-coding-agent/slash-commands/acp-builtins";
 import {
 	getAgentDir,
 	getMCPConfigPath,
@@ -19,29 +19,29 @@ import {
 	removeSyncWithRetries,
 	setAgentDir,
 	setProjectDir,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { IsolatedDaemon } from "./fixtures/daemon-harness";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 
 const mcpFixture = path.join(import.meta.dir, "fixtures", "readiness-mcp.ts");
 
 async function writeProject(root: string, label: string): Promise<void> {
-	const omp = path.join(root, ".omp");
+	const continuum = path.join(root, ".continuum");
 	const result = (value: string) => `({ content: [{ type: "text", text: ${value} }] })`;
 	await Promise.all([
 		Bun.write(
-			path.join(omp, "agents", `${label}.md`),
+			path.join(continuum, "agents", `${label}.md`),
 			`---\nname: ${label}-agent\ndescription: ${label} project agent\n---\nHandle the assigned task.\n`,
 		),
 		Bun.write(
-			path.join(omp, "extensions", `${label}.ts`),
+			path.join(continuum, "extensions", `${label}.ts`),
 			`export default pi => pi.registerTool({
 			name: "${label}_ext_tool", label: "Extension", description: "Project extension",
 			parameters: pi.typebox.Type.Object({}), execute: async () => ${result('"ok"')},
 		});`,
 		),
 		Bun.write(
-			path.join(omp, "tools", `${label}.ts`),
+			path.join(continuum, "tools", `${label}.ts`),
 			`export default api => ({
 			name: "${label}_custom_tool", description: "Project custom tool bound to " + api.cwd,
 			parameters: api.typebox.Type.Object({}), execute: async () => ${result("api.cwd")},
@@ -81,20 +81,20 @@ describe("/move re-scopes project-discovered capabilities", () => {
 	}, 15_000);
 
 	it("swaps agents, extensions, custom tools, and MCP servers to the destination and back", async () => {
-		const tempDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "omp-move-project-scope-")));
+		const tempDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "continuum-move-project-scope-")));
 		tempDirs.push(tempDir);
 		const cwdA = path.join(tempDir, "alpha");
 		const cwdB = path.join(tempDir, "beta");
 		// MCP discovery also reads the machine's own config under the home directory (the plugins
-		// installed in ~/.omp/plugins, among others): a test-local home keeps their servers out.
-		// Set it before setAgentDir, which reads the home for omp's other paths (its caches, among others).
+		// installed in ~/.continuum/plugins, among others): a test-local home keeps their servers out.
+		// Set it before setAgentDir, which reads the home for continuum's other paths (its caches, among others).
 		const home = path.join(tempDir, "home");
 		fs.mkdirSync(home);
 		spyOn(os, "homedir").mockReturnValue(home);
 		const agentDir = path.join(tempDir, "agent");
 		fs.mkdirSync(agentDir, { recursive: true });
 		setAgentDir(agentDir);
-		// Shared MCP servers run in an omp daemon: a daemon of the test's own keeps the user's daemon out.
+		// Shared MCP servers run in an continuum daemon: a daemon of the test's own keeps the user's daemon out.
 		daemon = await IsolatedDaemon.create();
 		await Promise.all([writeProject(cwdA, "alpha"), writeProject(cwdB, "beta")]);
 		setProjectDir(cwdA);

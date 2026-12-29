@@ -1,10 +1,16 @@
-import { emit, flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
-import { mapStream } from "@oh-my-pi/pi-utils/stream";
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import { resolveResponsesWebSocketPreference } from "@oh-my-pi/pi-catalog/compat/responses-websocket";
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { minimumSupportedEffort } from "@oh-my-pi/pi-catalog/model-thinking";
-import { $flag, cloneJsonTree, isUnexpectedSocketCloseMessage, logger, structuredCloneJSON } from "@oh-my-pi/pi-utils";
+import { emit, flatMapLazy } from "@swcstudio/continuum-kernel/generate";
+import { mapStream } from "@swcstudio/continuum-utils/stream";
+import { resolveCatalogPolicy } from "@swcstudio/continuum-catalog/compat/catalog-policy";
+import { resolveResponsesWebSocketPreference } from "@swcstudio/continuum-catalog/compat/responses-websocket";
+import type { Effort } from "@swcstudio/continuum-catalog/effort";
+import { minimumSupportedEffort } from "@swcstudio/continuum-catalog/model-thinking";
+import {
+	$flag,
+	cloneJsonTree,
+	isUnexpectedSocketCloseMessage,
+	logger,
+	structuredCloneJSON,
+} from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
 import { getEnvApiKey } from "../env-api-key";
 import { stripStencilBodySpeed } from "./stencil-speed";
@@ -176,7 +182,7 @@ import {
 	iterateAsync,
 	returning,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 // OpenAI Responses-specific options
 export interface OpenAIResponsesOptions extends StreamOptions {
@@ -198,7 +204,7 @@ export interface OpenAIResponsesOptions extends StreamOptions {
 	disableReasoning?: boolean;
 	/**
 	 * Enables or disables `previous_response_id` chaining. Precedence: this
-	 * option, then `PI_OPENAI_STATEFUL`, then `compat.statefulResponses`, then a
+	 * option, then `CONTINUUM_OPENAI_STATEFUL`, then `compat.statefulResponses`, then a
 	 * transport default. WebSockets default ON with socket-local continuation and
 	 * no forced storage; HTTP/SSE defaults ON only against the official OpenAI API
 	 * and forces `store: true` (the platform only resolves stored responses).
@@ -621,7 +627,7 @@ function isOpenAIResponsesStatefulEnabled(
 	// Default ON only against the official OpenAI API: chaining forces
 	// `store: true`, and third-party /v1/responses proxies routinely ignore or
 	// reject `previous_response_id`.
-	return $flag("PI_OPENAI_STATEFUL", model.compat.statefulResponses ?? model.compat.officialEndpoint);
+	return $flag("CONTINUUM_OPENAI_STATEFUL", model.compat.statefulResponses ?? model.compat.officialEndpoint);
 }
 
 /**
@@ -634,7 +640,7 @@ function isOpenAIResponsesWebSocketChainEnabled(
 	model: Model<"openai-responses">,
 ): boolean {
 	if (options?.statefulResponses !== undefined) return options.statefulResponses;
-	return $flag("PI_OPENAI_STATEFUL", model.compat.statefulResponses ?? true);
+	return $flag("CONTINUUM_OPENAI_STATEFUL", model.compat.statefulResponses ?? true);
 }
 
 function getOpenAIResponsesChainState(

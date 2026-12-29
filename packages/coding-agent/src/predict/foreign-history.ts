@@ -2,14 +2,14 @@
  * Prompts other coding agents recorded on this machine: Claude Code's and
  * Codex's `history.jsonl`. The text-prediction daemon feeds them once into a
  * learning engine whose state starts empty, so a new install already knows the
- * user's vocabulary before omp has history of its own.
+ * user's vocabulary before continuum has history of its own.
  */
 import * as os from "node:os";
 import * as path from "node:path";
-import { isEnoent, logger } from "@oh-my-pi/pi-utils";
+import { isEnoent, logger } from "@swcstudio/continuum-utils";
 import { resolveClaudePaths } from "../config/claude-paths";
 import { readForeignJsonRecords } from "../session/foreign-session-jsonl";
-import { eachAsync, forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync, forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 /** Claude Code placeholders for pasted text and images: not words the user typed. */
 const PLACEHOLDER = /\[(?:Pasted text|Image) #\d+[^\]]*\]/g;

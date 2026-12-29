@@ -10,8 +10,8 @@ import {
 	isPermissionDeniedError,
 	withFileMutationSession,
 	writeFileWithFallback,
-} from "@oh-my-pi/pi-coding-agent/tools/file-write-fallback";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/tools/file-write-fallback";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { rejectionOf } from "../helpers/rejection";
 
 function fsError(code: string, message = `${code}: simulated`): NodeJS.ErrnoException {
@@ -23,7 +23,7 @@ const lockedDirs: string[] = [];
 let temp: TempDir;
 let root: string;
 beforeEach(async () => {
-	temp = TempDir.createSync("omp-fallback-");
+	temp = TempDir.createSync("continuum-fallback-");
 	root = await fs.realpath(temp.path());
 });
 afterEach(async () => {

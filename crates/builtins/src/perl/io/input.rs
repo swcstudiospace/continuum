@@ -84,7 +84,7 @@ impl Input {
 		}
 		self.start = 0;
 		self.end = unread;
-		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			if !(self.end < count) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -142,7 +142,7 @@ impl Input {
 	}
 
 	fn to_end_into(&mut self, src: &mut impl Read, crlf: bool, out: &mut Vec<u8>) -> io::Result<()> {
-		return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		return continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			let (bytes, cooked) = self.window(src, crlf, usize::MAX)?;
 			if bytes.is_empty() {
 				return Ok(std::ops::ControlFlow::Break(Ok(())));
@@ -166,7 +166,7 @@ impl Input {
 	}
 
 	fn read_count_into(&mut self, src: &mut impl Read, mut count: usize, crlf: bool, unicode: bool, out: &mut Vec<u8>) -> io::Result<()> {
-		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			if !(count > 0) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -183,7 +183,7 @@ impl Input {
 				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let mut end = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(count > 0 && end < bytes.len()) {
 					return Some(());
 				}
@@ -251,7 +251,7 @@ impl Input {
 
 	fn until_into(&mut self, src: &mut impl Read, sep: &[u8], crlf: bool, out: &mut Vec<u8>) -> io::Result<()> {
 		if let [byte] = *sep {
-			return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			return continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 				let bytes = self.peek(src)?;
 				if bytes.is_empty() { return Ok(std::ops::ControlFlow::Break(Ok(()))); }
 				let found = if crlf { memchr::memchr2(byte, b'\r', bytes) } else { memchr(byte, bytes) };
@@ -313,7 +313,7 @@ impl Input {
 		if matched == sep.len() {
 			return Ok(());
 		}
-		return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		return continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			let (bytes, cooked) = self.window(src, crlf, usize::MAX)?;
 			if bytes.is_empty() {
 				return Ok(std::ops::ControlFlow::Break(Ok(())));
@@ -351,7 +351,7 @@ impl Input {
 	}
 
 	fn skip_newlines(&mut self, src: &mut impl Read, crlf: bool) -> io::Result<()> {
-		return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		return continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			let (bytes, cooked) = self.window(src, crlf, usize::MAX)?;
 			let len = bytes.iter().take_while(|&&b| b == b'\n').count();
 			if len == 0 {
@@ -364,7 +364,7 @@ impl Input {
 }
 
 fn match_byte(sep: &[u8], fallback: &[usize], mut matched: usize, byte: u8) -> usize {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(matched != 0 && sep[matched] != byte) {
 			return Some(());
 		}

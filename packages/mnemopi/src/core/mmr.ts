@@ -1,5 +1,5 @@
-import { mmrRerankIndices } from "@oh-my-pi/pi-natives";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { mmrRerankIndices } from "@swcstudio/continuum-natives";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface MmrResult {
 	readonly content?: string;

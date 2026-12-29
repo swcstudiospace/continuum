@@ -10,12 +10,12 @@
  * the row, and so does a payload that opened with `*** Begin Patch`: either is
  * returned as written.
  */
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import type { CustomToolFormat } from "../types";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The rule a format's own `start` becomes once {@link wireGrammarDefinition} wraps it. */
-const PAYLOAD_RULE = "omp_payload";
+const PAYLOAD_RULE = "continuum_payload";
 /** The closing row, any case, at column zero. */
 const END_PATCH_ROW = /^\*{3}[ \t]+end[ \t]+patch\s*$/i;
 /** A payload that opens the envelope, whose closing row is its own. */

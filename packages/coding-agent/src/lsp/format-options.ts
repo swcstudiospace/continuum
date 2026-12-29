@@ -14,8 +14,8 @@
  *      `3` default was an unusual stride that actively damaged every file with
  *      a 2/4-space convention.
  */
-import { getEditorConfigFormatting } from "@oh-my-pi/pi-utils";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { getEditorConfigFormatting } from "@swcstudio/continuum-utils";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Subset of the LSP `FormattingOptions` we send. */
 export interface LspFormattingOptions {

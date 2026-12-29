@@ -4,9 +4,9 @@
  * status glyphs and tones, the model a row's work came from, activity glyphs,
  * clocks and the usage formats.
  */
-import { thinkingColor } from "@oh-my-pi/pi-tui/theme/schema";
-import { formatDuration, formatNumber } from "@oh-my-pi/pi-utils";
-import { type TspSpan, type TspTone, toolIntentLabel } from "@oh-my-pi/pi-wire";
+import { thinkingColor } from "@swcstudio/continuum-tui/theme/schema";
+import { formatDuration, formatNumber } from "@swcstudio/continuum-utils";
+import { type TspSpan, type TspTone, toolIntentLabel } from "@swcstudio/continuum-wire";
 import { sanitizeDisplaySingleLine } from "../../../extensibility/inventory/display-text";
 import type { AgentActivityKind, AgentActivityRow } from "../../../modes/view-model/overlays/agent-activity";
 import type { HubRecentLine } from "../../styles/pickers/agent-hub";
@@ -15,7 +15,7 @@ import { formatCost } from "../../../modes/view-model/overlays/agent-hub-rendere
 import { type AgentRecordLike, type AgentStatus, MAIN_AGENT_ID } from "../../../registry/agent-hub-types";
 import type { ObservableSession } from "../../../task/session-observer-registry";
 import { parseThinkingLevel } from "../../../thinking/levels";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** The roster's lifecycle order: live first, killed last. */
 export const STATUS_ORDER: Readonly<Record<AgentStatus, number>> = { running: 0, idle: 1, parked: 2, aborted: 3 };

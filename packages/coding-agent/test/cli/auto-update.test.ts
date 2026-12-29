@@ -4,9 +4,9 @@ import {
 	describeAutoUpdate,
 	RETRY_AFTER_MS,
 	shouldStartWorker,
-} from "@oh-my-pi/pi-coding-agent/cli/auto-update";
-import type { VersionUpdate } from "@oh-my-pi/pi-coding-agent/modes/view-model/prompt/welcome";
-import { VERSION } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/cli/auto-update";
+import type { VersionUpdate } from "@swcstudio/continuum-coding-agent/modes/view-model/prompt/welcome";
+import { VERSION } from "@swcstudio/continuum-utils";
 
 /** A version newer than the running build. */
 const NEWER = "999.0.0";

@@ -1,7 +1,7 @@
 /** Behavior-compatible reimplementation of chalk's used surface. */
 
 import { hexToRgb } from "./color";
-import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, forInKeys, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** ANSI color capability level. */
 export type ColorLevel = 0 | 1 | 2 | 3;

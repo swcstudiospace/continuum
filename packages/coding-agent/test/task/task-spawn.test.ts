@@ -2,25 +2,25 @@
 // task.maxConcurrency spawn semaphore. Param validation lives in task-schema.test.ts.
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "bun:test";
 import * as fs from "node:fs/promises";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import { snapshotJobs } from "@oh-my-pi/pi-coding-agent/async/job-control";
-import { type AsyncJob, AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { IrcBus } from "@oh-my-pi/pi-coding-agent/irc/bus";
-import { createAgentsHubDeps } from "@oh-my-pi/pi-coding-agent/modes/agents-hub-deps";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AgentRegistry, type RegisterInput } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { TaskTool } from "@oh-my-pi/pi-coding-agent/task";
-import * as discoveryModule from "@oh-my-pi/pi-coding-agent/task/discovery";
-import * as executorModule from "@oh-my-pi/pi-coding-agent/task/executor";
-import * as isolationRunner from "@oh-my-pi/pi-coding-agent/task/isolation-runner";
-import { Semaphore } from "@oh-my-pi/pi-coding-agent/task/parallel";
-import { cfgTaskAgentModelOverrides, cfgTaskMaxConcurrency } from "@oh-my-pi/pi-coding-agent/task/settings";
-import type { AgentProgress, SingleResult, TaskParams } from "@oh-my-pi/pi-coding-agent/task/task-details";
-import type { AgentDefinition } from "@oh-my-pi/pi-coding-agent/task/types";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { WaitTool } from "@oh-my-pi/pi-coding-agent/tools/wait";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import { snapshotJobs } from "@swcstudio/continuum-coding-agent/async/job-control";
+import { type AsyncJob, AsyncJobManager } from "@swcstudio/continuum-coding-agent/async/job-manager";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { IrcBus } from "@swcstudio/continuum-coding-agent/irc/bus";
+import { createAgentsHubDeps } from "@swcstudio/continuum-coding-agent/modes/agents-hub-deps";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AgentRegistry, type RegisterInput } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import { TaskTool } from "@swcstudio/continuum-coding-agent/task";
+import * as discoveryModule from "@swcstudio/continuum-coding-agent/task/discovery";
+import * as executorModule from "@swcstudio/continuum-coding-agent/task/executor";
+import * as isolationRunner from "@swcstudio/continuum-coding-agent/task/isolation-runner";
+import { Semaphore } from "@swcstudio/continuum-coding-agent/task/parallel";
+import { cfgTaskAgentModelOverrides, cfgTaskMaxConcurrency } from "@swcstudio/continuum-coding-agent/task/settings";
+import type { AgentProgress, SingleResult, TaskParams } from "@swcstudio/continuum-coding-agent/task/task-details";
+import type { AgentDefinition } from "@swcstudio/continuum-coding-agent/task/types";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { WaitTool } from "@swcstudio/continuum-coding-agent/tools/wait";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 
 const taskAgent: AgentDefinition = {

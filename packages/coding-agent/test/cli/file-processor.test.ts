@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { processFileArguments } from "@oh-my-pi/pi-coding-agent/cli/file-processor";
-import { $which, removeWithRetries } from "@oh-my-pi/pi-utils";
+import { processFileArguments } from "@swcstudio/continuum-coding-agent/cli/file-processor";
+import { $which, removeWithRetries } from "@swcstudio/continuum-utils";
 
 const hasFfmpeg = Boolean($which("ffmpeg") && $which("ffprobe"));
 
@@ -64,7 +64,7 @@ describe("processFileArguments PDF attachments", () => {
 	let testDir: string;
 
 	beforeEach(async () => {
-		testDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-pdf-file-args-"));
+		testDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-pdf-file-args-"));
 	});
 
 	afterEach(async () => {

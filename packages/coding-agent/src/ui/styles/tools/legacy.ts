@@ -1,7 +1,7 @@
 /** `legacy`: the rows a tool's render hooks draw (`term.parts`), padded inside the custom-tool box. */
-import { isUiNode, type UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { offsetBlock, stack } from "@oh-my-pi/pi-tui/term/painters/layout";
+import { isUiNode, type UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { offsetBlock, stack } from "@swcstudio/continuum-tui/term/painters/layout";
 import { paintRows } from "../../extensions/render-output";
 import type { LegacyTerm, ToolRenderPart } from "../../tools/legacy";
 import { tint, tintRow } from "./default";

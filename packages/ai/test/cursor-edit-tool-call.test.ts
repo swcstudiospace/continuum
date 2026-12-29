@@ -8,16 +8,16 @@ import {
 	handleServerMessage,
 	processInteractionUpdate,
 	type ToolCallState,
-} from "@oh-my-pi/pi-ai/providers/cursor";
-import { CursorExecOrder } from "@oh-my-pi/pi-ai/providers/cursor/exec-order";
+} from "@swcstudio/continuum-ai/providers/cursor";
+import { CursorExecOrder } from "@swcstudio/continuum-ai/providers/cursor/exec-order";
 import type {
 	AssistantMessage,
 	CursorExecHandlers,
 	CursorToolResultHandler,
 	ToolResultMessage,
-} from "@oh-my-pi/pi-ai/types";
-import { kCursorExecResolved, kStreamingBlockKind } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
+} from "@swcstudio/continuum-ai/types";
+import { kCursorExecResolved, kStreamingBlockKind } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
 import {
 	AgentClientMessageSchema,
 	type AgentServerMessage,
@@ -31,12 +31,12 @@ import {
 	ShellArgsSchema,
 	ToolCallSchema,
 	WriteArgsSchema,
-} from "@oh-my-pi/pi-catalog/discovery/cursor-proto";
-import { create, fromBinary } from "@oh-my-pi/pi-catalog/discovery/protobuf";
+} from "@swcstudio/continuum-catalog/discovery/cursor-proto";
+import { create, fromBinary } from "@swcstudio/continuum-catalog/discovery/protobuf";
 
 const EDIT_ID = "tool_7aef3020-f275-4579-887c-34106e146f7";
 const ENVELOPE_ID = "call-edit-1";
-const TARGET = "/tmp/omp-cursor-edit-probe/note.txt";
+const TARGET = "/tmp/continuum-cursor-edit-probe/note.txt";
 
 function toolResult(toolCallId: string, toolName: string, text = "ok"): ToolResultMessage {
 	return { role: "toolResult", toolCallId, toolName, content: [{ type: "text", text }], isError: false, timestamp: 1 };

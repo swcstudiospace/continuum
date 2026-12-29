@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as os from "node:os";
-import { DEFAULT_SPINNER_INTERVAL_MS } from "@oh-my-pi/pi-coding-agent/config/spinner-interval";
+import { DEFAULT_SPINNER_INTERVAL_MS } from "@swcstudio/continuum-coding-agent/config/spinner-interval";
 import {
 	buildTerminalTitleWithState,
 	disposeTerminalTitleState,
@@ -17,8 +17,8 @@ import {
 	setTerminalTitleStateShownByTerminal,
 	type TerminalTitleSpinnerStyle,
 	type TerminalTitleState,
-} from "@oh-my-pi/pi-coding-agent/utils/title-generator";
-import { setTerminalHeadless } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/utils/title-generator";
+import { setTerminalHeadless } from "@swcstudio/continuum-utils";
 import { mockWindowsConsoleTitle, type WindowsConsoleTitleMock } from "./terminal-title-test-utils";
 
 const LABEL = "my-project";
@@ -298,7 +298,7 @@ describe("disposeTerminalTitleState", () => {
 	});
 
 	it("clears the title before popping the saved one on shutdown", () => {
-		// Without a title stack the pop is ignored, so the clear takes omp's title off; with one,
+		// Without a title stack the pop is ignored, so the clear takes continuum's title off; with one,
 		// the pop must come last or the clear would wipe the restored title.
 		disposeTerminalTitleState();
 		popTerminalTitle();
@@ -328,7 +328,7 @@ describe("disposeTerminalTitleState", () => {
 	});
 });
 
-// Tern names omp's directory in its composer bar from the OSC 7 omp writes, as
+// Tern names continuum's directory in its composer bar from the OSC 7 continuum writes, as
 // it does for a shell's prompt; other terminals must not hear it.
 describe("reporting the session to Tern", () => {
 	const OSC7 = /\x1b\]7;([^\x07]*)\x07/g;

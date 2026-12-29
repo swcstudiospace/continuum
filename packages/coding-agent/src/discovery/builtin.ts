@@ -1,18 +1,20 @@
 /**
- * Builtin Provider (.omp)
+ * Builtin Provider (.continuum)
  *
- * Primary provider for OMP native configs. Supports all capabilities.
+ * Primary provider for CONTINUUM native configs. Supports all capabilities.
  */
 import * as path from "node:path";
-import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
+import { emit, end, generateAsync } from "@swcstudio/continuum-kernel/generate";
 import {
 	configBaseDir,
 	getAgentDir,
+	getProjectAgentDir,
 	logger,
 	normalizePathForComparison,
 	parseFrontmatter,
+	resolveConfigDirName,
 	tryParseJson,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { YAML } from "bun";
 import { getManagedSkillsDir, MANAGED_SKILLS_PROVIDER_ID } from "../autolearn/managed-skills";
 import { registerProvider } from "../capability";
@@ -48,7 +50,6 @@ import {
 	mergeLoadResults,
 	parseMcpPlatforms,
 	parseRequestIdFormat,
-	SOURCE_PATHS,
 	scanSkillsFromDir,
 } from "./helpers";
 import {
@@ -60,14 +61,12 @@ import {
 	forAwait,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const PROVIDER_ID = "native";
 const DISPLAY_NAME = "Continuum";
-const DESCRIPTION = "Native Continuum configuration from ~/.omp and .omp/";
+const DESCRIPTION = "Native Continuum configuration from ~/.continuum and .continuum/";
 const PRIORITY = 100;
-
-const PATHS = SOURCE_PATHS.native;
 
 async function ifNonEmptyDir(...seg: string[]): Promise<string | null> {
 	let dir = path.join(...seg);
@@ -87,10 +86,10 @@ async function getConfigDirs(ctx: LoadContext): Promise<Array<{ dir: string; lev
 	const projectDir =
 		normalizePathForComparison(ctx.cwd) === normalizePathForComparison(ctx.home)
 			? null
-			: await ifNonEmptyDir(ctx.cwd, PATHS.projectDir);
+			: await ifNonEmptyDir(getProjectAgentDir(ctx.cwd));
 	if (projectDir) result.push({ dir: projectDir, level: "project" });
 	// Native user config is profile-scoped: getAgentDir() points at the active
-	// profile's agent dir (~/.omp/profiles/<name>/agent), like sessions and MCP.
+	// profile's agent dir (~/.continuum/profiles/<name>/agent), like sessions and MCP.
 	// A load that carries its own agentDir (an SDK session created with one) reads that dir.
 	const userDir = await ifNonEmptyDir(ctx.agentDir ?? getAgentDir());
 	if (userDir) {
@@ -138,14 +137,15 @@ export function getProjectAncestorDirs(ctx: LoadContext): AsyncGenerator<{ dir: 
 		const ancestor = ancestors[at++];
 		if (!ancestor) return end();
 		if (normalizePathForComparison(ancestor.dir) === home || isUserConfigRoot(ancestor.dir)) return undefined;
-		if (!ctx.repoRoot && (await isForeignUserConfigRoot(ancestor.dir, PATHS.projectDir))) return undefined;
+		if (!ctx.repoRoot && (await isForeignUserConfigRoot(ancestor.dir, resolveConfigDirName(ancestor.dir))))
+			return undefined;
 		return emit(ancestor);
 	});
 }
 
 /**
- * Nearest `.omp/` between cwd and the repo root. The home directory is never a
- * project: `~/.omp` is the user config root, so a cwd under home (temp dirs on
+ * Nearest `.continuum/` between cwd and the repo root. The home directory is never a
+ * project: `~/.continuum` is the user config root, so a cwd under home (temp dirs on
  * Windows, scratch folders) must not load its SYSTEM.md/RULES.md/AGENTS.md as
  * project config — that also bypasses an overridden agent dir or profile.
  */
@@ -154,7 +154,7 @@ async function findNearestProjectConfigDir(ctx: LoadContext): Promise<{ dir: str
 		const walked = await forAwait(
 			getProjectAncestorDirs(ctx),
 			async (ancestor): Promise<Returned<{ dir: string; depth: number } | null> | undefined> => {
-				const configDir = await ifNonEmptyDir(ancestor.dir, PATHS.projectDir);
+				const configDir = await ifNonEmptyDir(getProjectAgentDir(ancestor.dir));
 				if (configDir) return returning({ dir: configDir, depth: ancestor.depth });
 			},
 		);
@@ -285,8 +285,8 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 	// stays in sync with getMCPConfigPath("user") and the /mcp config writer.
 	const userAgentDir = getAgentDir();
 	const paths = [
-		{ path: path.join(ctx.cwd, PATHS.projectDir, "mcp.json"), level: "project" as const },
-		{ path: path.join(ctx.cwd, PATHS.projectDir, ".mcp.json"), level: "project" as const },
+		{ path: path.join(getProjectAgentDir(ctx.cwd), "mcp.json"), level: "project" as const },
+		{ path: path.join(getProjectAgentDir(ctx.cwd), ".mcp.json"), level: "project" as const },
 		{ path: path.join(userAgentDir, "mcp.json"), level: "user" as const },
 		{ path: path.join(userAgentDir, ".mcp.json"), level: "user" as const },
 	];
@@ -357,13 +357,13 @@ registerProvider<SystemPrompt>(systemPromptCapability.id, {
 
 // Skills
 async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
-	// Walk up from cwd finding .omp/skills/ in ancestors (closest first). Home is
+	// Walk up from cwd finding .continuum/skills/ in ancestors (closest first). Home is
 	// the user config root, never a project (see findNearestProjectConfigDir).
 	const projectScans: Promise<LoadResult<Skill>>[] = [];
 	await forAwait(getProjectAncestorDirs(ctx), async ({ dir }) => {
 		projectScans.push(
 			scanSkillsFromDir(ctx, {
-				dir: path.join(dir, PATHS.projectDir, "skills"),
+				dir: path.join(getProjectAgentDir(dir), "skills"),
 				providerId: PROVIDER_ID,
 				level: "project",
 				requireDescription: true,
@@ -371,7 +371,7 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 		);
 	});
 
-	// User-level scan from ~/.omp/agent/skills/
+	// User-level scan from ~/.continuum/agent/skills/
 	const userScan = scanSkillsFromDir(ctx, {
 		dir: path.join(getAgentDir(), "skills"),
 		providerId: PROVIDER_ID,
@@ -408,7 +408,7 @@ registerProvider<Skill>(skillCapability.id, {
 registerProvider<Skill>(skillCapability.id, {
 	id: MANAGED_SKILLS_PROVIDER_ID,
 	displayName: "Managed Skills (auto-learn)",
-	description: "Auto-generated managed skills from ~/.omp/agent/managed-skills",
+	description: "Auto-generated managed skills from ~/.continuum/agent/managed-skills",
 	priority: MANAGED_SKILLS_PRIORITY,
 	load: loadManagedSkills,
 });
@@ -465,8 +465,8 @@ async function loadRules(ctx: LoadContext): Promise<LoadResult<Rule>> {
 	// https://omp.sh/docs/context-files: its full body is carried on every
 	// request (system-prompt text, or image frames under snapcompact
 	// system-prompt imaging) so it keeps its hold across long sessions.
-	// User scope:    <agentDir>/RULES.md (~/.omp/agent/RULES.md by default)
-	// Project scope: nearest .omp/RULES.md walking up from cwd to repoRoot
+	// User scope:    <agentDir>/RULES.md (~/.continuum/agent/RULES.md by default)
+	// Project scope: nearest .continuum/RULES.md walking up from cwd to repoRoot
 	const userRulesFile = path.join(ctx.agentDir ?? getAgentDir(), "RULES.md");
 	const userRule = await loadStickyRulesFile(userRulesFile, "user");
 	if (userRule) items.push(userRule);
@@ -1053,7 +1053,7 @@ async function loadContextFiles(ctx: LoadContext): Promise<LoadResult<ContextFil
 registerProvider<ContextFile>(contextFileCapability.id, {
 	id: PROVIDER_ID,
 	displayName: DISPLAY_NAME,
-	description: "Load AGENTS.md from .omp/ directories",
+	description: "Load AGENTS.md from .continuum/ directories",
 	priority: PRIORITY,
 	load: loadContextFiles,
 });

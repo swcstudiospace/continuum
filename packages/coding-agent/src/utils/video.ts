@@ -8,12 +8,12 @@
  * anything timestamp-shaped is a seek position.
  */
 import * as path from "node:path";
-import { rasterizeSvg } from "@oh-my-pi/pi-natives";
+import { rasterizeSvg } from "@swcstudio/continuum-natives";
 import { ToolError } from "../tools/tool-errors";
 import { isVideoPath } from "./video-preview";
-import { untilAborted } from "@oh-my-pi/pi-utils/abortable";
-import { TempDir } from "@oh-my-pi/pi-utils/temp";
-import { $which } from "@oh-my-pi/pi-utils/which";
+import { untilAborted } from "@swcstudio/continuum-utils/abortable";
+import { TempDir } from "@swcstudio/continuum-utils/temp";
+import { $which } from "@swcstudio/continuum-utils/which";
 import {
 	type Break,
 	type Returned,
@@ -23,7 +23,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const VIDEO_MIME_BY_EXT: Record<string, string> = {
 	".mp4": "video/mp4",
@@ -484,7 +484,7 @@ export async function extractVideoFramePng(
 	selector: Exclude<VideoSelector, { kind: "range" }>,
 	signal?: AbortSignal,
 ): Promise<VideoPng> {
-	const tmp = await TempDir.create("omp-video-frame-");
+	const tmp = await TempDir.create("continuum-video-frame-");
 	try {
 		const out = tmp.join("frame.png");
 		if (selector.kind === "time") {
@@ -537,7 +537,7 @@ export async function decodeStillImageJpeg(
 			`ffmpeg ${release.major}.${release.minor} cannot decode tiled HEIF images such as camera photos; ffmpeg 8.1 or newer can.`,
 		);
 	}
-	const tmp = await TempDir.create("omp-still-image-");
+	const tmp = await TempDir.create("continuum-still-image-");
 	try {
 		const out = tmp.join("image.jpg");
 		let decodedBytes = 0;
@@ -589,7 +589,7 @@ export async function buildVideoContactSheetPng(
 	const thumbs = CONTACT_SHEET_THUMBS;
 	const cols = CONTACT_SHEET_COLS;
 	const rows = Math.ceil(thumbs / cols);
-	const tmp = await TempDir.create("omp-video-sheet-");
+	const tmp = await TempDir.create("continuum-video-sheet-");
 	try {
 		const duration = meta.durationSec;
 		const times: number[] =
@@ -770,7 +770,7 @@ export async function buildChangedFrameContactSheetPng(
 	signal?: AbortSignal,
 ): Promise<ChangedFrameContactSheet> {
 	const maxTiles = Math.max(2, Math.min(12, Math.floor(options.maxTiles ?? 12)));
-	const tmp = await TempDir.create("omp-video-change-sheet-");
+	const tmp = await TempDir.create("continuum-video-change-sheet-");
 	try {
 		const raw = tmp.join("frames.gray");
 		await runFfmpeg(

@@ -13,9 +13,9 @@ import {
 	setNativeRenderingForTest,
 	signal,
 	type UiNode,
-} from "@oh-my-pi/pi-tui";
-import type { TspTrayStatus } from "@oh-my-pi/pi-wire";
-import type { PipeStreams } from "@oh-my-pi/pi-natives";
+} from "@swcstudio/continuum-tui";
+import type { TspTrayStatus } from "@swcstudio/continuum-wire";
+import type { PipeStreams } from "@swcstudio/continuum-natives";
 import type { AsyncJob, AsyncJobManagerApi, AsyncJobProcess } from "../../src/async/job-manager";
 import { InputController } from "../../src/modes/controllers/input-controller";
 import { type FleetRow, FleetThreads, type FleetThreadsHost, fleetMentions } from "../../src/modes/fleet-threads";
@@ -199,10 +199,10 @@ describe("unfolded agents", () => {
 			expect(threads.open("UxPhone")).toBe(true);
 			const row = rowOf("UxPhone");
 			expect(propsOf(row)).toMatchObject({ open: true, reveal: 1, collapsed: false });
-			const evs = byRole(row, "omp.agent.ev");
+			const evs = byRole(row, "continuum.agent.ev");
 			expect(evs.map(ev => propsOf(ev).state)).toEqual(["ok", "run"]);
-			expect(byRole(row, "omp.agent.out").length).toBe(1);
-			const acts = byRole(row, "omp.agent.acts")[0]!;
+			expect(byRole(row, "continuum.agent.out").length).toBe(1);
+			const acts = byRole(row, "continuum.agent.acts")[0]!;
 			expect(clicks(acts)).toEqual([
 				"tray.open=UxPhone",
 				"tray.stop=UxPhone",
@@ -218,7 +218,7 @@ describe("unfolded agents", () => {
 
 			threads.fold("UxPhone");
 			expect(propsOf(rowOf("UxPhone")).open).toBeUndefined();
-			expect(byRole(rowOf("UxPhone"), "omp.agent.acts")).toEqual([]);
+			expect(byRole(rowOf("UxPhone"), "continuum.agent.acts")).toEqual([]);
 			dispose();
 		});
 	});
@@ -233,7 +233,7 @@ describe("unfolded agents", () => {
 			threads.open("Local");
 			const offered = (id: string) => {
 				const row = nodes(card.view()?.body).find(node => node.kind === "agent" && propsOf(node).name === id)!;
-				return clicks(byRole(row, "omp.agent.acts")[0]!);
+				return clicks(byRole(row, "continuum.agent.acts")[0]!);
 			};
 			expect(offered("Remote")).toEqual(["tray.open=Remote", "tray.kill=Remote", "agent.fold=Remote"]);
 			expect(offered("Local")).toEqual([
@@ -326,11 +326,11 @@ describe("wait cards", () => {
 			const view = card.view();
 			expect(view?.label).toBe("Build Tern");
 			expect(view?.preview).toBe("none");
-			expect(byRole(view?.body, "omp.wait.output").map(node => propsOf(node).text)).toEqual(["Compiling 3/9"]);
-			expect(byRole(view?.body, "omp.job.tile")).toEqual([]);
-			expect(byRole(view?.body, "omp.wait.command")).toEqual([]);
+			expect(byRole(view?.body, "continuum.wait.output").map(node => propsOf(node).text)).toEqual(["Compiling 3/9"]);
+			expect(byRole(view?.body, "continuum.job.tile")).toEqual([]);
+			expect(byRole(view?.body, "continuum.wait.command")).toEqual([]);
 			jobs.set([job("bg_1", "running", { progressText: "Compiling 9/9" })]);
-			expect(byRole(card.view()?.body, "omp.wait.output").map(node => propsOf(node).text)).toEqual([
+			expect(byRole(card.view()?.body, "continuum.wait.output").map(node => propsOf(node).text)).toEqual([
 				"Compiling 9/9",
 			]);
 			card.setRun({
@@ -350,7 +350,7 @@ describe("wait cards", () => {
 			});
 			const merged = card.view();
 			expect(merged?.preview).toBe("none");
-			expect(byRole(merged?.body, "omp.wait.output").map(node => propsOf(node).text)).toEqual([
+			expect(byRole(merged?.body, "continuum.wait.output").map(node => propsOf(node).text)).toEqual([
 				"worker ready",
 				"Compiling 9/9",
 			]);
@@ -387,8 +387,10 @@ describe("wait cards", () => {
 	function consoleOf(card: ToolCall) {
 		const body = card.view()?.body;
 		return {
-			source: byRole(body, "omp.wait.source").map(node => (propsOf(node).spans as readonly { t: string }[])[0]?.t),
-			output: byRole(body, "omp.wait.output").map(node => propsOf(node).text),
+			source: byRole(body, "continuum.wait.source").map(
+				node => (propsOf(node).spans as readonly { t: string }[])[0]?.t,
+			),
+			output: byRole(body, "continuum.wait.output").map(node => propsOf(node).text),
 		};
 	}
 
@@ -441,8 +443,8 @@ describe("wait cards", () => {
 		const card = waitCall([snapshot("GeminiRootCause", "task", "running", { agentUrlId: "Gemini" })], []);
 		const view = card.view();
 		expect(view?.preview).not.toBe("none");
-		expect(byRole(view?.body, "omp.job.tile").map(act)).toEqual(["fleet.open=Gemini"]);
-		expect(byRole(view?.body, "omp.wait.output")).toEqual([]);
+		expect(byRole(view?.body, "continuum.job.tile").map(act)).toEqual(["fleet.open=Gemini"]);
+		expect(byRole(view?.body, "continuum.wait.output")).toEqual([]);
 	});
 
 	it("show a command job's output under its tile, live while it runs; a task's tile and an agent row open its chat", () => {
@@ -464,14 +466,14 @@ describe("wait cards", () => {
 		card.setRenderContext({ fleet: threads satisfies FleetView });
 		createRoot(dispose => {
 			const body = () => card.view()?.body;
-			const tile = (id: string) => byRole(body(), "omp.job.tile").find(node => tileId(node) === id)!;
-			const output = () => byRole(body(), "omp.wait.output").map(node => propsOf(node).text);
-			const command = () => byRole(body(), "omp.wait.command").map(node => propsOf(node).text);
+			const tile = (id: string) => byRole(body(), "continuum.job.tile").find(node => tileId(node) === id)!;
+			const output = () => byRole(body(), "continuum.wait.output").map(node => propsOf(node).text);
+			const command = () => byRole(body(), "continuum.wait.command").map(node => propsOf(node).text);
 
 			// A subagent's tile and an agent row go on to the transcript, which opens the agent's chat.
 			expect(act(tile("Charts-2"))).toBe("fleet.open=Charts");
 			expect(tile("Charts-2").handlers.onAction).toBeUndefined();
-			expect(byRole(body(), "omp.wait.agent").map(act)).toEqual(["fleet.open=Scout"]);
+			expect(byRole(body(), "continuum.wait.agent").map(act)).toEqual(["fleet.open=Scout"]);
 
 			// A settled job the manager no longer holds shows what the wait saw.
 			expect(output()).toEqual([]);
@@ -728,7 +730,7 @@ describe("receipts", () => {
 		createRoot(dispose => {
 			const receipt = FleetReceipt({ details });
 			expect(propsOf(nodes(receipt)[0]!)).toMatchObject({
-				role: "omp.fleet.receipt",
+				role: "continuum.fleet.receipt",
 				ref: "UxCharts",
 				status: "failed",
 			});
@@ -751,12 +753,12 @@ describe("receipts", () => {
 		try {
 			createRoot(dispose => {
 				const mixed = AsyncResult({ message: delivery(task, bash), expanded: false, visible: true });
-				expect(byRole(mixed, "omp.fleet.receipt").map(node => propsOf(node).ref)).toEqual(["bg_4"]);
-				expect(byRole(mixed, "omp.fleet.receipt.line").map(node => propsOf(node).text)).toEqual(["Clippy"]);
+				expect(byRole(mixed, "continuum.fleet.receipt").map(node => propsOf(node).ref)).toEqual(["bg_4"]);
+				expect(byRole(mixed, "continuum.fleet.receipt.line").map(node => propsOf(node).text)).toEqual(["Clippy"]);
 				// Show unfolds the job's tool card; a failed job is re-run.
 				expect(clicks(mixed)).toEqual(["tray.thread=bg_4", "tray.retry=bg_4"]);
 				const tasks = AsyncResult({ message: delivery(task), expanded: false, visible: true });
-				expect(byRole(tasks, "omp.activity").map(node => propsOf(node).hidden)).toEqual([true]);
+				expect(byRole(tasks, "continuum.activity").map(node => propsOf(node).hidden)).toEqual([true]);
 				dispose();
 			});
 		} finally {
@@ -785,7 +787,7 @@ describe("composer address", () => {
 		);
 		composer.setText("agent://UxDialogs tighten the radius");
 		expect(composer.address()).toMatchObject({ ids: ["UxDialogs"], status: "running" });
-		const part = byRole(composer.node, "omp.composer.to")[0]!;
+		const part = byRole(composer.node, "continuum.composer.to")[0]!;
 		expect(propsOf(part)).toMatchObject({ ref: "UxDialogs", status: "running" });
 		composer.setText("agent://Nobody hi");
 		expect(composer.address()).toBeUndefined();

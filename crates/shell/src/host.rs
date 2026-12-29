@@ -24,7 +24,7 @@ use std::{
 };
 
 use bstr::{BStr, BString, ByteSlice};
-use omp_builtins::extras::SpeechHost;
+use continuum_builtins::extras::SpeechHost;
 use parking_lot::Mutex;
 
 use crate::{
@@ -389,7 +389,7 @@ type Cut = tokio::sync::mpsc::UnboundedSender<Boundary>;
 
 /// The filesystem and session commands of one run ([`PiHost::bind_run`]).
 struct RunBinding {
-	filesystem: Option<omp_vfs::Fs>,
+	filesystem: Option<continuum_vfs::Fs>,
 	commands:   Option<SessionCommands>,
 }
 
@@ -412,7 +412,7 @@ async fn drain_unit(
 	let requests = Some(requests);
 	let boundary: Option<Boundary> = None;
 	let state = (boundary, requests, buf, forward, drain, reader, 0_usize);
-	omp_continuum::drive(state, |state| async move {
+	continuum_kernel::drive(state, |state| async move {
 		let (mut boundary, mut requests, mut buf, mut forward, drain, mut reader, mut left) = state;
 		if left == 0
 			&& let Some(Boundary { ack, stop }) = boundary.take()
@@ -469,7 +469,7 @@ async fn drain_unit(
 		}
 		if let Some(sink) = &forward {
 			let chunk = &buf[..n];
-			let sunk = omp_continuum::drive(0, |off| async move {
+			let sunk = continuum_kernel::drive(0, |off| async move {
 				if off >= n {
 					return std::ops::ControlFlow::Break(true);
 				}
@@ -517,7 +517,7 @@ pub struct PiHost {
 	draws:                u64,
 	/// [`crate::bash::Host::user`], read once.
 	user:                 OnceCell<UserInfo>,
-	/// The omp-vfs filesystem behind `fs`, when there is one: what an
+	/// The continuum-vfs filesystem behind `fs`, when there is one: what an
 	/// external's URL arguments and working directory alias.
 	vfs:                  Option<crate::vfs::VfsFs>,
 	/// Mirrors the pipeline pipes of the command being run.
@@ -734,11 +734,11 @@ impl PiHost {
 			.unit_pumps
 			.values_mut()
 			.filter(|u| !u.flushes.is_empty());
-		omp_continuum::drive((units, false), |(mut units, flushed)| async move {
+		continuum_kernel::drive((units, false), |(mut units, flushed)| async move {
 			let Some(unit) = units.next() else {
 				return std::ops::ControlFlow::Break(flushed);
 			};
-			omp_continuum::drive(unit.flushes.drain(..), |mut flushes| async move {
+			continuum_kernel::drive(unit.flushes.drain(..), |mut flushes| async move {
 				let Some(done) = flushes.next() else {
 					return std::ops::ControlFlow::Break(());
 				};
@@ -768,7 +768,7 @@ impl PiHost {
 		});
 		// Each pump forwards just its snapshot of bytes already written, not
 		// until EOF. Later writes go only to its unit, not the next run.
-		omp_continuum::drive(pending.into_iter(), |mut pending| async move {
+		continuum_kernel::drive(pending.into_iter(), |mut pending| async move {
 			let Some(done) = pending.next() else {
 				return std::ops::ControlFlow::Break(());
 			};
@@ -793,7 +793,7 @@ impl PiHost {
 		self.vfs = vfs;
 	}
 
-	/// The omp-vfs filesystem slot set by [`PiHost::set_vfs`].
+	/// The continuum-vfs filesystem slot set by [`PiHost::set_vfs`].
 	pub const fn vfs(&self) -> Option<&crate::vfs::VfsFs> {
 		self.vfs.as_ref()
 	}
@@ -843,7 +843,7 @@ impl PiHost {
 	pub fn bind_run(
 		&mut self,
 		run: RunId,
-		filesystem: Option<omp_vfs::Fs>,
+		filesystem: Option<continuum_vfs::Fs>,
 		commands: Option<SessionCommands>,
 	) {
 		self.runs.insert(run, RunBinding { filesystem, commands });
@@ -975,16 +975,16 @@ impl crate::bash::Host for PiHost {
 		Err(io::ErrorKind::Unsupported.into())
 	}
 
-	/// Spawns through the process-group spawner. With a omp-vfs filesystem,
-	/// an external sees no URL it cannot open: a `scheme://` program,
-	/// argument (bare, or attached to an option: `--root=skill://x`,
+	/// Spawns through the process-group spawner. With a continuum-vfs
+	/// filesystem, an external sees no URL it cannot open: a `scheme://`
+	/// program, argument (bare, or attached to an option: `--root=skill://x`,
 	/// `-oskill://x`, `@skill://x`), environment value or working directory
 	/// the filesystem backs with a host file is handed over as that file,
 	/// and the child's `PWD` names the host directory. A working directory
 	/// backed by nothing, or one the filesystem refuses to change, refuses
 	/// the command, as does a program the provider cannot resolve; an
 	/// argument or environment value it cannot resolve stays as written, and
-	/// `omp` is handed every one as written ([`urls`]). Only a spawn that
+	/// `continuum` is handed every one as written ([`urls`]). Only a spawn that
 	/// names a URL asks the provider, and it
 	/// awaits the answer: the returned future owns a copy of the names and
 	/// the spawn's descriptors, and launches (routing, observer and all)
@@ -998,7 +998,7 @@ impl crate::bash::Host for PiHost {
 		// that the run left the process.
 		if let Some(vfs) = &self.vfs {
 			vfs.filesystem()
-				.note_access(omp_vfs::FileAccess::Execute, None);
+				.note_access(continuum_vfs::FileAccess::Execute, None);
 		}
 		let log = self
 			.vfs
@@ -1164,7 +1164,7 @@ impl crate::bash::Host for PiHost {
 				Err(message) => UnitAdmission::Refused { message },
 			},
 			Err(e) => UnitAdmission::Refused {
-				message: format!("omp: could not capture background job: {e}").into(),
+				message: format!("continuum: could not capture background job: {e}").into(),
 			},
 		}
 	}

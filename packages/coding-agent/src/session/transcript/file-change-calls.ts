@@ -7,8 +7,8 @@
  * last frame instead, which the session records (`JOB_RESULT_CUSTOM_TYPE`). Nothing reaches the model.
  */
 import * as path from "node:path";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { isRecord } from "@swcstudio/continuum-utils";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Tools whose results list the files they changed. */
 const REPORTERS: Readonly<Record<string, true>> = { bash: true, eval: true };

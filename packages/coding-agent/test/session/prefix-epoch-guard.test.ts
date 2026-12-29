@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { logger } from "@oh-my-pi/pi-utils";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { logger } from "@swcstudio/continuum-utils";
 import { PrefixEpochGuard } from "../../src/session/prefix-epoch-guard";
 import { cfgTextVerbosity } from "../../src/session/settings";
 import { useSessionHarness } from "../helpers/agent-session-9";
-import { compact, type CompactionPreparation } from "@oh-my-pi/pi-agent-core";
-import * as ai from "@oh-my-pi/pi-ai";
+import { compact, type CompactionPreparation } from "@swcstudio/continuum-agent-core";
+import * as ai from "@swcstudio/continuum-ai";
 
 describe("PrefixEpochGuard", () => {
 	const baseBody = {

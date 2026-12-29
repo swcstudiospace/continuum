@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import {
 	areModelCacheRowsAbsent,
 	getModelCacheWriteStats,
@@ -13,12 +13,12 @@ import {
 	retainModelCacheConnection,
 	staticCatalogSources,
 	writeModelCache,
-} from "@oh-my-pi/pi-catalog/model-cache";
-import { fingerprintStaticModels, resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
-import { getBundledModels, getBundledProviders } from "@oh-my-pi/pi-catalog/models";
-import { modelsDevCatalogFallback } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
-import type { FetchImpl, Model, ModelSpec } from "@oh-my-pi/pi-catalog/types";
-import { VERSION } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-catalog/model-cache";
+import { fingerprintStaticModels, resolveProviderModels } from "@swcstudio/continuum-catalog/model-manager";
+import { getBundledModels, getBundledProviders } from "@swcstudio/continuum-catalog/models";
+import { modelsDevCatalogFallback } from "@swcstudio/continuum-catalog/provider-models/openai-compat";
+import type { FetchImpl, Model, ModelSpec } from "@swcstudio/continuum-catalog/types";
+import { VERSION } from "@swcstudio/continuum-utils";
 import { removeWithRetries } from "../../utils/src/temp";
 import rules from "../src/compat/rules.json" with { type: "json" };
 

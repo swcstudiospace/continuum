@@ -7,12 +7,12 @@ import {
 	discoverGitLabDuoWorkflowNamespace,
 	discoverGitLabDuoWorkflowRuntimeNamespace,
 	fetchGitLabDuoWorkflowModels,
-} from "@oh-my-pi/pi-catalog/discovery/gitlab-duo-workflow";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
-import { isCatalogDescriptor } from "@oh-my-pi/pi-catalog/provider-models/descriptor-types";
-import { PROVIDER_DESCRIPTORS } from "@oh-my-pi/pi-catalog/provider-models/descriptors";
-import type { FetchImpl } from "@oh-my-pi/pi-catalog/types";
+} from "@swcstudio/continuum-catalog/discovery/gitlab-duo-workflow";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getSupportedEfforts } from "@swcstudio/continuum-catalog/model-thinking";
+import { isCatalogDescriptor } from "@swcstudio/continuum-catalog/provider-models/descriptor-types";
+import { PROVIDER_DESCRIPTORS } from "@swcstudio/continuum-catalog/provider-models/descriptors";
+import type { FetchImpl } from "@swcstudio/continuum-catalog/types";
 import { withTempDir } from "./helpers/ucatalog1";
 
 const apiKey = "redacted-test-token";

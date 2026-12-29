@@ -55,7 +55,7 @@ fn is_argv(name: &str) -> bool { matches!(name, "ARGV" | "main::ARGV") }
 
 fn read_expr(interp: &mut Interp<'_>, expr: &Expr, cx: Cx) -> PResult<Ret> {
 	let mut operand = expr;
-	omp_continuum::unfold(|| match &operand.kind {
+	continuum_kernel::unfold(|| match &operand.kind {
 		ExprKind::Group(inner) => { operand = inner;
 		None
 	}
@@ -89,7 +89,7 @@ fn read_handle(interp: &mut Interp<'_>, io: Option<Io>, name: Option<&str>, cx: 
 	let sep = interp.record_sep_for_read();
 	if cx != Cx::List { return Ok(one(record(interp, &io, &sep, cx)?.map_or(Value::Undef, Value::Str))); }
 	let mut records = Vec::new();
-	omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> { match record(interp, &io, &sep, cx)? {
+	continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> { match record(interp, &io, &sep, cx)? {
 		Some(s) => {
 		records.push(Value::Str(s));
 		Ok(std::ops::ControlFlow::Continue(()))
@@ -181,7 +181,7 @@ fn read_argv(interp: &mut Interp<'_>, safe: bool, cx: Cx) -> PResult<Ret> {
 	let mut first = sync_argv(interp, active)?;
 	let sep = interp.record_sep_for_read();
 	let mut records = Vec::new();
-	match omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+	match continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		let current = match first.take().or_else(|| interp.argv_state().current.clone()) {
 			Some(io) => io,
 			None => match next_file(interp, safe)? {
@@ -211,7 +211,7 @@ fn read_argv(interp: &mut Interp<'_>, safe: bool, cx: Cx) -> PResult<Ret> {
 fn advance_to_data(interp: &mut Interp<'_>, safe: bool) -> PResult<bool> {
 	let active = interp.argv_state().current.clone();
 	let mut first = sync_argv(interp, active)?;
-	return omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 		let current = match first.take().or_else(|| interp.argv_state().current.clone()) {
 			Some(io) => io,
 			None => match next_file(interp, safe)? { Some(io) => io, None => return Ok(std::ops::ControlFlow::Break(Ok(false))) },
@@ -238,7 +238,7 @@ fn next_file(interp: &mut Interp<'_>, safe: bool) -> PResult<Option<Io>> {
 		return open_stdin(interp);
 	}
 	interp.sys.argv_started = true;
-	omp_continuum::try_unfold(|| -> PResult<ControlFlow<Option<Io>>> {
+	continuum_kernel::try_unfold(|| -> PResult<ControlFlow<Option<Io>>> {
 		if interp.is_cancelled() { return Err(Flow::Cancelled); }
 		let arg = if let Some(object) = interp.tied_array(&argv) {
 			if interp.array_len(&argv)? == 0 { return Ok(ControlFlow::Break(None)); }

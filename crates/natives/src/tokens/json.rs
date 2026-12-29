@@ -106,7 +106,7 @@ impl Writer<'_, '_> {
 		if self.ancestors.len() >= MAX_DEPTH {
 			return Ok(Emit::Unsupported);
 		}
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			IntoIterator::into_iter(&self.ancestors),
 			|&ancestor| -> Result<std::ops::ControlFlow<_>> {
 				// `JSON.stringify` throws on a cycle; JS raises that error.
@@ -140,7 +140,7 @@ impl Writer<'_, '_> {
 	fn array(&mut self, array: sys::napi_value, len: u32) -> Result<Emit> {
 		self.out.push(u16::from(b'['));
 		if let std::ops::ControlFlow::Break(value) =
-			omp_continuum::try_each(0..len, |index| -> Result<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_each(0..len, |index| -> Result<std::ops::ControlFlow<_>> {
 				if index > 0 {
 					self.out.push(u16::from(b','));
 				}
@@ -164,7 +164,7 @@ impl Writer<'_, '_> {
 		self.out.push(u16::from(b'{'));
 		let mut first = true;
 		if let std::ops::ControlFlow::Break(value) =
-			omp_continuum::try_each(0..count, |index| -> Result<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_each(0..count, |index| -> Result<std::ops::ControlFlow<_>> {
 				let key = js.element(keys, index)?;
 				let item = js.get_value(object, key)?;
 				let kind = js.kind(item)?;
@@ -206,7 +206,7 @@ fn quote(units: &[u16], out: &mut Vec<u16>) {
 	// Start of the verbatim run not yet copied.
 	let mut run = 0;
 	let mut index = 0;
-	omp_continuum::unfold(|| match units.get(index) {
+	continuum_kernel::unfold(|| match units.get(index) {
 		Some(&unit) => {
 			// The letter of a short escape; `None` escapes as `\uXXXX`.
 			let short = match unit {

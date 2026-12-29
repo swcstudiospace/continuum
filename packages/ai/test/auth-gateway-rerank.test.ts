@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { parseRequest, RerankWireError } from "@oh-my-pi/pi-ai/providers/rerank-server";
-import { rerankOpenRouter } from "@oh-my-pi/pi-ai/rerank";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import type { Api, FetchImpl, Model, ModelSpec } from "@oh-my-pi/pi-catalog/types";
+import { parseRequest, RerankWireError } from "@swcstudio/continuum-ai/providers/rerank-server";
+import { rerankOpenRouter } from "@swcstudio/continuum-ai/rerank";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import type { Api, FetchImpl, Model, ModelSpec } from "@swcstudio/continuum-catalog/types";
 import { type Gateway, startGateway } from "./helpers/tai7";
 
 const rerankModel = (

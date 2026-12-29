@@ -5,14 +5,14 @@
  * rows is the last resort. `tabBar` is the strip itself, for kinds that draw
  * one in their chrome (settings pages).
  */
-import type { TspTabsProps } from "@oh-my-pi/pi-wire";
+import type { TspTabsProps } from "@swcstudio/continuum-wire";
 import type { UiNode } from "../../node";
 import type { Theme } from "../../theme/contract";
 import { truncate, visibleWidth } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK } from "../paint";
 import "../widgets/tabs";
 import { styledText } from "./layout";
-import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** One tab of a strip. */
 export interface TabStripItem {

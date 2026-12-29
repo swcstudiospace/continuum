@@ -1,11 +1,11 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The startup splash: the Continuum lockup over flowing currents, "Press ⏎ to begin".
  * The setup wizard opens on it; first launches show it alone before the
  * app. Natively it is the lockup and the hint; the terminal draws the
  * animated backdrop (`../styles/setup/splash.ts`).
  */
-import { type Accessor, effect, type JSXNode, type KeyEvent, untrack } from "@oh-my-pi/pi-tui";
+import { type Accessor, effect, type JSXNode, type KeyEvent, untrack } from "@swcstudio/continuum-tui";
 import "../styles/setup";
 import { MARK_BLOB } from "../welcome/logo";
 import type { SplashTerm } from "../styles/setup/splash";
@@ -31,7 +31,7 @@ export function SplashView(props: {
 	return (
 		<col
 			key={props.nodeKey}
-			role="omp.setup.splash"
+			role="continuum.setup.splash"
 			grow={1}
 			align="center"
 			actions={{ click: "skip" }}
@@ -42,25 +42,25 @@ export function SplashView(props: {
 			}}
 		>
 			<spacer key="top" grow={1} />
-			<row key="lockup" role="omp.welcome.lockup" align="center" gap="md">
-				<image key="logo" role="omp.welcome.logo" blob={MARK_BLOB} alt="continuum" w={128} />
-				<col key="mark" role="omp.welcome.mark">
+			<row key="lockup" role="continuum.welcome.lockup" align="center" gap="md">
+				<image key="logo" role="continuum.welcome.logo" blob={MARK_BLOB} alt="continuum" w={128} />
+				<col key="mark" role="continuum.welcome.mark">
 					<text
-						key="omp.welcome.wordmark"
-						role="omp.welcome.wordmark"
+						key="continuum.welcome.wordmark"
+						role="continuum.welcome.wordmark"
 						wrap="none"
 						spans={[{ s: "strong", t: "continuum" }]}
 					/>
 					<text
-						key="omp.welcome.version"
-						role="omp.welcome.version"
+						key="continuum.welcome.version"
+						role="continuum.welcome.version"
 						wrap="none"
 						spans={[{ s: "dim mono", t: `v${props.version}` }]}
 					/>
 				</col>
 			</row>
 			<spacer key="bottom" grow={1} />
-			<row key="hint" role="omp.setup.hint" align="center" gap="xs">
+			<row key="hint" role="continuum.setup.hint" align="center" gap="xs">
 				<text spans={[{ s: "muted", t: "Press" }]} />
 				<kbd keys={["enter"]} />
 				<text spans={[{ s: "muted", t: "to begin" }]} />

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "bun:test";
-import * as loopCondition from "@oh-my-pi/pi-coding-agent/modes/loop-condition";
-import type { LoopConditionVerdict } from "@oh-my-pi/pi-coding-agent/modes/loop-condition";
-import type { SubmittedUserInput } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { postmortem } from "@oh-my-pi/pi-utils";
+import * as loopCondition from "@swcstudio/continuum-coding-agent/modes/loop-condition";
+import type { LoopConditionVerdict } from "@swcstudio/continuum-coding-agent/modes/loop-condition";
+import type { SubmittedUserInput } from "@swcstudio/continuum-coding-agent/modes/types";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { postmortem } from "@swcstudio/continuum-utils";
 import { useModeHarness } from "./helpers/tcodingagen19";
 
 async function flushMicrotasks(): Promise<void> {

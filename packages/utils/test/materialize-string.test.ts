@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { jscDescribe } from "bun:jsc";
-import { materializeString } from "@oh-my-pi/pi-utils/materialize-string";
+import { materializeString } from "@swcstudio/continuum-utils/materialize-string";
 
 describe("materializeString", () => {
 	it("keeps ASCII and Latin-1 text 8-bit instead of doubling it to UTF-16", () => {

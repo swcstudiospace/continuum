@@ -12,14 +12,14 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-storage";
-import { isSqliteCorruptionError, logger } from "@oh-my-pi/pi-utils";
+import { SqliteAuthCredentialStore } from "@swcstudio/continuum-ai/auth-storage";
+import { isSqliteCorruptionError, logger } from "@swcstudio/continuum-utils";
 
 let dir: string;
 let dbPath: string;
 
 beforeEach(() => {
-	dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-auth-salvage-"));
+	dir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-auth-salvage-"));
 	dbPath = path.join(dir, "agent.db");
 });
 

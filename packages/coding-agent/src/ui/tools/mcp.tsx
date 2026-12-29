@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * MCP tools: the server/tool label as the title, a one-line args summary as
  * the target; the result's JSON as a tree, other output as raw text, the
@@ -12,7 +12,7 @@
 import { argsSummaryChars, visibleArgKeys } from "./args";
 import type { ToolHead, ToolPresenter, ToolView } from "./contract";
 import { resultText } from "./default";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Character budget of the head's args summary. */
 const SUMMARY_CHARS = 160;
@@ -131,7 +131,7 @@ export function mcpPresenter(
 					...base,
 					tone: "error",
 					body: [
-						<text role="omp.tool.error" spans={[{ s: "error", t: message }]} wrap="word" />,
+						<text role="continuum.tool.error" spans={[{ s: "error", t: message }]} wrap="word" />,
 						record ? <ArgsSection args={record} /> : undefined,
 					],
 					term: {

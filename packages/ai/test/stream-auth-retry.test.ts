@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import type { ApiKeyResolution, ApiKeyResolveContext } from "@oh-my-pi/pi-ai";
-import { registerCustomApi, resolveApiKeyOnce, seedApiKeyResolver, unregisterCustomApis } from "@oh-my-pi/pi-ai";
-import { isModelScopedLimit, OAuthError, ProviderHttpError } from "@oh-my-pi/pi-ai/error";
-import { classify } from "@oh-my-pi/pi-ai/error/flags";
-import { streamSimple } from "@oh-my-pi/pi-ai/stream";
+import type { ApiKeyResolution, ApiKeyResolveContext } from "@swcstudio/continuum-ai";
+import {
+	registerCustomApi,
+	resolveApiKeyOnce,
+	seedApiKeyResolver,
+	unregisterCustomApis,
+} from "@swcstudio/continuum-ai";
+import { isModelScopedLimit, OAuthError, ProviderHttpError } from "@swcstudio/continuum-ai/error";
+import { classify } from "@swcstudio/continuum-ai/error/flags";
+import { streamSimple } from "@swcstudio/continuum-ai/stream";
 import type {
 	Api,
 	AssistantMessage,
@@ -11,9 +16,9 @@ import type {
 	Context,
 	Model,
 	SimpleStreamOptions,
-} from "@oh-my-pi/pi-ai/types";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { classifyModel } from "@oh-my-pi/pi-catalog/compat/taxonomy";
+} from "@swcstudio/continuum-ai/types";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { classifyModel } from "@swcstudio/continuum-catalog/compat/taxonomy";
 import { assistantMessage } from "./helpers/uai2";
 
 const SOURCE_ID = "stream-auth-retry-test";

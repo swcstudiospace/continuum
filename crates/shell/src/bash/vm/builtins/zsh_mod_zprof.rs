@@ -151,7 +151,7 @@ impl Prof {
 
 	/// Forget the calls whose frames are gone (`depth` frames remain).
 	fn drop_stale(&mut self, depth: usize) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.stack.last().is_none_or(|e| e.depth <= depth) {
 				return Some(());
 			}

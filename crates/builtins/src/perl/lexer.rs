@@ -292,8 +292,8 @@ impl<'a> Lexer<'a> {
 	/// Skip ASCII whitespace and, if requested, comments before a quote delimiter.
 	pub fn quote_gap(&mut self, comments: bool) {
 		let mut spaced = false;
-		omp_continuum::unfold(|| {
-			omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(self.source.get(self.pos).is_some_and(u8::is_ascii_whitespace)) {
 					return Some(());
 				}
@@ -311,7 +311,7 @@ impl<'a> Lexer<'a> {
 	}
 
 	fn skip_trivia(&mut self) {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let at_line_start = self.pos == 0 || self.pos == 3 && self.source.starts_with(b"\xef\xbb\xbf")
 				|| self.source.get(self.pos.wrapping_sub(1)) == Some(&b'\n');
 			match self.source.get(self.pos).copied() {
@@ -327,7 +327,7 @@ impl<'a> Lexer<'a> {
 				}
 				Some(b'=') if at_line_start && self.source.get(self.pos + 1).is_some_and(u8::is_ascii_alphabetic) => {
 					let mut end = self.pos;
-					omp_continuum::unfold(|| {
+					continuum_kernel::unfold(|| {
 						if !(end < self.source.len()) {
 							return Some(());
 						}
@@ -369,7 +369,7 @@ impl<'a> Lexer<'a> {
 		let mut normalized = None;
 		let mut depth = 1usize;
 		// The width of the closing delimiter at `pos`, unless the source ends first.
-		let closing = omp_continuum::unfold(|| {
+		let closing = continuum_kernel::unfold(|| {
 			let Some((cp, len)) = unit(src, pos, self.utf8) else { return Some(None) };
 			// A pending body can be between two lines of this quote, but none
 			// of its delimiters belong to the surrounding quote.
@@ -428,7 +428,7 @@ impl<'a> Lexer<'a> {
 		let indented = src.get(self.pos) == Some(&b'~');
 		if indented { self.advance(self.pos + 1); }
 		let before_space = self.pos;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(matches!(src.get(self.pos), Some(b' ' | b'\t'))) {
 				return Some(());
 			} self.advance(self.pos + 1);
@@ -450,7 +450,7 @@ impl<'a> Lexer<'a> {
 					return Err(LexError { location: opening, message: "Use of bare << to mean <<\"\" is forbidden".into() });
 				}
 				let start = self.pos;
-				omp_continuum::unfold(|| match ident_unit(src, self.pos, self.utf8, true) {
+				continuum_kernel::unfold(|| match ident_unit(src, self.pos, self.utf8, true) {
 					Some(len) => { self.advance(self.pos + len);
 					None
 				}
@@ -476,7 +476,7 @@ impl<'a> Lexer<'a> {
 		let mut line = start;
 		let mut body_lines = 0u32;
 		// Finds the delimiter line: where it ends and how far it is indented.
-		let terminator = omp_continuum::unfold(|| {
+		let terminator = continuum_kernel::unfold(|| {
 			if !(line < src.len() || line == src.len() && marker.is_empty() && line > start && src[line - 1] == b'\n') {
 				return Some(None);
 			}
@@ -529,7 +529,7 @@ impl<'a> Lexer<'a> {
 		// perlform: an argument line opening with `{` extends to the matching `}`, so lines
 		// inside it (even a nested format's `.`) do not end this format.
 		let mut arguments_next = false;
-		if let std::ops::ControlFlow::Break(()) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(()) = continuum_kernel::unfold(|| {
 			if !(line < src.len()) {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -562,7 +562,7 @@ impl<'a> Lexer<'a> {
 fn matching_brace(src: &[u8], open: usize) -> Option<usize> {
 	let mut depth = 0usize;
 	let mut at = open;
-	if let std::ops::ControlFlow::Break(()) = omp_continuum::unfold(|| match src.get(at) {
+	if let std::ops::ControlFlow::Break(()) = continuum_kernel::unfold(|| match src.get(at) {
 		Some(&b) => {
 		match b {
 			b'\\' => at += 1,
@@ -590,7 +590,7 @@ fn missing_heredoc(location: Location, marker: &[u8]) -> LexError {
 /// End of a qualified identifier, including initial and final package separators.
 pub(super) fn name_end(src: &[u8], mut at: usize, utf8: bool) -> Option<usize> {
 	let start = at;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(src.get(at..).is_some_and(|s| s.starts_with(b"::"))) {
 			return Some(());
 		}
@@ -599,18 +599,18 @@ pub(super) fn name_end(src: &[u8], mut at: usize, utf8: bool) -> Option<usize> {
 	});
 	// toke.c parse_ident: a segment after `::` may begin with a digit (`No::1Such`).
 	let mut after_separator = false;
-	omp_continuum::unfold(|| match ident_unit(src, at, utf8, false)
+	continuum_kernel::unfold(|| match ident_unit(src, at, utf8, false)
 		.or_else(|| (after_separator && src.get(at).is_some_and(u8::is_ascii_digit)).then_some(1)) {
 		Some(len) => {
 		at += len;
-		omp_continuum::unfold(|| match ident_unit(src, at, utf8, true) {
+		continuum_kernel::unfold(|| match ident_unit(src, at, utf8, true) {
 			Some(len) => { at += len;
 			None
 		}
 			_ => Some(()),
 		});
 		if src.get(at..).is_some_and(|s| s.starts_with(b"::")) {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(src.get(at..).is_some_and(|s| s.starts_with(b"::"))) {
 					return Some(());
 				} at += 2;
@@ -676,7 +676,7 @@ fn extended_unit(src: &[u8], at: usize) -> Option<(u32, usize)> {
 
 /// Find the first byte of a name after a sigil, ignoring whitespace and embedded NUL.
 pub(super) fn sigil_name_start(src: &[u8], mut at: usize) -> usize {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(src.get(at).is_some_and(|&b| b == 0 || b.is_ascii_whitespace())) {
 			return Some(());
 		} at += 1;
@@ -780,7 +780,7 @@ fn regex_meta(cp: u32) -> bool {
 fn version_end(src: &[u8], start: usize, utf8: bool) -> Option<usize> {
 	let mut at = start + 1;
 	if !src.get(at).is_some_and(u8::is_ascii_digit) { return None; }
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(src.get(at).is_some_and(|b| b.is_ascii_digit() || *b == b'_')) {
 			return Some(());
 		} at += 1;
@@ -788,12 +788,12 @@ fn version_end(src: &[u8], start: usize, utf8: bool) -> Option<usize> {
 	});
 	// `v10::foo` is a package name, not a version string.
 	if ident_unit(src, at, utf8, true).is_some() || src[at..].starts_with(b"::") { return None; }
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(src.get(at) == Some(&b'.') && src.get(at + 1).is_some_and(u8::is_ascii_digit)) {
 			return Some(());
 		}
 		at += 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(src.get(at).is_some_and(|b| b.is_ascii_digit() || *b == b'_')) {
 				return Some(());
 			} at += 1;
@@ -814,7 +814,7 @@ fn number_end(src: &[u8], start: usize) -> usize {
 	};
 	let digits = |b: &u8| *b == b'_' || if base == 16 { b.is_ascii_hexdigit() } else { b.is_ascii_digit() };
 	let mut at = digits_start;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(src.get(at).is_some_and(digits)) {
 			return Some(());
 		} at += 1;
@@ -822,14 +822,14 @@ fn number_end(src: &[u8], start: usize) -> usize {
 	});
 	let integer_end = at;
 	let mut dots = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(src.get(at) == Some(&b'.') && src.get(at + 1) != Some(&b'.')
 		&& (dots == 0 || base == 10 && src.get(at + 1).is_some_and(digits))) {
 			return Some(());
 		}
 		dots += 1;
 		at += 1;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(src.get(at).is_some_and(digits)) {
 				return Some(());
 			} at += 1;
@@ -845,7 +845,7 @@ fn number_end(src: &[u8], start: usize) -> usize {
 		if matches!(src.get(end), Some(b'+' | b'-')) { end += 1; }
 		if src.get(end).is_some_and(u8::is_ascii_digit) {
 			at = end + 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(src.get(at).is_some_and(|b| b.is_ascii_digit() || *b == b'_')) {
 					return Some(());
 				} at += 1;

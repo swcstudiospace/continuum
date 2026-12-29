@@ -608,7 +608,7 @@ impl X11Capture {
 		// both, so it is read instead. Decided before the window's own read, so
 		// that fallback reads no pixels twice.
 		let mut popups = Vec::new();
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			above.popups.iter().filter(|popup| popup.level >= level),
 			|popup| -> CoreResult<std::ops::ControlFlow<_>> {
 				match self.request_popup((x, y), popup)? {
@@ -707,7 +707,7 @@ impl X11Capture {
 			.map_err(request_failed)?
 			.reply()
 			.map_err(|error| window_reply_failed(id, error))?;
-		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			if tree.parent == x11rb::NONE {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -873,7 +873,7 @@ impl X11Capture {
 		let mut window = popup;
 		// Longer than any menu chain: a loop.
 		if let std::ops::ControlFlow::Break(value) =
-			omp_continuum::try_each(0..8, |_| -> CoreResult<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_each(0..8, |_| -> CoreResult<std::ops::ControlFlow<_>> {
 				let next = self
 					.property(window, AtomEnum::WM_TRANSIENT_FOR.into(), AtomEnum::WINDOW, 1)
 					.and_then(|reply| reply.value32()?.next())
@@ -1504,7 +1504,7 @@ impl Drop for ServerGrab<'_> {
 #[cfg(test)]
 mod tests {
 	//! The Xvfb tests start their own server and play its window manager:
-	//! `cargo test -p omp-natives desktop::linux::x11::capture --
+	//! `cargo test -p continuum-natives desktop::linux::x11::capture --
 	//! --include-ignored`
 
 	use std::{

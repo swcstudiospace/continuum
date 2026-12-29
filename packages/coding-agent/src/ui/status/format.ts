@@ -4,14 +4,14 @@
  */
 import * as os from "node:os";
 import * as path from "node:path";
-import type { SymbolSet } from "@oh-my-pi/pi-tui/theme/contract";
-import { formatNumber, normalizePremiumRequests } from "@oh-my-pi/pi-utils";
-import type { TspTone } from "@oh-my-pi/pi-wire";
+import type { SymbolSet } from "@swcstudio/continuum-tui/theme/contract";
+import { formatNumber, normalizePremiumRequests } from "@swcstudio/continuum-utils";
+import type { TspTone } from "@swcstudio/continuum-wire";
 import { shortenPath } from "../../utils/render-utils";
 import { type AiuTotals, formatAiuCredits } from "../../session/aiu-billing";
 import type { SessionSpend } from "../../session/session-entries";
 import type { StatusContext } from "./facts";
-import { type Returned, BREAK, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** How full the context window reads. */
 export type ContextLevel = "normal" | "warning" | "purple" | "error";

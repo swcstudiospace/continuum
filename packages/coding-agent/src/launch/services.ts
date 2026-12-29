@@ -1,10 +1,10 @@
-/** Session-owned named services: `proc` units of the omp daemon in the session's project scope. */
+/** Session-owned named services: `proc` units of the continuum daemon in the session's project scope. */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { TERMINAL_STATES } from "../cli/ps-model";
-import { formatDuration } from "@oh-my-pi/pi-utils";
+import { formatDuration } from "@swcstudio/continuum-utils";
 import { ToolError } from "../tools/tool-errors";
-import { logger, untilAborted } from "@oh-my-pi/pi-utils";
+import { logger, untilAborted } from "@swcstudio/continuum-utils";
 import { compileNotifyPattern } from "../async/notify";
 import { canonicalProjectDir, DaemonTimeoutError, daemonClient } from "../daemon/client";
 import { daemonDir, unitLogDir } from "../daemon/paths";
@@ -27,7 +27,7 @@ import type { ToolSession } from "../tools";
 import { isSharedBrowserUnit } from "../tools/browser/shared-daemon";
 import { resolveToCwd } from "../tools/path-utils";
 import { cfgLaunchEnabled, cfgLaunchOwnerNotifications, cfgLaunchPersist } from "../tools/settings";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Unit kind of every named service. */
 const SERVICE_KIND = "proc";
@@ -94,7 +94,7 @@ async function sessionScope(session: ToolSession): Promise<UnitScope> {
 	return projectScope(await canonicalProjectDir(session.cwd));
 }
 
-/** Directory of the daemon-side files omp keeps for one named service in one project. */
+/** Directory of the daemon-side files continuum keeps for one named service in one project. */
 function serviceFilesDir(scope: UnitScope, name: string): string {
 	const scopeHash = Bun.hash
 		.wyhash(scope.kind === "project" ? scope.dir : scope.kind)
@@ -453,7 +453,7 @@ export async function startService(
 	if (params.notify) compileNotifyPattern(params.notify);
 	const scope = await sessionScope(session);
 	const shell = session.settings.getShellConfig();
-	// The service is a shell process: the bash tool's shell, with omp's utilities and the mounts
+	// The service is a shell process: the bash tool's shell, with continuum's utilities and the mounts
 	// its script makes. A URL directory is entered by that shell; the process starts on the host.
 	const urlCwd = params.cwd !== undefined && isUrlPath(params.cwd) ? params.cwd : undefined;
 	const source = params.seed ? await writeServiceSeed(scope, params.name, params.seed) : undefined;

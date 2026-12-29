@@ -7,7 +7,7 @@
  */
 
 /** A parsed `major.minor.patch` revision. */
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export type Revision = readonly [number, number, number];
 

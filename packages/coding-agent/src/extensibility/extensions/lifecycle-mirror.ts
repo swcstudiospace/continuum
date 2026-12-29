@@ -23,8 +23,8 @@
  * `willContinue` (and `awaitingAsyncWork` when only outside work resumes the
  * run), the session's `agent_end` (the run's end) to a plain `agent_end`.
  */
-import { logger } from "@oh-my-pi/pi-utils";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import { logger } from "@swcstudio/continuum-utils";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
 import type { AgentSessionEvent } from "../../session/agent-session";
 import type { ExtensionRunner } from "./runner";
 import type {
@@ -47,7 +47,7 @@ import type {
 	TurnStartEvent,
 } from "./types";
 import type { GoalUpdatedEvent } from "../shared-events";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Clone one top-level notification field without ever returning an object

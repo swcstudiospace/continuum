@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
-import { loadExtensions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { loadExtensions } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { TempDir } from "@swcstudio/continuum-utils";
 
-const KEY = "__ompExtensionLoaderConcurrency";
+const KEY = "__continuumExtensionLoaderConcurrency";
 const globals = globalThis as {
 	[KEY]?: { events: string[]; release?: Promise<void>; fastEvaluated?: () => void };
 };
@@ -13,7 +13,7 @@ describe("extension loader concurrency (#7615)", () => {
 	let events: string[];
 
 	beforeEach(() => {
-		project = TempDir.createSync("omp-ext-concurrency-");
+		project = TempDir.createSync("continuum-ext-concurrency-");
 		events = [];
 		globals[KEY] = { events };
 	});

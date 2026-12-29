@@ -6,8 +6,8 @@
 //! `clone` with status 0, the parent gets `$!`. The engine's subshells are
 //! vprocs inside one process; a copy that keeps running the same script on
 //! another terminal, outliving this shell, would be another process, and
-//! inside `omp zsh` (Bun) the process cannot fork. So the module loads (its
-//! feature table is zsh's) and `clone` checks its terminal as zsh does,
+//! inside `continuum zsh` (Bun) the process cannot fork. So the module loads
+//! (its feature table is zsh's) and `clone` checks its terminal as zsh does,
 //! then fails loudly.
 //!
 //! Ported from zsh 5.9 `Src/Modules/clone.c` (MIT-style licence, Copyright

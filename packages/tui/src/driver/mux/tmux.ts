@@ -6,9 +6,9 @@
  * records the attached client's terminal-type reply (`#{client_termtype}`)
  * and `TERM` (`#{client_termname}`), so asking it recovers the emulator.
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import type { Env, MultiplexerId } from "./detect";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Runs `tmux <args>` and returns stdout, or null on failure/timeout. */
 export type TmuxRunner = (args: readonly string[], env: Env, timeoutMs: number) => string | null;

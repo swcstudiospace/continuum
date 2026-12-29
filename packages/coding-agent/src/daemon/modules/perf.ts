@@ -1,5 +1,5 @@
 /**
- * `perf` daemon module: drains the sampling WALs omp processes write under `dev.perfSampling`
+ * `perf` daemon module: drains the sampling WALs continuum processes write under `dev.perfSampling`
  * (`perf/sampler.ts`) into their directory's `perf.db` (`perf/aggregate.ts`).
  *
  * Call-only. {@link PERF_PING_METHOD} names a WAL directory and, unless an aggregation is already
@@ -9,13 +9,13 @@
  *
  * The client half ({@link pingPerfDaemon}) lives here too so both ends of the contract stay in one file.
  */
-import { type } from "@oh-my-pi/omptype";
-import { getPerfDir, logger } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import { getPerfDir, logger } from "@swcstudio/continuum-utils";
 import { aggregatePerfDir } from "../../perf/aggregate";
 import { daemonClient } from "../client";
 import type { DaemonModule } from "../module";
 import { DAEMON_DIR_ENV } from "../protocol";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Module kind and `caps` key. */
 export const PERF_KIND = "perf";
@@ -53,7 +53,7 @@ function aggregate(): void {
 	});
 }
 
-/** Drains sampling WALs into `perf.db` for every omp process on the machine. */
+/** Drains sampling WALs into `perf.db` for every continuum process on the machine. */
 export const perfModule: DaemonModule = {
 	kind: PERF_KIND,
 	version: PERF_VERSION,

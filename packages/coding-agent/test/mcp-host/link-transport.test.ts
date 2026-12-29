@@ -1,18 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import type { MCPProgress } from "@oh-my-pi/pi-coding-agent/tools/mcp-progress";
-import { MCPTransportError } from "@oh-my-pi/pi-coding-agent/mcp/errors";
+import type { MCPProgress } from "@swcstudio/continuum-coding-agent/tools/mcp-progress";
+import { MCPTransportError } from "@swcstudio/continuum-coding-agent/mcp/errors";
 import {
 	encodeHostError,
 	MCP_ROOTS_METHOD,
 	MCP_STATUS_METHOD,
 	type McpUpstreamStatus,
-} from "@oh-my-pi/pi-coding-agent/mcp/host/contract";
-import { HostLink, type HostLinkOptions } from "@oh-my-pi/pi-coding-agent/mcp/link";
-import { MCP_CLIENT_INFO, MCP_PROTOCOL_VERSION, MCPMeta } from "@oh-my-pi/pi-coding-agent/mcp/protocol";
+} from "@swcstudio/continuum-coding-agent/mcp/host/contract";
+import { HostLink, type HostLinkOptions } from "@swcstudio/continuum-coding-agent/mcp/link";
+import { MCP_CLIENT_INFO, MCP_PROTOCOL_VERSION, MCPMeta } from "@swcstudio/continuum-coding-agent/mcp/protocol";
 import { rejectionOf } from "../helpers/rejection";
 import { FakeHost, metaOf, paramsOf, REMOTE_SPEC, settled, unauthorized } from "./link-fake-host";
 
-const TIMEOUT_ENV = "OMP_MCP_TIMEOUT_MS";
+const TIMEOUT_ENV = "CONTINUUM_MCP_TIMEOUT_MS";
 const ROOTS = [{ uri: "file:///work/project", name: "project" }];
 
 describe("HostLink", () => {
@@ -73,7 +73,7 @@ describe("HostLink", () => {
 	it("sends the revision, capabilities and identity on every request and keeps caller metadata", async () => {
 		const link = await connected();
 
-		const pending = link.request("tools/list", { cursor: "c1", _meta: { "omp/cache": "stale-ok" } });
+		const pending = link.request("tools/list", { cursor: "c1", _meta: { "continuum/cache": "stale-ok" } });
 		const request = await host.tunnel.next("tools/list");
 		host.tunnel.push({ id: request.id, result: { tools: [] } });
 
@@ -81,7 +81,7 @@ describe("HostLink", () => {
 		expect(request.jsonrpc).toBe("2.0");
 		expect(paramsOf(request).cursor).toBe("c1");
 		expect(metaOf(request)).toEqual({
-			"omp/cache": "stale-ok",
+			"continuum/cache": "stale-ok",
 			[MCPMeta.protocolVersion]: MCP_PROTOCOL_VERSION,
 			[MCPMeta.clientCapabilities]: { roots: {} },
 			[MCPMeta.clientInfo]: MCP_CLIENT_INFO,
@@ -301,7 +301,7 @@ describe("HostLink", () => {
 		await link.restart();
 		link.setRoots();
 
-		expect((await host.tunnel.next("omp/restart")).id).toBeUndefined();
+		expect((await host.tunnel.next("continuum/restart")).id).toBeUndefined();
 		expect(paramsOf(await host.tunnel.next(MCP_ROOTS_METHOD))).toEqual({ roots: ROOTS });
 	});
 

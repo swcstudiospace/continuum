@@ -1,6 +1,6 @@
-import type { AgentMessage, Tokenizer } from "@oh-my-pi/pi-agent-core";
-import type { AnthropicServerToolContent, AssistantMessage, UserContentBlock } from "@oh-my-pi/pi-ai";
-import { isSurvivingAssistant } from "@oh-my-pi/pi-ai/providers/transform-messages";
+import type { AgentMessage, Tokenizer } from "@swcstudio/continuum-agent-core";
+import type { AnthropicServerToolContent, AssistantMessage, UserContentBlock } from "@swcstudio/continuum-ai";
+import { isSurvivingAssistant } from "@swcstudio/continuum-ai/providers/transform-messages";
 import {
 	CONTEXT_CATEGORIES,
 	type ContextCategoryId,
@@ -16,11 +16,11 @@ import {
 	type SystemPromptSource,
 	toolSchemaFragments,
 } from "./context-usage";
-import { stringifyJson } from "@oh-my-pi/pi-utils";
+import { stringifyJson } from "@swcstudio/continuum-utils";
 import type { AgentSession } from "./agent-session";
 import { computeSessionContextBreakdown } from "./context-usage-runtime";
 import { type ContextViewMessage, convertMessagesForContextView } from "./messages";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const ENCRYPTED_THINKING = "[Encrypted thinking]";
 

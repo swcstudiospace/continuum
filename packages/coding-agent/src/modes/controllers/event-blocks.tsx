@@ -1,6 +1,6 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /** Transcript blocks the event controller mounts for session events (recap, usage row). */
-import { type JSXNode, read } from "@oh-my-pi/pi-tui";
+import { type JSXNode, read } from "@swcstudio/continuum-tui";
 import type { TranscriptBlock } from "../../ui/shell";
 import type { ReplayTarget } from "../utils/ui-helpers";
 import { UsageRow, type UsageRowProps } from "../../ui/overlays/panels/usage-row";

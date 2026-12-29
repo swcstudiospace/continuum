@@ -54,7 +54,7 @@ pub(crate) fn park_on<F: Future>(fut: F) -> F::Output {
 	let mut fut = pin!(fut);
 	let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
 	let mut cx = Context::from_waker(&waker);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if let Poll::Ready(output) = fut.as_mut().poll(&mut cx) {
 			return Some(output);
 		}
@@ -175,7 +175,7 @@ impl CloseTracker {
 	}
 
 	pub(crate) async fn drain(&self) -> io::Result<()> {
-		omp_continuum::drive((), |()| async move {
+		continuum_kernel::drive((), |()| async move {
 			let notified = self.idle.notified();
 			let mut notified = pin!(notified);
 			notified.as_mut().enable();

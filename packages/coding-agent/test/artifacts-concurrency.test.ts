@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
-import { ArtifactManager } from "@oh-my-pi/pi-coding-agent/session/artifacts";
-import { spillFileName, TempDir } from "@oh-my-pi/pi-utils";
+import { ArtifactManager } from "@swcstudio/continuum-coding-agent/session/artifacts";
+import { spillFileName, TempDir } from "@swcstudio/continuum-utils";
 
 async function read(manager: ArtifactManager, id: string): Promise<string> {
 	const file = await manager.getPath(id);
@@ -9,7 +9,7 @@ async function read(manager: ArtifactManager, id: string): Promise<string> {
 }
 
 it.each([[false], [true]])("first-use races keep spill IDs and content distinct (preseeded: %s)", async seeded => {
-	using dir = TempDir.createSync("omp-artifacts-");
+	using dir = TempDir.createSync("continuum-artifacts-");
 	const root = dir.join("local");
 	const old = seeded ? await new ArtifactManager(root, null).save("old") : undefined;
 	const manager = new ArtifactManager(root, null);
@@ -21,7 +21,7 @@ it.each([[false], [true]])("first-use races keep spill IDs and content distinct 
 });
 
 it("does not clobber a model-written spill name created after scanning", async () => {
-	using dir = TempDir.createSync("omp-artifacts-");
+	using dir = TempDir.createSync("continuum-artifacts-");
 	const manager = new ArtifactManager(dir.path(), null);
 	const first = await manager.save("first");
 	const occupied = String(Number(first) + 1);

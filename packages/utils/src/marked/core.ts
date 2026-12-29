@@ -17,7 +17,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Token shapes emitted by the Markdown lexer. */
 export namespace Tokens {

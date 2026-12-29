@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import type { AssistantMessage, Context, Model } from "@oh-my-pi/pi-ai/types";
-import { createOpenAIResponsesHistoryPayload } from "@oh-my-pi/pi-ai/utils";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { seedModels } from "@oh-my-pi/pi-catalog/compat/providers";
+import { streamOpenAIResponses } from "@swcstudio/continuum-ai/providers/openai-responses";
+import type { AssistantMessage, Context, Model } from "@swcstudio/continuum-ai/types";
+import { createOpenAIResponsesHistoryPayload } from "@swcstudio/continuum-ai/utils";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { seedModels } from "@swcstudio/continuum-catalog/compat/providers";
 import { type ResponsesWireEvent, sse, textEvents } from "./fixtures/openai-responses-server";
 import { assistantMessage, scriptedFetch, toolResult, type WireItem } from "./helpers/tai4";
 

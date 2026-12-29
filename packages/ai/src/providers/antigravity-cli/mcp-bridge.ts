@@ -3,9 +3,9 @@
  * Tools are listed once per process as mcp_ide-tools_<name>. MCP progress does
  * not extend agy's 180s timeout; the host cancels and drains parked turns first.
  */
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord } from "@swcstudio/continuum-utils";
 import type { Socket, TCPSocketListener } from "bun";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** One fixed tool advertised over MCP tools/list. */
 export interface McpToolDefinition {

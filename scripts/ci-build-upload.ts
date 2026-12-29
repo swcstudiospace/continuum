@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 //
-// Publish an omp release's binaries and shared HTML viewer to build.stencil.so,
+// Publish an continuum release's binaries and shared HTML viewer to build.stencil.so,
 // which serves them, with binary patches between releases, to update
 // clients. Canary releases (`v<semver>-canary.<n>`) are uploaded with channel
 // `canary`, everything else with channel `stable`.
@@ -56,7 +56,7 @@ import {
 	forInKeys,
 	returning,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const PRODUCT = "omp";
 const AUDIENCE = "build.stencil.so";

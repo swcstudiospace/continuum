@@ -106,7 +106,7 @@ fn translate(src: &[u8]) -> Result<String, String> {
 	let mut out = String::with_capacity(src.len() + 8);
 	let mut prev = Prev::Nothing;
 	let mut i = 0;
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, String> {
 		if !(i < src.len()) {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}
@@ -215,7 +215,7 @@ fn interval_len(src: &[u8]) -> Option<usize> {
 	let mut i = 1;
 	let digits = |i: &mut usize| {
 		let start = *i;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(*i < src.len() && src[*i].is_ascii_digit()) {
 				return Some(());
 			}
@@ -289,7 +289,7 @@ fn push_escape(out: &mut String, src: &[u8], in_bracket: bool) -> usize {
 		b'0'..=b'7' => {
 			let mut value = u32::from(c - b'0');
 			let mut len = 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(len < 3 && len < src.len() && (b'0'..=b'7').contains(&src[len])) {
 					return Some(());
 				}
@@ -303,7 +303,7 @@ fn push_escape(out: &mut String, src: &[u8], in_bracket: bool) -> usize {
 		b'x' => {
 			let mut value = 0u8;
 			let mut len = 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(len < 3 && len < src.len() && src[len].is_ascii_hexdigit()) {
 					return Some(());
 				}
@@ -336,7 +336,7 @@ fn push_escape(out: &mut String, src: &[u8], in_bracket: bool) -> usize {
 /// Whether the regex text `src` ends inside a bracket expression.
 pub fn ends_in_bracket(src: &[u8]) -> bool {
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match src.get(i) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match src.get(i) {
 		Some(&c) => {
 		i += match c {
 			b'\\' => 2,
@@ -366,7 +366,7 @@ fn push_bracket(out: &mut String, src: &[u8]) -> Result<usize, String> {
 	}
 	let mut first = true;
 	let mut last_dash = false;
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		let Some(&c) = src.get(i) else {
 			return Some(Err(format!("invalid regex {:?}: unterminated [", String::from_utf8_lossy(src))));
 		};

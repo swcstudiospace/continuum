@@ -1,4 +1,4 @@
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const SENSITIVE_QUERY_PARAM = /key|token|secret|auth/i;
 

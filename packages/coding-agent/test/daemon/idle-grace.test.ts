@@ -1,12 +1,12 @@
 /**
- * `OMP_DAEMON_IDLE_GRACE_MS` is the daemon's idle-exit wait after its last client
+ * `CONTINUUM_DAEMON_IDLE_GRACE_MS` is the daemon's idle-exit wait after its last client
  * disconnects: `-1` keeps the daemon running indefinitely, `0` / other negative /
  * non-numeric values fall back to the 3 s default, and a long grace (including one
  * past `setTimeout`'s 32-bit limit) does not collapse into a near-instant exit.
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { FileLock } from "@oh-my-pi/pi-natives";
+import { FileLock } from "@swcstudio/continuum-natives";
 import { DAEMON_IDLE_EXIT_GRACE_ENV, graceMsFromEnv } from "../../src/daemon/protocol";
 import { type DaemonConn, TestDaemon, until } from "../fixtures/daemon-proc-harness";
 
@@ -28,7 +28,7 @@ async function startDaemon(env: Record<string, string>): Promise<{ daemon: TestD
 }
 
 describe("daemon idle grace from env", () => {
-	it("parses OMP_DAEMON_IDLE_GRACE_MS as a JavaScript number, honoring -1 as infinite and falling back on 0, other negatives, blank, non-finite, or non-numeric values", () => {
+	it("parses CONTINUUM_DAEMON_IDLE_GRACE_MS as a JavaScript number, honoring -1 as infinite and falling back on 0, other negatives, blank, non-finite, or non-numeric values", () => {
 		const saved = process.env[DAEMON_IDLE_EXIT_GRACE_ENV];
 		try {
 			for (const [value, expected] of [
@@ -66,7 +66,7 @@ describe("daemon idle grace from env", () => {
 		}
 	});
 
-	it("stays alive past the 3 s default when OMP_DAEMON_IDLE_GRACE_MS is -1", async () => {
+	it("stays alive past the 3 s default when CONTINUUM_DAEMON_IDLE_GRACE_MS is -1", async () => {
 		const { conn, daemon: d } = await startDaemon({ [DAEMON_IDLE_EXIT_GRACE_ENV]: "-1" });
 		await conn.close();
 		await Bun.sleep(4_000);

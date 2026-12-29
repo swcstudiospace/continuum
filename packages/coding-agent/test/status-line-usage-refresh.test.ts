@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { cfgUsageRefreshInterval } from "@oh-my-pi/pi-coding-agent/config/model-settings";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { SessionStatusLine } from "@oh-my-pi/pi-coding-agent/modes/interactive/status-line";
-import { cfgTuiCodexResetFireworks } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import type { CodexResetFireworksEvent } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/codex-reset-fireworks";
-import type { StatusLineSettings } from "@oh-my-pi/pi-coding-agent/modes/view-model/status-line/types";
-import type { AgentViewSession } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { createRoot, effect } from "@oh-my-pi/pi-tui";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { cfgUsageRefreshInterval } from "@swcstudio/continuum-coding-agent/config/model-settings";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { SessionStatusLine } from "@swcstudio/continuum-coding-agent/modes/interactive/status-line";
+import { cfgTuiCodexResetFireworks } from "@swcstudio/continuum-coding-agent/modes/settings";
+import type { CodexResetFireworksEvent } from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/codex-reset-fireworks";
+import type { StatusLineSettings } from "@swcstudio/continuum-coding-agent/modes/view-model/status-line/types";
+import type { AgentViewSession } from "@swcstudio/continuum-coding-agent/session/agent-session-handle";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { createRoot, effect } from "@swcstudio/continuum-tui";
+import { TempDir } from "@swcstudio/continuum-utils";
 import {
 	disposeStatusLines,
 	flushStatus,
@@ -337,11 +337,11 @@ describe("status line usage refresh", () => {
 
 		/** agent.db where the host records which saved resets it has warned about. */
 		function openStorage(): Promise<AgentStorage> {
-			noticeDir ??= TempDir.createSync("omp-reset-notice-");
+			noticeDir ??= TempDir.createSync("continuum-reset-notice-");
 			return AgentStorage.open(path.join(noticeDir.path(), "agent.db"));
 		}
 
-		/** A Codex status line whose settings carry `storage`, as an interactive omp session's do; collects notices. */
+		/** A Codex status line whose settings carry `storage`, as an interactive continuum session's do; collects notices. */
 		function noticeLine(
 			fetch: Fetch,
 			storage: AgentStorage,
@@ -408,7 +408,7 @@ describe("status line usage refresh", () => {
 			expect(notices[0]).toContain("2 saved Anthropic resets on claude@example.com expire, soonest in 6h");
 		});
 
-		it("warns about each saved reset once across conversations and omp processes", async () => {
+		it("warns about each saved reset once across conversations and continuum processes", async () => {
 			const state = savedReset([Date.now() + 5 * HOUR]);
 			let conversation = "conversation-1";
 			const notices: string[] = [];
@@ -424,12 +424,12 @@ describe("status line usage refresh", () => {
 			await refresh(first);
 			conversation = "conversation-2"; // /new
 			await refresh(first, 5 * 60_000);
-			const second = await open(); // another omp window
+			const second = await open(); // another continuum window
 			await refresh(second);
 			first.dispose();
 			second.dispose();
 			AgentStorage.close();
-			const later = await open(); // a later omp process
+			const later = await open(); // a later continuum process
 			await refresh(later);
 			expect(notices).toHaveLength(1);
 

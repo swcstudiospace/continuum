@@ -86,7 +86,7 @@ pub fn run_slice(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, slice: u32, op
 	if k.jobctl.has_fg_stop() {
 		super::jobctl::pending_suspend(k, cx, vp);
 	}
-	omp_continuum::unfold(|| -> Option<()> {
+	continuum_kernel::unfold(|| -> Option<()> {
 		if k.root.has_fault() {
 			return Some(());
 		}
@@ -892,36 +892,37 @@ pub fn flush_out(k: &Kernel, vp: &mut Vproc) -> Option<i32> {
 		return Some(tty::FD);
 	}
 	let mut cx = Context::from_waker(&k.waker);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match vp.out.front_mut() {
-		Some(w) => {
-			if w.fd == tty::FD {
-				if let Some(t) = vp.zle.as_deref_mut().and_then(|z| z.tty.as_mut()) {
-					t.put(&w.bytes[w.off..]);
-					vp.out.pop_front();
-					if t.flush(k).is_some() {
-						return Some(std::ops::ControlFlow::Break(Some(tty::FD)));
-					}
-					return None;
-				}
-				// No editor any more: its fallback, standard error.
-				w.fd = 2;
-			}
-			match vp.fds.handle(w.fd).poll_write(&mut cx, &w.bytes[w.off..]) {
-				Poll::Ready(Ok(n)) if n > 0 => {
-					w.off += n;
-					if w.off >= w.bytes.len() {
+	if let std::ops::ControlFlow::Break(value) =
+		continuum_kernel::unfold(|| match vp.out.front_mut() {
+			Some(w) => {
+				if w.fd == tty::FD {
+					if let Some(t) = vp.zle.as_deref_mut().and_then(|z| z.tty.as_mut()) {
+						t.put(&w.bytes[w.off..]);
 						vp.out.pop_front();
+						if t.flush(k).is_some() {
+							return Some(std::ops::ControlFlow::Break(Some(tty::FD)));
+						}
+						return None;
 					}
-				},
-				Poll::Ready(_) => {
-					vp.out.pop_front();
-				},
-				Poll::Pending => return Some(std::ops::ControlFlow::Break(Some(w.fd))),
-			}
-			None
-		},
-		_ => Some(std::ops::ControlFlow::Continue(())),
-	}) {
+					// No editor any more: its fallback, standard error.
+					w.fd = 2;
+				}
+				match vp.fds.handle(w.fd).poll_write(&mut cx, &w.bytes[w.off..]) {
+					Poll::Ready(Ok(n)) if n > 0 => {
+						w.off += n;
+						if w.off >= w.bytes.len() {
+							vp.out.pop_front();
+						}
+					},
+					Poll::Ready(_) => {
+						vp.out.pop_front();
+					},
+					Poll::Pending => return Some(std::ops::ControlFlow::Break(Some(w.fd))),
+				}
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
 		return value;
 	}
 	None
@@ -1425,17 +1426,18 @@ pub(super) fn literal_script_origin(
 	};
 	let index = if shell {
 		let mut executable = None;
-		let _ = omp_continuum::try_each(0..words.len(), |i| -> Option<std::ops::ControlFlow<_>> {
-			let text = literal(i)?;
-			let name = text.rsplit(|byte| *byte == b'/').next()?;
-			if matches!(name, b"bash" | b"sh" | b"zsh" | b"dash" | b"ksh") {
-				executable = Some(i);
-				return Some(std::ops::ControlFlow::Break(()));
-			}
-			Some(std::ops::ControlFlow::Continue(()))
-		})?;
+		let _ =
+			continuum_kernel::try_each(0..words.len(), |i| -> Option<std::ops::ControlFlow<_>> {
+				let text = literal(i)?;
+				let name = text.rsplit(|byte| *byte == b'/').next()?;
+				if matches!(name, b"bash" | b"sh" | b"zsh" | b"dash" | b"ksh") {
+					executable = Some(i);
+					return Some(std::ops::ControlFlow::Break(()));
+				}
+				Some(std::ops::ControlFlow::Continue(()))
+			})?;
 		let mut body = None;
-		let _ = omp_continuum::try_each(
+		let _ = continuum_kernel::try_each(
 			executable? + 1..words.len(),
 			|i| -> Option<std::ops::ControlFlow<_>> {
 				let flag = literal(i)?;
@@ -1789,7 +1791,7 @@ pub fn pop_frame(root: &mut Root, store: &mut dyn StateStore, vp: &mut Vproc) {
 	if let Some(sc) = f.scratch.take() {
 		drop_scratch(root, store, vp, sc);
 	}
-	omp_continuum::unfold(|| match f.redirs.pop() {
+	continuum_kernel::unfold(|| match f.redirs.pop() {
 		Some(saves) => {
 			restore(vp, saves);
 			None
@@ -1984,7 +1986,7 @@ pub fn take_scratch(vp: &mut Vproc) -> Box<Scratch> {
 
 /// Pop frames until `keep` remain.
 pub fn unwind(root: &mut Root, store: &mut dyn StateStore, vp: &mut Vproc, keep: usize) {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if vp.frames.len() <= keep {
 			return Some(());
 		}
@@ -2081,7 +2083,7 @@ fn truncate(vp: &mut Vproc, d: Depths) {
 	f.cases.truncate(d.cases as usize);
 	f.times.truncate(d.times as usize);
 	let mut saves = Vec::new();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if f.redirs.len() <= d.redirs as usize {
 			return Some(());
 		}
@@ -2095,7 +2097,7 @@ fn truncate(vp: &mut Vproc, d: Depths) {
 
 fn break_loops(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, n: u32, cont: bool, op: Op) {
 	let mut remaining = n.max(1);
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		let f = top_frame(vp);
 		if let Some(&LoopRec { depth, exit, cont: next, .. }) = f.loops.last() {
 			// More levels than loops: the outermost loop ends.
@@ -2861,7 +2863,7 @@ pub fn settle_sub(
 		});
 	}
 	// `${| ;}` is `REPLY` as is; the output forms lose trailing newlines.
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if value || out.last() != Some(&b'\n') {
 			return Some(());
 		}
@@ -3584,7 +3586,7 @@ fn zsh_time_report(format: &[u8], desc: &[u8], times: [u64; 3]) -> Vec<u8> {
 	};
 	let mut out = Vec::with_capacity(format.len() + 32);
 	let mut i = 0;
-	omp_continuum::unfold(|| match format.get(i) {
+	continuum_kernel::unfold(|| match format.get(i) {
 		Some(&c) => {
 			i += 1;
 			if c != b'%' {
@@ -3672,7 +3674,7 @@ fn time_null(unit: &Unit, pc: usize, node: u32) -> bool {
 fn time_report(format: &[u8], times: [u64; 3]) -> Result<Vec<u8>, u8> {
 	let mut out = Vec::with_capacity(format.len() + 16);
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if i >= format.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -4013,7 +4015,7 @@ fn zsh_case_hit(
 	line: u32,
 ) -> Result<bool, Flow> {
 	let hit = expanding(k, vp, cx, Slot::Words, record, line, |ex| {
-		omp_continuum::try_each(pats, |&w| -> Result<std::ops::ControlFlow<()>, Stop> {
+		continuum_kernel::try_each(pats, |&w| -> Result<std::ops::ControlFlow<()>, Stop> {
 			let text = ex.pattern(unit, &unit.words[w as usize])?;
 			let prog =
 				super::zsh::zpattern::compile(ex, &text, crate::bash::pattern::zsh::PatFlags::NONE)?;
@@ -4667,7 +4669,7 @@ fn start_coproc(
 	name: BString,
 ) {
 	let mut taken: Vec<i32> = Vec::with_capacity(4);
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if taken.len() >= 4 {
 			return Some(());
 		}
@@ -4737,7 +4739,7 @@ fn start_coproc(
 /// then.)
 pub fn reap_coproc(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, waited: Vpid) {
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= vp.coprocs.len() {
 			return Some(());
 		}
@@ -5583,7 +5585,7 @@ pub fn zsh_loop_count(vp: &Vproc) -> u32 {
 #[inline(never)]
 fn zsh_break(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, n: u32, cont: bool) {
 	let mut remaining = n.min(zsh_loop_count(vp)).max(1);
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		let f = top_frame(vp);
 		if let Some(rec) = f.loops.last() {
 			let (depth, exit, next) = (rec.depth, rec.exit, rec.cont);

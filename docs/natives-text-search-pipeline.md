@@ -2,13 +2,13 @@
 
 # Natives Text/Search Pipeline
 
-This document maps the `@oh-my-pi/pi-natives` text/search/code surface from generated JS/TS exports to Rust N-API modules and back to JS result objects.
+This document maps the `@swcstudio/continuum-natives` text/search/code surface from generated JS/TS exports to Rust N-API modules and back to JS result objects.
 
 Terminology follows `docs/natives-architecture.md`:
 
 - **Generated binding**: public API in `packages/natives/native/index.d.ts`.
 - **Rust module layer**: N-API exports in `crates/natives/src/*`.
-- **Shared listing cache**: `omp-xfs`'s process-wide per-directory listing cache (`crates/xfs/src/walk/cache.rs`) used by discovery flows; N-API filesystem DTOs/conversions live in `crates/natives/src/glob.rs`. See `docs/fs-scan-cache-architecture.md`.
+- **Shared listing cache**: `continuum-xfs`'s process-wide per-directory listing cache (`crates/xfs/src/walk/cache.rs`) used by discovery flows; N-API filesystem DTOs/conversions live in `crates/natives/src/glob.rs`. See `docs/fs-scan-cache-architecture.md`.
 
 ## Implementation files
 
@@ -64,26 +64,26 @@ Terminology follows `docs/natives-architecture.md`:
 
 1. Callers invoke generated native exports directly; there is no package-local TS wrapper that renames `search` to `searchContent`.
 2. Rust option structs in `grep.rs` deserialize camelCase fields including `ignoreCase`, `maxCount`, `maxCountPerFile`, `contextBefore`, `contextAfter`, `maxColumns`, and `timeoutMs`.
-3. `grep` creates `CancelToken` from `timeoutMs` + `AbortSignal` and runs inside `task::filesystem_future(...)`, an async task on Tokio. The pattern compiles once with `omp_xfs::grep::Engine::compile`, and the search runs in `omp_xfs::grep::grep`. Filesystem grep does not expose or use the shared listing cache. `filesystem?: ShellFilesystem` supplies host-injected stat/walk/read operations, including absolute `scheme://` paths.
+3. `grep` creates `CancelToken` from `timeoutMs` + `AbortSignal` and runs inside `task::filesystem_future(...)`, an async task on Tokio. The pattern compiles once with `continuum_xfs::grep::Engine::compile`, and the search runs in `continuum_xfs::grep::grep`. Filesystem grep does not expose or use the shared listing cache. `filesystem?: ShellFilesystem` supplies host-injected stat/walk/read operations, including absolute `scheme://` paths.
 4. `search` and `hasMatch` operate on provided string/`Uint8Array` content and do not scan the filesystem.
 
 ### Execution branches
 
 - **In-memory branch**
-   - `search` (`search_sync` -> `omp_xfs::grep::search` -> `Scanner::scan`) scans provided content bytes with binary detection: a NUL in the first 64 KiB returns zero matches with no error or binary flag on `SearchResult`, and past 64 KiB a NUL on a reported match or context line ends the scan.
+   - `search` (`search_sync` -> `continuum_xfs::grep::search` -> `Scanner::scan`) scans provided content bytes with binary detection: a NUL in the first 64 KiB returns zero matches with no error or binary flag on `SearchResult`, and past 64 KiB a NUL on a reported match or context line ends the scan.
    - `hasMatch` compiles/checks pattern against provided content and returns a boolean.
    - No filesystem scan or listing cache.
 - **Single-file branch**
    - `grep` resolves the path through the selected filesystem, checks metadata, and searches an explicit file root as text (`ScanParams.text = true`; streamed scans, used only for file roots, never apply binary detection). In line mode, native oversized file roots (`> 4 MiB`) stream in full through `grep-searcher`'s reader inline and provider files are read in full async; in multiline mode, oversized file roots read only their leading 4 MiB.
 - **Directory branch**
-   - `omp_xfs::grep::grep` walks with `walk::Options::cache` left `false`: directory searches never read or populate the shared listing cache.
-   - The glob compiles to a `omp_xfs::glob::Selector::scope` (files it matches plus every file under a directory it matches) that also prunes the walk; `exclude` patterns compile to `Selector::exclude`.
+   - `continuum_xfs::grep::grep` walks with `walk::Options::cache` left `false`: directory searches never read or populate the shared listing cache.
+   - The glob compiles to a `continuum_xfs::glob::Selector::scope` (files it matches plus every file under a directory it matches) that also prunes the walk; `exclude` patterns compile to `Selector::exclude`.
    - Files larger than 4 MiB are searched over their first 4 MiB after all other files.
    - Binary detection skips a file with a NUL byte in the first 64 KiB, probing it only for a first match, and stops scanning when a later reported match or context line contains a NUL (keeping earlier matches). Files whose skipped content holds a match are listed, sorted and walk-relative, in `binaryMatches` (`binary_matches`); a match-free binary or a NUL in context after the last match is not listed.
 
 ### Search/collection semantics
 
-- Matcher selection: the Rust regex engine is tried first, then PCRE2 for features such as lookaround/backreferences. `OMP_PCRE2_JIT=0`/`false` disables PCRE2 JIT and `1` enables it; when unset, JIT is enabled except on macOS.
+- Matcher selection: the Rust regex engine is tried first, then PCRE2 for features such as lookaround/backreferences. `CONTINUUM_PCRE2_JIT=0`/`false` disables PCRE2 JIT and `1` enables it; when unset, JIT is enabled except on macOS.
 - Filesystem grep defaults to `hidden=true`, `gitignore=true`, and `recursive=true` for simple glob filters. Directory walks skip `.git` and skip `node_modules` unless the glob mentions it.
 - Context resolution:
    - `contextBefore/contextAfter` override legacy `context`.
@@ -93,7 +93,7 @@ Terminology follows `docs/natives-architecture.md`:
    - `count` emits per-file entries with `lineNumber=0`, `line=""`, and `matchCount` set.
    - `filesWithMatches` emits one path-only entry per matched file (`lineNumber=0`, `line=""`, `matchCount` omitted).
    - `offset` and `maxCount` are applied during aggregation across sorted file results; `maxCountPerFile` can additionally prevent one hot file consuming the content-mode budget.
-   - Directory execution model (`omp_xfs::grep::grep`):
+   - Directory execution model (`continuum_xfs::grep::grep`):
       - Without a match budget, each walker worker lists a directory and scans its selected files itself, reusing its filesystem session, scanner, and read buffer. Files open relative to the live directory handle, or by absolute path for cached listings. Only completed search results cross the bounded output channel; there is no second search pool or candidate handoff. Per-file results are put in path order afterwards.
       - With a match budget (`maxCount`), a `walk::Tree` (`Order::Paths`, a serial async cursor) feeds `exec::ordered`: a fixed pool with worker-local sessions and scanners. Candidates are grouped in batches of up to 16 and at most `parallelism*16` candidates are in flight. Results are consumed strictly in path order; settling the budget drops the stream and stops the producer and workers. Path-ordered first pages are deterministic.
       - `maxCountPerFile` (content mode) caps matches collected per file so one hot file cannot exhaust the global `maxCount` budget before other files are reached.
@@ -131,13 +131,13 @@ Batches flow through a bounded `tokio::sync::mpsc::Sender<Vec<Match>>` (each bat
 
 ## 2) File discovery (`glob`) and fuzzy path search (`fuzzyFind`)
 
-`glob` and `fuzzyFind` share the optional `omp-xfs` listing cache; matching logic differs. Cache use defaults to `false` for both APIs.
+`glob` and `fuzzyFind` share the optional `continuum-xfs` listing cache; matching logic differs. Cache use defaults to `false` for both APIs.
 
 ### `glob` flow
 
 1. Caller passes `GlobOptions` directly. `pattern` and `path` are required in the generated type.
-2. Rust resolves the search path through `omp_xfs::fs::resolve_dir` using the selected filesystem and runs `omp_xfs::glob::glob`, which normalizes and compiles the pattern into a `omp_xfs::glob::Selector`. An empty/whitespace pattern becomes `"*"`.
-3. Entry source: a `omp_xfs::walk::collect` walk pruned by the selector (no deeper than the pattern reaches, never into subtrees no match can be in). `walk::Options::cache` from `GlobOptions.cache` enables the listing cache on the native filesystem for minimal-detail walks.
+2. Rust resolves the search path through `continuum_xfs::fs::resolve_dir` using the selected filesystem and runs `continuum_xfs::glob::glob`, which normalizes and compiles the pattern into a `continuum_xfs::glob::Selector`. An empty/whitespace pattern becomes `"*"`.
+3. Entry source: a `continuum_xfs::walk::collect` walk pruned by the selector (no deeper than the pattern reaches, never into subtrees no match can be in). `walk::Options::cache` from `GlobOptions.cache` enables the listing cache on the native filesystem for minimal-detail walks.
    - Descendant links are not followed by default. `followLinks: true` uses the walker's cycle-safe link following; the filesystem provider owns mount containment. Glob and find enable it only for explicit `skill://` roots and enforce the plugin/skill boundary in their URL filesystem.
 4. Filtering:
    - skip `.git` always;
@@ -149,7 +149,7 @@ Batches flow through a bounded `tokio::sync::mpsc::Sender<Vec<Match>>` (each bat
 ### `fuzzyFind` flow
 
 1. Rust implementation lives in `fd.rs`; generated export is `fuzzyFind`.
-2. Entries come from `omp_xfs::walk::collect` on the native filesystem with the same cache opt-in (`FuzzyFindOptions.cache`).
+2. Entries come from `continuum_xfs::walk::collect` on the native filesystem with the same cache opt-in (`FuzzyFindOptions.cache`).
 3. Scoring:
    - exact / starts-with / contains / subsequence-based fuzzy score;
    - queries without `/` match basenames only; path-style queries can also match the full relative path;
@@ -159,13 +159,13 @@ Batches flow through a bounded `tokio::sync::mpsc::Sender<Vec<Match>>` (each bat
 
 ### Failure behavior
 
-- Invalid glob pattern returns an error from selector compilation (`omp_xfs::glob::GlobError::Pattern`).
+- Invalid glob pattern returns an error from selector compilation (`continuum_xfs::glob::GlobError::Pattern`).
 - Search root must resolve to an existing directory for directory discovery flows.
-- Cancellation/timeouts propagate as abort errors: `task::filesystem_future` drops the omp-xfs future on abort/timeout, and a drop guard sets the halt flag that cancels its spawned tasks. `walk::Tree` spends tokio's coop budget per entry so raced traversals cancel too.
+- Cancellation/timeouts propagate as abort errors: `task::filesystem_future` drops the continuum-xfs future on abort/timeout, and a drop guard sets the halt flag that cancels its spawned tasks. `walk::Tree` spends tokio's coop budget per entry so raced traversals cancel too.
 
 ### Malformed glob handling
 
-`omp_xfs::glob::Selector` normalization is tolerant:
+`continuum_xfs::glob::Selector` normalization is tolerant:
 
 - normalizes `\` to `/`,
 - auto-prefixes simple recursive patterns with `**/` when `recursive=true`,
@@ -175,23 +175,23 @@ Batches flow through a bounded `tokio::sync::mpsc::Sender<Vec<Match>>` (each bat
 
 `ast.rs` exposes syntax-aware code search and rewrite operations.
 
-- `astGrep`/`astEdit` run under `task::filesystem_future` with the resolved `omp_vfs::Fs`; `omp-ast`'s `discover`, `find`, `find_page`, and `rewrite` are async, with per-file work in `tokio::spawn` tasks kept in candidate order. `astMatch` uses the sync `find_source` on `task::blocking` with a `CancellationToken`.
+- `astGrep`/`astEdit` run under `task::filesystem_future` with the resolved `continuum_vfs::Fs`; `continuum-ast`'s `discover`, `find`, `find_page`, and `rewrite` are async, with per-file work in `tokio::spawn` tasks kept in candidate order. `astMatch` uses the sync `find_source` on `task::blocking` with a `CancellationToken`.
 - `astGrep(options)` returns matches with byte/line/column coordinates and optional metavariable bindings.
 - `astMatch(options)` runs the same patterns against an in-memory `source` string instead of files; `lang` is required (there is no path to infer it from), and the result keeps matches, `totalMatches`, `limitReached`, and parse errors but omits the file-count fields.
 - `astEdit(options)` returns replacement changes, per-file counts, searched/touched file counts, parse errors, and whether edits were applied.
-- `dryRun` defaults to `true` in the implementation. Exact duplicate edits are coalesced. When applying (`dryRun=false`), rewritten files are staged before writes and overlapping edits reject through `omp-ast`'s edit application; dry-run previews do not perform that apply-time validation. File writes are sequential, not a multi-file transaction.
+- `dryRun` defaults to `true` in the implementation. Exact duplicate edits are coalesced. When applying (`dryRun=false`), rewritten files are staged before writes and overlapping edits reject through `continuum-ast`'s edit application; dry-run previews do not perform that apply-time validation. File writes are sequential, not a multi-file transaction.
 - Options include language override, path/glob/selector, strictness, limits, parse-error policy, `signal`, and `timeoutMs`. `astGrep`/`astEdit` also accept `filesystem`; `astMatch` is in-memory. Find limits default to 50 (and are clamped to at least one); strictness defaults to `"smart"`. Find `context` is reserved and currently unused.
 - For `astGrep` and `astEdit`, a directory `path` requests the shared listing cache on native filesystems, and an optional glob compiles to `Selector::scope`; injected providers bypass that cache. A direct file returns that candidate without traversal or cache access. `astMatch` remains in-memory.
 
 These exports are direct native APIs used by tooling; they are not mediated by a TS wrapper in `packages/natives`.
 
-## 4) Shared walk/cache lifecycle (`omp-xfs`)
+## 4) Shared walk/cache lifecycle (`continuum-xfs`)
 
-`omp-xfs` owns traversal, native/provider root resolution (`omp_xfs::fs`), and cache policy. The N-API modules keep only JavaScript-facing DTO conversion and error mapping (`glob.rs` holds `FileType`/`GlobMatch`; `task::walk_failure` maps walk errors).
+`continuum-xfs` owns traversal, native/provider root resolution (`continuum_xfs::fs`), and cache policy. The N-API modules keep only JavaScript-facing DTO conversion and error mapping (`glob.rs` holds `FileType`/`GlobMatch`; `task::walk_failure` maps walk errors).
 
 The cache is process-wide and stores per-directory listings, not per-root entry lists: every walk that enables caching shares them regardless of root or traversal options, and the walker re-applies hidden/ignore policy, pruning, and filters on each walk. Only native-filesystem walks with `Detail::Minimal` and `walk::Options::cache = true` participate, and only on filesystems with stable stamps (APFS; ext4/XFS/Btrfs/tmpfs/F2FS/ZFS/bcachefs; NTFS/ReFS). Any injected filesystem provider disables caching, even if its root redirects to a host path.
 
-Walk parallelism: omp-xfs has no runtime of its own. Each walk starts `walk::Options::parallelism` long-lived workers on the current tokio runtime. Workers share a directory queue and retain their own sessions and buffers; no task is spawned per directory or file. `PI_WALK_WORKERS` set to a positive `N` uses `N` workers; unset or `0` uses the per-filesystem default (4 on macOS, 8 on Linux, 4 elsewhere and for providers), capped by available parallelism.
+Walk parallelism: continuum-xfs has no runtime of its own. Each walk starts `walk::Options::parallelism` long-lived workers on the current tokio runtime. Workers share a directory queue and retain their own sessions and buffers; no task is spawned per directory or file. `CONTINUUM_WALK_WORKERS` set to a positive `N` uses `N` workers; unset or `0` uses the per-filesystem default (4 on macOS, 8 on Linux, 4 elsewhere and for providers), capped by available parallelism.
 
 ### Cache state transitions
 
@@ -226,7 +226,7 @@ These are pure, in-memory utilities.
 - `sliceWithWidth`: returns `{ text, width }` for a column slice; strict width enforcement defaults to `false`.
 - `extractSegments`: extracts before/after segments around an overlay while restoring ANSI state for the `after` segment.
 - `setHangulCompatJamoWidthOverride(value)` controls U+3131–U+318E width correction for client-terminal compatibility: `0` uses the platform fallback, `1` forces one cell, `2` forces two, and `3` follows Unicode width.
-- `sanitizeText` is not a native export. It lives in `@oh-my-pi/pi-utils` (`packages/utils/src/sanitize-text.ts`) and uses `Bun.stripANSI`, control-character removal, and malformed-surrogate cleanup.
+- `sanitizeText` is not a native export. It lives in `@swcstudio/continuum-utils` (`packages/utils/src/sanitize-text.ts`) and uses `Bun.stripANSI`, control-character removal, and malformed-surrogate cleanup.
 - `visibleWidth`: counts visible terminal cells using caller-supplied tab width. Width-sensitive exports clamp tab width to `1..16`; tabs occupy that fixed width rather than expanding to tab stops.
 - Text processing uses JS UTF-16 directly, with an ASCII fast path and grapheme segmentation for non-ASCII. OSC 66 scaled-text payloads contribute visible width instead of being treated as zero-width escapes.
 
@@ -283,7 +283,7 @@ The palette requires nine core semantic colors (`comment`, `keyword`, `function`
 
 1. Caller invokes generated native export with typed options.
 2. Rust validates/normalizes options and builds matcher/search config.
-3. For filesystem flows, `omp-xfs` walks the tree (reusing unchanged directory listings where caching applies), then entries are filtered/scored/searched.
-4. Timeout/abort drops the omp-xfs future, cancelling its tasks.
+3. For filesystem flows, `continuum-xfs` walks the tree (reusing unchanged directory listings where caching applies), then entries are filtered/scored/searched.
+4. Timeout/abort drops the continuum-xfs future, cancelling its tasks.
 5. Rust shapes outputs into N-API objects (`lineNumber`, `matchCount`, `limitReached`, etc.).
 6. Generated bindings return typed JS objects. `glob` emits returned matches after ordering; `grep` supports post-aggregation positional directory callbacks or batched `onMatches` delivery during scanning.

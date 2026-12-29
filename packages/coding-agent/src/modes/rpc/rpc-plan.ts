@@ -6,8 +6,8 @@
  * so the host can open it. Only an explicit approve answer approves; any other outcome keeps planning.
  * Plan mode belongs to one transcript: a new, switched or forked session, or a reopened one, starts outside it.
  */
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { logger, prompt } from "@oh-my-pi/pi-utils";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { logger, prompt } from "@swcstudio/continuum-utils";
 import { normalizePlanTitle, type PlanApprovalDetails, resolveApprovedPlan } from "../../plan-mode/approved-plan";
 import { autosaveApprovedPlan } from "../../plan-mode/plan-autosave";
 import { listPlanFiles, readPlanFile, resolvePlanFilePath } from "../../plan-mode/plan-files";

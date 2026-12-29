@@ -1,13 +1,13 @@
 import * as os from "node:os";
 import * as path from "node:path";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { AudioContent, ImageContent } from "@oh-my-pi/pi-ai";
-import { createRoot, effect, type KeyEvent, type PasteEvent, type UiNode, untrack } from "@oh-my-pi/pi-tui";
-import type { InputEvent } from "@oh-my-pi/pi-tui/driver/index";
-import { emergencyTerminalRestore } from "@oh-my-pi/pi-tui/driver/session";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { isEnoent, logger, postmortem, sanitizeText } from "@oh-my-pi/pi-utils";
-import { flattenRichText, type RichText, type RichTextAtom, type RichTextPart } from "@oh-my-pi/pi-wire";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { AudioContent, ImageContent } from "@swcstudio/continuum-ai";
+import { createRoot, effect, type KeyEvent, type PasteEvent, type UiNode, untrack } from "@swcstudio/continuum-tui";
+import type { InputEvent } from "@swcstudio/continuum-tui/driver/index";
+import { emergencyTerminalRestore } from "@swcstudio/continuum-tui/driver/session";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { isEnoent, logger, postmortem, sanitizeText } from "@swcstudio/continuum-utils";
+import { flattenRichText, type RichText, type RichTextAtom, type RichTextPart } from "@swcstudio/continuum-wire";
 import {
 	compactAudioAtoms,
 	compactImageAtoms,
@@ -138,7 +138,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Bare words that quit (as `/<word>`) when typed alone into a session with no messages. */
 const BARE_EXIT_WORDS: Record<string, true> = { exit: true, quit: true, q: true };
@@ -235,7 +235,7 @@ interface PromptImagePaste {
 const SHELL_PROMPT_COMMAND_RE =
 	/^(?:\.{0,2}\/|~\/|cd(?:\s|$)|sudo(?:\s|$)|git(?:\s|$)|bun(?:\s|$)|npm(?:\s|$)|pnpm(?:\s|$)|yarn(?:\s|$)|node(?:\s|$)|python\d*(?:\s|$)|cargo(?:\s|$)|go(?:\s|$)|make(?:\s|$)|docker(?:\s|$)|kubectl(?:\s|$))/;
 const SHELL_PROMPT_OPERATOR_RE = /(?:^|\s)(?:&&|\|\||\||2>&1|[<>]{1,2})(?:\s|$)/;
-const OMP_STATUS_LINE_RE = /^\s*in:\s+\d+\s+out:\s+\d+(?:\s+cache\s+\S+)?\s+t:\s+\S+\s+tok\/s:\s+\S+/m;
+const CONTINUUM_STATUS_LINE_RE = /^\s*in:\s+\d+\s+out:\s+\d+(?:\s+cache\s+\S+)?\s+t:\s+\S+\s+tok\/s:\s+\S+/m;
 
 /** Commands whose handler owns the submitted draft, images included: Enter takes it out of the editor first. */
 const DETACHED_DRAFT_COMMANDS = new Set([
@@ -256,7 +256,7 @@ function looksLikePastedShellPrompt(code: string): boolean {
 	return (
 		SHELL_PROMPT_COMMAND_RE.test(firstLine) ||
 		SHELL_PROMPT_OPERATOR_RE.test(firstLine) ||
-		OMP_STATUS_LINE_RE.test(code)
+		CONTINUUM_STATUS_LINE_RE.test(code)
 	);
 }
 
@@ -2670,10 +2670,10 @@ export class InputController {
 					// SIGSTOP cannot be caught, blocked, or ignored, so the kernel stops
 					// the process regardless of installed handlers.
 					//
-					// pid=0 (foreground process group, not just our PID): omp is not
+					// pid=0 (foreground process group, not just our PID): continuum is not
 					// always the shell's direct child. Package-manager launchers (`npx`,
 					// `pnpm exec`, `bunx`, …) wait on the real CLI from a parent shim
-					// that shares omp's process group, and a `omp … | tee log` style
+					// that shares continuum's process group, and a `continuum … | tee log` style
 					// pipeline puts a sibling foreground job member in the same group
 					// too. The shell sees the job as stopped only when its direct
 					// child / pipeline leader is stopped, so suspending only our PID
@@ -3689,7 +3689,7 @@ export class InputController {
 		const reserved = destination === "composer" ? this.ctx.composer.reserveAttachments() : undefined;
 		// Later input waits while the images are checked, as it does for their loading chips.
 		await this.#trackImagePaste(async hold => {
-			// Only a page's own HTML holds placeholders; an omp or Tern copy's images are attachments.
+			// Only a page's own HTML holds placeholders; an continuum or Tern copy's images are attachments.
 			const { parts, blank } =
 				parsed.richText === undefined ? await withoutBlankImages(parsed) : { parts: parsed, blank: 0 };
 			// Esc or Ctrl+C while the images were checked cancels the paste before any of it lands.
@@ -4529,7 +4529,9 @@ export class InputController {
 
 		const currentText = this.ctx.composer.expandedText();
 		try {
-			const result = await this.ctx.suspend(() => openInEditor(editorCmd, currentText, { extension: ".omp.md" }));
+			const result = await this.ctx.suspend(() =>
+				openInEditor(editorCmd, currentText, { extension: ".continuum.md" }),
+			);
 			if (result !== null) this.ctx.composer.setText(result);
 		} catch (error) {
 			this.ctx.showWarning(

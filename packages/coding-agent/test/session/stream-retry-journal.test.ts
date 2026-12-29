@@ -1,11 +1,11 @@
 import { afterEach, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { asGlobalFetch } from "../helpers/fetch-mock";
 import { bareSessionOptions } from "../helpers/session-dirs-3";
 
@@ -39,7 +39,7 @@ function copilotReply(text: string, nano: number): Response {
 afterEach(() => vi.restoreAllMocks());
 
 it("journals an empty completion the retry replaced, counting it and the delivered reply once each", async () => {
-	using dir = TempDir.createSync("omp-stream-retry-journal-");
+	using dir = TempDir.createSync("continuum-stream-retry-journal-");
 	// The fake Copilot token must not reach github.com through the background billing probe.
 	const authStorage = await AuthStorage.create(path.join(dir.path(), "auth.db"), { copilotBillingProbe: false });
 	authStorage.keys.setRuntime("github-copilot", "ghu_test");

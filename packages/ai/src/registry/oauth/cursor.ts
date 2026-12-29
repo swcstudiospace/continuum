@@ -3,7 +3,7 @@ import type { FetchImpl } from "../../types";
 import { isRecord } from "../../utils";
 import { generatePKCE } from "./pkce";
 import type { OAuthController, OAuthCredentials } from "./types";
-import { type Returned, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, iterateAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const CURSOR_LOGIN_URL = "https://cursor.com/loginDeepControl";
 const CURSOR_POLL_URL = "https://api2.cursor.sh/auth/poll";

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { AuthStorage, REMOTE_REFRESH_SENTINEL, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { AuthBrokerClient, RemoteAuthCredentialStore, startAuthBroker } from "@oh-my-pi/pi-ai/auth-broker";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { AuthStorage, REMOTE_REFRESH_SENTINEL, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import { AuthBrokerClient, RemoteAuthCredentialStore, startAuthBroker } from "@swcstudio/continuum-ai/auth-broker";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 // MCP OAuth credentials embed refresh material (tokenUrl/clientId/clientSecret/resource) so
 // refresh works without an `auth` config block. The broker wire schemas previously dropped these

@@ -9,12 +9,12 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
 import { join, normalize } from "node:path";
 import { pathToFileURL } from "node:url";
-import { isSettingsInitialized, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { ExtensionUiController } from "@oh-my-pi/pi-coding-agent/modes/controllers/extension-ui-controller";
-import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
-import { imageAttachmentSource } from "@oh-my-pi/pi-coding-agent/utils/image-source";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { isSettingsInitialized, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { ExtensionUiController } from "@swcstudio/continuum-coding-agent/modes/controllers/extension-ui-controller";
+import { InputController } from "@swcstudio/continuum-coding-agent/modes/controllers/input-controller";
+import { imageAttachmentSource } from "@swcstudio/continuum-coding-agent/utils/image-source";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { TempDir } from "@swcstudio/continuum-utils";
 import * as uiHelpers from "../src/modes/utils/ui-helpers";
 import { initTheme } from "../src/ui/theme/service";
 import * as video from "../src/utils/video";
@@ -117,7 +117,7 @@ describe("Enter while a file attachment is loading", () => {
 	it.each(["bracketed paths", "Finder file URLs"])(
 		"submits the full batch from %s before replaying later input",
 		async mode => {
-			using dir = TempDir.createSync("omp-paste-batch-");
+			using dir = TempDir.createSync("continuum-paste-batch-");
 			const paths = ["first shot.png", "second shot.png"].map(name => join(dir.path(), name));
 			await Promise.all(paths.map(path => Bun.write(path, PNG_1X1)));
 			const urls = paths.map(path => pathToFileURL(path).href);
@@ -153,7 +153,7 @@ describe("Enter while a file attachment is loading", () => {
 	);
 
 	it("lets Esc cancel a multi-path paste stuck on a video, keeping its paths as text", async () => {
-		using dir = TempDir.createSync("omp-paste-cancel-");
+		using dir = TempDir.createSync("continuum-paste-cancel-");
 		const [clip, shot] = ["clip.mp4", "shot.png"].map(name => join(dir.path(), name).replaceAll("\\", "/"));
 		await Promise.all([Bun.write(clip!, ""), Bun.write(shot!, PNG_1X1)]);
 		const { ctx, term } = setup();
@@ -188,7 +188,7 @@ describe("Enter while a file attachment is loading", () => {
 	});
 
 	it("includes a failed video's path in the waiting submission, not the next draft", async () => {
-		using dir = TempDir.createSync("omp-paste-video-");
+		using dir = TempDir.createSync("continuum-paste-video-");
 		const path = join(dir.path(), "broken.mp4");
 		await Bun.write(path, "");
 		const { ctx, term, submitted, enter } = setup();

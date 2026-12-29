@@ -1,8 +1,8 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, ImageContent, TextContent } from "@oh-my-pi/pi-ai";
-import { logger, prompt, Snowflake, untilAborted } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, ImageContent, TextContent } from "@swcstudio/continuum-ai";
+import { logger, prompt, Snowflake, untilAborted } from "@swcstudio/continuum-utils";
 import tanContextSwitchPrompt from "../../prompts/system/tan-context-switch.md" with { type: "text" };
 import tanNamePrompt from "../../prompts/system/tan-name.md" with { type: "text" };
 import { AgentRegistry, MAIN_AGENT_ID } from "../../registry/agent-registry";
@@ -31,7 +31,7 @@ import type { InteractiveModeContext } from "../types";
 import { feedback } from "../view-model/chrome/status-notice";
 
 import { cfgTaskEnableLsp } from "../../task/settings";
-import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** What a tan's observer frames name it: the registry's `tan` type, with the runtime-neutral source a revived tan reports. */
 const TAN_AGENT: Pick<AgentDefinition, "name" | "source"> = { name: "tan", source: "user" };
@@ -215,7 +215,7 @@ export class TanCommandController {
 		// `session.sessionId`, which can diverge after `/fresh` or a provider
 		// session override) so the tan resolves the same local root the parent's
 		// large-paste writes and `local://` reads use — notably the Windows
-		// short-root fallback keys `%TEMP%/omp-local/<id>` off this id.
+		// short-root fallback keys `%TEMP%/continuum-local/<id>` off this id.
 		const parentLocalSessionId = this.ctx.sessionManager.getSessionId();
 		// The clone writes its spills through the parent's manager, not one of its own:
 		// `localProtocolOptions` below resolves `local://<N>.log` against the parent's

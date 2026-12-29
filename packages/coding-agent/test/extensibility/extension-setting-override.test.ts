@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { loadExtensions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { lookup } from "@swcstudio/continuum-coding-agent/config/registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { loadExtensions } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "../helpers/settings-test-state";
 
 // Issue #13326: extensions override settings via the `config/registry` subpath (docs/extensions.md);
 // the override only lands if that import resolves to the host's registry, not a second copy.
 const EXTENSION_SOURCE = `
-import { lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
+import { lookup } from "@swcstudio/continuum-coding-agent/config/registry";
 export default function (pi) {
 	const recap = lookup("recap.enabled");
 	if (!recap) throw new Error("recap.enabled is not registered");

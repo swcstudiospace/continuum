@@ -5,7 +5,7 @@
  * and pushes refreshed views to subscribers while jobs run.
  */
 import type { JobWidgetView } from "../tools/details/job-widget";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import type { AsyncJob } from "../async/job-manager";
 import type { JobWidgetAuthor, JobWidgetAuthorRequest } from "./author";
 import { type JobCaptionWriter, needsJobCaption, normalizeJobCaption } from "./caption";
@@ -13,7 +13,7 @@ import { JobWidgetRuntime, sampleLines } from "./runtime";
 import { jobDisplayLabel } from "../async/job-label";
 import { type JobWidgetSpec, jobWidgetSkip, validateJobWidgetSpec } from "./spec";
 import type { JobWidgetBrief, JobWidgetRegistry } from "./types";
-import { type Returned, BREAK, each, first, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, first, iterateAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Tunables; the defaults are the product behavior, tests shrink the clocks. */
 export interface JobWidgetsOptions {

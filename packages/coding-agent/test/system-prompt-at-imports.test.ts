@@ -1,15 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, spyOn } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
-import { clearCache as clearFsCache } from "@oh-my-pi/pi-coding-agent/capability/fs";
+import { clearCache as clearFsCache } from "@swcstudio/continuum-coding-agent/capability/fs";
 import {
 	type BuildSystemPromptOptions,
 	buildSystemPrompt,
 	discoverSystemPromptOverride,
 	loadDiscoveredAppendSystemPrompt,
 	resolvePromptInput,
-} from "@oh-my-pi/pi-coding-agent/system-prompt";
-import { __resetDirsFromEnvForTests, CONFIG_DIR_NAME, getProjectDir, setProjectDir, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/system-prompt";
+import {
+	__resetDirsFromEnvForTests,
+	CONFIG_DIR_NAME,
+	getProjectDir,
+	setProjectDir,
+	TempDir,
+} from "@swcstudio/continuum-utils";
 import { restoreEnvValue } from "./helpers/settings-test-state";
 
 // Issue #17261: `@path` imports in APPEND_SYSTEM.md and SYSTEM.md were inserted verbatim.
@@ -23,16 +29,16 @@ describe("system prompt file @-imports", () => {
 	let previousAgentDirEnv: string | undefined;
 
 	beforeEach(async () => {
-		tempDir = TempDir.createSync("omp-system-prompt-at-imports-");
+		tempDir = TempDir.createSync("continuum-system-prompt-at-imports-");
 		home = tempDir.join("home");
 		cwd = tempDir.join("project");
 		previousHome = process.env.HOME;
 		previousUserProfile = process.env.USERPROFILE;
-		previousAgentDirEnv = process.env.PI_CODING_AGENT_DIR;
+		previousAgentDirEnv = process.env.CONTINUUM_CODING_AGENT_DIR;
 		homedirSpy = spyOn(os, "homedir").mockReturnValue(home);
 		process.env.HOME = home;
 		process.env.USERPROFILE = home;
-		restoreEnvValue("PI_CODING_AGENT_DIR", undefined);
+		restoreEnvValue("CONTINUUM_CODING_AGENT_DIR", undefined);
 		__resetDirsFromEnvForTests();
 		clearFsCache();
 		await Bun.write(path.join(home, "shared", "style.md"), "Shared style rule.");
@@ -45,7 +51,7 @@ describe("system prompt file @-imports", () => {
 		else process.env.HOME = previousHome;
 		if (previousUserProfile === undefined) delete process.env.USERPROFILE;
 		else process.env.USERPROFILE = previousUserProfile;
-		restoreEnvValue("PI_CODING_AGENT_DIR", previousAgentDirEnv);
+		restoreEnvValue("CONTINUUM_CODING_AGENT_DIR", previousAgentDirEnv);
 		__resetDirsFromEnvForTests();
 		clearFsCache();
 		tempDir.removeSync();

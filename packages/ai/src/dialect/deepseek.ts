@@ -1,4 +1,4 @@
-import { classifyJsonPrefix, parseJsonWithRepair } from "@oh-my-pi/pi-utils";
+import { classifyJsonPrefix, parseJsonWithRepair } from "@swcstudio/continuum-utils";
 import type { Message, ToolCall } from "../types";
 import { invalidToolCallArguments, parseToolCallArguments } from "../utils/tool-call-arguments";
 import { asRecord, mintToolCallId, partialSuffixOverlapAny } from "./coercion";
@@ -14,7 +14,7 @@ import type {
 	InbandScanner,
 	InbandScannerOptions,
 } from "./types";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const DEEPSEEK_TOOL_CALLS_BEGIN = "<｜tool▁calls▁begin｜>";
 export const DEEPSEEK_TOOL_CALLS_END = "<｜tool▁calls▁end｜>";
@@ -43,7 +43,7 @@ const ENCODER_TOKEN_PARTIAL = new RegExp(`<｜[${ENCODER_TOKEN_BODY}]{0,65}$`, "
 const ENCODER_TOKEN_OPENER: MarkupOpener = { head: "<", tail: `｜[${ENCODER_TOKEN_BODY}\u200b]{1,64}｜>` };
 /**
  * Where DeepSeek puts the zero-width space back when it copies defused
- * markup: it swaps the two places omp writes one, behind the bar of a template
+ * markup: it swaps the two places continuum writes one, behind the bar of a template
  * token and behind the `<` of a DSML tag (seen on DeepSeek's own API in about
  * half of file copies). Restored from there too; never written there.
  */

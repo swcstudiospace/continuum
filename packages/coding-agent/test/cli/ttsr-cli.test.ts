@@ -7,11 +7,11 @@ import {
 	type TtsrCommandArgs,
 	type TtsrScanArgs,
 	type TtsrTestArgs,
-} from "@oh-my-pi/pi-coding-agent/cli/ttsr-cli";
-import { resetSettingsForTest } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { getProjectAgentDir, getProjectDir, removeSyncWithRetries, setProjectDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/cli/ttsr-cli";
+import { resetSettingsForTest } from "@swcstudio/continuum-coding-agent/config/settings";
+import { getProjectAgentDir, getProjectDir, removeSyncWithRetries, setProjectDir } from "@swcstudio/continuum-utils";
 
-const testTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ttsr-tests-"));
+const testTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-ttsr-tests-"));
 afterAll(() => removeSyncWithRetries(testTmpDir));
 
 class ExitSignal extends Error {}
@@ -65,7 +65,7 @@ async function writeSnippet(content: string, ext: string): Promise<string> {
 
 const AST_ASSERTION = "($X as { $$$BODY }).$PROP";
 
-describe("omp ttsr test", () => {
+describe("continuum ttsr test", () => {
 	it("infers tool/edit context from a .ts file positional and defaults to text for inline snippets", async () => {
 		const rule = await writeRule(": any", "tool:edit(*.ts)");
 		const fromFile = await run({
@@ -140,7 +140,7 @@ describe("omp ttsr test", () => {
 	});
 });
 
-it("omp ttsr list emits a JSON array of rule objects", async () => {
+it("continuum ttsr list emits a JSON array of rule objects", async () => {
 	const rules = await runJson({ action: "list" });
 	expect(Array.isArray(rules)).toBe(true);
 	// The rule set depends on user settings; only the shape is pinned.
@@ -148,7 +148,7 @@ it("omp ttsr list emits a JSON array of rule objects", async () => {
 		expect(Object.keys(rule)).toEqual(expect.arrayContaining(["name", "path", "condition", "astCondition", "scope"]));
 });
 
-describe("omp ttsr scan", () => {
+describe("continuum ttsr scan", () => {
 	let originalCwd: string;
 	beforeEach(() => {
 		originalCwd = getProjectDir();

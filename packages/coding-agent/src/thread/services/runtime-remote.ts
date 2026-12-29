@@ -4,8 +4,8 @@
  * {@link EventBus}es, {@link ArtifactManager}, and main's {@link AgentStorage}.
  * The main-side halves live in `./runtime`.
  */
-import type { AssistantMessageEventStream, ServiceTier, StoredAuthCredential } from "@oh-my-pi/pi-ai";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { AssistantMessageEventStream, ServiceTier, StoredAuthCredential } from "@swcstudio/continuum-ai";
+import { logger } from "@swcstudio/continuum-utils";
 import { type ArtifactManagerApi, writeArtifact } from "../../session/artifacts";
 import { type ProjectPathMove, remapMovePath } from "../../session/move-control";
 import { ProjectMoveWriter } from "../../session/project-move-writer";
@@ -14,7 +14,7 @@ import { admitThroughGate, type CostCapRefusal, type CostGateApi, meterThroughGa
 import { EventBus } from "../../utils/event-bus";
 import { type RemoteObject, remoteClass, type RpcMethod } from "../rpc";
 import { localUnsubscribe, type WireCallback, type WireUnsubscribe } from "./support";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Remote-object kind of a session tree's cost gate. */
 export const COST_GATE_KIND = "cost-gate";

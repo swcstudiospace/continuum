@@ -12,7 +12,7 @@ Approvals are a confirmation boundary, **not** an operating-system sandbox. Once
 The built-in default mode is **`yolo`** (all capability tiers auto-approved). To require confirmation before shell commands and broad execution, switch to **`write`** (or **`always-ask-cached`** to also gate file reads and writes):
 
 ```yaml
-# ~/.omp/agent/config.yml
+# ~/.continuum/agent/config.yml
 tools:
   approvalMode: write
 ```
@@ -47,7 +47,7 @@ Each file-targeted prompt shows a **Remember across sessions** toggle above thre
 - **Approve File** (or **Approve** for a directory or URL target) — grants the exact target.
 - **Approve Once** — approves this single call only.
 
-When **Remember across sessions** is off, grants stay in memory for the current conversation only. When it is on, grants are saved in `~/.omp/agent/approval-cache.db` and apply to future sessions.
+When **Remember across sessions** is off, grants stay in memory for the current conversation only. When it is on, grants are saved in `~/.continuum/agent/approval-cache.db` and apply to future sessions.
 
 Key behaviors to know:
 
@@ -182,7 +182,7 @@ Separately, desktop control (`computer`) has two strict gates: `computer.control
 
 ## Settings
 
-Configuration layers resolve from highest to lowest: runtime flags (`--approval-mode`, `--auto-approve`, `--yolo`) → `--config` overlays → project `.omp/config.yml` → global `~/.omp/agent/config.yml` → defaults. `tools.approval` maps deep-merge; `bash.patterns` and `toolInterceptor.rules` prepend higher layers ahead of lower ones; `tools.restrictedFolders` is replaced wholesale by higher layers.
+Configuration layers resolve from highest to lowest: runtime flags (`--approval-mode`, `--auto-approve`, `--yolo`) → `--config` overlays → project `.continuum/config.yml` → global `~/.continuum/agent/config.yml` → defaults. `tools.approval` maps deep-merge; `bash.patterns` and `toolInterceptor.rules` prepend higher layers ahead of lower ones; `tools.restrictedFolders` is replaced wholesale by higher layers.
 
 | Setting | Default | What it does |
 |---|---|---|

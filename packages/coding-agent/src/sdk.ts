@@ -17,7 +17,7 @@ import {
 	type ThinkingLevel,
 	telemetrySessionId,
 	wireModelKey,
-} from "@oh-my-pi/pi-agent-core";
+} from "@swcstudio/continuum-agent-core";
 import type {
 	AssistantMessageEventStream,
 	Context,
@@ -31,35 +31,35 @@ import type {
 	SimpleStreamOptions,
 	TextContent,
 	ToolCall,
-} from "@oh-my-pi/pi-ai";
-import { getCustomApi } from "@oh-my-pi/pi-ai/api-registry";
-import { resolveApiKeyOnce, withRequestServiceTier } from "@oh-my-pi/pi-ai/auth-retry";
-import type { Dialect } from "@oh-my-pi/pi-ai/dialect";
-import { isJudgmentApi } from "@oh-my-pi/pi-ai/judgment";
-import { getProviderHooks } from "@oh-my-pi/pi-ai/provider-hooks";
-import { anthropicHostRunsTool } from "@oh-my-pi/pi-ai/providers/anthropic";
-import { prewarmModelConnection } from "@oh-my-pi/pi-ai/providers/connection-prewarm";
-import { isOpenAICodexWebSocketPreferred } from "@oh-my-pi/pi-ai/providers/openai-codex-transport";
-import { withCredentialRedaction } from "@oh-my-pi/pi-ai/providers/transform-messages";
-import { sendsImageInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
-import { serviceTierFamily } from "@oh-my-pi/pi-ai/types";
-import { syncOpenAIResponsesHistoryTexts } from "@oh-my-pi/pi-ai/utils";
-import { markSideRequestStart } from "@oh-my-pi/pi-ai/utils/block-symbols";
+} from "@swcstudio/continuum-ai";
+import { getCustomApi } from "@swcstudio/continuum-ai/api-registry";
+import { resolveApiKeyOnce, withRequestServiceTier } from "@swcstudio/continuum-ai/auth-retry";
+import type { Dialect } from "@swcstudio/continuum-ai/dialect";
+import { isJudgmentApi } from "@swcstudio/continuum-ai/judgment";
+import { getProviderHooks } from "@swcstudio/continuum-ai/provider-hooks";
+import { anthropicHostRunsTool } from "@swcstudio/continuum-ai/providers/anthropic";
+import { prewarmModelConnection } from "@swcstudio/continuum-ai/providers/connection-prewarm";
+import { isOpenAICodexWebSocketPreferred } from "@swcstudio/continuum-ai/providers/openai-codex-transport";
+import { withCredentialRedaction } from "@swcstudio/continuum-ai/providers/transform-messages";
+import { sendsImageInputOnWire } from "@swcstudio/continuum-ai/providers/vision-guard";
+import { serviceTierFamily } from "@swcstudio/continuum-ai/types";
+import { syncOpenAIResponsesHistoryTexts } from "@swcstudio/continuum-ai/utils";
+import { markSideRequestStart } from "@swcstudio/continuum-ai/utils/block-symbols";
 import {
 	isRefusedTextToolCall,
 	textToolCallRefusal,
 	writesToolCallsAsText,
-} from "@oh-my-pi/pi-ai/utils/stream-markup-healing";
-import { FALLBACK_DIALECT, preferredDialect } from "@oh-my-pi/pi-catalog/identity";
-import { $env, isBunTestRuntime, isInteractiveHost } from "@oh-my-pi/pi-utils/env";
-import { getAgentDir, getHistoryDbPath, getModelDbPath, getProjectDir } from "@oh-my-pi/pi-utils/dirs";
-import * as logger from "@oh-my-pi/pi-utils/logger";
-import * as postmortem from "@oh-my-pi/pi-utils/postmortem";
-import { isProjectTrusted } from "@oh-my-pi/pi-utils/project-trust";
-import * as prompt from "@oh-my-pi/pi-utils/prompt";
-import { Snowflake } from "@oh-my-pi/pi-utils/snowflake";
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
-import { DEFAULT_FRAME_DATA_BYTES_BUDGET, frameDataBytesBudget } from "@oh-my-pi/snapcompact";
+} from "@swcstudio/continuum-ai/utils/stream-markup-healing";
+import { FALLBACK_DIALECT, preferredDialect } from "@swcstudio/continuum-catalog/identity";
+import { $env, isBunTestRuntime, isInteractiveHost } from "@swcstudio/continuum-utils/env";
+import { getAgentDir, getHistoryDbPath, getModelDbPath, getProjectDir } from "@swcstudio/continuum-utils/dirs";
+import * as logger from "@swcstudio/continuum-utils/logger";
+import * as postmortem from "@swcstudio/continuum-utils/postmortem";
+import { isProjectTrusted } from "@swcstudio/continuum-utils/project-trust";
+import * as prompt from "@swcstudio/continuum-utils/prompt";
+import { Snowflake } from "@swcstudio/continuum-utils/snowflake";
+import { INTENT_FIELD } from "@swcstudio/continuum-wire";
+import { DEFAULT_FRAME_DATA_BYTES_BUDGET, frameDataBytesBudget } from "@swcstudio/continuum-snapcompact";
 import { discoverAdvisorConfigs } from "./advisor/config";
 import { cfgAdvisorEnabled } from "./advisor/settings";
 import {
@@ -123,7 +123,10 @@ import { resolveProviderFileCredential } from "./blob-broker/provider-file-crede
 import { wrapStreamFnWithBlobUrlFallback } from "./blob-broker/stream-fallback";
 import { initializeWithSettings } from "./discovery";
 import { clearPluginRootsAndCaches } from "./discovery/helpers";
-import { setInvocationConfiguredExtensions, withOmpExtensionRootScope } from "./discovery/omp-extension-roots";
+import {
+	setInvocationConfiguredExtensions,
+	withContinuumExtensionRootScope,
+} from "./discovery/continuum-extension-roots";
 import { disposeVmContextsByOwner } from "./eval/js/context-manager";
 import { getEnabledEvalPreludes, type EvalPreludeDefinition } from "./eval/preludes";
 import { disposeAllKernelSessions, disposeKernelSessionsByOwner } from "./eval/py/executor";
@@ -576,7 +579,7 @@ import {
 	iterateAsync,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const NON_DEOBFUSCATED_TOOLS = new Set(["task", "ask", "report_issue"]);
 
@@ -597,7 +600,7 @@ const cfgToolCallSwitches = combine({
 
 /**
  * Whether tool calls carry {@link INTENT_FIELD}: an explicit `tools.intentTracing` (any settings layer
- * or `PI_INTENT_TRACING`) wins; unset, it follows {@link isInteractiveHost} — on in the interactive TUI
+ * or `CONTINUUM_INTENT_TRACING`) wins; unset, it follows {@link isInteractiveHost} — on in the interactive TUI
  * and its subagents, whose transcript and task progress show intents, off in print, RPC, ACP, and SDK
  * processes, where the field only costs tokens.
  */
@@ -733,7 +736,7 @@ export interface CreateAgentSessionOptions {
 	cwd?: string;
 	/** Additional workspace directories beyond cwd (multi-root), absolute or cwd-relative. */
 	additionalDirectories?: string[];
-	/** Global config directory. Default: ~/.omp/agent */
+	/** Global config directory. Default: ~/.continuum/agent */
 	agentDir?: string;
 	/** Spawns to allow. Default: "*" */
 	spawns?: string;
@@ -1002,7 +1005,7 @@ export interface CreateAgentSessionOptions {
 	 */
 	preloadedPreparedExtensions?: readonly PreparedExtension[];
 	/**
-	 * Pre-discovered custom-tool source paths from `.omp/tools/`, `.claude/tools/`,
+	 * Pre-discovered custom-tool source paths from `.continuum/tools/`, `.claude/tools/`,
 	 * plugins, etc. When provided, the filesystem-scan inside
 	 * `discoverCustomToolPaths()` is skipped — subagents inherit the parent's
 	 * scan result and call `loadCustomTools()` themselves so each session binds
@@ -1045,7 +1048,7 @@ export interface CreateAgentSessionOptions {
 	excludeAgentsMd?: boolean;
 	/** Pre-built workspace tree (skips re-scanning; passed by parents to subagents). */
 	workspaceTree?: WorkspaceTree;
-	/** Prompt templates. Default: discovered from cwd/.omp/prompts/ + agentDir/prompts/ */
+	/** Prompt templates. Default: discovered from cwd/.continuum/prompts/ + agentDir/prompts/ */
 	promptTemplates?: PromptTemplate[];
 	/** File-based slash commands. Default: discovered from commands/ directories */
 	slashCommands?: FileSlashCommand[];
@@ -1244,7 +1247,7 @@ export interface CreateAgentSessionOptions {
 	 */
 	settingsApproval?: boolean;
 	/**
-	 * Replies render in omp's own TUI transcript, which draws Mermaid, ```svg
+	 * Replies render in continuum's own TUI transcript, which draws Mermaid, ```svg
 	 * figures and table charts; only then does the system prompt mention them.
 	 * Print, RPC, ACP and subagent sessions read replies as text. Default: false.
 	 */
@@ -1419,13 +1422,13 @@ type CliExtensionProviderOptions = ExtensionDiscoveryOptions & {
 /**
  * Load discovered/configured extensions and register their providers into
  * `modelRegistry`, then discover the dynamic provider catalogs. One-shot CLIs
- * (`omp bench`, dry-balance) build a bare {@link ModelRegistry} that only knows
+ * (`continuum bench`, dry-balance) build a bare {@link ModelRegistry} that only knows
  * built-in catalog providers; without this, providers contributed by an
  * extension (e.g. a custom OpenAI-compatible provider under
- * `~/.omp/agent/extensions/`) never reach model resolution. Mirrors the
- * session / `omp models` path: drain the queued provider registrations, then
+ * `~/.continuum/agent/extensions/`) never reach model resolution. Mirrors the
+ * session / `continuum models` path: drain the queued provider registrations, then
  * `refreshRuntimeProviders` so dynamically-discovered models exist before
- * selectors are resolved, unless `discoverModels: false` (e.g. `omp usage`,
+ * selectors are resolved, unless `discoverModels: false` (e.g. `continuum usage`,
  * which needs only registered usage providers). A provider the registry rejects
  * fails the load, unless `skipInvalid` is set: then a provider that is invalid or whose models cannot be built is
  * skipped with a warning before any of it registers.
@@ -1595,7 +1598,7 @@ function isCustomTool(tool: CustomTool | ToolDefinition): tool is CustomTool {
 }
 
 function isLegacyBuiltinToolDefinition(tool: CustomTool | ToolDefinition): boolean {
-	return !isCustomTool(tool) && "__ompLegacyBuiltinTool" in tool && tool.__ompLegacyBuiltinTool === true;
+	return !isCustomTool(tool) && "__continuumLegacyBuiltinTool" in tool && tool.__continuumLegacyBuiltinTool === true;
 }
 
 const TOOL_DEFINITION_MARKER = Symbol("__isToolDefinition");
@@ -2016,7 +2019,7 @@ export function createAutoLearnCaptureRunner(
 		const captureProviderSessionState = new Map<string, ProviderSessionState>();
 		const stripInheritedReasoning =
 			captureModel.api === "openai-responses" ||
-			(captureModel.api === "openrouter" && $env.PI_OPENROUTER_RESPONSES !== "0");
+			(captureModel.api === "openrouter" && $env.CONTINUUM_OPENROUTER_RESPONSES !== "0");
 		const captureMessages = sourceMessages.map((message): AgentMessage => {
 			if (message.role === "assistant") {
 				let content = message.content;
@@ -2174,8 +2177,8 @@ export function createAutoLearnCaptureRunner(
  * const { session } = await createAgentSession();
  *
  * // With explicit model
- * import { ThinkingLevel } from '@oh-my-pi/pi-agent-core';
- * import { getBundledModel } from '@oh-my-pi/pi-catalog/models';
+ * import { ThinkingLevel } from '@swcstudio/continuum-agent-core';
+ * import { getBundledModel } from '@swcstudio/continuum-catalog/models';
  * const { session } = await createAgentSession({
  *   model: getBundledModel('anthropic', 'claude-opus-4-5'),
  *   thinkingLevel: ThinkingLevel.High,
@@ -2202,7 +2205,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	const extensionRoots = options.extensionRoots?.();
 	const explicit = extensionRoots?.explicit ?? options.additionalExtensionPaths ?? [];
 	const mode = extensionRoots?.mode ?? (options.disableExtensionDiscovery ? "explicit-only" : "merge");
-	return await withOmpExtensionRootScope(explicit, mode, () => createAgentSessionScoped(options));
+	return await withContinuumExtensionRootScope(explicit, mode, () => createAgentSessionScoped(options));
 }
 
 async function createAgentSessionScoped(options: CreateAgentSessionOptions): Promise<CreateAgentSessionResult> {
@@ -3589,7 +3592,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		let customToolsFactory: ExtensionFactory | undefined;
 		let startupMcpToolsFactory: ExtensionFactory | undefined;
 		if (!restrictToolNames) {
-			// Discover custom tools from `.omp/tools/`, `.claude/tools/`, plugins, etc.
+			// Discover custom tools from `.continuum/tools/`, `.claude/tools/`, plugins, etc.
 			// Subagents reuse the parent's scan via `preloadedCustomToolPaths` to skip
 			// the FS walk, but ALWAYS re-call `loadCustomTools` here so factories bind
 			// to THIS session's `CustomToolAPI` (cwd, exec, pushPendingAction, UI).
@@ -3797,7 +3800,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		// Hydrate cached runtime (extension) provider catalogs before model
 		// resolution. Dynamic-only providers have no synchronous registration side
 		// effect, so a cold --model/provider resume must see the same fresh SQLite
-		// cache that `omp models find` uses before the online refresh continues in
+		// cache that `continuum models find` uses before the online refresh continues in
 		// the background.
 		await modelRegistry.refreshRuntimeProviders("offline");
 		// Online runtime discovery must not steal the event loop from the first UI
@@ -5025,7 +5028,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					? resolveTelemetry(agent.telemetry, agent.sessionId)
 					: resolveTelemetry(options.telemetry, providerSessionId),
 		};
-		// One omp process asks the model for a hint; the others wait on the daemon and read its answer.
+		// One continuum process asks the model for a hint; the others wait on the daemon and read its answer.
 		const hintLock = (job: string) => daemonMutex("routing-hints").lock(job);
 		mcpNamespaces = new MCPEvalNamespaceCatalog({
 			store: hintStore,
@@ -5091,7 +5094,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			let activeRepoContext = initialActiveRepoContext;
 			// Re-discover rules and context files from disk on every session-scoped
 			// rebuild. The rule buckets are otherwise frozen at
-			// session creation, so a `RULES.md` (or any rule) created or edited while omp
+			// session creation, so a `RULES.md` (or any rule) created or edited while continuum
 			// runs never reaches the prompt on /clear or /new until restart (issue #10940).
 			// resetCapabilities() clears the fs cache at those boundaries, so this observes
 			// the current file. TTSR registrations are replaced from the new snapshot while
@@ -7327,7 +7330,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 						if (!codexPrewarmApiKey) return;
 						// Load the transport only for an actual Codex prewarm, not unrelated session setup.
 						const { prewarmOpenAICodexResponses } =
-							await import("@oh-my-pi/pi-ai/providers/openai-codex-responses");
+							await import("@swcstudio/continuum-ai/providers/openai-codex-responses");
 						await logger.time("prewarmOpenAICodexResponses", prewarmOpenAICodexResponses, codexModel, {
 							apiKey: codexPrewarmApiKey,
 							sessionId: providerSessionId,
@@ -7555,7 +7558,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		// `learn` tool observes the same initialized state as normal memory tools.
 		// Other sessions keep memory startup in the background to preserve the
 		// existing startup profile; it runs in the session's memory transition
-		// queue, so a prompt sent before it finishes (`omp -p`, RPC) waits for the
+		// queue, so a prompt sent before it finishes (`continuum -p`, RPC) waits for the
 		// backend's state instead of skipping first-turn recall (#22729).
 		//
 		// The controller is installed for every top-level session and gates each

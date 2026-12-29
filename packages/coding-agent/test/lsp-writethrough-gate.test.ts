@@ -2,13 +2,13 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { EditTool } from "@oh-my-pi/pi-coding-agent/edit";
-import { getActiveClients, shutdownAll } from "@oh-my-pi/pi-coding-agent/lsp/client";
-import { configCache } from "@oh-my-pi/pi-coding-agent/lsp/config";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
-import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { EditTool } from "@swcstudio/continuum-coding-agent/edit";
+import { getActiveClients, shutdownAll } from "@swcstudio/continuum-coding-agent/lsp/client";
+import { configCache } from "@swcstudio/continuum-coding-agent/lsp/config";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { WriteTool } from "@swcstudio/continuum-coding-agent/tools/write";
+import { removeWithRetries } from "@swcstudio/continuum-utils";
 
 // Issue #18205: `write`/`edit` started language servers even with `lsp.enabled: false`.
 // The observable contract is that no LSP client is ever created for the project, so the
@@ -46,7 +46,7 @@ describe("lsp.enabled gates the write/edit writethrough (#18205)", () => {
 	let cwd: string;
 
 	beforeEach(async () => {
-		cwd = await fs.mkdtemp(path.join(os.tmpdir(), "omp-lsp-writethrough-gate-"));
+		cwd = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-lsp-writethrough-gate-"));
 		// A real stub language server: reaching it means a process was spawned and handshook.
 		await Bun.write(
 			path.join(cwd, "lsp.json"),

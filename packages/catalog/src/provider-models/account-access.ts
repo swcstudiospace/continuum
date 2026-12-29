@@ -1,5 +1,5 @@
 import type { Api, ModelSpec } from "../types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Merge per-account discovery catalogs into one list, deduped by model id.

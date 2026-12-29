@@ -2,11 +2,11 @@ import { clearSubmittedText, runWithDetachedDraft } from "./helpers/draft";
 import { feedback } from "../modes/view-model/chrome/status-notice";
 import { stripDraftPrefix } from "../modes/view-model/prompt/queue-input";
 import * as path from "node:path";
-import type { Api, Model } from "@oh-my-pi/pi-ai";
-import { serviceTierFamily } from "@oh-my-pi/pi-ai/types";
-import { hasKnownNativeToolCalls } from "@oh-my-pi/pi-catalog/compat/native-tool-calls";
-import { AgentBusyError } from "@oh-my-pi/pi-agent-core";
-import { errorMessage, prompt } from "@oh-my-pi/pi-utils";
+import type { Api, Model } from "@swcstudio/continuum-ai";
+import { serviceTierFamily } from "@swcstudio/continuum-ai/types";
+import { hasKnownNativeToolCalls } from "@swcstudio/continuum-catalog/compat/native-tool-calls";
+import { AgentBusyError } from "@swcstudio/continuum-agent-core";
+import { errorMessage, prompt } from "@swcstudio/continuum-utils";
 import {
 	formatModelString,
 	getModelMatchPreferences,
@@ -65,7 +65,7 @@ import { cfgPlanEnabled } from "../plan-mode/settings";
 import { formatKeyHint } from "../ui/keys/hints";
 
 /**
- * Resolve a `/model` / `/switch` / `/prewalk` selector the way `omp bench` and
+ * Resolve a `/model` / `/switch` / `/prewalk` selector the way `continuum bench` and
  * `--model` do: exact `provider/id`, fuzzy ids (`opus`), role aliases (`@smol`,
  * `smol`), and `:level` thinking suffixes. A leading `^` (the composer's model
  * mention completion) is accepted. Unqualified selectors prefer the session's

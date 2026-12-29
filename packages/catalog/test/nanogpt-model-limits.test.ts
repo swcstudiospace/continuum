@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { nanoGptModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { nanoGptModelManagerOptions } from "@swcstudio/continuum-catalog/provider-models/openai-compat";
 import { discoverById, listFetch } from "./helpers/ucatalog2";
 
 const PER_M = { currency: "USD", unit: "per_million_tokens" };

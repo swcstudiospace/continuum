@@ -1,5 +1,5 @@
-import type { DesktopRosterWindow } from "@oh-my-pi/pi-natives";
-import { desktopWindowRoster } from "@oh-my-pi/pi-natives/desktop";
+import type { DesktopRosterWindow } from "@swcstudio/continuum-natives";
+import { desktopWindowRoster } from "@swcstudio/continuum-natives/desktop";
 import { ToolError } from "../tool-errors";
 import {
 	type ChromeDialogKind,
@@ -13,7 +13,7 @@ import {
 	withPopupAx,
 } from "./native-windows";
 import { popupTabs } from "./tab-supervisor";
-import { type Returned, eachAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, eachAsync, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Button names that dismiss a popup by Escape when it has no button of that name. */
 const DISMISS: Record<string, true> = { escape: true, esc: true, close: true, dismiss: true, cancel: true };
@@ -21,11 +21,11 @@ const DISMISS: Record<string, true> = { escape: true, esc: true, close: true, di
 const CLOSE_WAIT_MS = 600;
 const CLOSE_POLL_MS = 50;
 
-/** One browser popup over omp's tabs, as `browser.chromeDialogs()` lists it. */
+/** One browser popup over continuum's tabs, as `browser.chromeDialogs()` lists it. */
 export interface ChromeDialog {
 	/** The popup's window id, for `browser.answerChromeDialog`. */
 	id: string;
-	/** The omp tab it is over, when one is. */
+	/** The continuum tab it is over, when one is. */
 	tab?: string;
 	kind: ChromeDialogKind;
 	title: string;
@@ -57,7 +57,7 @@ const nativeSources: ChromeDialogSources = {
 	withAx: withPopupAx,
 };
 
-/** The browser popups on screen over omp's tabs, with what macOS accessibility reads of them. */
+/** The browser popups on screen over continuum's tabs, with what macOS accessibility reads of them. */
 export async function listChromeDialogs(sources: ChromeDialogSources = nativeSources): Promise<ChromeDialog[]> {
 	return await withAccessibility(sources, "browser.chromeDialogs()", ax => readDialogs(ax, sources));
 }

@@ -14,7 +14,7 @@
  *    manager, a derived settings overlay with the memory backend and
  *    auto-learn off, no extensions, MCP, LSP, IRC, or UI, and no prompt.
  */
-import { getAgentDir, logger } from "@oh-my-pi/pi-utils";
+import { getAgentDir, logger } from "@swcstudio/continuum-utils";
 import { discoverAdvisorConfigs } from "../advisor/config";
 import { discoverWatchdogFiles } from "../advisor/watchdog";
 import { cfgGitChildRepoDiscovery } from "../modes/settings";
@@ -23,7 +23,7 @@ import { createAgentSession, discoverPromptTemplates, discoverSlashCommands } fr
 import { SessionManager } from "../session/session-manager";
 import { resolveActiveRepoContext } from "../utils/active-repo-context";
 import type { SubagentWorkerWarmUp } from "./protocol";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Agent id of the throwaway warm-up session (in its private registry only). */
 const WARM_UP_AGENT_ID = "WorkerWarmUp";

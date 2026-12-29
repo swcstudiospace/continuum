@@ -1,7 +1,7 @@
 import * as path from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { Message, UserMessage } from "@oh-my-pi/pi-ai";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { Message, UserMessage } from "@swcstudio/continuum-ai";
+import { logger } from "@swcstudio/continuum-utils";
 import { ADVISOR_TRANSCRIPT_FILENAME, JSONL_SUFFIX } from "./transcript-names";
 import { SessionManager } from "../session/session-manager";
 import { fingerprintMessage } from "./message-fingerprint";
@@ -21,7 +21,7 @@ export * from "./transcript-costs";
  * subagent — its turns are written to a JSONL inside the owning session's
  * artifacts dir (`<session>/__advisor.jsonl`, `<session>/<SubId>/__advisor.jsonl`
  * for subagent advisors). That single file gives the advisor model proper usage
- * attribution in `omp stats` (the stats parser scans the session dir
+ * attribution in `continuum stats` (the stats parser scans the session dir
  * recursively) and a read-only transcript in the Agent Hub, without making the
  * advisor a registered, messageable peer.
  *

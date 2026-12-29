@@ -1,9 +1,9 @@
-/** `omp.sheet.bare`: a frameless sheet whose children draw their own look, centered vertically on the whole screen. */
-import { type Block, defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
+/** `continuum.sheet.bare`: a frameless sheet whose children draw their own look, centered vertically on the whole screen. */
+import { type Block, defineRolePainter } from "@swcstudio/continuum-tui/term/paint";
 import { stackChildren } from "./frameless";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
-defineRolePainter("overlay", "omp.sheet.bare", (node, cx): Block => {
+defineRolePainter("overlay", "continuum.sheet.bare", (node, cx): Block => {
 	// The sheet owns its whole width: cells a row leaves are blank, not what lies under it.
 	const { rows, hits, cursor } = stackChildren(node, cx, true);
 	if (cx.height === undefined) return cursor ? { rows, hits, cursor } : { rows, hits };

@@ -253,7 +253,7 @@ pub fn alias(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 		return done(returnval);
 	}
 	if let std::ops::ControlFlow::Break(out) =
-		omp_continuum::try_each(args, |arg| -> Result<std::ops::ControlFlow<R>, Need> {
+		continuum_kernel::try_each(args, |arg| -> Result<std::ops::ControlFlow<R>, Need> {
 			if arg.first() == Some(&b'=') {
 				ctx.diag(Diag::Usage { msg: "bad assignment".into() });
 				return Ok(std::ops::ControlFlow::Break(done(1)));
@@ -598,7 +598,7 @@ fn hash_dirs(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	}
 	let mut returnval = 0;
 	if let std::ops::ControlFlow::Break(Some(out)) =
-		omp_continuum::try_each(args, |arg| -> Result<std::ops::ControlFlow<Option<R>>, Need> {
+		continuum_kernel::try_each(args, |arg| -> Result<std::ops::ControlFlow<Option<R>>, Need> {
 			if ops.isset(b'm') {
 				let Some(pat) = pattern_arg(ctx, arg)? else {
 					returnval = 1;
@@ -696,7 +696,7 @@ pub fn hash(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 		return done(0);
 	}
 	let mut returnval = 0;
-	let _ = omp_continuum::try_each(args, |arg| -> Result<std::ops::ControlFlow<()>, Need> {
+	let _ = continuum_kernel::try_each(args, |arg| -> Result<std::ops::ControlFlow<()>, Need> {
 		if ops.isset(b'm') {
 			let Some(pat) = pattern_arg(ctx, arg)? else {
 				returnval = 1;
@@ -1726,7 +1726,7 @@ fn print_if_link(ctx: &Ctx<'_, '_>, s: &[u8], all: bool, out: &mut Vec<u8>) -> R
 	}
 	let mut q = super::zsh_mod_files::Fsq::new(ctx);
 	let mut start = BString::from(&s[1..]);
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
 		let mut xbuf = Vec::new();
 		if !xsymlinks(&mut q, &mut xbuf, &start)? {
 			return Ok(std::ops::ControlFlow::Break(Ok(())));
@@ -1753,7 +1753,7 @@ fn xsymlinks(
 	s: &[u8],
 ) -> Result<bool, Need> {
 	let comps: Vec<&[u8]> = s.split(|&c| c == b'/').filter(|c| !c.is_empty()).collect();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		comps.iter().enumerate(),
 		|(i, &comp)| -> Result<std::ops::ControlFlow<_>, Need> {
 			if comp == b"." {
@@ -1798,7 +1798,7 @@ fn xsymlinks(
 /// itself when none does.
 fn chrealpath(ctx: &Ctx<'_, '_>, s: &[u8]) -> Result<BString, Need> {
 	let mut cut = s.len();
-	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
+	continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
 		if cut > 0
 			&& let ProbeResult::Path(Some(real)) =
 				ctx.probe(Probe::RealPath { path: BString::from(head(s, cut)) })?

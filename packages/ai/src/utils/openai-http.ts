@@ -14,15 +14,15 @@
  *   captured response body for the strict-tools fallback and the responses
  *   chain-state detectors, which regex over `error.message`.
  */
-import { emit } from "@oh-my-pi/pi-continuum/generate";
-import { mapStream } from "@oh-my-pi/pi-utils/stream";
+import { emit } from "@swcstudio/continuum-kernel/generate";
+import { mapStream } from "@swcstudio/continuum-utils/stream";
 import {
 	type FetchRetry,
 	fetchWithRetry,
 	isRecord,
 	readSseJsonOrText,
 	type SseEventObserver,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
 import { OpenAIHttpError } from "../error";
 

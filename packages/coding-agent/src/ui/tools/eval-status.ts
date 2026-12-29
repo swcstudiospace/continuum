@@ -14,11 +14,19 @@ import {
 	pluralize,
 	sanitizeText,
 	splitPathAndSel,
-} from "@oh-my-pi/pi-utils";
-import { replaceTabs, truncate } from "@oh-my-pi/pi-tui/text/width";
+} from "@swcstudio/continuum-utils";
+import { replaceTabs, truncate } from "@swcstudio/continuum-tui/text/width";
 import type { EvalStatusEvent } from "../../tools/details/eval";
 import { shortenPath } from "../../utils/render-utils";
-import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	forInKeys,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Look of a run of a status line: `code` is plain monospace, `chip` a short

@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { runEvalAgent } from "@oh-my-pi/pi-coding-agent/eval/agent-bridge";
-import { runEvalBudget } from "@oh-my-pi/pi-coding-agent/eval/budget-bridge";
-import { runEvalWait } from "@oh-my-pi/pi-coding-agent/eval/handle-bridge";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import * as taskDiscovery from "@oh-my-pi/pi-coding-agent/task/discovery";
-import * as taskExecutor from "@oh-my-pi/pi-coding-agent/task/executor";
-import * as isolationRunner from "@oh-my-pi/pi-coding-agent/task/isolation-runner";
-import { cfgTaskIsolationEnabled } from "@oh-my-pi/pi-coding-agent/task/settings";
-import { runStructuredSubagent } from "@oh-my-pi/pi-coding-agent/task/structured-subagent";
-import type { SingleResult } from "@oh-my-pi/pi-coding-agent/task/task-details";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import { AsyncJobManager } from "@swcstudio/continuum-coding-agent/async";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { runEvalAgent } from "@swcstudio/continuum-coding-agent/eval/agent-bridge";
+import { runEvalBudget } from "@swcstudio/continuum-coding-agent/eval/budget-bridge";
+import { runEvalWait } from "@swcstudio/continuum-coding-agent/eval/handle-bridge";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import * as taskDiscovery from "@swcstudio/continuum-coding-agent/task/discovery";
+import * as taskExecutor from "@swcstudio/continuum-coding-agent/task/executor";
+import * as isolationRunner from "@swcstudio/continuum-coding-agent/task/isolation-runner";
+import { cfgTaskIsolationEnabled } from "@swcstudio/continuum-coding-agent/task/settings";
+import { runStructuredSubagent } from "@swcstudio/continuum-coding-agent/task/structured-subagent";
+import type { SingleResult } from "@swcstudio/continuum-coding-agent/task/task-details";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
 
 const managers = new Set<AsyncJobManager>();
 

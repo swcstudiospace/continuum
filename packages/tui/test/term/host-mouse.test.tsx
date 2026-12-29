@@ -1,16 +1,16 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * `Host.setMouse`: sets the driver's mouse reporting, and turning it off forgets the hovered hit
  * (no report would clear its band anymore).
  */
 import { expect, it } from "bun:test";
-import { createSurface } from "@oh-my-pi/pi-tui";
-import { createTerminalDriver } from "@oh-my-pi/pi-tui/driver/index";
-import { settle } from "@oh-my-pi/pi-tui/surface";
-import { TermBackend } from "@oh-my-pi/pi-tui/term/backend";
-import { defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
-import { memoryTerminal } from "@oh-my-pi/pi-tui/testing/memory-terminal";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { createSurface } from "@swcstudio/continuum-tui";
+import { createTerminalDriver } from "@swcstudio/continuum-tui/driver/index";
+import { settle } from "@swcstudio/continuum-tui/surface";
+import { TermBackend } from "@swcstudio/continuum-tui/term/backend";
+import { defineRolePainter } from "@swcstudio/continuum-tui/term/paint";
+import { memoryTerminal } from "@swcstudio/continuum-tui/testing/memory-terminal";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 import { memoryHost } from "../helpers/ttui1";
 
 /** A canvas role drawing rows `a` and `b`, each one hit carrying its letter; `>` marks the hovered row. */

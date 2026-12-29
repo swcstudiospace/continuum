@@ -1,5 +1,5 @@
-import type { Agent } from "@oh-my-pi/pi-agent-core";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { Agent } from "@swcstudio/continuum-agent-core";
+import { logger } from "@swcstudio/continuum-utils";
 import type { Settings } from "../config/settings";
 import { disposeVmContextsByOwner } from "../eval/js/context-manager";
 import { namespaceSessionId as namespaceJsSessionId } from "../eval/js";
@@ -17,7 +17,7 @@ import type { PythonExecutionMessage } from "./messages";
 import type { SessionManager } from "./session-manager";
 
 import { cfgPythonInterpreter, cfgPythonKernelMode } from "../eval/settings";
-import { type Break, type Returned, BREAK, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Capabilities the eval runner borrows from its owning session. */
 export interface EvalRunnerHost {

@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
-import { type Api, type FetchImpl, type Model, type OAuthAccess, streamSimple } from "@oh-my-pi/pi-ai";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai/auth-storage";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { type DryBalanceModelRegistry, runDryBalanceCommand } from "@oh-my-pi/pi-coding-agent/cli/dry-balance-cli";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { type Api, type FetchImpl, type Model, type OAuthAccess, streamSimple } from "@swcstudio/continuum-ai";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai/auth-storage";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import {
+	type DryBalanceModelRegistry,
+	runDryBalanceCommand,
+} from "@swcstudio/continuum-coding-agent/cli/dry-balance-cli";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 
 const model = buildModel({
 	provider: "acme",
@@ -90,7 +93,7 @@ test("dry-balance samples leave no session pins in the credential store", async 
 			{ randomSessionId: () => sessionIds[next++] ?? "unexpected-sample" },
 		);
 		expect(summary.success.total).toBe(sessionIds.length);
-		// A later omp process reads pins from the store; the samples must not have left any.
+		// A later continuum process reads pins from the store; the samples must not have left any.
 		const laterProcess = new AuthStorage(store);
 		await laterProcess.credentials.reload();
 		for (const sessionId of sessionIds) {

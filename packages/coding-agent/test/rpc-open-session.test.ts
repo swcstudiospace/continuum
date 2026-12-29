@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
 import {
 	findRpcOpenSessionTarget,
 	openRpcSession,
 	type RpcOpenSessionSession,
-} from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-mode";
-import { SessionIdError } from "@oh-my-pi/pi-coding-agent/session/session-listing";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-mode";
+import { SessionIdError } from "@swcstudio/continuum-coding-agent/session/session-listing";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { setAgentDir, TempDir } from "@swcstudio/continuum-utils";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "./helpers/settings-test-state";
 import { makeAssistantMessage } from "./session-manager/helpers";
 
@@ -58,7 +58,7 @@ describe("openRpcSession", () => {
 
 	beforeEach(async () => {
 		settingsState = beginSettingsTest();
-		dir = TempDir.createSync("omp-rpc-open-session-");
+		dir = TempDir.createSync("continuum-rpc-open-session-");
 		setAgentDir(dir.join("agent"));
 		cwd = dir.join("project");
 		threadDir = dir.join("threads", "thread-a");

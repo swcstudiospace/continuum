@@ -4,10 +4,10 @@
  * `fetch`; the child is a real session on mock models.
  */
 import { describe, expect, it, type Mock, vi } from "bun:test";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { formatModelStringWithRouting } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { runSubprocess } from "@oh-my-pi/pi-coding-agent/task/executor";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { formatModelStringWithRouting } from "@swcstudio/continuum-coding-agent/config/model-resolver";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { runSubprocess } from "@swcstudio/continuum-coding-agent/task/executor";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { asGlobalFetch } from "../helpers/fetch-mock";
 import {
@@ -20,7 +20,7 @@ import {
 
 const MOCK_API_SOURCE = "test/executor-prewalk-auto";
 const ASSIGNMENT = "trace the sync engine, then fix the stale cursor";
-const workspace = useMockWorkspace("omp-prewalk-auto-spawn-", MOCK_API_SOURCE, { headless: true });
+const workspace = useMockWorkspace("continuum-prewalk-auto-spawn-", MOCK_API_SOURCE, { headless: true });
 
 type Route = "prewalk" | "primary" | "direct";
 

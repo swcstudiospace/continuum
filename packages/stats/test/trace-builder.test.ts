@@ -1,15 +1,15 @@
 import { describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { syncAllSessions } from "@oh-my-pi/omp-stats/aggregator";
+import { syncAllSessions } from "@swcstudio/continuum-stats/aggregator";
 import {
 	buildSessionTrace,
 	buildSessionTraceFromSnapshots,
 	getTraceEntry,
 	listSessionSummaries,
 	TracePathError,
-} from "@oh-my-pi/omp-stats/trace";
-import type { SessionEntry, SessionHeader } from "@oh-my-pi/omp-stats/types";
-import { getSessionsDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-stats/trace";
+import type { SessionEntry, SessionHeader } from "@swcstudio/continuum-stats/types";
+import { getSessionsDir } from "@swcstudio/continuum-utils";
 import { installStatsTestIsolation } from "./helpers/temp-agent";
 
 installStatsTestIsolation("pi-stats-trace-");
@@ -488,12 +488,12 @@ describe("listSessionSummaries", () => {
 				{ type: "title", v: 1, title },
 				{ type: "session", version: 3, id, timestamp: iso(T), cwd, ...extra },
 			]);
-		const currentFile = path.join(sessionsDir, "-project-omp-kit", "current.jsonl");
+		const currentFile = path.join(sessionsDir, "-project-continuum-kit", "current.jsonl");
 		const compressedFile = path.join(sessionsDir, "-project-compressed", "compressed.jsonl.gz");
 		const legacyFile = path.join(sessionsDir, "--work--legacy--", "legacy.jsonl");
 		await Bun.write(
 			currentFile,
-			titled("Current title", "current", "/home/han/project/omp-kit", { title: "Stale header title" }),
+			titled("Current title", "current", "/home/han/project/continuum-kit", { title: "Stale header title" }),
 		);
 		await Bun.write(
 			compressedFile,
@@ -502,7 +502,10 @@ describe("listSessionSummaries", () => {
 		await Bun.write(legacyFile, JSON.stringify({ type: "title", v: 1, title: "Legacy session" }));
 
 		const rows = new Map((await listSessionSummaries()).map(row => [row.file, row]));
-		expect(rows.get(currentFile)).toMatchObject({ folder: "/home/han/project/omp-kit", title: "Current title" });
+		expect(rows.get(currentFile)).toMatchObject({
+			folder: "/home/han/project/continuum-kit",
+			title: "Current title",
+		});
 		expect(rows.get(compressedFile)).toMatchObject({
 			folder: "/home/han/project/compressed",
 			title: "Compressed title",

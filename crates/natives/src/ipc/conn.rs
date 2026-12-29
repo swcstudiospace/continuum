@@ -249,7 +249,7 @@ impl WriteState {
 
 	/// Write queued frames until empty or the stream would block.
 	fn flush(&mut self, stream: &Stream, shared: &Shared) -> io::Result<()> {
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if self.frames.is_empty() {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -278,7 +278,7 @@ impl WriteState {
 				Err(error) => return Some(std::ops::ControlFlow::Break(Err(error))),
 			};
 			shared.consume(written);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if written == 0 {
 					return Some(());
 				}
@@ -465,7 +465,7 @@ impl Shared {
 
 	/// Resolve once nothing is queued or the connection closed.
 	pub async fn wait_drained(&self) {
-		omp_continuum::drive(self, |this| async move {
+		continuum_kernel::drive(self, |this| async move {
 			let mut notified = pin!(this.drained.notified());
 			notified.as_mut().enable();
 			if this.queued.load(Ordering::Acquire) == 0 || this.closed.load(Ordering::Acquire) {
@@ -649,7 +649,7 @@ fn deliver_lines(
 	// Start of the bytes not yet delivered as a line.
 	let mut consumed = 0;
 	let mut on_chunk = upgrade.callback(env)?;
-	let _ = omp_continuum::try_each(
+	let _ = continuum_kernel::try_each(
 		IntoIterator::into_iter(&batch.spans),
 		|&span| -> Result<std::ops::ControlFlow<_>> {
 			if on_chunk.is_some() {
@@ -806,7 +806,7 @@ async fn drive(
 		Framing::Lines => Reader::Lines(LineReader::new(max_frame_bytes)),
 		Framing::Raw => Reader::Raw(Vec::new()),
 	};
-	omp_continuum::drive(
+	continuum_kernel::drive(
 		(commands, reader, false),
 		move |(commands, mut reader, mut reading)| async move {
 			let write_pending = {
@@ -872,7 +872,7 @@ fn read_burst(
 	match reader {
 		Reader::Lines(lines) => {
 			let mut total = 0;
-			let ended = omp_continuum::unfold(|| {
+			let ended = continuum_kernel::unfold(|| {
 				let buf = lines.spare();
 				let spare = buf.capacity() - buf.len();
 				match stream.try_read_buf(buf) {

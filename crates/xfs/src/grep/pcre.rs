@@ -1,5 +1,5 @@
 //! A PCRE2-backed [`Matcher`] for the subset of `grep-pcre2` that
-//! `omp-xfs` and `omp-builtins` use.
+//! `continuum-xfs` and `continuum-builtins` use.
 //!
 //! Ported from `grep-pcre2` 0.1.10 and `pcre2` 0.2.11, both dual-licensed
 //! `Unlicense OR MIT`; this port is distributed under the Unlicense. It
@@ -158,7 +158,7 @@ fn escape(pattern: &str) -> String {
 /// characters), which disables smart-case folding.
 fn has_uppercase_literal(pattern: &str) -> bool {
 	let mut chars = pattern.chars();
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match chars.next() {
 		Some(c) => {
 			if c == '\\' {
 				chars.next();

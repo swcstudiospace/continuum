@@ -11,10 +11,10 @@ use std::{
 	sync::LazyLock,
 };
 
+#[cfg(not(target_family = "wasm"))]
+use continuum_shell::rayon_global_pool_available;
 use napi::{JsString, Result};
 use napi_derive::napi;
-#[cfg(not(target_family = "wasm"))]
-use omp_shell::rayon_global_pool_available;
 #[cfg(not(target_family = "wasm"))]
 use rayon::prelude::*;
 use stencil_syntax::{

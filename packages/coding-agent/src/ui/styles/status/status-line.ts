@@ -4,20 +4,20 @@
  * of the configured separator, the groups at the row's edges — and the extension
  * statuses under it, each cut to the width with its own colors kept.
  *
- * - `omp.status.panel` (`col`): a blank row above the bar when the placement
+ * - `continuum.status.panel` (`col`): a blank row above the bar when the placement
  *   asks for it, the bar unless the composer keeps it (`none`) or the
  *   completion menu has its row, then the hook rows.
- * - `omp.status` (`status`): the bar, its left group only for `left`.
- * - `omp.status.*` (`seg`): a segment drawn from its look pieces.
- * - `omp.status.hook` (`text`): one extension status.
+ * - `continuum.status` (`status`): the bar, its left group only for `left`.
+ * - `continuum.status.*` (`seg`): a segment drawn from its look pieces.
+ * - `continuum.status.hook` (`text`): one extension status.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { stack } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { spinnerIndex } from "@oh-my-pi/pi-tui/term/painters/spinner";
-import { statusRow } from "@oh-my-pi/pi-tui/term/painters/status";
-import { truncate, truncateStart, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { FG_DEFAULT, fgSgr } from "@oh-my-pi/pi-tui/theme/color";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { stack } from "@swcstudio/continuum-tui/term/painters/layout";
+import { spinnerIndex } from "@swcstudio/continuum-tui/term/painters/spinner";
+import { statusRow } from "@swcstudio/continuum-tui/term/painters/status";
+import { truncate, truncateStart, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { FG_DEFAULT, fgSgr } from "@swcstudio/continuum-tui/theme/color";
 
 /** `from` → `to` at `t` (0…1), as `rrggbb`. */
 function blendHex(from: string, to: string, t: number): string {
@@ -29,7 +29,7 @@ function blendHex(from: string, to: string, t: number): string {
 	});
 	return out;
 }
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { sanitizeInlineStatusText } from "../../../modes/view-model/chrome/shared";
 import { sessionAccentHex } from "../../status/accent";
 import { BRAND_FADE_MS } from "../../status/facts";
@@ -44,7 +44,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Paints look pieces under one theme and session accent. */
 class LookPainter {
@@ -149,7 +149,7 @@ class LookPainter {
 
 	brand(since: number | null, tokens: string, awaiting: boolean | undefined, profile: string | undefined): string {
 		const tag = (glyph: string) => (profile ? (glyph ? `${glyph}-${profile}` : profile) : glyph);
-		if (since === null) return this.style(tokens, tag(this.#theme.symbols.icon("omp")));
+		if (since === null) return this.style(tokens, tag(this.#theme.symbols.icon("continuum")));
 		const cx = this.#cx;
 		const now = cx.now();
 		let glyph = this.#theme.symbols.symbol("cmd.question") || "?";
@@ -265,7 +265,7 @@ function paintHook(node: UiNode, cx: PaintContext): Block {
 	return text ? { rows: [truncate(text, cx.width, cx.theme.symbols.ellipsis)] } : EMPTY_BLOCK;
 }
 
-defineRolePainter("seg", "omp.status", paintSegLook, { prefix: true });
-defineRolePainter("status", "omp.status", paintBar);
-defineRolePainter("col", "omp.status.panel", paintPanel);
-defineRolePainter("text", "omp.status.hook", paintHook);
+defineRolePainter("seg", "continuum.status", paintSegLook, { prefix: true });
+defineRolePainter("status", "continuum.status", paintBar);
+defineRolePainter("col", "continuum.status.panel", paintPanel);
+defineRolePainter("text", "continuum.status.hook", paintHook);

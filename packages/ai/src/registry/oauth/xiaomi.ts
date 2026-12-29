@@ -8,14 +8,14 @@
  * (`tp-...`/`ttp-...`) keys, probing the regional Token Plan clusters in fallback order.
  */
 
-import { authPolicyFor } from "@oh-my-pi/pi-catalog/compat/auth";
-import { providerEntry } from "@oh-my-pi/pi-catalog/compat/providers";
-import { isXiaomiTokenPlanKey } from "@oh-my-pi/pi-catalog/wire/xiaomi-token-plan";
-import { toError } from "@oh-my-pi/pi-utils";
+import { authPolicyFor } from "@swcstudio/continuum-catalog/compat/auth";
+import { providerEntry } from "@swcstudio/continuum-catalog/compat/providers";
+import { isXiaomiTokenPlanKey } from "@swcstudio/continuum-catalog/wire/xiaomi-token-plan";
+import { toError } from "@swcstudio/continuum-utils";
 import * as AIError from "../../error";
 import type { FetchImpl } from "../../types";
 import type { OAuthController } from "./types";
-import { firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const PROVIDER_ID = "xiaomi";
 const PROVIDER_NAME = "Xiaomi MiMo";

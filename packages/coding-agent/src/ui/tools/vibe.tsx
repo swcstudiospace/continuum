@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Vibe (worker CLI sessions the director drives): spawn and send show a mini
  * composer (the message being typed, then the delivery outcome); wait and
@@ -9,15 +9,15 @@
  * frame (`term.frame`: `composer`, `line`, `wall`) and the line look's text
  * (`term.line`, `term.meta`); wall card texts name their part (`term.part`).
  */
-import type { TspCardStatus, TspSpan, TspTone } from "@oh-my-pi/pi-wire";
-import { toolIntentLabel } from "@oh-my-pi/pi-wire";
-import type { JSXNode } from "@oh-my-pi/pi-tui";
+import type { TspCardStatus, TspSpan, TspTone } from "@swcstudio/continuum-wire";
+import { toolIntentLabel } from "@swcstudio/continuum-wire";
+import type { JSXNode } from "@swcstudio/continuum-tui";
 import type { VibeCli, VibeOp, VibeScreenSnapshot, VibeSessionState, VibeToolDetails } from "../../tools/details/vibe";
 import type { ToolPresenter, ToolResult, ToolView, ToolViewState } from "./contract";
 import { cleanText, ErrorText, NoteText, oneLine } from "./agent-common";
 import { resultText } from "./default";
 import { registerToolPresenter } from "./registry";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 type SettledStatus = "completed" | "failed" | "cancelled";
 
@@ -75,7 +75,7 @@ function Composer(props: { readonly message: string }): JSXNode {
 	if (!trimmed) return undefined;
 	return (
 		<text
-			role="omp.vibe.composer"
+			role="continuum.vibe.composer"
 			spans={[
 				{ s: "accent", t: "> " },
 				{ s: "toolOutput", t: trimmed },
@@ -196,7 +196,7 @@ function ScreenCard(props: {
 	return (
 		<card
 			key={screen.id}
-			role="omp.vibe.screen"
+			role="continuum.vibe.screen"
 			status={status}
 			tone={tone}
 			head={head}

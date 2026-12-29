@@ -8,9 +8,9 @@
  * scrollback during a slow preflight.
  */
 import { beforeEach, describe, expect, it, vi } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { isSettled } from "@oh-my-pi/pi-tui";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "@swcstudio/continuum-coding-agent/session/messages";
+import { isSettled } from "@swcstudio/continuum-tui";
 import { useModeHarness } from "./helpers/tcodingagen19";
 
 function skillMessage(timestamp: number): AgentMessage {

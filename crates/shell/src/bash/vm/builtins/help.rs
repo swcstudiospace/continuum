@@ -179,7 +179,7 @@ pub fn help(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut pattern: &[u8] = b"";
 	o.rest.iter().try_for_each(|pat| -> Result<(), Need> {
 		pattern = pat;
-		let _ = omp_continuum::try_each(1..3, |pass| -> Result<_, Need> {
+		let _ = continuum_kernel::try_each(1..3, |pass| -> Result<_, Need> {
 			let mut this = false;
 			list.iter().try_for_each(|&(e, _)| -> Result<(), Need> {
 				let name = e.name.as_bytes();

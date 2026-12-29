@@ -9,11 +9,11 @@ import {
 	type UsageReport,
 	type UsageResetCredit,
 	type UsageScope,
-} from "@oh-my-pi/pi-ai";
-import { AuthBrokerClient, RemoteAuthCredentialStore, startAuthBroker } from "@oh-my-pi/pi-ai/auth-broker";
-import { OAUTH_ORG_POLICY_BLOCK_SCOPE } from "@oh-my-pi/pi-ai/auth-storage";
-import { closeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { __resetDirsFromEnvForTests, logger, setAgentDir, TempDir, withFileLock } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import { AuthBrokerClient, RemoteAuthCredentialStore, startAuthBroker } from "@swcstudio/continuum-ai/auth-broker";
+import { OAUTH_ORG_POLICY_BLOCK_SCOPE } from "@swcstudio/continuum-ai/auth-storage";
+import { closeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { __resetDirsFromEnvForTests, logger, setAgentDir, TempDir, withFileLock } from "@swcstudio/continuum-utils";
 import {
 	actionableDisables,
 	annotateUsagePolicy,
@@ -24,22 +24,22 @@ import {
 	formatUsageHistory,
 	runUsageCommand,
 	type UsagePolicyDiagnosticsOptions,
-} from "@oh-my-pi/pi-coding-agent/cli/usage-cli";
-import { SelectorController } from "@oh-my-pi/pi-coding-agent/modes/controllers/selector-controller";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { resetAccountLockKey } from "@oh-my-pi/pi-coding-agent/session/codex-auto-reset";
-import { claimResetExpiryNotice } from "@oh-my-pi/pi-coding-agent/session/reset-expiry";
-import { resetLockPath } from "@oh-my-pi/pi-coding-agent/session/reset-fence";
-import { formatUsageResetWindow } from "@oh-my-pi/pi-coding-agent/session/usage-display";
+} from "@swcstudio/continuum-coding-agent/cli/usage-cli";
+import { SelectorController } from "@swcstudio/continuum-coding-agent/modes/controllers/selector-controller";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { resetAccountLockKey } from "@swcstudio/continuum-coding-agent/session/codex-auto-reset";
+import { claimResetExpiryNotice } from "@swcstudio/continuum-coding-agent/session/reset-expiry";
+import { resetLockPath } from "@swcstudio/continuum-coding-agent/session/reset-fence";
+import { formatUsageResetWindow } from "@swcstudio/continuum-coding-agent/session/usage-display";
 import {
 	collectUnreportedAccounts,
 	type UsageAccountIdentity,
-} from "@oh-my-pi/pi-coding-agent/slash-commands/helpers/usage-accounts";
-import type { TestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
-import { CONSERVATIVE_EMOJI } from "@oh-my-pi/pi-tui/theme/contract";
-import { builtinThemes } from "@oh-my-pi/pi-tui/theme/loader";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { createTheme, type ResolvedTheme } from "@oh-my-pi/pi-tui/theme/theme";
+} from "@swcstudio/continuum-coding-agent/slash-commands/helpers/usage-accounts";
+import type { TestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
+import { CONSERVATIVE_EMOJI } from "@swcstudio/continuum-tui/theme/contract";
+import { builtinThemes } from "@swcstudio/continuum-tui/theme/loader";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { createTheme, type ResolvedTheme } from "@swcstudio/continuum-tui/theme/theme";
 import {
 	type CapturedOutput,
 	captureOutput,
@@ -1014,7 +1014,7 @@ describe("formatUsageBreakdown", () => {
 		expect(text).toContain(`▲ ${expiring} within 24h\n`);
 		const eligibility = eligibleNow ? "" : " · not eligible now";
 		expect(text).toContain(`${spendsByLastFive}  (claudeResets.autoRedeemWeekly: yes)${eligibility}\n`);
-		// Only a reset the provider lets omp spend now gets a command that spends it.
+		// Only a reset the provider lets continuum spend now gets a command that spends it.
 		expect(text.includes("/usage reset")).toBe(eligibleNow);
 	});
 
@@ -1118,8 +1118,8 @@ describe("formatUsageHistory", () => {
 });
 
 describe("usage command configuration", () => {
-	it("uses PI_CONFIG_FILES account policies during auth discovery", async () => {
-		using tempDir = TempDir.createSync("omp-usage-overlay-");
+	it("uses CONTINUUM_CONFIG_FILES account policies during auth discovery", async () => {
+		using tempDir = TempDir.createSync("continuum-usage-overlay-");
 		const overlayPath = tempDir.join("overlay.yml");
 		const policy = (email: string, extra: Record<string, unknown>) => ({
 			auth: { accountPolicies: [{ provider: "openai-codex", account: { email }, ...extra }] },
@@ -1135,7 +1135,12 @@ describe("usage command configuration", () => {
 			{
 				stdout: "pipe",
 				stderr: "pipe",
-				env: { ...process.env, NO_COLOR: "1", PI_CODING_AGENT_DIR: tempDir.path(), PI_CONFIG_FILES: overlayPath },
+				env: {
+					...process.env,
+					NO_COLOR: "1",
+					CONTINUUM_CODING_AGENT_DIR: tempDir.path(),
+					CONTINUUM_CONFIG_FILES: overlayPath,
+				},
 			},
 		);
 		const [exitCode, output, error] = await Promise.all([
@@ -1149,7 +1154,7 @@ describe("usage command configuration", () => {
 	});
 });
 
-describe("omp usage accounts", () => {
+describe("continuum usage accounts", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
 	});
@@ -1193,11 +1198,11 @@ describe("omp usage accounts", () => {
 	});
 });
 
-describe("omp usage account policy", () => {
+describe("continuum usage account policy", () => {
 	let tempDir: TempDir;
 
 	beforeEach(() => {
-		tempDir = TempDir.createSync("omp-usage-policy-");
+		tempDir = TempDir.createSync("continuum-usage-policy-");
 		setAgentDir(tempDir.path());
 	});
 
@@ -1317,7 +1322,7 @@ describe("omp usage account policy", () => {
 	});
 });
 
-describe("omp usage reset", () => {
+describe("continuum usage reset", () => {
 	type ResetRequest = { method: string; path: string; bearer: string | null; body?: Record<string, unknown> };
 	type ListedCredit = { id: string; expiresAt?: string; title?: string };
 	type ListedAccount = { provider: string; credentialId: number; redeemableCount: number; credits: ListedCredit[] } & {
@@ -1349,7 +1354,7 @@ describe("omp usage reset", () => {
 	/** Settles once the command has listed the Codex accounts. */
 	let listed: PromiseWithResolvers<void>;
 	let tempDir: TempDir;
-	const envKeys = ["PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE"];
+	const envKeys = ["CONTINUUM_CODING_AGENT_DIR", "CONTINUUM_PROFILE", "CONTINUUM_PROFILE"];
 	const originalEnv = envKeys.map(key => process.env[key]);
 
 	/** A response that never arrives; it rejects once the request's signal aborts. */
@@ -1436,7 +1441,7 @@ describe("omp usage reset", () => {
 	beforeEach(async () => {
 		requests = [];
 		listed = Promise.withResolvers<void>();
-		tempDir = TempDir.createSync("omp-usage-reset-");
+		tempDir = TempDir.createSync("continuum-usage-reset-");
 		setAgentDir(tempDir.path());
 		codexConsume = { status: 200, body: { code: "reset" } };
 		codexListFaults = {};
@@ -1934,7 +1939,7 @@ describe("omp usage reset", () => {
 	});
 });
 
-describe("omp usage saved-reset expiry banner", () => {
+describe("continuum usage saved-reset expiry banner", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
 	});

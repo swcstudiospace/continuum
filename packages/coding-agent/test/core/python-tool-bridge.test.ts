@@ -1,14 +1,14 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import type { AgentTool, AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { isEvalTimeoutControlEvent } from "@oh-my-pi/pi-coding-agent/eval/bridge-timeout";
+import type { AgentTool, AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { isEvalTimeoutControlEvent } from "@swcstudio/continuum-coding-agent/eval/bridge-timeout";
 import {
 	disposePyToolBridge,
 	ensurePyToolBridge,
 	registerPyToolBridge,
-} from "@oh-my-pi/pi-coding-agent/eval/py/tool-bridge";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { isRecord } from "@oh-my-pi/pi-utils";
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-coding-agent/eval/py/tool-bridge";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { isRecord } from "@swcstudio/continuum-utils";
+import { INTENT_FIELD } from "@swcstudio/continuum-wire";
 import { runPrelude } from "../eval/py/run-prelude";
 
 const text = (value: string): AgentToolResult => ({ content: [{ type: "text", text: value }] });
@@ -98,9 +98,9 @@ else:
     raise AssertionError("Invalid tool-owned intent reached execution")
 `;
 			const output = await runPrelude(code, {
-				PI_TOOL_BRIDGE_URL: info.url,
-				PI_TOOL_BRIDGE_TOKEN: info.token,
-				PI_TOOL_BRIDGE_SESSION: session,
+				CONTINUUM_TOOL_BRIDGE_URL: info.url,
+				CONTINUUM_TOOL_BRIDGE_TOKEN: info.token,
+				CONTINUUM_TOOL_BRIDGE_SESSION: session,
 			});
 			expect(output).toBe("omitted\nomitted\nallowed\ninvalid rejected\n");
 			expect(executions).toBe(3);

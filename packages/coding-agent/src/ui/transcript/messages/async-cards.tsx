@@ -1,11 +1,11 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Background activity the session reports into the transcript, each a status
  * block hidden with tool activity, plus the IRC coordination cards:
  *
  * - `AsyncResult` (`async-result`): one `✔ Background job completed|failed|cancelled
  *   [type] id (duration)` row per finished job, its artifact-error and minimizer rows
- *   beneath; natively a receipt per job (`omp.fleet.receipt`, as a finished
+ *   beneath; natively a receipt per job (`continuum.fleet.receipt`, as a finished
  *   agent leaves) over those notes, task jobs left to their agents' receipts
  *   and task cards. A registered extension renderer owns the card (#14131);
  *   the built-in block stands in while it declines or when it throws.
@@ -17,15 +17,15 @@
  * - `IrcMessageBlock` (`irc:*` custom messages) and `ParentIrcMessage` (a
  *   consumed parent steer): IRC cards; only the former hides with tool activity.
  *
- * Terminal looks: `omp.status-block` (`src/ui/styles/messages/notice.ts`),
- * `omp.activity` (`panel.ts`), the `omp.custom` frame (`frame.ts`) and the
- * `omp.irc.*` cards (`src/ui/styles/tools/irc.ts`).
+ * Terminal looks: `continuum.status-block` (`src/ui/styles/messages/notice.ts`),
+ * `continuum.activity` (`panel.ts`), the `continuum.custom` frame (`frame.ts`) and the
+ * `continuum.irc.*` cards (`src/ui/styles/tools/irc.ts`).
  */
-import { type JSXNode, nativeRendering, type Reactive, read } from "@oh-my-pi/pi-tui";
-import { replaceTabs, truncate } from "@oh-my-pi/pi-tui/text/width";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { formatCount, formatDuration, sanitizeText } from "@oh-my-pi/pi-utils";
-import { type TspSpan, toolIntentLabel } from "@oh-my-pi/pi-wire";
+import { type JSXNode, nativeRendering, type Reactive, read } from "@swcstudio/continuum-tui";
+import { replaceTabs, truncate } from "@swcstudio/continuum-tui/text/width";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { formatCount, formatDuration, sanitizeText } from "@swcstudio/continuum-utils";
+import { type TspSpan, toolIntentLabel } from "@swcstudio/continuum-wire";
 import type { PersistedSnapshot } from "../../../daemon/daemon-types";
 import type { AsyncNotifyDetails } from "../../../session/transcript/messages";
 import type { SecretObfuscator } from "../../../secrets/obfuscator";
@@ -39,7 +39,7 @@ import { notifySourceLabel } from "../../tools/wait";
 import { type FramedMessage, type FrameRenderer, MessageFrame } from "./frame";
 import { Notice, StatusBlock, type StatusRow } from "./notices";
 import { ToolActivity } from "./panel";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** A native row's trailing facts: each after a dim ` · `, absent ones skipped. */
 export function statusFacts(values: readonly (string | undefined)[]): TspSpan[] {
@@ -197,7 +197,7 @@ function AsyncResultBlock(props: {
 	const empty = jobs.length === 0 && note === undefined;
 	return (
 		<ToolActivity visible={() => read(props.visible) && !(empty && nativeRendering())} chatPart="note">
-			<col role="omp.status-block" term={{ rows: asyncResultRows(details, indent) }}>
+			<col role="continuum.status-block" term={{ rows: asyncResultRows(details, indent) }}>
 				{jobs.map(job => [
 					<FleetReceipt details={jobReceipt(job)} />,
 					...jobNotes(job, indent).map(row => <NoteRow row={row} />),
@@ -222,7 +222,7 @@ export interface AsyncResultProps {
 
 /**
  * Finished background jobs. Without a renderer: the built-in block. With one: an
- * `omp.custom` frame around its output, or around the block while it returns
+ * `continuum.custom` frame around its output, or around the block while it returns
  * nothing or throws (the frame sets it one cell in, so its rows drop their own pad).
  */
 export function AsyncResult(props: AsyncResultProps): JSXNode {
@@ -240,7 +240,7 @@ export function AsyncResult(props: AsyncResultProps): JSXNode {
 	return (
 		<MessageFrame
 			message={props.message}
-			role="omp.custom"
+			role="continuum.custom"
 			renderer={renderer}
 			expanded={props.expanded}
 			onToggle={props.onToggle}
@@ -379,7 +379,7 @@ const IRC_KINDS: Readonly<Record<string, IrcMessage["kind"]>> = {
 /** `details` of an `irc:*` custom message. */
 export interface IrcMessageDetails {
 	readonly from?: string;
-	/** Session title of a sender in another omp instance, shown in place of its pid `from`. */
+	/** Session title of a sender in another continuum instance, shown in place of its pid `from`. */
 	readonly fromLabel?: string;
 	readonly to?: string;
 	/** The body of an `irc:incoming` message. */

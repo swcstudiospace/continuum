@@ -1,14 +1,14 @@
 /**
  * The `/debug` viewers as Tern receives them: the raw SSE stream is a page of
- * its own (`omp.debug`) with the bar docked under it, the log viewer a bare
+ * its own (`continuum.debug`) with the bar docked under it, the log viewer a bare
  * picker over the session, and the system, terminal and protocol reports
  * transcript blocks. Closing a viewer returns to the session, not to the debug menu.
  */
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getLogPath } from "@oh-my-pi/pi-utils";
-import type { TspNode, TspPickerProps } from "@oh-my-pi/pi-wire";
+import { getLogPath } from "@swcstudio/continuum-utils";
+import type { TspNode, TspPickerProps } from "@swcstudio/continuum-wire";
 import { DEBUG_TOOLS, type DebugTool } from "../src/debug/menu";
 import { setImageBlobWriter } from "../src/ui/transcript/image-links";
 import { nativeShell } from "./helpers/native-shell";
@@ -95,9 +95,9 @@ describe("debug viewers in a Tern terminal", () => {
 		const item = String(DEBUG_TOOLS.findIndex(tool => tool.id === entry));
 		ui.send({ ev: "select", sf: ui.sf, id: ui.node("list", "list").id, item });
 	};
-	/** Whether the debug menu stands over the composer (Tern's `omp.dock.dialog`). */
+	/** Whether the debug menu stands over the composer (Tern's `continuum.dock.dialog`). */
 	const menuOpen = (ui: NativeDocument): boolean => {
-		const dialog = find(surfaceOf(ui, "inline")?.dock ?? [], node => sig(node) === "col:omp.dock.dialog");
+		const dialog = find(surfaceOf(ui, "inline")?.dock ?? [], node => sig(node) === "col:continuum.dock.dialog");
 		return dialog !== undefined && find([dialog], node => node.k === "list") !== undefined;
 	};
 	/** After a viewer closed: a task later, the debug menu is still closed and the composer is back. */
@@ -113,25 +113,25 @@ describe("debug viewers in a Tern terminal", () => {
 		ui.send({ ev: "action", sf: ui.sf, id: control.id, act });
 	};
 
-	it("opens the raw SSE stream as an omp.debug page with the bar docked, and Escape returns to the session", async () => {
+	it("opens the raw SSE stream as an continuum.debug page with the bar docked, and Escape returns to the session", async () => {
 		await using ui = await nativeShell(fixture.mode.shell);
 		await pick(ui, "raw-sse");
 		await until(() => surfaceOf(ui, "screen") !== undefined);
 
 		const page = surfaceOf(ui, "screen")!;
-		expect(page.role).toBe("omp.debug");
-		expect(page.main.map(sig)).toEqual(["row:omp.app.head", "col:omp.app.empty"]);
+		expect(page.role).toBe("continuum.debug");
+		expect(page.main.map(sig)).toEqual(["row:continuum.app.head", "col:continuum.app.empty"]);
 		expect(textOf(page.main[0]!)).toBe("Raw provider stream 0 events · 0 records · waiting for first frame");
 		expect(textOf(page.main[1]!)).toContain("No raw SSE frames captured yet");
-		expect(page.dock.map(sig)).toEqual(["col:omp.debug.bar"]);
-		expect(page.dock[0]!.c!.map(sig)).toEqual(["row:omp.actions"]);
+		expect(page.dock.map(sig)).toEqual(["col:continuum.debug.bar"]);
+		expect(page.dock[0]!.c!.map(sig)).toEqual(["row:continuum.actions"]);
 		expect(page.layer).toEqual([]);
 		// The page is no sheet of the session, and the menu is gone while it is up.
 		expect(surfaceOf(ui, "inline")?.layer).toEqual([]);
 
 		ui.type(CTRL_C);
 		const bar = surfaceOf(ui, "screen")!.dock[0]!;
-		expect(bar.c!.map(sig)).toEqual(["text:omp.app.status", "row:omp.actions"]);
+		expect(bar.c!.map(sig)).toEqual(["text:continuum.app.status", "row:continuum.actions"]);
 		expect(propsOf(bar.c![0]!)).toMatchObject({ spans: [{ s: "error", t: "No raw SSE frames to copy" }] });
 
 		ui.type(ESCAPE);
@@ -147,7 +147,7 @@ describe("debug viewers in a Tern terminal", () => {
 		await until(() => surfaceOf(ui, "screen") !== undefined);
 
 		const page = () => surfaceOf(ui, "screen")!;
-		expect(page().main.map(sig)).toEqual(["row:omp.app.head", "ansi:omp.debug.stream"]);
+		expect(page().main.map(sig)).toEqual(["row:continuum.app.head", "ansi:continuum.debug.stream"]);
 		expect(textOf(page().main[0]!)).toStartWith("Raw provider stream 1 events · 1 records · last ");
 		expect(propsOf(page().main[1]!)).toMatchObject({
 			text: 'event: message\ndata: {"n":1}\n\n',

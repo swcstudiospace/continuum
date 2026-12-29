@@ -1,8 +1,12 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { type Signal, signal } from "@oh-my-pi/pi-tui";
-import type { MouseEvent } from "@oh-my-pi/pi-tui/driver/contract";
-import { createTestTerminal, type TestTerminal, type TestTerminalOptions } from "@oh-my-pi/pi-tui/testing/terminal";
+import { type Signal, signal } from "@swcstudio/continuum-tui";
+import type { MouseEvent } from "@swcstudio/continuum-tui/driver/contract";
+import {
+	createTestTerminal,
+	type TestTerminal,
+	type TestTerminalOptions,
+} from "@swcstudio/continuum-tui/testing/terminal";
 import { TranscriptWheel } from "../../src/term/transcript-wheel";
 
 let term: TestTerminal;

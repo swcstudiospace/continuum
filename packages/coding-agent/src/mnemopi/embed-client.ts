@@ -1,14 +1,14 @@
 /**
  * Client for local mnemopi embeddings. Each (model, cache dir) is one `infer`
- * unit in the omp daemon (`daemon/modules/infer.ts`), backed by an
+ * unit in the continuum daemon (`daemon/modules/infer.ts`), backed by an
  * onnxruntime child (`embed-worker.ts`); this process holds a lease and a
  * tunnel per pair and correlates `init`/`embed` requests over it. The daemon
- * shares the unit with every omp process, reaps a wedged child (120 s embed
+ * shares the unit with every continuum process, reaps a wedged child (120 s embed
  * bound), and stops it once idle.
  */
 import * as path from "node:path";
-import { isFastembedModelCached } from "@oh-my-pi/pi-mnemopi/core/fastembed-model-cache";
-import { $env, getFastembedCacheDir, logger, withTimeout } from "@oh-my-pi/pi-utils";
+import { isFastembedModelCached } from "@swcstudio/continuum-mnemopi/core/fastembed-model-cache";
+import { $env, getFastembedCacheDir, logger, withTimeout } from "@swcstudio/continuum-utils";
 import {
 	INFER_CONNECTION_CLOSED,
 	INFER_EMBED_INIT_TIMEOUT_MS,
@@ -25,7 +25,7 @@ import {
 	type MnemopiEmbedModelId,
 	type MnemopiEmbedWorkerOutbound,
 } from "./embed-protocol";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 type EmbedConnection = InferConnection<MnemopiEmbedCall | { type: "ping"; id: string }, MnemopiEmbedWorkerOutbound>;
 
@@ -254,7 +254,7 @@ function settle(pending: PendingRequest, reason: string): void {
 /** This process's embedding client. */
 export const mnemopiEmbedClient = new MnemopiEmbedClient();
 
-/** Drop this process's tunnels; the daemon keeps the units for other omp processes until idle. */
+/** Drop this process's tunnels; the daemon keeps the units for other continuum processes until idle. */
 export async function shutdownMnemopiEmbedClient(): Promise<void> {
 	await mnemopiEmbedClient.terminate();
 }

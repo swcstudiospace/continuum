@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { niceScale } from "./Chart";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** One estimate on a row: a point and its interval. */
 export interface DotWhiskerMark {

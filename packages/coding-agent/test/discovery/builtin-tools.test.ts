@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type CustomTool, toolCapability } from "@oh-my-pi/pi-coding-agent/capability/tool";
-import { loadCapability } from "@oh-my-pi/pi-coding-agent/discovery";
-import { discoverCustomToolPaths, loadCustomTools } from "@oh-my-pi/pi-coding-agent/extensibility/custom-tools/loader";
+import { type CustomTool, toolCapability } from "@swcstudio/continuum-coding-agent/capability/tool";
+import { loadCapability } from "@swcstudio/continuum-coding-agent/discovery";
+import {
+	discoverCustomToolPaths,
+	loadCustomTools,
+} from "@swcstudio/continuum-coding-agent/extensibility/custom-tools/loader";
 import { SYMLINKS_USABLE } from "../helpers/symlink-support";
 import { useDiscoveryDirs, writeFile } from "../helpers/tcodingagen30-discovery-builtin";
 
@@ -17,9 +20,9 @@ function toolSource(name: string): string {
 }
 
 describe("native executable custom tool discovery", () => {
-	const dirs = useDiscoveryDirs("omp-builtin-tools-");
-	const projectTools = (...parts: string[]) => path.join(dirs.project, ".omp", "tools", ...parts);
-	const userTools = (...parts: string[]) => path.join(dirs.home, ".omp", "agent", "tools", ...parts);
+	const dirs = useDiscoveryDirs("continuum-builtin-tools-");
+	const projectTools = (...parts: string[]) => path.join(dirs.project, ".continuum", "tools", ...parts);
+	const userTools = (...parts: string[]) => path.join(dirs.home, ".continuum", "agent", "tools", ...parts);
 	const nativeTools = async () =>
 		(await loadCapability<CustomTool>(toolCapability.id, { cwd: dirs.project, providers: ["native"] })).items;
 

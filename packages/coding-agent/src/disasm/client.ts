@@ -1,12 +1,12 @@
 /**
- * omp-side access to disassembler databases hosted by the omp daemon's `disasm` module.
+ * continuum-side access to disassembler databases hosted by the continuum daemon's `disasm` module.
  *
- * Every open database is one global-scope `disasm` unit keyed `<backend>:<id>`, so `omp ps`
- * lists, stops, and tails it, and every omp process shares it. This module opens units on demand
+ * Every open database is one global-scope `disasm` unit keyed `<backend>:<id>`, so `continuum ps`
+ * lists, stops, and tails it, and every continuum process shares it. This module opens units on demand
  * (the daemon closes the least recently used idle one beyond `disassembler.maxOpen`), attaches a
  * tunnel to each, and forwards NDJSON requests over it.
  */
-import { errorMessage, logger, postmortem, untilAborted } from "@oh-my-pi/pi-utils";
+import { errorMessage, logger, postmortem, untilAborted } from "@swcstudio/continuum-utils";
 import { ToolError } from "../tools/tool-errors";
 import { daemonClient } from "../daemon/client";
 import { type DaemonTunnel, GLOBAL_SCOPE, type UnitSnapshot } from "../daemon/protocol";
@@ -38,7 +38,7 @@ import {
 } from "./store";
 import type { DatabaseInfo, WorkerRequestOptions } from "./supervisor";
 import { lineReader } from "../utils/line-reader";
-import { type Returned, each, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, iterateAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** How long release waits for a unit's save; the unit finishes it regardless. */
 const FLUSH_WAIT_MS = 8_000;
@@ -150,13 +150,13 @@ class HostConnection {
 }
 
 /**
- * An open disassembler database as seen from this omp process: a tunnel to its daemon unit plus the
+ * An open disassembler database as seen from this continuum process: a tunnel to its daemon unit plus the
  * last reported {@link HostStatus}. Shared by every agent in the process.
  */
 export class DisasmDatabase {
 	/** Unit key `<backend>:<id>`. */
 	readonly name: string;
-	/** Daemon unit id (`omp ps` row, `omp ps logs <id>`). */
+	/** Daemon unit id (`continuum ps` row, `continuum ps logs <id>`). */
 	readonly unitId: string;
 	readonly #conn: HostConnection;
 	#status: HostStatus;
@@ -251,7 +251,7 @@ export class DisasmDatabase {
 	}
 
 	/**
-	 * Run one worker request, queued behind requests from every omp process.
+	 * Run one worker request, queued behind requests from every continuum process.
 	 * `timeoutMs` covers the queue wait; an abort cancels this request only (see `DisasmWorker.request`).
 	 */
 	async request<T>(method: HostCallMethod, params: object, options: WorkerRequestOptions = {}): Promise<T> {
@@ -520,7 +520,7 @@ export async function findDatabaseHandle(handle: DatabaseHandle): Promise<Disasm
 	return db;
 }
 
-/** Every database the daemon hosts for `backend`, including ones other omp processes opened. */
+/** Every database the daemon hosts for `backend`, including ones other continuum processes opened. */
 export async function listDatabases(backend: DisasmBackendId): Promise<DisasmDatabase[]> {
 	const daemon = await daemonClient();
 	const { units } = await daemon.request({ op: "list", kind: DISASM_UNIT_KIND, scope: GLOBAL_SCOPE });
@@ -533,7 +533,7 @@ export async function listDatabases(backend: DisasmBackendId): Promise<DisasmDat
 
 /**
  * Save every attached database with unsaved changes and drop this process's tunnels; the units
- * keep running for other omp processes until the daemon's idle policy closes them. Failures are logged.
+ * keep running for other continuum processes until the daemon's idle policy closes them. Failures are logged.
  */
 export async function releaseDatabases(): Promise<void> {
 	each(pending, ([key, entry]) => {

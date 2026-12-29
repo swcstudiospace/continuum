@@ -2,9 +2,9 @@ import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { CommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/command-controller";
-import type { InteractiveModeContext, WorkingKind } from "@oh-my-pi/pi-coding-agent/modes/types";
-import * as sessionWorktree from "@oh-my-pi/pi-coding-agent/session/session-worktree";
+import { CommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/command-controller";
+import type { InteractiveModeContext, WorkingKind } from "@swcstudio/continuum-coding-agent/modes/types";
+import * as sessionWorktree from "@swcstudio/continuum-coding-agent/session/session-worktree";
 
 type MoveCtx = InteractiveModeContext & { working: WorkingKind | undefined };
 
@@ -118,8 +118,8 @@ function createMoveContext(sourceDir: string, settingsFlush?: () => Promise<void
 
 /** Runs `body` with fresh source and existing target directories, cleaned up afterwards. */
 async function withDirs(body: (sourceDir: string, targetDir: string) => Promise<void>): Promise<void> {
-	const sourceDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-move-source-"));
-	const targetDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-move-target-"));
+	const sourceDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-move-source-"));
+	const targetDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-move-target-"));
 	try {
 		await body(sourceDir, targetDir);
 	} finally {

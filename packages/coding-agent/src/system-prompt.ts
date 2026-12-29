@@ -4,10 +4,10 @@
 
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentTool } from "@oh-my-pi/pi-agent-core";
-import type { ToolExample, TSchema } from "@oh-my-pi/pi-ai";
-import { type InbandTool, renderToolInventory } from "@oh-my-pi/pi-ai/dialect";
-import type { DelegationBias } from "@oh-my-pi/pi-catalog/compat/delegation";
+import type { AgentTool } from "@swcstudio/continuum-agent-core";
+import type { ToolExample, TSchema } from "@swcstudio/continuum-ai";
+import { type InbandTool, renderToolInventory } from "@swcstudio/continuum-ai/dialect";
+import type { DelegationBias } from "@swcstudio/continuum-catalog/compat/delegation";
 import {
 	$env,
 	type CgroupLimits,
@@ -20,7 +20,7 @@ import {
 	logger,
 	prompt,
 	readCgroupLimits,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { contextFileCapability } from "./capability/context-file";
 import { systemPromptCapability } from "./capability/system-prompt";
 import { findConfigFile } from "./config";
@@ -59,7 +59,7 @@ import {
 	firstAsync,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Bundled personality specs, keyed by the `personality` setting value. */
 const PERSONALITY_SPECS: Record<Exclude<Personality, "none">, string> = {
@@ -70,8 +70,8 @@ const PERSONALITY_SPECS: Record<Exclude<Personality, "none">, string> = {
 
 /**
  * Load the user-level PERSONALITY.md override for the system prompt's
- * personality block from `<agentDir>/PERSONALITY.md` (`~/.omp/agent` by
- * default; profile, XDG, and `PI_CODING_AGENT_DIR` aware). Returns null when
+ * personality block from `<agentDir>/PERSONALITY.md` (`~/.continuum/agent` by
+ * default; profile, XDG, and `CONTINUUM_CODING_AGENT_DIR` aware). Returns null when
  * the file is absent, empty, or unreadable; callers then render the configured
  * preset. Read failures other than a missing file warn instead of failing the
  * build.
@@ -609,7 +609,7 @@ export interface BuildSystemPromptOptions {
 	rules?: Array<{ name: string; description?: string; path: string; globs?: string[] }>;
 	/** Intent field name injected into every tool schema. If set, explains the field in the prompt. */
 	intentField?: string;
-	/** Guidance line explaining the intent field; `PI_INTENT_PROMPT` overrides it. Unset: the template's default. */
+	/** Guidance line explaining the intent field; `CONTINUUM_INTENT_PROMPT` overrides it. Unset: the template's default. */
 	intentGuidance?: string;
 	/** Encourage the agent to delegate via tasks unless changes are trivial. */
 	eagerTasks?: boolean;
@@ -1203,7 +1203,7 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 		interactiveChrome,
 		intentTracing: !!intentField,
 		intentField: intentField ?? "",
-		intentGuidance: $env.PI_INTENT_PROMPT || intentGuidance || "",
+		intentGuidance: $env.CONTINUUM_INTENT_PROMPT || intentGuidance || "",
 		eagerTasks,
 		eagerTasksAlways,
 		taskBatch,

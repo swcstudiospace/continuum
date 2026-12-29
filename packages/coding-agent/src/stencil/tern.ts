@@ -1,14 +1,14 @@
 /**
- * The Stencil account of the Tern omp runs in. Tern's daemon (`TERN_PANE_SOCKET`) answers the JSON script protocol's
+ * The Stencil account of the Tern continuum runs in. Tern's daemon (`TERN_PANE_SOCKET`) answers the JSON script protocol's
  * `stencil` op with an access token it refreshes itself, so the refresh token never leaves Tern
  * (`crates/tern/src/daemon/server/stencil.rs` in stencil).
  *
  * One token per process and daemon, reused until {@link RECHECK_MS} passed or it has under {@link EXPIRY_MARGIN_S} left;
  * then Tern is asked again. Tern hands out the token it holds while that has 10 minutes left, so asking costs no
- * refresh, and a sign-out or account switch in Tern reaches omp within {@link RECHECK_MS}. A failed ask (Tern refreshing
+ * refresh, and a sign-out or account switch in Tern reaches continuum within {@link RECHECK_MS}. A failed ask (Tern refreshing
  * in another window, offline) keeps a token still good; `signed_out` drops it.
  */
-import { errorMessage, logger } from "@oh-my-pi/pi-utils";
+import { errorMessage, logger } from "@swcstudio/continuum-utils";
 import { resolveTernPane } from "../tools/browser/tern/kind";
 import { TernError, TernSocketClient } from "../tools/browser/tern/wire";
 

@@ -1,15 +1,15 @@
 /**
  * Pure read-tool path/selector splitting.
  *
- * Shared by the read tool (`@oh-my-pi/pi-coding-agent`) and compaction
- * (`@oh-my-pi/pi-agent-core`) so file-operation lists and supersede-prune
+ * Shared by the read tool (`@swcstudio/continuum-coding-agent`) and compaction
+ * (`@swcstudio/continuum-agent-core`) so file-operation lists and supersede-prune
  * keys peel exactly the selectors the read tool itself peels: line ranges,
  * tails, `raw`/`conflicts`/`img` forms, per-chunk `raw` lists, and colons
  * folded inside comma lists.
  */
 
 /** Shared line-range grammar for selector recognition and parsing. */
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const LINE_RANGE_CHUNK_SOURCE = String.raw`L?(\d+)(?:(\.\.|[-+])L?(\d+)?)?`;
 

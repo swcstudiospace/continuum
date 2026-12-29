@@ -12,9 +12,9 @@
  * Compared to AJV this is single-pass, synchronous, dependency-free, and
  * tolerates non-standard shapes (`nullable`) that LLM-emitted schemas carry.
  */
-import { parseLocalRefPointer } from "@oh-my-pi/omptype";
-import { compilePattern } from "@oh-my-pi/omptype/jsonschema/runtime";
-import { isRecord, logger } from "@oh-my-pi/pi-utils";
+import { parseLocalRefPointer } from "@swcstudio/continuum-schema";
+import { compilePattern } from "@swcstudio/continuum-schema/jsonschema/runtime";
+import { isRecord, logger } from "@swcstudio/continuum-utils";
 import { areJsonValuesEqual } from "./equality";
 import { stamp } from "./stamps";
 import {
@@ -26,7 +26,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export interface JsonSchemaValidationIssue {
 	path: PropertyKey[];

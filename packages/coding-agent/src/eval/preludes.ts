@@ -1,5 +1,10 @@
-import type { AgentToolContext, AgentToolResult, AgentToolUpdateCallback, ToolApproval } from "@oh-my-pi/pi-agent-core";
-import { untilAborted } from "@oh-my-pi/pi-utils";
+import type {
+	AgentToolContext,
+	AgentToolResult,
+	AgentToolUpdateCallback,
+	ToolApproval,
+} from "@swcstudio/continuum-agent-core";
+import { untilAborted } from "@swcstudio/continuum-utils";
 import type { ToolSession } from "../tools";
 import {
 	approvalRestrictions,
@@ -9,7 +14,7 @@ import {
 	resolveApproval,
 	resolveApprovalFromContext,
 } from "../tools/approval";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Host context supplied when an eval prelude calls back out of its language VM. */
 export interface EvalPreludeContext {
@@ -102,7 +107,7 @@ export interface EvalPreludeDefinition {
 	enabled?: () => boolean;
 	/**
 	 * Execute a host call outside the language VM. Omitted by preludes whose snippets
-	 * only call session tools (`__omp_call_tool__`), which carry their own approval.
+	 * only call session tools (`__continuum_call_tool__`), which carry their own approval.
 	 */
 	invoke?(parameters: unknown, context: EvalPreludeContext): Promise<AgentToolResult<unknown>>;
 	/**
@@ -119,7 +124,7 @@ export interface EvalPreludeDefinition {
 	describeCall?(parameters: unknown, cellTimeoutMs: number | undefined): EvalPreludeCallInfo;
 }
 
-/** A prelude whose snippets call back into its own host handler through `__omp_prelude__`. */
+/** A prelude whose snippets call back into its own host handler through `__continuum_prelude__`. */
 export interface HostEvalPreludeDefinition extends EvalPreludeDefinition {
 	invoke(parameters: unknown, context: EvalPreludeContext): Promise<AgentToolResult<unknown>>;
 }

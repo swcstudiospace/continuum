@@ -1,4 +1,4 @@
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export function cosineSimilarity(a: ArrayLike<number>, b: ArrayLike<number>): number {
 	const length = a.length > b.length ? a.length : b.length;

@@ -1,9 +1,9 @@
-import { type } from "@oh-my-pi/omptype";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { completeSimple, Effort, type Model, retryTransientCompletion } from "@oh-my-pi/pi-ai";
-import { clampThinkingLevelForModel } from "@oh-my-pi/pi-catalog/model-thinking";
-import { logger, prompt } from "@oh-my-pi/pi-utils";
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { completeSimple, Effort, type Model, retryTransientCompletion } from "@swcstudio/continuum-ai";
+import { clampThinkingLevelForModel } from "@swcstudio/continuum-catalog/model-thinking";
+import { logger, prompt } from "@swcstudio/continuum-utils";
+import { segmentGraphemes } from "@swcstudio/continuum-utils/graphemes";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { ModelRegistry } from "../config/model-registry";
 import { getModelMatchPreferences, resolveModelRoleValue, resolveRoleSelection } from "../config/model-resolver";
@@ -17,7 +17,7 @@ import { appendSharpshooterDelta } from "./queue";
 import type { SharpshooterDelta, SharpshooterDeltaKind, SharpshooterDeltaSource, SharpshooterFriction } from "./types";
 
 import { cfgSharpshooterMinPromptLength, cfgSharpshooterModel } from "./settings";
-import { type Break, BREAK, first, firstAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, first, firstAsync, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const SHARPSHOOTER_DELTA_KINDS = {
 	architecture_decision: true,

@@ -174,7 +174,7 @@ mod unix {
 	}
 
 	fn connect_nonblocking(interp: &mut Interp<'_>, io: &Io, addr: &SockAddr) -> PResult<io::Result<()>> {
-		match omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		match continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			match with_socket(io, |s| s.connect(addr)) {
 				Ok(()) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Ok(()))))),
 				Err(e) if e.raw_os_error() == Some(libc::EINPROGRESS) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
@@ -191,7 +191,7 @@ mod unix {
 			std::ops::ControlFlow::Continue(value) => value,
 			std::ops::ControlFlow::Break(value) => return value,
 		};
-		match omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+		match continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if interp.is_cancelled() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(Flow::Cancelled)))); }
 			if interp.poll_alarm()? { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Err(io::Error::from_raw_os_error(libc::EINTR)))))); }
 			let ready = io.borrow().with_fd(|fd| poll(&mut [PollFd::new(fd, PollFlags::POLLOUT)], 30u16).map_err(os_error));
@@ -235,7 +235,7 @@ mod unix {
 			Err(e) => { interp.set_errno(&e); return Ok(false); },
 		};
 		let started = Instant::now();
-		return omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
+		return continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			if interp.is_cancelled() { return Ok(std::ops::ControlFlow::Break(Err(Flow::Cancelled))); }
 			if interp.poll_alarm()? { interp.set_errno_code(libc::EINTR); return Ok(std::ops::ControlFlow::Break(Ok(false))); }
 			let sleep = timeout.map_or(Duration::MAX, |t| t.saturating_sub(started.elapsed()));

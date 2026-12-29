@@ -1,10 +1,10 @@
 import { expect, it } from "bun:test";
-import type { AssistantMessageRequest } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
-import { withDefusedToolMarkup } from "@oh-my-pi/pi-ai/utils/tool-markup-defuse";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { isRefusedTextToolCall } from "@oh-my-pi/pi-ai/utils/stream-markup-healing";
+import type { AssistantMessageRequest } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { AssistantMessageEventStream } from "@swcstudio/continuum-ai/utils/event-stream";
+import { withDefusedToolMarkup } from "@swcstudio/continuum-ai/utils/tool-markup-defuse";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { isRefusedTextToolCall } from "@swcstudio/continuum-ai/utils/stream-markup-healing";
 import { recoverInlineSloppyEdit } from "../../src/session/inline-edit-recovery";
 import { assistant } from "../helpers/session-dirs-3";
 

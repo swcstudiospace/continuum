@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import { describe, expect, it } from "bun:test";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { execCommand } from "../src/exec/exec";
 
 const HANG = ["-e", "setTimeout(() => {}, 30_000)"];
@@ -19,7 +19,7 @@ describe("execCommand", () => {
 	});
 
 	it("reports cancellation when the child traps SIGTERM and exits zero", async () => {
-		using dir = TempDir.createSync("omp-exec-graceful-");
+		using dir = TempDir.createSync("continuum-exec-graceful-");
 		const marker = dir.join("ready");
 		const watcher = fs.watch(dir.path());
 		const ready = Promise.withResolvers<void>();

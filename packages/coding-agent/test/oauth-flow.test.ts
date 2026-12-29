@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
 import {
 	type MCPOAuthConfig,
 	MCPOAuthFlow,
 	type RefreshMCPOAuthTokenOptions,
 	refreshMCPOAuthToken,
-} from "@oh-my-pi/pi-coding-agent/mcp/oauth-flow";
+} from "@swcstudio/continuum-coding-agent/mcp/oauth-flow";
 
 afterEach(() => {
 	vi.restoreAllMocks();

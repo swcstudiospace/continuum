@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import { customToolInput, wireGrammarDefinition } from "@oh-my-pi/pi-ai/providers/grammar";
-import type { CustomToolFormat, ProviderSessionState, Tool, ToolCall } from "@oh-my-pi/pi-ai/types";
-import { validateToolArguments } from "@oh-my-pi/pi-ai/utils/validation";
+import { type } from "@swcstudio/continuum-schema";
+import { customToolInput, wireGrammarDefinition } from "@swcstudio/continuum-ai/providers/grammar";
+import type { CustomToolFormat, ProviderSessionState, Tool, ToolCall } from "@swcstudio/continuum-ai/types";
+import { validateToolArguments } from "@swcstudio/continuum-ai/utils/validation";
 import { completionsModel, deltaStream, runStream, userContext, type WirePayload } from "./helpers/tai8";
 
 /** A format that never spells the closer: the wire grammar admits it, the input loses it. */
@@ -22,9 +22,9 @@ describe("wireGrammarDefinition", () => {
 		};
 		expect(wireGrammarDefinition(format)).toBe(
 			[
-				'?omp_payload: "start" body | omp_payload',
+				'?continuum_payload: "start" body | continuum_payload',
 				"body: /start/ starter",
-				'start: omp_payload ("\\n"? "*** End Patch" "\\n"?)?',
+				'start: continuum_payload ("\\n"? "*** End Patch" "\\n"?)?',
 			].join("\n"),
 		);
 	});

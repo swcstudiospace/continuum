@@ -4,9 +4,9 @@
  * branch no longer carries it, so resending cannot duplicate it.
  */
 import { describe, expect, it } from "bun:test";
-import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
+import { createMockModel } from "@swcstudio/continuum-ai/providers/mock";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
 import { pressKey, transcriptText } from "./helpers/mode-terminal";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { createModeHarness } from "./helpers/tcodingagen19";

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import type { ModelSpec } from "@oh-my-pi/pi-catalog/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import type { ModelSpec } from "@swcstudio/continuum-catalog/types";
 import { buildGeneratedModel } from "../scripts/generate-models";
 import { modelSpec } from "./helpers/tcatalog2";
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Process } from "@oh-my-pi/pi-natives";
+import { Process } from "@swcstudio/continuum-natives";
 import { isParentWatchdogRequest } from "../src/subprocess/parent-watchdog";
 
 const FIXTURE = path.join(import.meta.dir, "fixtures", "parent-watchdog-orphan.ts");
@@ -28,7 +28,7 @@ describe("startParentWatchdog", () => {
 		expect(exited).toBe(true);
 	}, 15_000);
 
-	// An interactive omp whose parent and terminal went away was left running
+	// An interactive continuum whose parent and terminal went away was left running
 	// as a PPID-1 orphan, its endless shell read still growing: the hangup
 	// either never reached it or its teardown never exited. The watchdog of a
 	// terminal's process acts only once both the parent and the terminal are gone:

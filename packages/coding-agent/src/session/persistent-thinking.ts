@@ -1,10 +1,10 @@
-import type { Context, DeveloperMessage, Message, Model, SimpleStreamOptions } from "@oh-my-pi/pi-ai";
-import { isPerCallContextMessage } from "@oh-my-pi/pi-ai/utils/block-symbols";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
-import { logger, prompt } from "@oh-my-pi/pi-utils";
+import type { Context, DeveloperMessage, Message, Model, SimpleStreamOptions } from "@swcstudio/continuum-ai";
+import { isPerCallContextMessage } from "@swcstudio/continuum-ai/utils/block-symbols";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { getSupportedEfforts } from "@swcstudio/continuum-catalog/model-thinking";
+import { logger, prompt } from "@swcstudio/continuum-utils";
 import persistentTemplate from "../prompts/system/persistent-thinking.md" with { type: "text" };
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 // Codex's bundled Persistent budget. Only the model-visible deadline renews.
 const DEFAULT_BUDGET = { budgetSeconds: 86_400, refreshIntervalSeconds: 43_200 };

@@ -1,4 +1,4 @@
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import * as AIError from "../error";
 import { readBoundedRequestBody } from "../utils/request-body";
 import type {
@@ -7,7 +7,7 @@ import type {
 	TranscriptionResult,
 	TranscriptionTimestampGranularity,
 } from "../transcription/types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export const MAX_TRANSCRIPTION_BODY_BYTES = 25 * 1024 * 1024;
 

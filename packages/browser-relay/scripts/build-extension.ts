@@ -1,6 +1,6 @@
 /**
- * Builds the omp extension. `bun scripts/build-extension.ts` writes `dist/extension/`, the GitHub release ZIP, and the
- * CLI's embedded copy for `omp browser-relay install`; `--embedded` writes only the embedded copy. That copy is
+ * Builds the continuum extension. `bun scripts/build-extension.ts` writes `dist/extension/`, the GitHub release ZIP, and the
+ * CLI's embedded copy for `continuum browser-relay install`; `--embedded` writes only the embedded copy. That copy is
  * generated, not committed: `bun install` writes it for source checkouts, and binary and npm builds embed it through
  * {@link generateEmbeddedExtension}.
  */
@@ -12,7 +12,7 @@ import {
 	stampRelayExtensionManifest,
 	stampRelayExtensionScript,
 } from "../../coding-agent/src/tools/browser/relay/protocol";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const root = path.resolve(import.meta.dir, "..");
 const source = path.join(root, "extension");
@@ -34,7 +34,7 @@ if (import.meta.main) {
  * base64-encoded. Returns the JSON text written.
  */
 export async function generateEmbeddedExtension(): Promise<string> {
-	const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "omp-relay-extension-"));
+	const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-relay-extension-"));
 	try {
 		await bundleExtension(scratch);
 		return (await writeEmbedded(scratch)).json;
@@ -61,7 +61,7 @@ async function buildRelease(): Promise<void> {
 		Bun.write(manifest, stampRelayExtensionManifest(unstampedManifest, ompVersion)),
 		Bun.write(background, stampRelayExtensionScript(unstampedScript, ompVersion, build)),
 	]);
-	const zipPath = path.join(dist, "omp-browser-relay-extension.zip");
+	const zipPath = path.join(dist, "continuum-browser-relay-extension.zip");
 	await $`zip -qr ${zipPath} .`.cwd(distExtension);
 	console.log(`Built:\n  ${distExtension}\n  ${zipPath}\n  ${embeddedFile}`);
 }
@@ -89,7 +89,13 @@ async function bundleExtension(outDir: string): Promise<void> {
 		Bun.write(path.join(outDir, "NOTICE"), Bun.file(path.resolve(root, "../../NOTICE"))),
 	]);
 	await eachAsync(
-		["panel.css", "icons/omp-16.png", "icons/omp-32.png", "icons/omp-48.png", "icons/omp-128.png"],
+		[
+			"panel.css",
+			"icons/continuum-16.png",
+			"icons/continuum-32.png",
+			"icons/continuum-48.png",
+			"icons/continuum-128.png",
+		],
 		async name => {
 			if (!(await Bun.file(path.join(outDir, name)).exists())) throw new Error(`Missing extension file: ${name}`);
 		},

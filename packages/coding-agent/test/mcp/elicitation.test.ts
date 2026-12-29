@@ -1,16 +1,16 @@
 import { describe, expect, it } from "bun:test";
-import type { AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import { type } from "@oh-my-pi/omptype";
+import type { AgentToolContext } from "@swcstudio/continuum-agent-core";
+import { type } from "@swcstudio/continuum-schema";
 import type {
 	ExtensionFormDialogResult,
 	ExtensionFormDismissal,
 	ExtensionUIContext,
 	ExtensionUIDialogOptions,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { elicitHandler } from "@oh-my-pi/pi-coding-agent/mcp/elicitation";
-import { MCPElicitRequest, type MCPElicitResult } from "@oh-my-pi/pi-coding-agent/mcp/protocol";
-import { defaultFormData, type HtmlFormData, textValue } from "@oh-my-pi/pi-coding-agent/tools/html-form/data";
-import { type ChoiceField, parseHtmlForm } from "@oh-my-pi/pi-coding-agent/tools/html-form/parse";
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import { elicitHandler } from "@swcstudio/continuum-coding-agent/mcp/elicitation";
+import { MCPElicitRequest, type MCPElicitResult } from "@swcstudio/continuum-coding-agent/mcp/protocol";
+import { defaultFormData, type HtmlFormData, textValue } from "@swcstudio/continuum-coding-agent/tools/html-form/data";
+import { type ChoiceField, parseHtmlForm } from "@swcstudio/continuum-coding-agent/tools/html-form/parse";
 
 type Answer = ExtensionFormDialogResult | ExtensionFormDismissal;
 type Dialog = (html: string, options?: ExtensionUIDialogOptions) => Promise<Answer>;

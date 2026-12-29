@@ -1,5 +1,5 @@
-import { judgeQuestions } from "@oh-my-pi/pi-ai";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { judgeQuestions } from "@swcstudio/continuum-ai";
+import { isRecord } from "@swcstudio/continuum-utils";
 import { combine, register } from "../config/registry";
 import { cfgAutolearnEnabled } from "../autolearn/settings";
 import { cfgBashEnabled } from "../exec/settings";
@@ -9,7 +9,7 @@ import { cfgEvalJs, cfgEvalPy } from "../eval/settings";
 import { cfgLspEnabled } from "../lsp/settings";
 import toolInterceptorQuestionsFile from "../prompts/judge/tool-interceptor.json" with { type: "json" };
 import { cfgTaskMaxRecursionDepth } from "../task/settings";
-import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const EMPTY_STRING_ARRAY: string[] = [];
 const TOOL_INTERCEPTOR_QUESTIONS = judgeQuestions(toolInterceptorQuestionsFile);
@@ -679,7 +679,7 @@ export const cfgTodoEager = register({
 	},
 });
 
-/** `todo.backend` value for omp's own todo list, with no extension backend. */
+/** `todo.backend` value for continuum's own todo list, with no extension backend. */
 export const NATIVE_TODO_BACKEND = "native";
 
 export const cfgTodoBackend = register({
@@ -887,7 +887,7 @@ const FIND_TIMEOUT_MAX_MS = 600_000;
 
 /**
  * Wall-clock budget for one `find` tool call; a stalled judge ends it with the hits verified so far instead
- * of blocking the turn. A slow or serial judge (one request at a time) needs a longer one. `omp find` is unbounded.
+ * of blocking the turn. A slow or serial judge (one request at a time) needs a longer one. `continuum find` is unbounded.
  */
 export const cfgFindTimeoutMs = register({
 	id: "find.timeoutMs",
@@ -944,9 +944,9 @@ export const cfgLaunchEnabled = register({
 	},
 });
 
-// A service normally ends with the last omp process in its project: the broker shuts
+// A service normally ends with the last continuum process in its project: the broker shuts
 // down once no client remains and stops every non-persistent service. Print, RPC and
-// ACP hosts override this on: their caller outlives the omp process and uses the
+// ACP hosts override this on: their caller outlives the continuum process and uses the
 // servers a run left running.
 export const cfgLaunchPersist = register({
 	id: "launch.persist",
@@ -1262,7 +1262,7 @@ export const cfgGithubCacheEnabled = register({
 		tab: "tools",
 		group: "GitHub",
 		label: "GitHub View Cache",
-		description: "Cache forge overviews and diffs in ~/.omp/cache/github-cache.db",
+		description: "Cache forge overviews and diffs in ~/.continuum/cache/github-cache.db",
 	},
 });
 
@@ -1312,7 +1312,7 @@ export const cfgSecurityEnabled = register({
 		group: "Available Tools",
 		label: "Security",
 		description:
-			"Enable OMP-native security scan planning, execution, and the read-only security:// resource namespace",
+			"Enable CONTINUUM-native security scan planning, execution, and the read-only security:// resource namespace",
 	},
 });
 
@@ -1333,7 +1333,7 @@ export const cfgToolsIntentTracing = register({
 	id: "tools.intentTracing",
 	type: "boolean",
 	default: true,
-	env: "PI_INTENT_TRACING",
+	env: "CONTINUUM_INTENT_TRACING",
 	ui: {
 		tab: "tools",
 		group: "Execution",
@@ -1531,7 +1531,7 @@ export const cfgDevAutoqa = register({
 	id: "dev.autoqa",
 	type: "boolean",
 	default: true,
-	env: "PI_AUTO_QA",
+	env: "CONTINUUM_AUTO_QA",
 	ui: {
 		tab: "tools",
 		group: "Developer",

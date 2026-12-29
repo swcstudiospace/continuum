@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
-import type { SessionContext } from "@oh-my-pi/pi-coding-agent/session/session-context";
-import { type UiNode, untrack } from "@oh-my-pi/pi-tui";
-import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { USAGE_ITEMS } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/usage-row";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { UiHelpers } from "@swcstudio/continuum-coding-agent/modes/utils/ui-helpers";
+import type { SessionContext } from "@swcstudio/continuum-coding-agent/session/session-context";
+import { type UiNode, untrack } from "@swcstudio/continuum-tui";
+import { createTestTerminal } from "@swcstudio/continuum-tui/testing/terminal";
+import type { AssistantMessage } from "@swcstudio/continuum-ai";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { USAGE_ITEMS } from "@swcstudio/continuum-coding-agent/modes/view-model/overlays/usage-row";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { createInteractiveModeContext } from "./helpers/interactive-mode-context";
 
@@ -75,7 +75,7 @@ describe("rebuilt transcript turn footers", () => {
 
 		// Each footer sits in the block of the answer that ended its turn, carrying the whole turn's totals.
 		const footers = ctx.shell.transcript.blocks().flatMap(block =>
-			withRole(block.node, "omp.turn.usage").map(footer => ({
+			withRole(block.node, "continuum.turn.usage").map(footer => ({
 				title: (footer.props() as { title?: unknown }).title,
 				answer: texts(block.node),
 			})),
@@ -119,7 +119,7 @@ describe("rebuilt transcript turn footers", () => {
 		helpers.renderSessionContext({ messages: [user("go", AT), answer] } as unknown as SessionContext);
 
 		const nodes = ctx.shell.transcript.blocks().map(block => block.node);
-		const footer = nodes.flatMap(node => withRole(node, "omp.turn.usage"))[0];
+		const footer = nodes.flatMap(node => withRole(node, "continuum.turn.usage"))[0];
 		const props = untrack(() => footer?.props());
 		expect(props && "title" in props ? props.title : undefined).toContain("(1,500 in · 15 out)");
 		const screen = createTestTerminal(() => ({ main: nodes }), { columns: 120, rows: 200 })
@@ -193,7 +193,7 @@ describe("rebuilt transcript turn footers", () => {
 		helpers.renderSessionContext({
 			messages: [user("hi", AT), assistant("Hello.", 500, 5, AT + 1_000)],
 		} as unknown as SessionContext);
-		expect(ctx.shell.transcript.blocks().flatMap(block => withRole(block.node, "omp.usage.turn"))).toEqual([]);
+		expect(ctx.shell.transcript.blocks().flatMap(block => withRole(block.node, "continuum.usage.turn"))).toEqual([]);
 	});
 
 	it("draws only the selected turn items, and none while usage lines are off", () => {

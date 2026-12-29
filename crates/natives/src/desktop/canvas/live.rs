@@ -305,7 +305,7 @@ fn touches(a: IntRect, b: IntRect) -> bool {
 /// union of all of them.
 fn coalesce(mut rects: Vec<IntRect>) -> Vec<IntRect> {
 	let mut merged = true;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(merged) {
 			return Some(());
 		}

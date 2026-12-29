@@ -84,7 +84,7 @@ pub(crate) async fn canonicalize<R: Resolver>(
 		0u32,
 		HashSet::<(PathBuf, PathBuf)>::new(),
 	);
-	let result = omp_continuum::drive(
+	let result = continuum_kernel::drive(
 		state,
 		|(mut pending, mut result, mut followed, mut visited)| async move {
 			let Some(part) = pending.pop_front() else {

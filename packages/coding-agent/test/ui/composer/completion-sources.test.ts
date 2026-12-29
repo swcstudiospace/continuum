@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
-import { createRoot, effect, type UiNode } from "@oh-my-pi/pi-tui";
-import { bubbleEvent, pathTo } from "@oh-my-pi/pi-tui/dispatch";
-import { paintNode } from "@oh-my-pi/pi-tui/term/paint";
-import { plainRows } from "@oh-my-pi/pi-tui/testing/cells";
-import { corpusEnvironment } from "@oh-my-pi/pi-tui/testing/corpus";
-import type { TspItemProps } from "@oh-my-pi/pi-wire";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { getSupportedEfforts } from "@swcstudio/continuum-catalog/model-thinking";
+import { createRoot, effect, type UiNode } from "@swcstudio/continuum-tui";
+import { bubbleEvent, pathTo } from "@swcstudio/continuum-tui/dispatch";
+import { paintNode } from "@swcstudio/continuum-tui/term/paint";
+import { plainRows } from "@swcstudio/continuum-tui/testing/cells";
+import { corpusEnvironment } from "@swcstudio/continuum-tui/testing/corpus";
+import type { TspItemProps } from "@swcstudio/continuum-wire";
+import { TempDir } from "@swcstudio/continuum-utils";
 import type { SlashCommand } from "../../../src/autocomplete/autocomplete";
 import { createModelMentionSource } from "../../../src/autocomplete/model-mention";
 import { PromptActionAutocompleteProvider } from "../../../src/autocomplete/prompt-actions";
@@ -242,8 +242,8 @@ describe("composer completion sources", () => {
 		await offered(composer, "issue://24");
 		expect(offers(composer.node, "pr://24")).toBe(false);
 		const doc = getDocFilenames()[0]!;
-		type(composer, ` (omp:/${doc}`);
-		await offered(composer, `omp://${doc}`);
+		type(composer, ` (continuum:/${doc}`);
+		await offered(composer, `continuum://${doc}`);
 	});
 
 	test("respects the live emoji preference for suggestions and inline expansion", async () => {
@@ -271,7 +271,7 @@ describe("composer completion sources", () => {
 	});
 
 	test("narrows @ files immediately, handles quoted paths and lists bare relative files only on Tab", async () => {
-		using dir = TempDir.createSync("omp-composer-files-");
+		using dir = TempDir.createSync("continuum-composer-files-");
 		await Promise.all(
 			["alpha.txt", "beta.txt", "two words.txt"].map(name => Bun.write(path.join(dir.path(), name), "")),
 		);
@@ -298,7 +298,7 @@ describe("composer completion sources", () => {
 	});
 
 	test("keeps /prewalk restart model roles out of file completion without changing ordinary @ prompts", async () => {
-		using dir = TempDir.createSync("omp-prewalk-completion-");
+		using dir = TempDir.createSync("continuum-prewalk-completion-");
 		await fs.mkdir(path.join(dir.path(), ".claude/plans"), { recursive: true });
 		await Bun.write(path.join(dir.path(), "default.md"), "");
 		const provider = new PromptActionAutocompleteProvider([...BUILTIN_SLASH_COMMANDS], dir.path(), []);

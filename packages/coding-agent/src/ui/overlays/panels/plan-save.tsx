@@ -1,6 +1,6 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /** Where to save a plan: a path field (empty saves to the suggested path), Save (enter), Cancel (ctrl+g, escape). */
-import { type Accessor, type JSXNode, signal, untrack } from "@oh-my-pi/pi-tui";
+import { type Accessor, type JSXNode, signal, untrack } from "@swcstudio/continuum-tui";
 import type { PlanSaveOverlayResult } from "../../../modes/view-model/overlays/plan-save-overlay";
 import "../../styles/panels/plan-save";
 import { ActionButton, applyEdit, type LineValue } from "./common";
@@ -12,7 +12,7 @@ import { rowsRole, type SheetAttributes } from "../sheet";
 
 /** Tern's sheet: a small one at the bottom edge, where the plan review's dock is. */
 export const PLAN_SAVE_SHEET: SheetAttributes = {
-	role: "omp.overlay.planSave",
+	role: "continuum.overlay.planSave",
 	anchor: "bottom",
 	size: "sm",
 	head: "Save plan",
@@ -30,7 +30,7 @@ export function PlanSave(props: PlanSaveProps): JSXNode {
 	const save = () => props.onDone({ path: untrack(line).text.trim() || untrack(props.suggestedPath) });
 	return (
 		<col
-			role={rowsRole("omp.planSave")}
+			role={rowsRole("continuum.planSave")}
 			gap="md"
 			term={() => ({ suggested: props.suggestedPath() })}
 			onKey={key => {
@@ -66,7 +66,7 @@ export function PlanSave(props: PlanSaveProps): JSXNode {
 					/>
 				)
 			}
-			<row key="actions" role="omp.actions" align="center" gap="sm">
+			<row key="actions" role="continuum.actions" align="center" gap="sm">
 				<spacer grow={1} />
 				<ActionButton
 					id="cancel"

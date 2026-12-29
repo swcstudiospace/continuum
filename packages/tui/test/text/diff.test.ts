@@ -6,8 +6,8 @@ import {
 	renderDiff,
 	renderDiffHunks,
 	wrapDiffRow,
-} from "@oh-my-pi/pi-tui/text/diff";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+} from "@swcstudio/continuum-tui/text/diff";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 
 const theme = loadThemeSync("dark");
 const strip = (rows: readonly string[]): string[] => rows.map(row => Bun.stripANSI(row));

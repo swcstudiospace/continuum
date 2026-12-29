@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
-import { ConfigFile } from "@oh-my-pi/pi-coding-agent/config/config-file";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { ModelsConfigSchema } from "@oh-my-pi/pi-coding-agent/config/models-config-schema";
+import { ConfigFile } from "@swcstudio/continuum-coding-agent/config/config-file";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { ModelsConfigSchema } from "@swcstudio/continuum-coding-agent/config/models-config-schema";
 import { useRegistryFixture } from "./helpers/t-model-3";
 
 describe("legacy models.json migration", () => {

@@ -1,12 +1,18 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getToolDashboardStats, syncAllSessions } from "@oh-my-pi/omp-stats/aggregator";
-import { closeDb, getFrustrationByModel, getRecentRequests, initDb, setFileOffset } from "@oh-my-pi/omp-stats/db";
-import { parseSessionFile } from "@oh-my-pi/omp-stats/parser";
-import { getToolStats, getToolStatsByModel } from "@oh-my-pi/omp-stats/rollup";
-import type { ToolUsageStats } from "@oh-my-pi/omp-stats/types";
-import { getSessionsDir } from "@oh-my-pi/pi-utils";
+import { getToolDashboardStats, syncAllSessions } from "@swcstudio/continuum-stats/aggregator";
+import {
+	closeDb,
+	getFrustrationByModel,
+	getRecentRequests,
+	initDb,
+	setFileOffset,
+} from "@swcstudio/continuum-stats/db";
+import { parseSessionFile } from "@swcstudio/continuum-stats/parser";
+import { getToolStats, getToolStatsByModel } from "@swcstudio/continuum-stats/rollup";
+import type { ToolUsageStats } from "@swcstudio/continuum-stats/types";
+import { getSessionsDir } from "@swcstudio/continuum-utils";
 import { installStatsTestIsolation } from "./helpers/temp-agent";
 
 installStatsTestIsolation("pi-stats-tool-stats-");

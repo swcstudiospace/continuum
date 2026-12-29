@@ -7,7 +7,7 @@
  * lease is released: no other process could adopt it, and a lingering child
  * would be orphaned when the session exits.
  */
-import { isBunTestRuntime, logger, postmortem } from "@oh-my-pi/pi-utils";
+import { isBunTestRuntime, logger, postmortem } from "@swcstudio/continuum-utils";
 import { spawnManagedChild } from "../../daemon/children";
 import type { ModuleClient, ModuleTunnel } from "../../daemon/module";
 import { moduleStateDir } from "../../daemon/paths";
@@ -25,7 +25,7 @@ import { McpEndpoint, McpEraResolver } from "./endpoint";
 import type { McpUpstreams } from "./peer";
 import { mcpUpstreams } from "./peers";
 import { McpStore } from "./store";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** How often a released unit that is still finishing work is checked again. */
 const RELEASE_POLL_MS = 50;

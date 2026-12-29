@@ -855,7 +855,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		{
 			return Ok(Some(nn));
 		}
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			IntoIterator::into_iter(self.path()?),
 			|dir| -> G<std::ops::ControlFlow<_>> {
 				let mut buf = dir;
@@ -877,7 +877,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 	/// zsh `hashcmd(arg0, path)`: the first executable `arg0` in an
 	/// absolute `$path` entry, hashed.
 	fn hashcmd(&mut self, arg0: &[u8]) -> G<Option<BString>> {
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			IntoIterator::into_iter(self.path()?),
 			|dir| -> G<std::ops::ControlFlow<_>> {
 				if dir.first() != Some(&b'/') {
@@ -1201,7 +1201,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 			.and_then(|z| z.ed.as_ref())
 			.map_or(1, |e| e.zmod.mult);
 		let mut mi = 0;
-		match omp_continuum::try_unfold(
+		match continuum_kernel::try_unfold(
 			|| -> G<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 				self.c.core.bmatchers = None;
 				if let Some((s, m)) = gm.get(mi) {
@@ -1499,7 +1499,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 			self.findcmd(&cs)?
 		};
 		let mut ret = 0;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			IntoIterator::into_iter(self.ar.pats.clone()),
 			|(pat, id)| -> G<std::ops::ControlFlow<_>> {
 				let Some(p) = self.patcompile(&pat)? else {
@@ -1533,12 +1533,12 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 	fn makecomplistor(&mut self, cc: Id, s: &[u8], incmd: i32, compadd: i32, sub: bool) -> G<()> {
 		let mut um = self.c.tricky.usemenu;
 		let mut cc = Some(cc);
-		omp_continuum::try_unfold(|| -> G<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> G<std::ops::ControlFlow<_>> {
 			match cc {
 				Some(start) => {
 					let mn = self.c.core.mnum;
 					let mut cur = Some(start);
-					omp_continuum::try_unfold(|| -> G<std::ops::ControlFlow<_>> {
+					continuum_kernel::try_unfold(|| -> G<std::ops::ControlFlow<_>> {
 						match cur {
 							Some(id) => {
 								if !sub {
@@ -1630,7 +1630,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		};
 		let mut m = false;
 		let mut d = false;
-		let _ = omp_continuum::try_each(
+		let _ = continuum_kernel::try_each(
 			IntoIterator::into_iter(self.ar.nodes[occ].ext.clone()),
 			|compc| -> G<std::ops::ControlFlow<_>> {
 				let mut compadd = 0;
@@ -1638,21 +1638,21 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 				self.brange = 0;
 				self.erange = self.c.tricky.clwnum - 1;
 				let conds = self.ar.nodes[compc].cond.clone();
-				let _ = omp_continuum::try_each(
+				let _ = continuum_kernel::try_each(
 					IntoIterator::into_iter(&conds),
 					|ands| -> G<std::ops::ControlFlow<_>> {
 						if t {
 							return Ok(std::ops::ControlFlow::Break(()));
 						}
 						t = true;
-						let _ = omp_continuum::try_each(
+						let _ = continuum_kernel::try_each(
 							IntoIterator::into_iter(ands),
 							|cond| -> G<std::ops::ControlFlow<_>> {
 								if !t {
 									return Ok(std::ops::ControlFlow::Break(()));
 								}
 								t = false;
-								let _ = omp_continuum::try_each(
+								let _ = continuum_kernel::try_each(
 									IntoIterator::into_iter(&cond.args),
 									|arg| -> G<std::ops::ControlFlow<_>> {
 										if t {
@@ -1754,7 +1754,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 													}
 												};
 												let mut j = clwpos - 1;
-												omp_continuum::try_unfold(
+												continuum_kernel::try_unfold(
 													|| -> G<std::ops::ControlFlow<_>> {
 														if j <= 0 {
 															return Ok(std::ops::ControlFlow::Break(()));
@@ -1770,7 +1770,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 												)?;
 												if t && let Some(lb) = lb {
 													j += 1;
-													omp_continuum::try_unfold(
+													continuum_kernel::try_unfold(
 														|| -> G<std::ops::ControlFlow<_>> {
 															if j >= clwnum {
 																return Ok(std::ops::ControlFlow::Break(()));
@@ -1877,7 +1877,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 				inwhat:    0,
 			};
 			let mut lx = ZleLex::new(&src, feat, crate::bash::syntax::NO_ALIASES, true, z);
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				lx.ctxtlex();
 				if lx.tok() == T::Lexerr {
 					let Some(ts) = lx.tokstr().map(<[u8]>::to_vec) else {
@@ -1979,7 +1979,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		let mut scs = scs_i;
 		let mut k = 0usize;
 		let mut ii = swb;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if k >= ns.len() {
 				return Some(());
 			}
@@ -2233,7 +2233,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		// A suffix (`-S`) already there is not added again.
 		if let Some(sfx) = &n.suffix {
 			let mut sdup = rembslash(sfx).to_vec();
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if sdup.last() != Some(&b' ') {
 					return Some(());
 				}
@@ -2334,7 +2334,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		let mut ispattern = 0;
 		self.rpl = i32::try_from(rpre.len()).unwrap_or(0);
 		let mut p = rpre.len();
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(p > 0 && (ispattern != 3 || sf1 == 0)) {
 				return Some(());
 			}
@@ -2902,11 +2902,11 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		let equals = self.isset(ZshOpt::Equals)?;
 		let blank = |c: u8| c == b' ' || c == b'\t';
 		let mut g = 0;
-		omp_continuum::try_unfold(|| -> G<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> G<std::ops::ControlFlow<_>> {
 			if g >= glob.len() {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(g < glob.len() && blank(glob[g])) {
 					return Some(());
 				}
@@ -2917,7 +2917,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			let mut p = g + 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if p >= glob.len() || blank(glob[p]) {
 					return Some(());
 				}
@@ -2966,7 +2966,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 					IntoIterator::into_iter(found).try_for_each(|p2| -> G<()> {
 						let mut k = 0;
 						let mut ns = sf1;
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if !(k < p2.len() && ns != 0) {
 								return Some(());
 							}
@@ -3014,7 +3014,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		{
 			let mut lx = ZleLex::new(&src, feat, crate::bash::syntax::NO_ALIASES, true, z);
 			let mut first = true;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				lx.ctxtlex();
 				if matches!(lx.tok(), T::Endinput | T::Lexerr) {
 					return Some(());
@@ -3066,7 +3066,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		};
 		let mut n: i64 = if hnum == 0 { -1 } else { i64::from(hnum) };
 		let mut i = top;
-		omp_continuum::try_unfold(|| -> G<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> G<std::ops::ControlFlow<_>> {
 			if n == 0 {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -3169,7 +3169,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 		let globdots = self.isset(ZshOpt::Globdots)?;
 		let comppatmatch = self.c.complete.comppatmatch.clone();
 		let cpm = comppatmatch.as_ref().and_then(|c| c.first().copied());
-		let _ = omp_continuum::try_each(
+		let _ = continuum_kernel::try_each(
 			IntoIterator::into_iter(names),
 			|raw| -> G<std::ops::ControlFlow<_>> {
 				if self.errflag {
@@ -3284,7 +3284,7 @@ impl<'r, 'a, 'c> Gen<'r, 'a, 'c> {
 			let ppl = opt(self.ppre.as_ref()).len();
 			let psl = opt(self.psuf.as_ref()).len();
 			let adv = |list: &[super::super::types::Brinfo], mut i: usize, lim: usize| {
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					if !(i < list.len() && usize::try_from(list[i].curpos).unwrap_or(0) < lim) {
 						return Some(());
 					}
@@ -3551,7 +3551,7 @@ fn remlpaths(s: &mut Vec<u8>, count: i32) -> bool {
 	let mut count = count;
 	let mut end = s.len();
 	if end > 0 && s[end - 1] == b'/' {
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(end > 0 && s[end - 1] == b'/') {
 				return Some(());
 			}
@@ -3561,8 +3561,8 @@ fn remlpaths(s: &mut Vec<u8>, count: i32) -> bool {
 		s.truncate(end);
 	}
 	let mut i = s.len();
-	match omp_continuum::unfold(|| {
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if i == 0 {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -3582,7 +3582,7 @@ fn remlpaths(s: &mut Vec<u8>, count: i32) -> bool {
 		}) {
 			return Some(std::ops::ControlFlow::Break(value));
 		}
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(i > 0 && s[i - 1] == b'/') {
 				return Some(());
 			}
@@ -3626,7 +3626,7 @@ fn getcpat(str: &[u8], cpatindex: i32, cpat: &[u8], class: bool) -> i32 {
 			let mut t = s;
 			let mut matched = true;
 			let mut pi = 0;
-			if omp_continuum::unfold(|| {
+			if continuum_kernel::unfold(|| {
 				if !(t < n && pi < cpat.len()) {
 					return Some(std::ops::ControlFlow::Continue(()));
 				}

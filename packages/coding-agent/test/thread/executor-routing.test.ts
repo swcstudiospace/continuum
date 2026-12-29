@@ -8,10 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Agent } from "@oh-my-pi/pi-agent-core";
-import { closeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { __resetDirsFromEnvForTests, logger, removeWithRetries } from "@oh-my-pi/pi-utils";
-import type { AgentProgress } from "@oh-my-pi/pi-coding-agent/task/task-details";
+import { Agent } from "@swcstudio/continuum-agent-core";
+import { closeModelCache } from "@swcstudio/continuum-catalog/model-cache";
+import { __resetDirsFromEnvForTests, logger, removeWithRetries } from "@swcstudio/continuum-utils";
+import type { AgentProgress } from "@swcstudio/continuum-coding-agent/task/task-details";
 import { AsyncJobManager } from "../../src/async/job-manager";
 import { ModelRegistry } from "../../src/config/model-registry";
 import { Settings } from "../../src/config/settings";
@@ -33,7 +33,7 @@ import { EventBus } from "../../src/utils/event-bus";
 import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { mirrorOf, waitFor } from "../helpers/t-coding-agen-34";
 
-const ENV_KEYS = ["HOME", "PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE"] as const;
+const ENV_KEYS = ["HOME", "CONTINUUM_CODING_AGENT_DIR", "CONTINUUM_PROFILE", "CONTINUUM_PROFILE"] as const;
 const MODEL = "fake/fake-model";
 setDefaultTimeout(120_000);
 /**
@@ -43,10 +43,10 @@ setDefaultTimeout(120_000);
  * plain word like "hang" identifies the run's turn.
  */
 const SCRIPT_ID = Bun.randomUUIDv7("hex");
-const HANG_TASK = `omp-test-scripted-hang-${SCRIPT_ID}`;
-const BG_JOB_TASK = `omp-test-scripted-bg-job-${SCRIPT_ID}`;
+const HANG_TASK = `continuum-test-scripted-hang-${SCRIPT_ID}`;
+const BG_JOB_TASK = `continuum-test-scripted-bg-job-${SCRIPT_ID}`;
 /** In the routed agent's system prompt only, so a request without it is never the run's own turn. */
-const AGENT_MARKER = `omp-test-agent-${SCRIPT_ID}`;
+const AGENT_MARKER = `continuum-test-agent-${SCRIPT_ID}`;
 
 interface ChatMessage {
 	role: string;
@@ -213,17 +213,17 @@ function setEnv(key: string, value: string | undefined): void {
 
 beforeEach(async () => {
 	savedEnv = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
-	root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-executor-routing-"));
+	root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-executor-routing-"));
 	const home = path.join(root, "home");
-	const agentDir = path.join(home, ".omp", "agent");
+	const agentDir = path.join(home, ".continuum", "agent");
 	cwd = path.join(root, "work");
 	await fs.mkdir(agentDir, { recursive: true });
 	await fs.mkdir(cwd, { recursive: true });
 	// Workers read these at start-up, so set them before the pool spawns any.
 	setEnv("HOME", home);
-	setEnv("PI_CODING_AGENT_DIR", agentDir);
-	setEnv("OMP_PROFILE", undefined);
-	setEnv("PI_PROFILE", undefined);
+	setEnv("CONTINUUM_CODING_AGENT_DIR", agentDir);
+	setEnv("CONTINUUM_PROFILE", undefined);
+	setEnv("CONTINUUM_PROFILE", undefined);
 	__resetDirsFromEnvForTests();
 	AgentRegistry.resetGlobalForTests();
 	AgentLifecycleManager.resetGlobalForTests();

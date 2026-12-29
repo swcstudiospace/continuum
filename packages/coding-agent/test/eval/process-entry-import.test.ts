@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 /** Spawns `cmd` and collects its exit code and output. */
 async function spawnCollect(cmd: string[], options: { env?: Record<string, string>; cwd?: string } = {}) {
@@ -15,12 +15,12 @@ async function spawnCollect(cmd: string[], options: { env?: Record<string, strin
 }
 
 it("imports the CLI entry graph without loading dotenv before profile bootstrap", async () => {
-	using tempDir = TempDir.createSync("omp-js-process-import-");
-	await Bun.write(path.join(tempDir.path(), ".env"), "OMP_PROCESS_ENTRY_ENV_PROBE=loaded-too-early\n");
+	using tempDir = TempDir.createSync("continuum-js-process-import-");
+	await Bun.write(path.join(tempDir.path(), ".env"), "CONTINUUM_PROCESS_ENTRY_ENV_PROBE=loaded-too-early\n");
 	const env = Object.fromEntries(
 		Object.entries(process.env).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
 	);
-	delete env.OMP_PROCESS_ENTRY_ENV_PROBE;
+	delete env.CONTINUUM_PROCESS_ENTRY_ENV_PROBE;
 	env.HOME = tempDir.path();
 	const fixture = path.resolve(import.meta.dir, "../fixtures/js-process-entry-import.ts");
 	expect(await spawnCollect([process.execPath, fixture], { env })).toEqual({ exitCode: 0, stdout: "", stderr: "" });
@@ -29,7 +29,7 @@ it("imports the CLI entry graph without loading dotenv before profile bootstrap"
 async function pingComputerWorker(
 	entry: string,
 	id: string,
-	argv: string[] = ["__omp_worker_computer"],
+	argv: string[] = ["__continuum_worker_computer"],
 ): Promise<unknown> {
 	const worker = new Worker(entry, { type: "module", argv });
 	const response = Promise.withResolvers<unknown>();
@@ -71,7 +71,7 @@ it("loads the computer worker module directly outside a declared CLI host", asyn
 });
 
 it("dispatches the computer worker from a single npm-style host bundle", async () => {
-	using outDir = TempDir.createSync("omp-computer-worker-bundle-");
+	using outDir = TempDir.createSync("continuum-computer-worker-bundle-");
 	const packageDir = path.resolve(import.meta.dir, "../..");
 	const nodeModulesDir = path.resolve(packageDir, "../../node_modules");
 	fs.symlinkSync(nodeModulesDir, outDir.join("node_modules"), process.platform === "win32" ? "junction" : "dir");
@@ -80,8 +80,8 @@ it("dispatches the computer worker from a single npm-style host bundle", async (
 		outdir: outDir.path(),
 		naming: "cli.js",
 		target: "bun",
-		external: ["@oh-my-pi/pi-natives"],
-		define: { "process.env.PI_BUNDLED": JSON.stringify("true") },
+		external: ["@swcstudio/continuum-natives"],
+		define: { "process.env.CONTINUUM_BUNDLED": JSON.stringify("true") },
 		throw: false,
 	});
 	expect(output.logs).toEqual([]);
@@ -91,7 +91,7 @@ it("dispatches the computer worker from a single npm-style host bundle", async (
 });
 
 it("keeps non-computer selectors isolated in a compiled single-entry worker host", async () => {
-	using tempDir = TempDir.createSync("omp-compiled-worker-selector-");
+	using tempDir = TempDir.createSync("continuum-compiled-worker-selector-");
 	const packageDir = path.resolve(import.meta.dir, "../..");
 	const outfile = path.join(tempDir.path(), process.platform === "win32" ? "worker-host.exe" : "worker-host");
 	const fixture = path.join(packageDir, "test/fixtures/compiled-worker-selector-host.ts");

@@ -1,11 +1,11 @@
 /**
  * Compiles `rules/auth/*.kdl` into {@link CompiledAuth}: one `auth "<id>"`
  * node per provider describing display metadata, env-var fallbacks and the
- * declarative login / refresh flow interpreted by `@oh-my-pi/pi-ai`'s
+ * declarative login / refresh flow interpreted by `@swcstudio/continuum-ai`'s
  * registry engines. `auth/_order.kdl` pins `/login` display order and the
  * menus that gather related sign-in methods.
  */
-import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+import { emit, end, generate } from "@swcstudio/continuum-kernel/generate";
 import type {
 	CompiledApiKeyLogin,
 	CompiledAuth,
@@ -37,7 +37,7 @@ import {
 	unexpected,
 	validateProps,
 } from "./kdl-reader";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const ORDER_FILE = "auth/_order.kdl";
 /** Hook names and logo ids. */

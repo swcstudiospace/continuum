@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "bun:test";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { SelectorController } from "@oh-my-pi/pi-coding-agent/modes/controllers/selector-controller";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { SelectorController } from "@swcstudio/continuum-coding-agent/modes/controllers/selector-controller";
 import { useSessionHarness } from "../helpers/agent-session-8";
 import { createInteractiveModeContext } from "../helpers/interactive-mode-context";
 

@@ -81,7 +81,7 @@ Responses request shape is its own dialect:
 
 The catalog's `openrouter` API is a routing API, not another wire schema.
 `stream.ts` defaults it to the Responses adapter; setting
-`PI_OPENROUTER_RESPONSES=0` selects Chat Completions. Explicit
+`CONTINUUM_OPENROUTER_RESPONSES=0` selects Chat Completions. Explicit
 `openai-responses` or `openai-completions` model APIs dispatch directly.
 
 ### OpenAI Codex Responses

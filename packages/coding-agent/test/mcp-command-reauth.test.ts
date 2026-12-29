@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, test, vi } from "bun:test";
-import type { AuthStorage } from "@oh-my-pi/pi-ai";
-import * as oauthFlow from "@oh-my-pi/pi-coding-agent/mcp/oauth-flow";
-import type { MCPServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { MCPCommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/mcp-command-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
+import type { AuthStorage } from "@swcstudio/continuum-ai";
+import * as oauthFlow from "@swcstudio/continuum-coding-agent/mcp/oauth-flow";
+import type { MCPServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { MCPCommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/mcp-command-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
 import {
 	acceptConnect,
 	credentialFor,

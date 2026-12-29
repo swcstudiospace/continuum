@@ -1,9 +1,9 @@
 {
   "name": "hello-extension",
   "version": "1.0.0",
-  "description": "Minimal omp extension example",
+  "description": "Minimal continuum extension example",
   "homepage": "https://omp.sh",
-  "omp": {
+  "continuum": {
     "extensions": ["./index.ts"]
   }
 }

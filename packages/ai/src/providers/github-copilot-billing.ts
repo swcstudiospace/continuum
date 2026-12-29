@@ -1,8 +1,8 @@
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import type { Api, Model, Usage } from "@oh-my-pi/pi-catalog/types";
+import { resolveCatalogPolicy } from "@swcstudio/continuum-catalog/compat/catalog-policy";
+import type { Api, Model, Usage } from "@swcstudio/continuum-catalog/types";
 import type { AssistantMessage } from "../types";
 import { isRecord } from "../utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 type CopilotAiu = NonNullable<Usage["aiu"]>;
 type CopilotAiuByType = NonNullable<CopilotAiu["nanoByType"]>;

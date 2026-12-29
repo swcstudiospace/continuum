@@ -4,7 +4,7 @@
  * encode, detect and strip.
  */
 import { tokens } from "./ansi";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const OSC8 = "\x1b]8;";
 const ST = "\x1b\\";

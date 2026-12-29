@@ -6,10 +6,10 @@
  * marker of a sequential list body (`1.`, `b)`) takes the accent, so the
  * separate follow-ups it queues stay visible while composing.
  */
-import { nativeRendering } from "@oh-my-pi/pi-tui";
+import { nativeRendering } from "@swcstudio/continuum-tui";
 import { isBareQueuePrefix, queueShorthandMarks } from "../../modes/view-model/prompt/queue-input";
 import type { Composer, ComposerDecoration } from "./composer";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Show `composer`'s queue shorthand, `icon` closing the header (`nav.selected`); returns the detach. */
 export function attachQueueShorthand(composer: Composer, icon: () => string): () => void {

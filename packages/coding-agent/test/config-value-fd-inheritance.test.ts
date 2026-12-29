@@ -3,14 +3,14 @@ import { expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const resolverUrl = pathToFileURL(path.join(import.meta.dir, "../src/config/resolve-config-value.ts")).href;
 
 test.skipIf(process.platform === "win32")(
-	"config !command children cannot read descriptors the launcher passed omp",
+	"config !command children cannot read descriptors the launcher passed continuum",
 	async () => {
-		using dir = TempDir.createSync("omp-config-fd-");
+		using dir = TempDir.createSync("continuum-config-fd-");
 		const canaryPath = dir.join("canary.txt");
 		const spyPath = dir.join("fd3-spy.sh");
 		await Bun.write(canaryPath, "CANARY-THAT-MUST-NOT-RESOLVE");
@@ -51,7 +51,7 @@ test.skipIf(process.platform === "win32")("resolves !commands when PATH omits th
 	const script = `import { runShellCommand } from ${JSON.stringify(resolverUrl)};
 const value = await runShellCommand("echo pathless-ok", 5_000);
 console.log(value === "pathless-ok" ? "PATHLESS-OK" : "PATHLESS-BAD:" + value);`;
-	using dir = TempDir.createSync("omp-no-sh-in-path-");
+	using dir = TempDir.createSync("continuum-no-sh-in-path-");
 	const proc = Bun.spawn({
 		cmd: [process.execPath, "--eval", script],
 		cwd: process.cwd(),

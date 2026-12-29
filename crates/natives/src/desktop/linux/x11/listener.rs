@@ -21,7 +21,7 @@ use x11rb::{
 
 use crate::desktop::error::{CoreResult, DesktopError};
 
-const DEVICE_PREFIX: &str = "OMP MPX ";
+const DEVICE_PREFIX: &str = "CONTINUUM MPX ";
 const DRAIN: u8 = 1;
 const HELD: u8 = 2;
 
@@ -174,8 +174,8 @@ fn run(
 			events:  libc::POLLIN,
 			revents: 0,
 		}];
-	omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
-		omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+	continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 			match conn.poll_for_event().map_err(failed)? {
 				Some(next) => {
 					event(next)?;
@@ -200,7 +200,7 @@ fn run(
 			}
 			conn.sync().map_err(failed)?;
 			let held = command[0] == HELD && inputs_held(conn)?;
-			omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 				match conn.poll_for_event().map_err(failed)? {
 					Some(next) => {
 						event(next)?;

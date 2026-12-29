@@ -1,8 +1,16 @@
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, ImageContent, Message } from "@oh-my-pi/pi-ai";
-import { jsx, type JSXNode, type KeyEvent, type PasteEvent, type Signal, signal, untrack } from "@oh-my-pi/pi-tui";
-import type { RichTextPart, TspMenuEntry } from "@oh-my-pi/pi-wire";
-import { logger, Snowflake, toError, withTimeout } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, ImageContent, Message } from "@swcstudio/continuum-ai";
+import {
+	jsx,
+	type JSXNode,
+	type KeyEvent,
+	type PasteEvent,
+	type Signal,
+	signal,
+	untrack,
+} from "@swcstudio/continuum-tui";
+import type { RichTextPart, TspMenuEntry } from "@swcstudio/continuum-wire";
+import { logger, Snowflake, toError, withTimeout } from "@swcstudio/continuum-utils";
 import { canonicalKeyId } from "../../config/keybindings/key-id";
 import {
 	type AgentViewSession,
@@ -68,7 +76,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 interface BtwRequest extends BtwTurnStart {
 	abortController: AbortController;
@@ -1842,7 +1850,7 @@ export class BtwController {
 		const handle = this.ctx.shell.overlays.show(
 			() =>
 				jsx("overlay", {
-					...(this.ctx.shell.native() ? btwHistorySheet(panel) : { size: "full", role: "omp.app.screen" }),
+					...(this.ctx.shell.native() ? btwHistorySheet(panel) : { size: "full", role: "continuum.app.screen" }),
 					onKey: (key: KeyEvent) => panel.key(key),
 					onPaste: (paste: PasteEvent) => {
 						if (!panel.composer) return false;

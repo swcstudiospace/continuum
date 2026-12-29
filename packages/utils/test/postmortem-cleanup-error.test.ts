@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { postmortem } from "@oh-my-pi/pi-utils";
+import { postmortem } from "@swcstudio/continuum-utils";
 
 const postmortemModuleUrl = pathToFileURL(join(import.meta.dir, "../src/index.ts")).href;
 const onWindows = process.platform === "win32";
@@ -13,7 +13,7 @@ const onWindows = process.platform === "win32";
  * `spyOn`, `flush()` (drains microtasks) and `step(ms)` (advances fake timers between flushes).
  */
 async function runProbe(source: string): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
-	const root = await mkdtemp(join(tmpdir(), "omp-postmortem-probe-"));
+	const root = await mkdtemp(join(tmpdir(), "continuum-postmortem-probe-"));
 	const probePath = join(root, "probe.ts");
 	try {
 		await Bun.write(
@@ -30,7 +30,7 @@ ${source}`,
 			cwd: process.cwd(),
 			stdout: "pipe",
 			stderr: "pipe",
-			env: { ...process.env, OMP_AGENT_DIR: join(root, "agent") },
+			env: { ...process.env, CONTINUUM_AGENT_DIR: join(root, "agent") },
 		});
 		// Process-level regressions can hang the child; the watchdog bounds the fixture without slowing green runs.
 		// Generous: a cold bun spawn transpiling the pi-utils module graph can take seconds on a loaded CI runner.
@@ -54,8 +54,8 @@ const failIf = (condition: string, code: number, message: string) =>
 	`if (${condition}) { console.error(${JSON.stringify(message)}); process.exit(${code}); }`;
 // Teardown can save a session and then unregister its hint, so the hint is read from a snapshot taken before cleanup.
 const SAVED_HINT = `let saved = false;
-const cancelHint = postmortem.registerFatalRecoveryHint(() => (saved ? { label: "Main", command: "omp --resume 019cafe0-dead-beef" } : undefined));`;
-const RECOVERY = "[Recovery]\n  Main: omp --resume 019cafe0-dead-beef";
+const cancelHint = postmortem.registerFatalRecoveryHint(() => (saved ? { label: "Main", command: "continuum --resume 019cafe0-dead-beef" } : undefined));`;
+const RECOVERY = "[Recovery]\n  Main: continuum --resume 019cafe0-dead-beef";
 // Keep-alive only: a real child must stay open until its signal handler exits it; a fake clock cannot hold the loop.
 const KEEP_ALIVE = "setInterval(() => {}, 60_000);";
 
@@ -63,7 +63,7 @@ describe("postmortem expected cleanup errors", () => {
 	it("marks errors with the well-known symbol and recognizes them through bounded cause chains", () => {
 		const reason = new Error("browser run ended");
 		expect(postmortem.markExpectedCleanupError(reason)).toBe(reason);
-		expect(Reflect.get(reason, Symbol.for("omp.expectedCleanupError"))).toBe(true);
+		expect(Reflect.get(reason, Symbol.for("continuum.expectedCleanupError"))).toBe(true);
 		const wrap = (count: number) => {
 			let current = reason;
 			for (let index = 0; index < count; index++) current = new Error(`wrapper ${index}`, { cause: current });
@@ -135,7 +135,7 @@ describe("postmortem expected cleanup errors", () => {
 		],
 		[
 			"writes no fatal report or recovery hint to a terminal declared dead",
-			`postmortem.registerFatalRecoveryHint(() => ({ label: "Main", command: "omp --resume" }));
+			`postmortem.registerFatalRecoveryHint(() => ({ label: "Main", command: "continuum --resume" }));
 			postmortem.declareTerminalDead();
 			Promise.reject(new Error("fatal on stalled terminal"));
 			await Promise.withResolvers<void>().promise;`,
@@ -210,7 +210,7 @@ describe("postmortem expected cleanup errors", () => {
 		// What the TUI does before raising its own SIGHUP: stdout stalled, so fd 2 is a full, blocking pty and a
 		// report write would hang instead of exiting.
 		const result = await runProbe(`
-			postmortem.registerFatalRecoveryHint(() => ({ label: "Main", command: "omp --resume 019cafe0-dead-beef" }));
+			postmortem.registerFatalRecoveryHint(() => ({ label: "Main", command: "continuum --resume 019cafe0-dead-beef" }));
 			postmortem.declareTerminalDead();
 			${KEEP_ALIVE}
 			process.kill(process.pid, "SIGHUP");

@@ -1,10 +1,10 @@
 /**
- * State of the `omp ps` monitor: the board (units grouped by scope, refreshed
+ * State of the `continuum ps` monitor: the board (units grouped by scope, refreshed
  * by a poll and by daemon unit events), the selected unit, the open view
  * (table, info, logs), the transient status line and the pointer kill
  * confirmation. Keys and native events run through here.
  */
-import { type Accessor, batch, type Signal, signal } from "@oh-my-pi/pi-tui";
+import { type Accessor, batch, type Signal, signal } from "@swcstudio/continuum-tui";
 import type { UnitScope, UnitSnapshot } from "../../../daemon/daemon-types";
 import { type PsBoard, type PsScopeReport, type PsTarget, unitLabel, unitName } from "../../../cli/ps-model";
 import type { PsTopHost, PsUnitInfo } from "../../../modes/view-model/apps/ps-top";

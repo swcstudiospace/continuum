@@ -113,7 +113,7 @@ fn zexpandtabs(
 ) -> usize {
 	let mut at_start = true;
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}
@@ -125,7 +125,7 @@ fn zexpandtabs(
 						startpos += 1;
 					}
 					if width > 0 {
-						omp_continuum::unfold(|| {
+						continuum_kernel::unfold(|| {
 							if startpos.is_multiple_of(width) {
 								return Some(());
 							}
@@ -191,13 +191,13 @@ pub fn prompt_env_ex(
 /// (and so the `zsh_directory_name` hook) only for those.
 fn uses_named_dirs(fm: &[u8]) -> bool {
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if i >= fm.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		if fm[i] == b'%' {
 			i += 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(matches!(fm.get(i), Some(b'-' | b'0'..=b'9' | b'('))) {
 					return Some(());
 				}
@@ -614,7 +614,7 @@ pub fn print(ctx: &mut Ctx<'_, '_>, ops: &mut Ops, args: &[BString], func: Func)
 			getkey::KEYS_ECHO
 		};
 		let mut k = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if k >= words.len() {
 				return Some(());
 			}
@@ -895,7 +895,7 @@ fn columns(
 	(0..nr).for_each(|i| {
 		if across {
 			let mut ic = 0;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(ic < nc && n < argc) {
 					return Some(());
 				}
@@ -910,7 +910,7 @@ fn columns(
 			});
 		} else {
 			n = i;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				out.extend_from_slice(words.get(n).map_or(&[][..], |w| w.as_slice()));
 				let l = widths.get(n).copied().unwrap_or(0);
 				n += nr;
@@ -933,13 +933,13 @@ fn columns(
 fn display_width(w: &[u8], utf8: bool) -> usize {
 	let mut width = 0;
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= w.len() {
 			return Some(());
 		}
 		if w[i] == 0x1b || w[i] == 0x9b {
 			i += 1;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if i >= w.len() || w[i].is_ascii_alphabetic() {
 					return Some(());
 				}
@@ -1177,7 +1177,7 @@ impl Printf<'_, '_, '_> {
 		let mut flen = fmt.len();
 		let (mut first, mut argp, mut maxarg) = (0usize, 0usize, 0usize);
 		let mut argc = args.len();
-		match omp_continuum::try_unfold(
+		match continuum_kernel::try_unfold(
 			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, super::Need> {
 				let rcount = self.out.len();
 				if argp > 0 && visarr {
@@ -1189,7 +1189,7 @@ impl Printf<'_, '_, '_> {
 					maxarg = 0;
 				}
 				let mut c = 0;
-				if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+				if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 					|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, super::Need> {
 						if c >= flen {
 							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -1223,7 +1223,7 @@ impl Printf<'_, '_, '_> {
 							}
 						}
 						let mut f = CFlags::default();
-						omp_continuum::unfold(|| match fmt.get(c) {
+						continuum_kernel::unfold(|| match fmt.get(c) {
 							Some(&d) => {
 								match d {
 									b'\'' => {},
@@ -1504,7 +1504,7 @@ fn strtoul_underscore(s: &[u8], octal_zeroes: bool) -> Option<u64> {
 		10
 	};
 	let mut calc: u64 = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(s),
 		|&c| -> Option<std::ops::ControlFlow<_>> {
 			if c == b'_' {

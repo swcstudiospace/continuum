@@ -7,7 +7,7 @@ import { register } from "../config/registry";
 /** Background CPU sampling of every thread while a run is active; see `./sampler`. */
 export const cfgDevPerfSampling = register({
 	id: "dev.perfSampling",
-	env: "PI_PERF_SAMPLING",
+	env: "CONTINUUM_PERF_SAMPLING",
 	type: "boolean",
 	default: false,
 	ui: {

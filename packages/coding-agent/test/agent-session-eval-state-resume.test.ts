@@ -1,10 +1,10 @@
 import { expect, it, spyOn } from "bun:test";
 import * as path from "node:path";
-import type { Message, UserMessage } from "@oh-my-pi/pi-ai";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { SessionMemory } from "@oh-my-pi/pi-coding-agent/session/session-memory";
+import type { Message, UserMessage } from "@swcstudio/continuum-ai";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { convertToLlm } from "@swcstudio/continuum-coding-agent/session/messages";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { SessionMemory } from "@swcstudio/continuum-coding-agent/session/session-memory";
 import { assistantMessage, useSessionHarness, userMessage } from "./helpers/agent-session-8";
 
 const harness = useSessionHarness();
@@ -35,7 +35,7 @@ async function seedSession(content: UserMessage["content"] = "use eval"): Promis
 	return file;
 }
 
-/** One omp process on the session file: reopen it and wire an eval-capable session. */
+/** One continuum process on the session file: reopen it and wire an eval-capable session. */
 async function openProcess(file: string, label: string) {
 	const manager = await SessionManager.open(file, sessionDir());
 	const { session, mock } = harness.create({
@@ -86,7 +86,7 @@ it("keeps every process's request as the next resumed request's prefix", async (
 	);
 	expect(snapshot).toBeGreaterThan(0);
 
-	// One `omp -p --continue` process: prompt once, optionally record an eval call.
+	// One `continuum -p --continue` process: prompt once, optionally record an eval call.
 	const runProcess = async (label: string, evalCallId?: string): Promise<Message[]> => {
 		const proc = await openProcess(file, label);
 		const request = await proc.prompt(`Reply OK ${label}.`);

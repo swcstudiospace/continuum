@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The connection line: what a reply's provider request is doing while the
  * reply shows no progress, and the note a settled reply keeps when its
@@ -14,7 +14,7 @@
  *   transcript-wide expand everywhere) it adds the endpoint, request id,
  *   timeline, event rate, counters and retries, and natively the actions:
  *   Open raw stream, Copy diagnostics, Abort & retry (F5). Natively the
- *   spinner (`omp.assistant.request.spin`) is warning-toned while the phase
+ *   spinner (`continuum.assistant.request.spin`) is warning-toned while the phase
  *   warns; Tern draws it as a packet-burst glyph.
  * - Settled ({@link RequestNote}): a marker when the provider retried, the
  *   stream went silent for {@link SILENCE_RECORD_MS} or more, or the first
@@ -22,18 +22,18 @@
  * - Report rows ({@link requestReportRows}): a request's every fact, response
  *   headers included, for `/debug request` and Copy diagnostics.
  *
- * Terminal look: `omp.assistant.request` in `src/ui/styles/messages/assistant.ts`
+ * Terminal look: `continuum.assistant.request` in `src/ui/styles/messages/assistant.ts`
  * (the spinner frame, then the rows from `term`); the note is an
- * `omp.marker.request` divider.
+ * `continuum.marker.request` divider.
  */
-import type { AssistantMessage, ProviderRetry } from "@oh-my-pi/pi-ai";
-import { type Accessor, computed, effect, type JSXNode, onCleanup, signal, untrack } from "@oh-my-pi/pi-tui";
-import { sparkline } from "@oh-my-pi/pi-tui/term/painters/chart";
-import { formatBytes, formatDuration, formatNumber } from "@oh-my-pi/pi-utils";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import type { AssistantMessage, ProviderRetry } from "@swcstudio/continuum-ai";
+import { type Accessor, computed, effect, type JSXNode, onCleanup, signal, untrack } from "@swcstudio/continuum-tui";
+import { sparkline } from "@swcstudio/continuum-tui/term/painters/chart";
+import { formatBytes, formatDuration, formatNumber } from "@swcstudio/continuum-utils";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import { type RequestTrace, SILENCE_RECORD_MS } from "../../../session/request-trace";
 import { MessageDivider } from "./markers";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** Wait (ms) before showing the connection line, from request start or the last data frame, when the host sets none. */
 const DEFAULT_DELAY_MS = 60_000;
@@ -278,7 +278,7 @@ export function RequestLine(props: {
 		shown() && (
 			<section
 				key="request"
-				role="omp.assistant.request"
+				role="continuum.assistant.request"
 				collapsible
 				collapsed={() => !props.expanded()}
 				term={(): RequestTerm => {
@@ -293,7 +293,7 @@ export function RequestLine(props: {
 					<spinner
 						key="spin"
 						style="orbit"
-						role="omp.assistant.request.spin"
+						role="continuum.assistant.request.spin"
 						tone={() => (view()?.warn ? "warning" : undefined)}
 					/>
 					<text key="text" spans={() => view()?.head ?? []} />
@@ -301,7 +301,7 @@ export function RequestLine(props: {
 				{() => (view()?.details ?? []).map((row, index) => <text key={`d${index}`} spans={row} />)}
 				{() =>
 					props.actions() && (
-						<row key="actions" role="omp.assistant.request.actions" gap="xs" align="center">
+						<row key="actions" role="continuum.assistant.request.actions" gap="xs" align="center">
 							<button key="raw" text="Open raw stream" size="sm" actions={{ click: "open-raw-stream" }} />
 							<button key="copy" text="Copy diagnostics" size="sm" actions={{ click: "copy-request" }} />
 							<button
@@ -345,7 +345,7 @@ export function RequestNote(props: { readonly label: string }): JSXNode {
 			labelColor="muted"
 			ruleColor="dim"
 			ruleWidth={10}
-			role="omp.marker.request"
+			role="continuum.marker.request"
 			native={{ icon: "warn", label: props.label }}
 		/>
 	);

@@ -13,12 +13,12 @@
  *
  * Deliberately light (types and the logger only) so `AgentSession` can import it.
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import type { AgentSession } from "../session/agent-session";
 import type { AgentSessionHandle } from "../session/agent-session-handle";
 import type { ThreadId } from "./identity";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
-import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
+import { each } from "@swcstudio/continuum-kernel/unfold";
+import { flatMapLazy } from "@swcstudio/continuum-kernel/generate";
 
 /** Wire identity of an agent session: its home thread and instance key. */
 export interface SessionToken {

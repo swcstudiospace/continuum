@@ -1,14 +1,14 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { hasFsCode, isEnoent, isRecord, toError, untilAborted } from "@oh-my-pi/pi-utils";
+import { hasFsCode, isEnoent, isRecord, toError, untilAborted } from "@swcstudio/continuum-utils";
 import type { Browser, CDPSession, Connection, HTTPResponse, Page } from "puppeteer-core";
 import { ToolError } from "../tool-errors";
 import { replaceFileAcrossDevices, replaceFileAtomically } from "../../utils/atomic-file";
 import { devtoolsFrameId } from "./frames";
 import { browserConnection } from "./launch";
 import type { AutomaticDownloadsSetting, RelayDownloadItem } from "./relay/protocol";
-import { type Returned, BREAK, each, iterateAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, iterateAsync, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** How a download ended: saved, stopped part way (Chrome's reason in `error`), or refused by Chrome or a policy. */
 export type DownloadState = "complete" | "interrupted" | "blocked";
@@ -52,7 +52,7 @@ export interface DownloadManagerOptions {
 	 */
 	perTab: boolean;
 	/**
-	 * The omp relay: Chrome's own download items (`chrome.downloads`), which the relay attributes to the tab that started
+	 * The continuum relay: Chrome's own download items (`chrome.downloads`), which the relay attributes to the tab that started
 	 * each, are the source of truth; Chrome saves where its settings say.
 	 */
 	relay: boolean;
@@ -94,7 +94,7 @@ const BLOCKED_REASONS: Record<string, true> = {
 };
 /** Chrome's danger verdicts that let a download finish without the user. */
 const SAFE_DANGER: Record<string, true> = { safe: true, accepted: true, allowlistedByPolicy: true, "": true };
-/** How long after a PDF opens in the tab a download of it may still show up on its own before omp saves it itself. */
+/** How long after a PDF opens in the tab a download of it may still show up on its own before continuum saves it itself. */
 const PDF_DOWNLOAD_GRACE_MS = 1_500;
 /** What a wait reports seeing; older notes are of no help. */
 const MAX_NOTES = 20;
@@ -127,7 +127,7 @@ export class DownloadManager {
 	readonly #heldNotices: string[] = [];
 	/** Origins whose automatic-downloads setting this tab already told the user about. */
 	readonly #toldOrigins = new Set<string>();
-	/** Main-frame navigations Chrome turns into downloads (attachments, PDFs omp saves), by URL. */
+	/** Main-frame navigations Chrome turns into downloads (attachments, PDFs continuum saves), by URL. */
 	readonly #navigationDownloads = new Set<string>();
 	#runActive = false;
 	#closed = false;
@@ -137,7 +137,7 @@ export class DownloadManager {
 		this.#browser = browser;
 		this.#page = page;
 		this.#targetId = targetId;
-		this.#defaultDirectory = path.join(os.tmpdir(), `omp-downloads-${targetId}`);
+		this.#defaultDirectory = path.join(os.tmpdir(), `continuum-downloads-${targetId}`);
 		this.#perTab = options.perTab;
 		this.#relay = options.relay;
 		this.#notice = options.notice;
@@ -595,7 +595,7 @@ export class DownloadManager {
 
 	/**
 	 * The tab's main frame got a document response. An attachment becomes Chrome's own download, which this manager
-	 * already follows; a PDF opens in Chrome's viewer, which omp cannot drive, so omp saves it as this tab's download.
+	 * already follows; a PDF opens in Chrome's viewer, which continuum cannot drive, so continuum saves it as this tab's download.
 	 */
 	readonly #onResponse = (response: HTTPResponse): void => {
 		const request = response.request();
@@ -615,7 +615,7 @@ export class DownloadManager {
 			return;
 		}
 		if (this.#relay) {
-			// Chrome detaches omp from its PDF viewer; the relay has Chrome download the file as this tab's.
+			// Chrome detaches continuum from its PDF viewer; the relay has Chrome download the file as this tab's.
 			this.#tell(
 				`The page opened a PDF at ${url}; Continuum saves it as this tab's download (tab.waitForDownload() and tab.downloads() have it).`,
 			);
@@ -762,7 +762,7 @@ interface PageBodyReader {
 /** Bytes of a response body moved per page round trip by `fetchFileFromPage`. */
 const FETCH_CHUNK_BYTES = 2 * 1024 * 1024;
 /** Page global holding `fetchFileFromPage`'s open response readers, by fetch id. */
-const FETCH_READERS = "omp.fetchFile";
+const FETCH_READERS = "continuum.fetchFile";
 
 /**
  * Request `url` from `page` with the user's session (cookies included) and save the body under `directory`, named
@@ -821,7 +821,7 @@ export async function fetchFileFromPage(
 	const filename = options.filename === undefined ? suggestedFilename : plainFilename(options.filename);
 	await fs.mkdir(options.directory, { recursive: true });
 	const target = path.join(options.directory, filename);
-	const partial = `${target}.omp-${head.id}.part`;
+	const partial = `${target}.continuum-${head.id}.part`;
 	const file = await fs.open(partial, "w");
 	let bytes = 0;
 	let saved = false;

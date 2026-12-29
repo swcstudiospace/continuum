@@ -1,9 +1,9 @@
-import type { Model } from "@oh-my-pi/pi-catalog/types";
+import type { Model } from "@swcstudio/continuum-catalog/types";
 import { withAuth } from "../auth-retry";
 import * as AIError from "../error";
 import { errorMessage, ImageApiError, imageBaseUrl, modelHeaders, usageFromWire, validateImageInput } from "./shared";
 import type { GeneratedImage, ImageGenerationOptions, ImageGenerationRequest, ImageGenerationResult } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 interface GeminiPart {
 	text?: string;

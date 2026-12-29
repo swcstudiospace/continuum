@@ -8,10 +8,10 @@
  * iterations, the values it bound) and threads the run's output in.
  */
 import { setImmediate } from "node:timers/promises";
-import { RunTrace } from "@oh-my-pi/pi-natives";
-import { type Accessor, signal } from "@oh-my-pi/pi-tui";
-import { logger } from "@oh-my-pi/pi-utils";
-import type { ShellTrace, ShellVizPreferences, ShellVizPresentation } from "@oh-my-pi/pi-wire";
+import { RunTrace } from "@swcstudio/continuum-natives";
+import { type Accessor, signal } from "@swcstudio/continuum-tui";
+import { logger } from "@swcstudio/continuum-utils";
+import type { ShellTrace, ShellVizPreferences, ShellVizPresentation } from "@swcstudio/continuum-wire";
 import { Semaphore } from "../../task/parallel";
 import {
 	attachedShellVisualization,

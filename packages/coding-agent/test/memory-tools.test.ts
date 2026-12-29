@@ -5,31 +5,31 @@ import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getManagedSkillsDir } from "@oh-my-pi/pi-coding-agent/autolearn/managed-skills";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { HindsightApi } from "@oh-my-pi/pi-coding-agent/hindsight/client";
-import { type HindsightConfig, loadHindsightConfig } from "@oh-my-pi/pi-coding-agent/hindsight/config";
-import { HindsightSessionState } from "@oh-my-pi/pi-coding-agent/hindsight/state";
-import { mnemopiBackend } from "@oh-my-pi/pi-coding-agent/mnemopi/backend";
-import type { MnemopiBank } from "@oh-my-pi/pi-coding-agent/mnemopi/bank";
-import { loadMnemopiConfig, type MnemopiBackendConfig } from "@oh-my-pi/pi-coding-agent/mnemopi/config";
-import { loadMnemopi, loadMnemopiCore } from "@oh-my-pi/pi-coding-agent/mnemopi/module";
+import { getManagedSkillsDir } from "@swcstudio/continuum-coding-agent/autolearn/managed-skills";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { HindsightApi } from "@swcstudio/continuum-coding-agent/hindsight/client";
+import { type HindsightConfig, loadHindsightConfig } from "@swcstudio/continuum-coding-agent/hindsight/config";
+import { HindsightSessionState } from "@swcstudio/continuum-coding-agent/hindsight/state";
+import { mnemopiBackend } from "@swcstudio/continuum-coding-agent/mnemopi/backend";
+import type { MnemopiBank } from "@swcstudio/continuum-coding-agent/mnemopi/bank";
+import { loadMnemopiConfig, type MnemopiBackendConfig } from "@swcstudio/continuum-coding-agent/mnemopi/config";
+import { loadMnemopi, loadMnemopiCore } from "@swcstudio/continuum-coding-agent/mnemopi/module";
 import {
 	getMnemopiScopedDbPaths,
 	getMnemopiSessionState,
 	MnemopiSessionState,
 	setMnemopiSessionState,
-} from "@oh-my-pi/pi-coding-agent/mnemopi/state";
-import type { AgentSessionEventListener } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
-import { LearnTool } from "@oh-my-pi/pi-coding-agent/tools/learn";
-import { MemoryEditTool } from "@oh-my-pi/pi-coding-agent/tools/memory-edit";
-import { MemoryRecallTool } from "@oh-my-pi/pi-coding-agent/tools/memory-recall";
-import { MemoryReflectTool } from "@oh-my-pi/pi-coding-agent/tools/memory-reflect";
-import { MemoryRetainTool } from "@oh-my-pi/pi-coding-agent/tools/memory-retain";
-import { resetMemoryForTests } from "@oh-my-pi/pi-mnemopi";
-import { currentLoopPhase, isEnoent, logger, TempDir } from "@oh-my-pi/pi-utils";
-import { getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils/dirs";
+} from "@swcstudio/continuum-coding-agent/mnemopi/state";
+import type { AgentSessionEventListener } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
+import { LearnTool } from "@swcstudio/continuum-coding-agent/tools/learn";
+import { MemoryEditTool } from "@swcstudio/continuum-coding-agent/tools/memory-edit";
+import { MemoryRecallTool } from "@swcstudio/continuum-coding-agent/tools/memory-recall";
+import { MemoryReflectTool } from "@swcstudio/continuum-coding-agent/tools/memory-reflect";
+import { MemoryRetainTool } from "@swcstudio/continuum-coding-agent/tools/memory-retain";
+import { resetMemoryForTests } from "@swcstudio/continuum-mnemopi";
+import { currentLoopPhase, isEnoent, logger, TempDir } from "@swcstudio/continuum-utils";
+import { getAgentDir, setAgentDir } from "@swcstudio/continuum-utils/dirs";
 
 // Mnemopi is lazy-loaded at runtime; preload it for synchronous state construction.
 await Promise.all([loadMnemopi(), loadMnemopiCore()]);
@@ -300,7 +300,7 @@ describe("Hindsight memory tools", () => {
 		const retainSpy = vi.spyOn(HindsightApi.prototype, "retain").mockResolvedValue({} as never);
 		const state = registerState({
 			retainTags: ["project:pi"],
-			config: { conversationTags: ["source:chat", "harness:omp"] },
+			config: { conversationTags: ["source:chat", "harness:continuum"] },
 		});
 
 		const result = await retain(hindsightSession(), [

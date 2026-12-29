@@ -6,8 +6,8 @@ import {
 	isSessionLeaseHeld,
 	probeSessionLeases,
 	tryAcquireSessionLease,
-} from "@oh-my-pi/pi-coding-agent/session/session-storage";
-import { getSessionsDir, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/session/session-storage";
+import { getSessionsDir, TempDir } from "@swcstudio/continuum-utils";
 import { daemonBuildId } from "../../src/daemon/build";
 import { closeDaemonClient, daemonClient } from "../../src/daemon/client";
 import { daemonEndpoint } from "../../src/daemon/paths";
@@ -17,7 +17,7 @@ import { IsolatedDaemon, waitFor } from "../fixtures/daemon-harness";
 
 const STORAGE = path.join(import.meta.dir, "../../src/session/session-storage.ts");
 const CLI = path.join(import.meta.dir, "../../src/cli.ts");
-const NATIVES = Bun.resolveSync("@oh-my-pi/pi-natives", import.meta.dir);
+const NATIVES = Bun.resolveSync("@swcstudio/continuum-natives", import.meta.dir);
 
 /** A separate realm holding a draft claim, with no journal on disk, until stdin closes or it crashes. */
 async function owner(id: string, dir: TempDir) {
@@ -245,7 +245,7 @@ describe("session lease bridge", () => {
 
 	it("reports nonlocal sessions as unknown when enrollment stalls a probe", async () => {
 		await using _daemon = await IsolatedDaemon.create();
-		using dir = TempDir.createSync("omp-lease-probe-stall-");
+		using dir = TempDir.createSync("continuum-lease-probe-stall-");
 		const localId = Bun.randomUUIDv7();
 		const remoteId = Bun.randomUUIDv7();
 		const child = Bun.spawn(
@@ -308,7 +308,7 @@ await lines.return?.();`,
 
 	it("gives back an enrollment released on its way before the session is claimed again", async () => {
 		await using daemon = await IsolatedDaemon.create();
-		using dir = TempDir.createSync("omp-lease-retake-");
+		using dir = TempDir.createSync("continuum-lease-retake-");
 		const id = Bun.randomUUIDv7();
 		await using realm = await offlineRealm(id, dir, "release(); lease = tryAcquireSessionLease(id);");
 		const peer = await daemonClient();
@@ -329,7 +329,7 @@ await lines.return?.();`,
 
 	it("stops the next claim when an enrollment on its way is refused", async () => {
 		await using daemon = await IsolatedDaemon.create();
-		using dir = TempDir.createSync("omp-lease-refused-");
+		using dir = TempDir.createSync("continuum-lease-refused-");
 		const id = Bun.randomUUIDv7();
 		await using realm = await offlineRealm(
 			id,
@@ -348,7 +348,7 @@ await lines.return?.();`,
 
 	it("keeps same-realm claims refcounted but takes no cross-process lock offline", async () => {
 		await using _daemon = await IsolatedDaemon.create(); // Deliberately never started.
-		using dir = TempDir.createSync("omp-lease-offline-");
+		using dir = TempDir.createSync("continuum-lease-offline-");
 		const storage = new FileSessionStorage();
 		const id = Bun.randomUUIDv7();
 		const child = await owner(id, dir);
@@ -371,7 +371,7 @@ await lines.return?.();`,
 
 	it("enrolls an already-open idle draft when its daemon starts later", async () => {
 		await using daemon = await IsolatedDaemon.create();
-		using dir = TempDir.createSync("omp-lease-late-daemon-");
+		using dir = TempDir.createSync("continuum-lease-late-daemon-");
 		const id = Bun.randomUUIDv7();
 		const storage = new FileSessionStorage();
 		const file = dir.join("draft.jsonl");
@@ -407,7 +407,7 @@ await lines.return?.();`,
 
 	it("exposes draft owners, refuses contention and fenced claims, and reclaims a crashed owner's lease", async () => {
 		await using _daemon = await IsolatedDaemon.running();
-		using dir = TempDir.createSync("omp-lease-broker-");
+		using dir = TempDir.createSync("continuum-lease-broker-");
 		const id = "held with spaces/../x";
 		const child = await owner(id, dir);
 		try {

@@ -100,7 +100,7 @@ fn expand(interp: &mut Interp<'_>, pattern: PStr) -> PResult<Vec<Value>> {
 fn expand_word(interp: &mut Interp<'_>, word: Vec<u8>, opts: Opts, utf8: bool, results: &mut Vec<Value>) -> PResult<()> {
 	{
 		let mut pending = vec![word];
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match pending.pop() {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match pending.pop() {
 			Some(word) => {
 			if interp.is_cancelled() { return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(Flow::Cancelled)))); }
 			if opts.brace && let Some((start, end, commas)) = braces(&word) {
@@ -155,7 +155,7 @@ fn words(pattern: &[u8]) -> Vec<Vec<u8>> {
 	let mut quote = None;
 	let mut started = false;
 	let mut it = pattern.iter().copied();
-	omp_continuum::unfold(|| match it.next() {
+	continuum_kernel::unfold(|| match it.next() {
 		Some(b) => {
 		if b == b'\\' {
 			word.push(b);
@@ -244,7 +244,7 @@ fn files(interp: &mut Interp<'_>, pattern: &[u8], opts: Opts) -> PResult<Vec<Vec
 	let mut heads = vec![Vec::new()];
 	let mut parts = pattern.split(|&c| c == b'/').peekable();
 	// Breaks with whether a directory error (`GLOB_ERR`) abandoned the expansion.
-	let aborted = omp_continuum::try_unfold(|| -> PResult<ControlFlow<bool>> {
+	let aborted = continuum_kernel::try_unfold(|| -> PResult<ControlFlow<bool>> {
 		let Some(part) = parts.next() else { return Ok(ControlFlow::Break(false)) };
 		let slash = parts.peek().is_some();
 		if !wildcard(part) {
@@ -257,7 +257,7 @@ fn files(interp: &mut Interp<'_>, pattern: &[u8], opts: Opts) -> PResult<Vec<Vec
 		}
 		let dot = part.starts_with(b".") || part.starts_with(b"\\.");
 		let mut next = Vec::new();
-		let flow = omp_continuum::try_each(std::mem::take(&mut heads), |head| -> PResult<ControlFlow<()>> {
+		let flow = continuum_kernel::try_each(std::mem::take(&mut heads), |head| -> PResult<ControlFlow<()>> {
 			if interp.is_cancelled() { return Err(Flow::Cancelled); }
 			let parent = interp.resolve_path(if head.is_empty() { b"." } else { &head });
 			let entries = match interp.host().fs().read_dir(parent) {
@@ -302,7 +302,7 @@ fn files(interp: &mut Interp<'_>, pattern: &[u8], opts: Opts) -> PResult<Vec<Vec
 
 fn wildcard(pat: &[u8]) -> bool {
 	let mut i = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match pat.get(i) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match pat.get(i) {
 		Some(&b) => {
 		match b {
 			b'\\' => i += 1,
@@ -323,7 +323,7 @@ fn wildcard(pat: &[u8]) -> bool {
 fn unquote(pat: &[u8]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(pat.len());
 	let mut it = pat.iter().copied();
-	omp_continuum::unfold(|| match it.next() {
+	continuum_kernel::unfold(|| match it.next() {
 		Some(b) => { out.push(if b == b'\\' { it.next().unwrap_or(b) } else { b });
 		None
 	}
@@ -336,7 +336,7 @@ fn matches(pattern: &[u8], name: &[u8], nocase: bool) -> bool {
 	let mut p = 0;
 	let mut n = 0;
 	let mut star = None;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if !(n < name.len()) {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -375,7 +375,7 @@ fn bracket(pattern: &[u8], byte: u8) -> Option<(usize, bool)> {
 	if negate { i += 1; }
 	let first = i;
 	let mut hit = false;
-	if let std::ops::ControlFlow::Break(()) = omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match pattern.get(i) {
+	if let std::ops::ControlFlow::Break(()) = continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> { match pattern.get(i) {
 		Some(&b) => {
 		if b == b']' && i > first { return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(()))); }
 		let lo = if b == b'\\' { i += 1; *pattern.get(i)? } else { b };

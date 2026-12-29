@@ -6,22 +6,22 @@ import {
 	type ImageContent,
 	type Model,
 	type OAuthCredential,
-} from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+} from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 import {
 	hashProviderFileContent,
 	ProviderFileCache,
 	type ProviderFileClient,
 	type ProviderFileHandle,
 	type ProviderFileUploadRequest,
-} from "@oh-my-pi/pi-coding-agent/blob-broker/provider-file-types";
-import { resolveProviderFileCredential } from "@oh-my-pi/pi-coding-agent/blob-broker/provider-file-credential";
-import { ProviderFileManager } from "@oh-my-pi/pi-coding-agent/blob-broker/provider-files";
-import { createAnthropicFileClient } from "@oh-my-pi/pi-coding-agent/blob-broker/provider-files-anthropic";
-import { createGeminiProviderFileClient } from "@oh-my-pi/pi-coding-agent/blob-broker/provider-files-gemini";
-import { createOpenAIFileClient } from "@oh-my-pi/pi-coding-agent/blob-broker/provider-files-openai";
-import type { FetchImpl } from "@oh-my-pi/pi-coding-agent/blob-broker/uploader-runtime";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/blob-broker/provider-file-types";
+import { resolveProviderFileCredential } from "@swcstudio/continuum-coding-agent/blob-broker/provider-file-credential";
+import { ProviderFileManager } from "@swcstudio/continuum-coding-agent/blob-broker/provider-files";
+import { createAnthropicFileClient } from "@swcstudio/continuum-coding-agent/blob-broker/provider-files-anthropic";
+import { createGeminiProviderFileClient } from "@swcstudio/continuum-coding-agent/blob-broker/provider-files-gemini";
+import { createOpenAIFileClient } from "@swcstudio/continuum-coding-agent/blob-broker/provider-files-openai";
+import type { FetchImpl } from "@swcstudio/continuum-coding-agent/blob-broker/uploader-runtime";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 interface RecordedRequest {
 	readonly url: string;
@@ -290,7 +290,7 @@ describe("provider-native file clients", () => {
 
 describe("ProviderFileCache", () => {
 	test("persists sanitized handles by account and drops only the account whose handle expires", async () => {
-		using tempDir = TempDir.createSync("omp-provider-file-cache-");
+		using tempDir = TempDir.createSync("continuum-provider-file-cache-");
 		const indexPath = tempDir.join("provider-files.json");
 		const bytes = new Uint8Array([1, 3, 3, 7]);
 		const contentHash = hashProviderFileContent(bytes);
@@ -395,7 +395,7 @@ describe("ProviderFileManager", () => {
 	}
 
 	test("deduplicates concurrent uploads, decorates every image transiently, and reuses the cache", async () => {
-		using dir = TempDir.createSync("omp-provider-file-manager-");
+		using dir = TempDir.createSync("continuum-provider-file-manager-");
 		const started = Promise.withResolvers<void>();
 		const release = Promise.withResolvers<void>();
 		const { manager, uploads } = fileManager(dir, async request => {
@@ -434,7 +434,7 @@ describe("ProviderFileManager", () => {
 	});
 
 	test("replaces mismatched and rejected handles but leaves unsupported models alone", async () => {
-		using dir = TempDir.createSync("omp-provider-file-invalidation-");
+		using dir = TempDir.createSync("continuum-provider-file-invalidation-");
 		const { manager, uploads, deleted } = fileManager(dir);
 		const context = userImages({
 			...image,

@@ -1,8 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
-import type { UsageFetchParams, UsageStatus } from "@oh-my-pi/pi-ai/usage";
-import { googleAiUltraRankingStrategy, googleAiUltraUsageProvider } from "@oh-my-pi/pi-ai/usage/google-ai-ultra";
-import { USER_AGENT } from "@oh-my-pi/pi-utils";
+import type { FetchImpl } from "@swcstudio/continuum-ai/types";
+import type { UsageFetchParams, UsageStatus } from "@swcstudio/continuum-ai/usage";
+import {
+	googleAiUltraRankingStrategy,
+	googleAiUltraUsageProvider,
+} from "@swcstudio/continuum-ai/usage/google-ai-ultra";
+import { USER_AGENT } from "@swcstudio/continuum-utils";
 
 const params: UsageFetchParams = {
 	provider: "google-ai-ultra",

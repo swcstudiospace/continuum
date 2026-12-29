@@ -1,6 +1,6 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
- * The ask dialog: the ask tool's questions as one card (`omp.ask.card`).
+ * The ask dialog: the ask tool's questions as one card (`continuum.ask.card`).
  *
  * Every question stacks in one column; the focused one is open (its header,
  * the question, its answers as radio or check rows, the highlighted option's
@@ -13,11 +13,11 @@
  * text. Escape hands the keys back to the composer. The terminal draws the
  * same column in a scrolling box ({@link AskDialogModel} is what it reads).
  */
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import { type Accessor, type JSXNode, onCleanup, signal, untrack } from "@oh-my-pi/pi-tui";
-import { replaceTabs, truncate } from "@oh-my-pi/pi-tui/text/width";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import type { ImageContent } from "@swcstudio/continuum-ai";
+import { type Accessor, type JSXNode, onCleanup, signal, untrack } from "@swcstudio/continuum-tui";
+import { replaceTabs, truncate } from "@swcstudio/continuum-tui/text/width";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import {
 	type AskDialogPrompt,
 	type AskDialogPromptDraft,
@@ -32,7 +32,7 @@ import "../../styles/panels/ask-dialog";
 import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
 import { getKeybindings } from "../../../config/keybindings/keybindings";
 import { ActionButton } from "./common";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Label of the free-text row in the terminal. */
 export const OTHER_OPTION = "Other (type your own)";
@@ -665,7 +665,7 @@ export function FoldSummaryNode(props: {
 	const { summary, nodeKey: key } = props;
 	const note = summary.note ? (
 		<text
-			role="omp.ask.fold.note"
+			role="continuum.ask.fold.note"
 			truncate="end"
 			lines={1}
 			spans={[{ s: "dim", t: "✎ " }, ...(summary.noteSpans ?? [{ s: "em", t: summary.note }])]}
@@ -674,23 +674,25 @@ export function FoldSummaryNode(props: {
 	if (summary.kind === "answer") {
 		const spans = summary.spans ?? [{ s: "muted", t: summary.text }];
 		if (!note)
-			return <text key={key} motionKey={key} role="omp.ask.fold.answer" truncate="end" lines={1} spans={spans} />;
+			return (
+				<text key={key} motionKey={key} role="continuum.ask.fold.answer" truncate="end" lines={1} spans={spans} />
+			);
 		return (
-			<row key={key} motionKey={key} role="omp.ask.pills" gap="xs" align="center">
-				<text role="omp.ask.fold.answer" truncate="end" lines={1} spans={spans} />
+			<row key={key} motionKey={key} role="continuum.ask.pills" gap="xs" align="center">
+				<text role="continuum.ask.fold.answer" truncate="end" lines={1} spans={spans} />
 				{note}
 			</row>
 		);
 	}
 	const { shown, hidden } = foldPills(summary.pills);
 	return (
-		<row key={key} motionKey={key} role="omp.ask.pills" gap="xs" align="center" wrap>
+		<row key={key} motionKey={key} role="continuum.ask.pills" gap="xs" align="center" wrap>
 			{shown.map((pill, i) =>
 				// A native button's label is plain text. Keep a rich answer clickable without flattening its atoms.
 				pill.spans ? (
 					<text
 						key={`p${i}`}
-						role="omp.ask.fold.answer"
+						role="continuum.ask.fold.answer"
 						actions={{ click: pill.act }}
 						title={pill.label}
 						lines={1}
@@ -700,7 +702,7 @@ export function FoldSummaryNode(props: {
 				) : (
 					<button
 						key={`p${i}`}
-						role="omp.ask.pill"
+						role="continuum.ask.pill"
 						text={pill.cut}
 						size="sm"
 						actions={{ click: pill.act }}
@@ -713,7 +715,7 @@ export function FoldSummaryNode(props: {
 			{hidden > 0 && (
 				<button
 					key="more"
-					role="omp.ask.pill.more"
+					role="continuum.ask.pill.more"
 					text={`+${hidden}`}
 					size="sm"
 					actions={{ click: props.more }}
@@ -732,14 +734,17 @@ function FoldedQuestion(props: { readonly model: AskDialogModel; readonly index:
 		<col
 			key={`q${index}`}
 			motionKey={`q${index}`}
-			role="omp.ask.fold"
+			role="continuum.ask.fold"
 			gap="xs"
 			title="Answer this question"
 			actions={{ click: `open:${index}` }}
 		>
-			<row role="omp.ask.fold.head" gap="sm" align="baseline">
-				<text role="omp.ask.fold.mark" spans={[answered ? { s: "success", t: "✓" } : { s: "muted", t: "○" }]} />
-				<text role="omp.ask.fold.question" wrap="word" spans={inlineCodeSpans(model.foldQuestion(index))} />
+			<row role="continuum.ask.fold.head" gap="sm" align="baseline">
+				<text
+					role="continuum.ask.fold.mark"
+					spans={[answered ? { s: "success", t: "✓" } : { s: "muted", t: "○" }]}
+				/>
+				<text role="continuum.ask.fold.question" wrap="word" spans={inlineCodeSpans(model.foldQuestion(index))} />
 			</row>
 			<FoldSummaryNode summary={model.foldSummary(index)} nodeKey={`q${index}.summary`} more={`open:${index}`} />
 		</col>
@@ -760,13 +765,17 @@ function OpenQuestion(props: { readonly model: AskDialogModel; readonly index: n
 		<col
 			key={`q${index}`}
 			motionKey={`q${index}`}
-			role="omp.ask.open"
+			role="continuum.ask.open"
 			gap="sm"
 			reveal={{ at: "start", n: model.reveal }}
 		>
-			{header && <text role="omp.ask.header" spans={[{ s: "muted", t: replaceTabs(header) }]} />}
-			<md key="question" role="omp.ask.question" text={replaceTabs(sanitizeCarriageReturns(question.question))} />
-			<list key={`q${index}`} role="omp.ask.options" selected={highlighted?.key ?? null}>
+			{header && <text role="continuum.ask.header" spans={[{ s: "muted", t: replaceTabs(header) }]} />}
+			<md
+				key="question"
+				role="continuum.ask.question"
+				text={replaceTabs(sanitizeCarriageReturns(question.question))}
+			/>
+			<list key={`q${index}`} role="continuum.ask.options" selected={highlighted?.key ?? null}>
 				{rows.map(row => {
 					const option = row.kind === "option" ? question.options[row.optionIndex ?? -1] : undefined;
 					const checked =
@@ -788,11 +797,11 @@ function OpenQuestion(props: { readonly model: AskDialogModel; readonly index: n
 					const role =
 						row.kind === "other"
 							? question.multi
-								? "omp.ask.other.check"
-								: "omp.ask.other"
+								? "continuum.ask.other.check"
+								: "continuum.ask.other"
 							: question.multi
-								? "omp.ask.check"
-								: "omp.ask.option";
+								? "continuum.ask.check"
+								: "continuum.ask.option";
 					return (
 						<item
 							key={row.key}
@@ -818,7 +827,7 @@ function OpenQuestion(props: { readonly model: AskDialogModel; readonly index: n
 			{preview && (
 				<md
 					key="preview"
-					role="omp.ask.preview"
+					role="continuum.ask.preview"
 					text={replaceTabs(question.options[highlighted!.optionIndex!]!.preview!)}
 				/>
 			)}
@@ -840,7 +849,7 @@ export function AskDialog(props: AskDialogProps): JSXNode {
 	const skip = () => model.options.skipNotice?.();
 	return (
 		<col
-			role="omp.ask.card"
+			role="continuum.ask.card"
 			gap="md"
 			transition="layout"
 			reveal="start"
@@ -855,18 +864,25 @@ export function AskDialog(props: AskDialogProps): JSXNode {
 				const total = model.questions.length;
 				const answered = model.states.filter(isAnswered).length;
 				return (
-					<row key="head" motionKey="head" role="omp.ask.card.head" gap="sm" align="baseline" justify="between">
-						<text role="omp.ask.card.tag" spans={[{ s: "accent", t: "ask" }]} />
+					<row
+						key="head"
+						motionKey="head"
+						role="continuum.ask.card.head"
+						gap="sm"
+						align="baseline"
+						justify="between"
+					>
+						<text role="continuum.ask.card.tag" spans={[{ s: "accent", t: "ask" }]} />
 						{total > 1 && (
 							<text
-								role="omp.ask.card.progress"
+								role="continuum.ask.card.progress"
 								spans={[{ s: "muted", t: `${answered} of ${total} answered` }]}
 							/>
 						)}
 					</row>
 				);
 			}}
-			<col key="body" role="omp.ask.card.body" gap="lg" mark={() => (skip() ? "drop" : undefined)}>
+			<col key="body" role="continuum.ask.card.body" gap="lg" mark={() => (skip() ? "drop" : undefined)}>
 				{() => {
 					model.rev();
 					return model.questions.map((_, index) =>
@@ -885,14 +901,14 @@ export function AskDialog(props: AskDialogProps): JSXNode {
 						<text
 							key="skip"
 							motionKey="skip"
-							role="omp.ask.skip"
+							role="continuum.ask.skip"
 							wrap="word"
 							spans={[{ s: "warning", t: `${currentTheme().symbols.symbol("status.warning")} ${notice}` }]}
 						/>
 					)
 				);
 			}}
-			<row key="actions" motionKey="actions" role="omp.actions" align="center" gap="sm">
+			<row key="actions" motionKey="actions" role="continuum.actions" align="center" gap="sm">
 				{model.options.timeout !== undefined && model.options.timeout > 0 && (
 					<elapsed format="short" age={-model.options.timeout} />
 				)}

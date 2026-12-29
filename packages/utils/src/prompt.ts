@@ -11,7 +11,7 @@ import {
 	type Template,
 	TemplateError,
 } from "./template";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export {
 	type Filter,

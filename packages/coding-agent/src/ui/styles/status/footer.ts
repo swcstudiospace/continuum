@@ -1,10 +1,10 @@
 /** The footer (`src/ui/status/footer.tsx`): the path row, the counters with the model right-aligned, extension statuses. */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { stack } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { spaces, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import type { TspSegProps } from "@oh-my-pi/pi-wire";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { stack } from "@swcstudio/continuum-tui/term/painters/layout";
+import { spaces, truncate, visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import type { TspSegProps } from "@swcstudio/continuum-wire";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Columns kept between the stats and the model. */
 const MODEL_GAP = 2;
@@ -70,6 +70,6 @@ function paintExtensions(node: UiNode, cx: PaintContext): Block {
 	return props.text ? { rows: [truncate(props.text, cx.width, cx.theme.symbols.ellipsis)] } : EMPTY_BLOCK;
 }
 
-defineRolePainter("status", "omp.footer", paintFooterBar);
-defineRolePainter("col", "omp.footer.panel", paintFooterPanel);
-defineRolePainter("text", "omp.footer.extensions", paintExtensions);
+defineRolePainter("status", "continuum.footer", paintFooterBar);
+defineRolePainter("col", "continuum.footer.panel", paintFooterPanel);
+defineRolePainter("text", "continuum.footer.extensions", paintExtensions);

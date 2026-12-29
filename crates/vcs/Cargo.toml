@@ -1,5 +1,5 @@
 [package]
-name = "omp-vcs"
+name = "continuum-vcs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,12 +11,12 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
-omp-continuum.workspace = true
+continuum-kernel.workspace = true
 futures.workspace = true
 gix.workspace = true
 gix-utils = { version = "0.5.3", default-features = false }
 jj-lib.workspace = true
-omp-iso.workspace = true
+continuum-iso.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

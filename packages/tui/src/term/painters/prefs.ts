@@ -6,17 +6,17 @@
  * beside them when the window is wide), the selected row's warning and hint,
  * previews placed by role, and a footer naming the keys. An open row editor
  * (choice menu, text field, multi-select) replaces the rows; editors the
- * page has no control for arrive as `omp.prefs.editor` children and are
+ * page has no control for arrive as `continuum.prefs.editor` children and are
  * drawn in their place. While the program searches (`query`), the strip
  * lists the pages with matches first and the rows are the results, under a
- * banner showing the `omp.prefs.search` child's text and caret.
+ * banner showing the `continuum.prefs.search` child's text and caret.
  *
  * Screens that need a different window give the node a `role` and register
  * a role painter; such nodes are theirs to draw and drive (the widget leaves
  * them alone).
  */
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
-import type { TspPrefsControl, TspPrefsProps, TspPrefsRow } from "@oh-my-pi/pi-wire";
+import { segmentGraphemes } from "@swcstudio/continuum-utils/graphemes";
+import type { TspPrefsControl, TspPrefsProps, TspPrefsRow } from "@swcstudio/continuum-wire";
 import type { UiNode } from "../../node";
 import type { Theme } from "../../theme/contract";
 import { sliceCells, spaces, truncate, visibleWidth, wrap } from "../../text/width";
@@ -45,19 +45,19 @@ import {
 import { styledText } from "./layout";
 import { keyCapsFor } from "./picker";
 import { type TabStripItem, tabBar } from "./tabs";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Role of the child previewing the status line (drawn under the Appearance rows). */
-export const PREFS_PREVIEW_ROLE = "omp.prefs.preview.status";
+export const PREFS_PREVIEW_ROLE = "continuum.prefs.preview.status";
 /** Role of a child editor drawn in place of the rows (editors without a page control). */
-export const PREFS_EDITOR_ROLE = "omp.prefs.editor";
+export const PREFS_EDITOR_ROLE = "continuum.prefs.editor";
 /** A child drawn under an open choice menu (a preview of the highlighted option). */
-export const PREFS_MENU_FOOTER_ROLE = "omp.prefs.menu.footer";
+export const PREFS_MENU_FOOTER_ROLE = "continuum.prefs.menu.footer";
 /**
  * The search field: an `input` child holding the query as typed and its caret. Tern draws it in
  * the nav's search pill and edits it natively; the terminal draws its caret in the search banner.
  */
-export const PREFS_SEARCH_ROLE = "omp.prefs.search";
+export const PREFS_SEARCH_ROLE = "continuum.prefs.search";
 
 /** Fallback window height when the parent does not fix one. */
 const DEFAULT_HEIGHT = 40;

@@ -1,6 +1,6 @@
 import * as os from "node:os";
 import * as path from "node:path";
-import type { FileChangePrivacy } from "@oh-my-pi/pi-natives";
+import type { FileChangePrivacy } from "@swcstudio/continuum-natives";
 import {
 	getAuthBrokerSnapshotCachePath,
 	getBlobsDir,
@@ -12,11 +12,11 @@ import {
 	getManagedFileChangeRoots,
 	getNativesDir,
 	getSessionsDir,
-} from "@oh-my-pi/pi-utils/dirs";
+} from "@swcstudio/continuum-utils/dirs";
 import { resolveClaudePaths } from "../config/claude-paths";
 import { daemonDir } from "../daemon/paths";
 import type { ResolveContext } from "../internal-urls/types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Locations, not filename rules: native collectors also check resolved paths and built-in credential names. */
 export function getFileChangePrivacy({
@@ -42,18 +42,18 @@ export function getFileChangePrivacy({
 			add(file + suffix);
 		});
 	}
-	if (env.OMP_GITHUB_CACHE_DB) addDatabase(getGithubCacheDbPath());
-	if (env.OMP_COMMIT_CACHE_DB) addDatabase(getCommitCacheDbPath());
-	if (env.OMP_JUDGMENT_CACHE_DB) addDatabase(getJudgmentCacheDbPath());
+	if (env.CONTINUUM_GITHUB_CACHE_DB) addDatabase(getGithubCacheDbPath());
+	if (env.CONTINUUM_COMMIT_CACHE_DB) addDatabase(getCommitCacheDbPath());
+	if (env.CONTINUUM_JUDGMENT_CACHE_DB) addDatabase(getJudgmentCacheDbPath());
 
-	add(env.PI_CODING_AGENT_SESSION_DIR);
+	add(env.CONTINUUM_CODING_AGENT_SESSION_DIR);
 	const storageDirs = session?.sessionManager?.getSessionStorageDirs?.();
 	if (storageDirs)
 		each(storageDirs, dir => {
 			add(dir);
 		});
-	add(env.PI_SESSION_FILE);
-	add(env.PI_ARTIFACTS_DIR);
+	add(env.CONTINUUM_SESSION_FILE);
+	add(env.CONTINUUM_ARTIFACTS_DIR);
 	add(sessionFile ?? session?.getSessionFile?.());
 	add(session?.getArtifactsDir?.());
 	// Subagents may pin local:// to their parent's artifacts while writing a different transcript.

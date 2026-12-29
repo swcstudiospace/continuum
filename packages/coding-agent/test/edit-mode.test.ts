@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgEditFuzzyMatch, cfgEditMode, cfgEditModelVariants } from "@oh-my-pi/pi-coding-agent/edit/settings";
-import { type EditMode } from "@oh-my-pi/pi-coding-agent/tools/details/edit";
-import { resolveEditMode } from "@oh-my-pi/pi-coding-agent/utils/edit-mode";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { cfgEditFuzzyMatch, cfgEditMode, cfgEditModelVariants } from "@swcstudio/continuum-coding-agent/edit/settings";
+import { type EditMode } from "@swcstudio/continuum-coding-agent/tools/details/edit";
+import { resolveEditMode } from "@swcstudio/continuum-coding-agent/utils/edit-mode";
 
-const ENV_KEYS = ["PI_EDIT_VARIANT", "PI_STRICT_EDIT_MODE", "PI_EDIT_FUZZY"] as const;
+const ENV_KEYS = ["CONTINUUM_EDIT_VARIANT", "CONTINUUM_STRICT_EDIT_MODE", "CONTINUUM_EDIT_FUZZY"] as const;
 const originalEnv = Object.fromEntries(ENV_KEYS.map(key => [key, Bun.env[key]]));
 
 beforeEach(() => {
@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 function resolve(activeModel: string, options: { modelVariant?: EditMode; settingsMode?: EditMode } = {}) {
-	// Persisted (global-layer) values: a runtime override would outrank `PI_EDIT_VARIANT`.
+	// Persisted (global-layer) values: a runtime override would outrank `CONTINUUM_EDIT_VARIANT`.
 	const settings = Settings.isolated();
 	if (options.settingsMode) cfgEditMode.set(settings, options.settingsMode);
 	if (options.modelVariant) cfgEditModelVariants.set(settings, { [activeModel]: options.modelVariant });
@@ -78,18 +78,18 @@ describe("resolveEditMode", () => {
 			expect(resolve(model, { modelVariant: "hashline" })).toBe("hashline");
 			// Only a resolved hashline mode falls back.
 			expect(resolve(model, { settingsMode: "apply_patch" })).toBe("apply_patch");
-			Bun.env.PI_EDIT_VARIANT = "hashline";
+			Bun.env.CONTINUUM_EDIT_VARIANT = "hashline";
 			expect(resolve(model)).toBe("hashline");
-			delete Bun.env.PI_EDIT_VARIANT;
-			Bun.env.PI_STRICT_EDIT_MODE = "1";
+			delete Bun.env.CONTINUUM_EDIT_VARIANT;
+			Bun.env.CONTINUUM_STRICT_EDIT_MODE = "1";
 			expect(resolve(model, { settingsMode: "hashline" })).toBe("hashline");
 		},
 	);
 });
 
-test("PI_EDIT_FUZZY forces fuzzy matching with 1/true and 0/false, deferring to edit.fuzzyMatch otherwise", () => {
+test("CONTINUUM_EDIT_FUZZY forces fuzzy matching with 1/true and 0/false, deferring to edit.fuzzyMatch otherwise", () => {
 	const fuzzyWith = (raw: string, configured: boolean) => {
-		Bun.env.PI_EDIT_FUZZY = raw;
+		Bun.env.CONTINUUM_EDIT_FUZZY = raw;
 		const settings = Settings.isolated();
 		cfgEditFuzzyMatch.set(settings, configured);
 		return cfgEditFuzzyMatch.get(settings);

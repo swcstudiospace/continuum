@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { clearAwsCredentialCache } from "@oh-my-pi/pi-ai/providers/aws-credentials";
+import { clearAwsCredentialCache } from "@swcstudio/continuum-ai/providers/aws-credentials";
 import {
 	AUTHENTICATED_SENTINEL,
 	getProviderDefinition,
 	type ProviderModelDiscoveryConfig,
-} from "@oh-my-pi/pi-ai/registry";
+} from "@swcstudio/continuum-ai/registry";
 import { withEnv } from "./helpers";
 import { type CapturedRequest, captureRequests } from "./helpers/uai7";
 

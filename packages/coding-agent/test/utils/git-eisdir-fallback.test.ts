@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { git } from "../helpers/ucodingagen14";
 
 describe("git reference directory fallback", () => {
-	const repo = TempDir.createSync("omp-ref-fallback-");
+	const repo = TempDir.createSync("continuum-ref-fallback-");
 	afterAll(() => repo.remove());
 
 	test("resolves a packed branch whose loose ref path is a directory (EISDIR) from packed-refs", async () => {

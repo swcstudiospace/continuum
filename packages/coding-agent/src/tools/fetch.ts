@@ -4,12 +4,12 @@ import type { Database } from "bun:sqlite";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { getEnvApiKey, type ImageContent, type TextContent } from "@oh-my-pi/pi-ai";
-import { resolveApiKeyOnce } from "@oh-my-pi/pi-ai/auth-retry";
-import { resolveXaiBaseUrl, XAI_DEFAULT_BASE_URL } from "@oh-my-pi/pi-ai/providers/xai-base-url";
-import { notebookToEditableText, type ReaderRemoteBackend } from "@oh-my-pi/pi-natives";
-import { $env, errorMessage, formatBytes, openSqliteReader, USER_AGENT } from "@oh-my-pi/pi-utils";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { getEnvApiKey, type ImageContent, type TextContent } from "@swcstudio/continuum-ai";
+import { resolveApiKeyOnce } from "@swcstudio/continuum-ai/auth-retry";
+import { resolveXaiBaseUrl, XAI_DEFAULT_BASE_URL } from "@swcstudio/continuum-ai/providers/xai-base-url";
+import { notebookToEditableText, type ReaderRemoteBackend } from "@swcstudio/continuum-natives";
+import { $env, errorMessage, formatBytes, openSqliteReader, USER_AGENT } from "@swcstudio/continuum-utils";
 import {
 	type ArchiveFormat,
 	formatArchiveEntryLines,
@@ -17,7 +17,7 @@ import {
 	openArchive,
 	parseArchivePathCandidates,
 	sniffArchiveFormat,
-} from "@oh-my-pi/pi-utils/ar";
+} from "@swcstudio/continuum-utils/ar";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { Settings } from "../config/settings";
 import type { ToolSession } from "../sdk";
@@ -63,7 +63,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const FETCH_DEFAULT_MAX_LINES = 300;
 // One MIME per markit converter (pdf, docx, pptx, xlsx, epub), with the extension markit dispatches on.
@@ -404,7 +404,7 @@ async function resolveXReader(url: string, session: ToolSession, signal: AbortSi
 }
 
 async function renderSqlitePayload(bytes: Uint8Array): Promise<string> {
-	const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-url-sqlite-"));
+	const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-url-sqlite-"));
 	let db: Database | null = null;
 	try {
 		const tempPath = path.join(tempDir, "payload.sqlite");
@@ -697,7 +697,7 @@ async function renderUrlJsonQuery(url: string, ctx: RenderContext): Promise<Fetc
 	const result = await renderUrl(parsed.href, ctx);
 	if (!result.contentType.includes("json")) return null;
 	if (isFailedReadUrlMethod(result.method)) return result;
-	const scratch = path.join(os.tmpdir(), `omp-url-json-${crypto.randomUUID()}.json`);
+	const scratch = path.join(os.tmpdir(), `continuum-url-json-${crypto.randomUUID()}.json`);
 	await Bun.write(scratch, result.content);
 	try {
 		const content = await executeJsonQuery(scratch, { query, raw: false, compact: false }, ctx.signal);
@@ -776,7 +776,9 @@ export async function materializeSearchUrl(
 	}
 	// Without a session file there is no artifacts dir; a per-process temp dir still gives grep a file.
 	const root = session.getArtifactsDir?.();
-	const dir = root ? path.join(root, URL_SEARCH_DIR) : path.join(os.tmpdir(), "omp-url-search", String(process.pid));
+	const dir = root
+		? path.join(root, URL_SEARCH_DIR)
+		: path.join(os.tmpdir(), "continuum-url-search", String(process.pid));
 	await fs.mkdir(dir, { recursive: true });
 	// One file per URL the fetch ended at and jq filter over it.
 	const hash = Bun.hash(`${raw ? "raw" : "rendered"}:${jsonFilter}:${details.finalUrl}`).toString(36);

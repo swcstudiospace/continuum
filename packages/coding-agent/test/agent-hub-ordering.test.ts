@@ -3,18 +3,22 @@
  * regardless of heartbeats; newly spawned agents appear above existing rows.
  */
 import { afterEach, describe, expect, it, setSystemTime, vi } from "bun:test";
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { IrcBus } from "@oh-my-pi/pi-coding-agent/irc/bus";
-import { createAgentHubRuntime } from "@oh-my-pi/pi-coding-agent/modes/agent-hub-runtime";
-import { type AgentRef, AgentRegistry, type RegisterInput } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { IrcBus } from "@swcstudio/continuum-coding-agent/irc/bus";
+import { createAgentHubRuntime } from "@swcstudio/continuum-coding-agent/modes/agent-hub-runtime";
+import {
+	type AgentRef,
+	AgentRegistry,
+	type RegisterInput,
+} from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
 import {
 	type ObservableSession,
 	SessionObserverRegistry,
-} from "@oh-my-pi/pi-coding-agent/task/session-observer-registry";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+} from "@swcstudio/continuum-coding-agent/task/session-observer-registry";
+import { visibleWidth } from "@swcstudio/continuum-tui/text/width";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { AgentActivityIndex, type AgentActivityRow } from "../src/activity";
 import { agentColored, agentColorHex, agentPalette } from "../src/ui/tools/agent-identity";
 import { type HubProps, type MountedHub, mountAgentHub } from "./helpers/agent-hub";
@@ -492,7 +496,7 @@ describe("Agent hub row ordering", () => {
 			history: {
 				outputPath: "/tmp/Reviewer.md",
 				patchPath: "/tmp/Reviewer.patch",
-				branchName: "omp/task/Reviewer",
+				branchName: "continuum/task/Reviewer",
 			},
 			createdAt,
 		});
@@ -540,7 +544,7 @@ describe("Agent hub row ordering", () => {
 		expect(rendered).toContain("Output /tmp/Reviewer.md");
 		expect(rendered).toContain("Patch /tmp/Reviewer.patch");
 		hub.handleInput("\x1b[6~");
-		expect(text(hub, 140)).toContain("Worktree branch omp/task/Reviewer");
+		expect(text(hub, 140)).toContain("Worktree branch continuum/task/Reviewer");
 	});
 
 	it("shows dense measured usage for running and completed progress with aggregate coverage", () => {

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { resolveOpenAIRequestSetup } from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { getOAuthProviders } from "@oh-my-pi/pi-ai/registry/oauth";
-import type { OAuthController } from "@oh-my-pi/pi-ai/oauth/types";
-import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { resolveOpenAIRequestSetup } from "@swcstudio/continuum-ai/providers/openai-shared";
+import { getOAuthProviders } from "@swcstudio/continuum-ai/registry/oauth";
+import type { OAuthController } from "@swcstudio/continuum-ai/oauth/types";
+import { getProviderDefinition } from "@swcstudio/continuum-ai/registry";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 
 async function login(prompts: string[]) {
 	const handler = getProviderDefinition("alibaba-token-plan")?.login;

@@ -1,22 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import type { AgentMessage, CompactionSummaryMessage } from "@oh-my-pi/pi-agent-core";
-import { effectiveReserveTokens, prepareCompaction, resolveThresholdTokens } from "@oh-my-pi/pi-agent-core/compaction";
-import { base64ImageSize } from "@oh-my-pi/pi-agent-core/image-tokens";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { toModelSpec } from "@oh-my-pi/pi-catalog/provider-models/bundled-references";
-import { DEVIN_DEFAULT_BASE_URL } from "@oh-my-pi/pi-catalog/wire/devin";
-import type { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { encodeRpcFrame, MAX_RPC_FRAME_BYTES } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-frame";
-import type { AgentSession, AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { buildAsyncResultBatchMessage } from "@oh-my-pi/pi-coding-agent/session/async-job-delivery";
-import { buildAsyncNotifyBatchMessage } from "@oh-my-pi/pi-coding-agent/session/async-notify";
-import { cfgSnapcompactShape } from "@oh-my-pi/pi-coding-agent/session/context-settings";
-import { computeNonMessageTokens } from "@oh-my-pi/pi-coding-agent/session/context-usage";
-import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import * as snapcompact from "@oh-my-pi/snapcompact";
+import type { AgentMessage, CompactionSummaryMessage } from "@swcstudio/continuum-agent-core";
+import {
+	effectiveReserveTokens,
+	prepareCompaction,
+	resolveThresholdTokens,
+} from "@swcstudio/continuum-agent-core/compaction";
+import { base64ImageSize } from "@swcstudio/continuum-agent-core/image-tokens";
+import type { Model } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { toModelSpec } from "@swcstudio/continuum-catalog/provider-models/bundled-references";
+import { DEVIN_DEFAULT_BASE_URL } from "@swcstudio/continuum-catalog/wire/devin";
+import type { ExtensionRunner } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import { encodeRpcFrame, MAX_RPC_FRAME_BYTES } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-frame";
+import type { AgentSession, AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { buildAsyncResultBatchMessage } from "@swcstudio/continuum-coding-agent/session/async-job-delivery";
+import { buildAsyncNotifyBatchMessage } from "@swcstudio/continuum-coding-agent/session/async-notify";
+import { cfgSnapcompactShape } from "@swcstudio/continuum-coding-agent/session/context-settings";
+import { computeNonMessageTokens } from "@swcstudio/continuum-coding-agent/session/context-usage";
+import type { SessionEntry } from "@swcstudio/continuum-coding-agent/session/session-entries";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import * as snapcompact from "@swcstudio/continuum-snapcompact";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { createTestSession, disposeTestSessions, sonnet } from "./helpers/t-agent-session-7";
 

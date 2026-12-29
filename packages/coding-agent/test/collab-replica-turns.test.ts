@@ -7,15 +7,15 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
 import { scheduler as eventLoop } from "node:timers/promises";
-import { type Api, clearCustomApis, type Model, type ModelSpec, registerCustomApi } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
-import { CollabReplicaTurnError } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { type Api, clearCustomApis, type Model, type ModelSpec, registerCustomApi } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { createAgentSession } from "@swcstudio/continuum-coding-agent/sdk";
+import { CollabReplicaTurnError } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { createTestSession, disposeTestSessions } from "./helpers/t-agent-session-7";
 
 afterEach(disposeTestSessions);
@@ -49,7 +49,7 @@ describe("collab replica session", () => {
 			calls++;
 			throw new Error("the provider must not be called");
 		});
-		using tempDir = TempDir.createSync("omp-collab-replica-");
+		using tempDir = TempDir.createSync("continuum-collab-replica-");
 		const authStorage = await AuthStorage.create(path.join(tempDir.path(), "auth.db"));
 		const model = buildModel({
 			id: "replica-model",

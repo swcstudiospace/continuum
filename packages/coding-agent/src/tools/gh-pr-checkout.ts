@@ -1,10 +1,10 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import type { IsoBackendKind, VcsGitRepo, VcsWorktreeEntry } from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { getWorktreeDir, hashPath, logger, slugify } from "@oh-my-pi/pi-utils";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import type { IsoBackendKind, VcsGitRepo, VcsWorktreeEntry } from "@swcstudio/continuum-natives";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { getWorktreeDir, hashPath, logger, slugify } from "@swcstudio/continuum-utils";
 import { github } from "../utils/github";
 import { formatIsolationBackend, parseIsolationBackend } from "../task/worktree";
 import { resolveAvailableWorktreePath } from "../worktree/paths";
@@ -45,7 +45,7 @@ import {
 	first,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export const GH_REPO_CLONE_FIELDS = ["nameWithOwner", "sshUrl", "url"];
 export const GH_PR_CREATE_FIELDS = [
@@ -215,13 +215,17 @@ export async function resolvePrBranchPushTarget(
 }> {
 	const repository = vcs.requireGit(repoRoot);
 	const configPrefix = `branch.${localBranch}.`;
+	// Branches checked out by releases under the earlier name carry that spelling of the PR keys.
+	const prConfig = async (field: string) =>
+		(await repository.configGet(`${configPrefix}continuumPr${field}`, signal)) ??
+		(await repository.configGet(`${configPrefix}ompPr${field}`, signal)); // rename:keep
 	const [headRef, pushRemote, remote, prUrl, maintainerCanModifyValue, isCrossRepositoryValue] = await Promise.all([
-		repository.configGet(`${configPrefix}ompPrHeadRef`, signal),
+		prConfig("HeadRef"),
 		repository.configGet(`${configPrefix}pushRemote`, signal),
 		repository.configGet(`${configPrefix}remote`, signal),
-		repository.configGet(`${configPrefix}ompPrUrl`, signal),
-		repository.configGet(`${configPrefix}ompPrMaintainerCanModify`, signal),
-		repository.configGet(`${configPrefix}ompPrIsCrossRepository`, signal),
+		prConfig("Url"),
+		prConfig("MaintainerCanModify"),
+		prConfig("IsCrossRepository"),
 	]);
 	if (!headRef) {
 		throw new ToolError(`branch ${localBranch} has no PR push metadata; check it out via op: pr_checkout first`);
@@ -565,15 +569,15 @@ export async function checkoutPullRequest(
 			await repository.configSet(`${configPrefix}remote`, remote.name, signal);
 			await repository.configSet(`${configPrefix}merge`, `refs/heads/${headRefName}`, signal);
 			await repository.configSet(`${configPrefix}pushRemote`, remote.name, signal);
-			await repository.configSet(`${configPrefix}ompPrHeadRef`, headRefName, signal);
-			await repository.configSet(`${configPrefix}ompPrUrl`, data.url ?? "", signal);
+			await repository.configSet(`${configPrefix}continuumPrHeadRef`, headRefName, signal);
+			await repository.configSet(`${configPrefix}continuumPrUrl`, data.url ?? "", signal);
 			await repository.configSet(
-				`${configPrefix}ompPrIsCrossRepository`,
+				`${configPrefix}continuumPrIsCrossRepository`,
 				String(Boolean(data.isCrossRepository)),
 				signal,
 			);
 			await repository.configSet(
-				`${configPrefix}ompPrMaintainerCanModify`,
+				`${configPrefix}continuumPrMaintainerCanModify`,
 				String(Boolean(data.maintainerCanModify)),
 				signal,
 			);

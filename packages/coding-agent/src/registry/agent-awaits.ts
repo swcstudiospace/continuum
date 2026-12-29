@@ -11,7 +11,7 @@
  * waits for the user's answer (`ask`, a tool approval) holds on it. No agent id
  * can take this value.
  */
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const USER_AWAIT_ID = "@user";
 

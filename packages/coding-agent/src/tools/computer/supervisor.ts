@@ -1,11 +1,15 @@
-import type { AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import { postmortem, untilAborted } from "@oh-my-pi/pi-utils";
-import type { DesktopCapabilities } from "@oh-my-pi/pi-natives";
-import { closeDesktopEventTaps, desktopEscapeStops, forgetDesktopEscapeStops } from "@oh-my-pi/pi-natives/desktop";
-import { withTimeout } from "@oh-my-pi/pi-utils/async";
-import * as logger from "@oh-my-pi/pi-utils/logger";
-import { Snowflake } from "@oh-my-pi/pi-utils/snowflake";
-import { workerHostEntry } from "@oh-my-pi/pi-utils/worker-host";
+import type { AgentToolContext } from "@swcstudio/continuum-agent-core";
+import { postmortem, untilAborted } from "@swcstudio/continuum-utils";
+import type { DesktopCapabilities } from "@swcstudio/continuum-natives";
+import {
+	closeDesktopEventTaps,
+	desktopEscapeStops,
+	forgetDesktopEscapeStops,
+} from "@swcstudio/continuum-natives/desktop";
+import { withTimeout } from "@swcstudio/continuum-utils/async";
+import * as logger from "@swcstudio/continuum-utils/logger";
+import { Snowflake } from "@swcstudio/continuum-utils/snowflake";
+import { workerHostEntry } from "@swcstudio/continuum-utils/worker-host";
 import {
 	type ApprovalContextSource,
 	type ApprovalPolicy,
@@ -30,7 +34,7 @@ import {
 	type RunErrorPayload,
 	type ToolReply,
 } from "./protocol";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const START_TIMEOUT_MS = 10_000;
 const CLOSE_TIMEOUT_MS = 1_500;

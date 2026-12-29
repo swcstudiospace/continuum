@@ -31,8 +31,8 @@
  * focused node's widget (Tern forwards keys raw: an `editor` edits as in a
  * terminal and reports `edit` events), then to `options.onKey`.
  */
-import { logger } from "@oh-my-pi/pi-utils";
-import type { TspEvent, TspFrame, TspOp, TspOpen, TspStylesheet } from "@oh-my-pi/pi-wire";
+import { logger } from "@swcstudio/continuum-utils";
+import type { TspEvent, TspFrame, TspOp, TspOpen, TspStylesheet } from "@swcstudio/continuum-wire";
 import { bubbleEvent, bubbleKey, bubblePaste, keypathOf, pathTo } from "../dispatch";
 import type { InputEvent } from "../driver/contract";
 import type { KeyEvent, UiEvent } from "../events";
@@ -45,7 +45,7 @@ import { type WidgetContext, widgetContext, widgetFor } from "../term/widgets";
 import "../term/painters";
 import type { NativeClock, TspConnection } from "./connection";
 import { Reconciler, stringifyTspOp } from "./reconcile";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** How long the oldest unacknowledged frame may wait before the credits reset. */
 export const STALLED_ACK_MS = 5000;
@@ -84,7 +84,7 @@ export interface NativeBackendOptions {
 	readonly frameInterval?: number;
 	/** Timers; defaults to the connection's clock. */
 	readonly clock?: NativeClock;
-	/** Sees every frame after it is sent (the `OMP_TUI_DEBUG` server's `tsp` log). */
+	/** Sees every frame after it is sent (the `CONTINUUM_TUI_DEBUG` server's `tsp` log). */
 	readonly onFrame?: (frame: TspFrame) => void;
 	/**
 	 * Whether this surface is the one the user sees and types into (default: always). While false it

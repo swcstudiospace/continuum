@@ -11,9 +11,9 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { pricingPeerFor } from "@oh-my-pi/pi-catalog/compat/behavior";
-import { getBundledModel, type GeneratedProvider } from "@oh-my-pi/pi-catalog/models";
-import { getSessionsDir, isEnoent } from "@oh-my-pi/pi-utils";
+import { pricingPeerFor } from "@swcstudio/continuum-catalog/compat/behavior";
+import { getBundledModel, type GeneratedProvider } from "@swcstudio/continuum-catalog/models";
+import { getSessionsDir, isEnoent } from "@swcstudio/continuum-utils";
 import { initDb, isScheduledCatalogModel } from "./db";
 import { extractFolderFromPath, parseAllSessionEntries, resolveUsageTotal } from "./parser";
 import { getSessionRollups } from "./rollup";
@@ -37,7 +37,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Client-supplied path escaped the sessions root or is not a transcript. Maps to HTTP 400. */
 export class TracePathError extends Error {}

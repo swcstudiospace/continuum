@@ -1,9 +1,9 @@
-import { MARK_BOX, MARK_PATH, MARK_STROKE } from "@oh-my-pi/collab-web/src/components/shell/continuum-mark";
+import { MARK_BOX, MARK_PATH, MARK_STROKE } from "@swcstudio/continuum-collab-web/src/components/shell/continuum-mark";
 import { applyPalette, GIFEncoder, quantize } from "gifenc";
 import type { GifFrame, Size } from "../messages";
 import { dragHead, frameLayout, labelBox, type Point } from "./layout";
 import type { EncodeGifRequest, EncodeGifResult } from "./messages";
-import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { each, eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const EMBER = "#ffa53d";
 const PULSE = "#ff5c7a";
@@ -174,7 +174,7 @@ async function encode(frames: GifFrame[]): Promise<string> {
 }
 
 chrome.runtime.onMessage.addListener((message: EncodeGifRequest, _sender, sendResponse: (reply: EncodeGifResult) => void) => {
-	if (message?.omp !== "encode-gif") return false;
+	if (message?.continuum !== "encode-gif") return false;
 	void encode(message.frames).then(
 		url => sendResponse({ ok: true, url }),
 		error => sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }),

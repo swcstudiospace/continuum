@@ -4,8 +4,8 @@ import {
 	type OutputMeta,
 	stripGeneratedOutputNotice,
 	stripOutputNotice,
-} from "@oh-my-pi/pi-coding-agent/tools/output-meta-format";
-import { outputMeta } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
+} from "@swcstudio/continuum-coding-agent/tools/output-meta-format";
+import { outputMeta } from "@swcstudio/continuum-coding-agent/tools/output-meta";
 
 const truncation: OutputMeta = {
 	truncation: {

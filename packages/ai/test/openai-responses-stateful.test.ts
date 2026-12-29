@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { type OpenAIResponsesOptions, streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/openai-responses";
-import { stream } from "@oh-my-pi/pi-ai/stream";
+import { type OpenAIResponsesOptions, streamOpenAIResponses } from "@swcstudio/continuum-ai/providers/openai-responses";
+import { stream } from "@swcstudio/continuum-ai/stream";
 import type {
 	AssistantMessage,
 	Context,
@@ -8,12 +8,12 @@ import type {
 	Model,
 	ProviderSessionState,
 	ToolResultMessage,
-} from "@oh-my-pi/pi-ai/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { resolveModelPolicy } from "@oh-my-pi/pi-catalog/compat/resolve";
-import { classifyModel } from "@oh-my-pi/pi-catalog/compat/taxonomy";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import * as utils from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { resolveModelPolicy } from "@swcstudio/continuum-catalog/compat/resolve";
+import { classifyModel } from "@swcstudio/continuum-catalog/compat/taxonomy";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import * as utils from "@swcstudio/continuum-utils";
 
 type Body = Record<string, unknown>;
 
@@ -390,7 +390,7 @@ describe("openai-responses stateful chaining", () => {
 	] as const)("%s", async (_name, provider, compatValue, envValue, callValue, enabled) => {
 		const originalFlag = utils.$flag;
 		vi.spyOn(utils, "$flag").mockImplementation((name, fallback) =>
-			name === "PI_OPENAI_STATEFUL" ? utils.parseFlag(envValue, fallback) : originalFlag(name, fallback),
+			name === "CONTINUUM_OPENAI_STATEFUL" ? utils.parseFlag(envValue, fallback) : originalFlag(name, fallback),
 		);
 		const endpointModel = buildModel({
 			...model,

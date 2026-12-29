@@ -5,7 +5,7 @@ import { memberContentToBytes } from "./open";
 import { encodeTar } from "./tar";
 import type { ArchiveFormat, ArchiveMemberContent, WritableArchiveFormat } from "./types";
 import { encodeZip } from "./zip";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const WRITABLE_FORMATS: Record<WritableArchiveFormat, true> = {
 	zip: true,

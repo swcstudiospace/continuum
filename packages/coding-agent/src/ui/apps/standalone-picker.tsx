@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * Standalone prompts a CLI command shows before any session exists: pick one
  * item from a list, or type one line of text.
@@ -7,7 +7,7 @@
  * `Select ⏎` / `Close esc`; the program owns the selection and the search:
  * once the list overflows its visible rows, typed text filters it (fuzzy over
  * label, value and description) and the terminal draws the search line under
- * the rows (`omp.standalone` look). The text prompt is a one-field form.
+ * the rows (`continuum.standalone` look). The text prompt is a one-field form.
  * {@link selectStandaloneItem} and {@link promptStandaloneText} run either
  * once, below the command's output, on a shell of their own.
  */
@@ -21,9 +21,9 @@ import {
 	signal,
 	type UiNode,
 	untrack,
-} from "@oh-my-pi/pi-tui";
-import type { PickerTerm } from "@oh-my-pi/pi-tui/term/painters/picker";
-import type { TspPickerAction, TspPickerItem } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-tui";
+import type { PickerTerm } from "@swcstudio/continuum-tui/term/painters/picker";
+import type { TspPickerAction, TspPickerItem } from "@swcstudio/continuum-wire";
 import { fuzzyFilter } from "../../utils/fuzzy";
 import { Form } from "../forms/field";
 import { FormModel, TextFieldModel } from "../forms/models";
@@ -31,7 +31,7 @@ import { STANDALONE_LOOK } from "../styles/apps/viewer/standalone-picker";
 import { withStandaloneShell } from "./fullscreen";
 import { closeAction, pickerAction } from "../overlays/pickers/select-sheet";
 import { confirmKbd } from "../keys/hints";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** One choice of a standalone select prompt. */
 export interface StandaloneItem {

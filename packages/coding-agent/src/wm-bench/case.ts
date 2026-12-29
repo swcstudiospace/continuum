@@ -1,6 +1,6 @@
-import { seededRandom } from "@oh-my-pi/pi-utils/seeded-random";
+import { seededRandom } from "@swcstudio/continuum-utils/seeded-random";
 import namePools from "./names.json";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 interface NamePool {
 	surnames: string[];

@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The transcript: the main region's blocks, in order.
  *
@@ -15,7 +15,7 @@
  *
  * Compact blocks (one-row notices, markers) pack against compact neighbours:
  * the terminal draws no blank row between them and Tern shows the run as one
- * gapless block (a `col` with role `omp.compact`).
+ * gapless block (a `col` with role `continuum.compact`).
  */
 import {
 	type Accessor,
@@ -39,11 +39,11 @@ import {
 	type UiNode,
 	untrack,
 	useContext,
-} from "@oh-my-pi/pi-tui";
-import { holdsImage } from "@oh-my-pi/pi-tui/driver/images/anchor";
-import type { ReplayOptions } from "@oh-my-pi/pi-tui/term/backend";
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
+} from "@swcstudio/continuum-tui";
+import { holdsImage } from "@swcstudio/continuum-tui/driver/images/anchor";
+import type { ReplayOptions } from "@swcstudio/continuum-tui/term/backend";
+import { type Block, defineRolePainter, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
 import { mountNode, type ViewEntry, ViewList } from "./views";
 import {
 	type Break,
@@ -53,7 +53,7 @@ import {
 	first as firstKernel,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const replayIdentity = Symbol("transcript.replayIdentity");
 
@@ -110,7 +110,7 @@ export interface BlockOptions {
 	readonly head?: boolean;
 	/**
 	 * Natively the block's children stand in the main region themselves (the welcome card between
-	 * its spacers, as Tern lays out omp's start screen). Only with {@link spacedBelow}.
+	 * its spacers, as Tern lays out continuum's start screen). Only with {@link spacedBelow}.
 	 */
 	readonly inline?: boolean;
 }
@@ -132,7 +132,10 @@ export interface TranscriptHost {
 const NOT_COMPACT: Accessor<boolean> = () => false;
 
 /** Registers a settle hold with the block being built. */
-const SettleHolds = createContext<((pending: Accessor<boolean>) => void) | undefined>(undefined, "omp.settleHolds");
+const SettleHolds = createContext<((pending: Accessor<boolean>) => void) | undefined>(
+	undefined,
+	"continuum.settleHolds",
+);
 
 /**
  * Keep the transcript block being built live while `pending` is true, even
@@ -145,7 +148,7 @@ export function holdSettle(pending: Accessor<boolean>): void {
 }
 
 /** Describes the block being built again once it is settled (see {@link settledRevision}). */
-const SettledRevision = createContext<(() => void) | undefined>(undefined, "omp.settledRevision");
+const SettledRevision = createContext<(() => void) | undefined>(undefined, "continuum.settledRevision");
 
 /**
  * How content of the transcript block being built says it changed after the
@@ -635,7 +638,7 @@ export class Transcript {
 		// A self-spaced block keeps its blank rows; any other has them trimmed (the separator spaces it).
 		const entry = options?.spacedBelow
 			? mountNode(build, "A transcript block")
-			: mountNode(() => <col role="omp.block">{build()}</col>, "A transcript block");
+			: mountNode(() => <col role="continuum.block">{build()}</col>, "A transcript block");
 		this.#holds.set(entry.node, holds!);
 		const own: readonly UiNode[] = [entry.node];
 		const native: Accessor<readonly UiNode[]> = options?.spacedBelow
@@ -1166,7 +1169,7 @@ function paintBlock(node: UiNode, cx: PaintContext): Block {
 	};
 }
 
-defineRolePainter("col", "omp.block", paintBlock);
+defineRolePainter("col", "continuum.block", paintBlock);
 
 /** The native wrapper of a compact run: a gapless column over the run's members. */
 interface CompactRun {
@@ -1187,7 +1190,7 @@ function compactRun(initial: readonly UiNode[], blocks: readonly TranscriptBlock
 	// region's reactive scope (a recompute must not dispose it).
 	const entry = mountNode(
 		() => (
-			<col role="omp.compact" gap="none">
+			<col role="continuum.compact" gap="none">
 				{members}
 			</col>
 		),

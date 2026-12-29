@@ -1,24 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import type { AsyncJobRegisterOptions, AsyncJobRunResult } from "@oh-my-pi/pi-coding-agent/async/job-manager";
-import type { EffectiveExtensionRoots } from "@oh-my-pi/pi-coding-agent/capability/types";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { PreparedExtension } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { resolveLocalRoot } from "@oh-my-pi/pi-coding-agent/internal-urls/local-protocol";
-import { TanCommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/tan-command-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import { AgentRegistry, MAIN_AGENT_ID } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { CreateAgentSessionResult } from "@oh-my-pi/pi-coding-agent/sdk";
-import * as sdkModule from "@oh-my-pi/pi-coding-agent/sdk";
-import * as artifacts from "@oh-my-pi/pi-coding-agent/session/artifacts";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import * as nameGenerator from "@oh-my-pi/pi-coding-agent/task/name-generator";
-import { SessionObserverRegistry } from "@oh-my-pi/pi-coding-agent/task/session-observer-registry";
-import { isWaitingOnOwnWork } from "@oh-my-pi/pi-coding-agent/task/task-details";
-import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { ImageContent } from "@swcstudio/continuum-ai";
+import type { AsyncJobRegisterOptions, AsyncJobRunResult } from "@swcstudio/continuum-coding-agent/async/job-manager";
+import type { EffectiveExtensionRoots } from "@swcstudio/continuum-coding-agent/capability/types";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { PreparedExtension } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import { resolveLocalRoot } from "@swcstudio/continuum-coding-agent/internal-urls/local-protocol";
+import { TanCommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/tan-command-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import { AgentRegistry, MAIN_AGENT_ID } from "@swcstudio/continuum-coding-agent/registry/agent-registry";
+import type { CreateAgentSessionResult } from "@swcstudio/continuum-coding-agent/sdk";
+import * as sdkModule from "@swcstudio/continuum-coding-agent/sdk";
+import * as artifacts from "@swcstudio/continuum-coding-agent/session/artifacts";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import * as nameGenerator from "@swcstudio/continuum-coding-agent/task/name-generator";
+import { SessionObserverRegistry } from "@swcstudio/continuum-coding-agent/task/session-observer-registry";
+import { isWaitingOnOwnWork } from "@swcstudio/continuum-coding-agent/task/task-details";
+import { EventBus } from "@swcstudio/continuum-coding-agent/utils/event-bus";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { assistantMessage } from "../../helpers/tcodingagen17";
 
 interface CapturedJobRunContext {
@@ -137,7 +137,7 @@ interface ContextOptions {
 }
 
 function createContext(overrides: ContextOptions = {}) {
-	const tempDir = TempDir.createSync("omp-tan-controller-");
+	const tempDir = TempDir.createSync("continuum-tan-controller-");
 	harnessTempDirs.push(tempDir);
 	const parentFile = path.join(tempDir.path(), "parent.jsonl");
 	// The clone nests inside the parent's artifact directory, like a subagent.

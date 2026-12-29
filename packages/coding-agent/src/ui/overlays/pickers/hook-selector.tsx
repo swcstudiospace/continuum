@@ -1,4 +1,4 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The option selector extensions and hooks open (`ctx.ui.select`): a list of
  * options (inline markdown, optional descriptions), with radio or checkbox
@@ -9,8 +9,8 @@
  * content above stays visible; every selector in Tern, over its composer),
  * selectors with a slider (a left/right choice alongside the option, as
  * `tabs`) and timed ones (a countdown in the head) are a dock card
- * (`omp.overlay.hook-select`: the title and its detail over a `list`; Enter
- * picks, Esc cancels). A confirm card (`omp.overlay.hook-confirm`)
+ * (`continuum.overlay.hook-select`: the title and its detail over a `list`; Enter
+ * picks, Esc cancels). A confirm card (`continuum.overlay.hook-confirm`)
  * holds no list: its options are the bar's buttons, the highlighted one the
  * default.
  *
@@ -30,12 +30,12 @@ import {
 	read,
 	type Reactive,
 	signal,
-} from "@oh-my-pi/pi-tui";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { unstyledText } from "@oh-my-pi/pi-tui/text/styled-spans";
-import { wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { TspPickerItem, TspSpan } from "@oh-my-pi/pi-wire";
+} from "@swcstudio/continuum-tui";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { unstyledText } from "@swcstudio/continuum-tui/text/styled-spans";
+import { wrap } from "@swcstudio/continuum-tui/text/width";
+import type { TspPickerItem, TspSpan } from "@swcstudio/continuum-wire";
 import type { HookSelectorSlider } from "../../../modes/view-model/overlays/hook-selector";
 import { fuzzyFilter } from "../../../utils/fuzzy";
 import { plainInlineMarkdown } from "../../styles/pickers/common";
@@ -312,7 +312,7 @@ export function HookSelector(props: HookSelectorProps): JSXNode {
 			};
 		});
 		return {
-			look: "omp.hook",
+			look: "continuum.hook",
 			title: heading$(),
 			details,
 			detailWindow: details.length ? detailWindow : undefined,
@@ -394,22 +394,22 @@ export function HookSelector(props: HookSelectorProps): JSXNode {
 			.reverse();
 	return (
 		<col
-			role={props.confirm ? "omp.overlay.hook-confirm" : "omp.overlay.hook-select"}
+			role={props.confirm ? "continuum.overlay.hook-confirm" : "continuum.overlay.hook-select"}
 			term={term}
 			onKey={onKey}
 			onAction={onAction}
 		>
-			<col key="head" role="omp.hook-select.head" gap="xs">
+			<col key="head" role="continuum.hook-select.head" gap="xs">
 				<row key="line" align="baseline" gap="md">
-					<text key="title" role="omp.hook-select.title" grow={1} wrap="word" spans={[{ t: plainTitle }]} />
+					<text key="title" role="continuum.hook-select.title" grow={1} wrap="word" spans={[{ t: plainTitle }]} />
 					{timed && (
-						<row key="timer" role="omp.hook-select.timer">
+						<row key="timer" role="continuum.hook-select.timer">
 							<elapsed age={-(props.timeout ?? 0)} format="short" />
 						</row>
 					)}
 				</row>
 				{details.length > 0 && (
-					<text key="detail" role="omp.hook-select.detail" spans={[{ t: details.join("\n") }]} wrap="word" />
+					<text key="detail" role="continuum.hook-select.detail" spans={[{ t: details.join("\n") }]} wrap="word" />
 				)}
 			</col>
 			{slider?.caption && <text key="slider-caption" spans={[{ t: stripEscapes(slider.caption), s: "dim" }]} />}
@@ -442,7 +442,7 @@ export function HookSelector(props: HookSelectorProps): JSXNode {
 			{!props.confirm && (
 				<list
 					key="list"
-					role="omp.hook-select.options"
+					role="continuum.hook-select.options"
 					selected={listSelected}
 					filter={() => search().text.trim() || undefined}
 					empty="No matching options"
@@ -460,7 +460,7 @@ export function HookSelector(props: HookSelectorProps): JSXNode {
 				) : null
 			}
 			{(props.confirm || props.helpText !== undefined) && (
-				<row key="actions" role="omp.actions" align="center" gap="sm">
+				<row key="actions" role="continuum.actions" align="center" gap="sm">
 					{props.helpText !== undefined && (
 						<text key="help" spans={[{ t: stripEscapes(props.helpText), s: "muted" }]} truncate="end" lines={1} />
 					)}

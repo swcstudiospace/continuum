@@ -7,9 +7,9 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { $env, logger } from "@oh-my-pi/pi-utils";
+import { $env, logger } from "@swcstudio/continuum-utils";
 import { cfgBinjaInstallDir } from "./settings";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Everything install discovery reads from the machine besides the filesystem. */
 export interface BinjaHost {

@@ -3,10 +3,10 @@ import * as https from "node:https";
 import * as stream from "node:stream";
 import * as tls from "node:tls";
 import * as zlib from "node:zlib";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { ConnectionLostBeforeResponseError } from "../error";
 import type { FetchImpl } from "../types";
-import { type Break, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, forInKeys, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** `host/path` for logging; query strings can carry keys. */
 function logTarget(input: string | URL | Request): string {
@@ -325,7 +325,7 @@ async function sendCoworkRequest(
  * and Bun's shim ignores both `agent.createConnection` and
  * `options.createConnection`: a CONNECT tunnel handed to it is silently
  * discarded and the request dials the provider directly. That turned every
- * `PI_PROXY` / `HTTPS_PROXY` setting into a no-op for Anthropic inference —
+ * `CONTINUUM_PROXY` / `HTTPS_PROXY` setting into a no-op for Anthropic inference —
  * the proxy looked configured, the traffic left on the default route, and a
  * region-blocked egress answered `403 Request not allowed`. Bun's own `fetch`
  * honors `init.proxy`, so a configured proxy wins over the Cowork profile.

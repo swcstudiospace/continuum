@@ -3,8 +3,8 @@
  * may ask of the host (saving settings, signing in, model discovery) and
  * how it reports that it is finished.
  */
-import type { AuthStorage, Model } from "@oh-my-pi/pi-ai";
-import type { Accessor, JSXNode, UiNode } from "@oh-my-pi/pi-tui";
+import type { AuthStorage, Model } from "@swcstudio/continuum-ai";
+import type { Accessor, JSXNode, UiNode } from "@swcstudio/continuum-tui";
 import type { ModelBrowserSource } from "../../modes/view-model/overlays/model-browser";
 import type { PreviewStatusSource } from "../overlays/composer-shape-preview";
 

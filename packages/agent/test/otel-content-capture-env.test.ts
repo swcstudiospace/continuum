@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 /**
- * OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT set in OMP's own agent
+ * OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT set in CONTINUUM's own agent
  * `.env` is read lazily on the first agent loop. The loader keeps it out of
  * `process.env`, so the read must go through `$otelEnv`. A fresh process is
  * needed because the loader runs at module load and the toggle is cached.
@@ -12,12 +12,13 @@ import * as path from "node:path";
 const tempDirs: string[] = [];
 
 // Every variable `dirs.ts` consults to pick the profile, agent dir or config/state roots. A probe child
-// must not inherit any of them from the developer's shell (e.g. OMP_PROFILE beats PI_PROFILE, and a
-// named profile ignores PI_CODING_AGENT_DIR), or it would read a different agent dir than its fixture.
+// must not inherit any of them from the developer's shell (e.g. CONTINUUM_PROFILE beats CONTINUUM_PROFILE, and a
+// named profile ignores CONTINUUM_CODING_AGENT_DIR), or it would read a different agent dir than its fixture.
 const DIR_RESOLUTION_ENV_RESET = {
-	OMP_PROFILE: undefined,
-	PI_PROFILE: undefined,
-	PI_CONFIG_DIR: undefined,
+	CONTINUUM_PROFILE: undefined,
+	OMP_PROFILE: undefined, // rename:keep
+	PI_PROFILE: undefined, // rename:keep
+	CONTINUUM_CONFIG_DIR: undefined,
 	XDG_DATA_HOME: undefined,
 	XDG_STATE_HOME: undefined,
 	XDG_CACHE_HOME: undefined,
@@ -28,7 +29,7 @@ afterEach(async () => {
 }, 30_000);
 
 async function probeContentCapture(agentEnv: string, shellEnv: Record<string, string> = {}) {
-	const home = await fs.mkdtemp(path.join(os.tmpdir(), "omp-otel-capture-"));
+	const home = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-otel-capture-"));
 	tempDirs.push(home);
 	const agentDir = path.join(home, "agent");
 	await Bun.write(path.join(agentDir, ".env"), agentEnv);
@@ -47,7 +48,7 @@ async function probeContentCapture(agentEnv: string, shellEnv: Record<string, st
 			...process.env,
 			HOME: home,
 			USERPROFILE: home,
-			PI_CODING_AGENT_DIR: agentDir,
+			CONTINUUM_CODING_AGENT_DIR: agentDir,
 			...DIR_RESOLUTION_ENV_RESET,
 			OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: undefined,
 			...shellEnv,
@@ -64,7 +65,7 @@ async function probeContentCapture(agentEnv: string, shellEnv: Record<string, st
 	return JSON.parse(stdout) as { contentCapture: string; processEnv: string | null };
 }
 
-describe.skipIf(process.platform === "win32")("content capture from OMP's own .env", () => {
+describe.skipIf(process.platform === "win32")("content capture from CONTINUUM's own .env", () => {
 	it.each([
 		[
 			"applies an agent .env value without placing it in process.env",

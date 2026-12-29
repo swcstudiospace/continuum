@@ -30,7 +30,7 @@
  *
  * Exported for tests.
  */
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export function normalizeAdvisorNote(note: string): string {
 	return note

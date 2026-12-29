@@ -16,10 +16,10 @@
  * const { accepted } = await pump.finish(); // after the terminal event
  * ```
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import type { LiveSteering, UserMessage } from "../../types";
 import type { InputItem } from "./request-transformer";
-import { type Returned, BREAK, each, first, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, first, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Server acknowledgement of one `response.steer` submission. */
 export type CodexSteerAck = { accepted: true; id: string } | { accepted: false; code?: string; message?: string };

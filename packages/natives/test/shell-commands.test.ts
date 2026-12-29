@@ -124,7 +124,7 @@ describe("Shell session commands", () => {
 	it("never reaches the handler for reserved names", async () => {
 		const reserved = shellReservedCommandNames();
 		for (const name of ["cd", "echo", "grep", "timeout", "if"]) expect(reserved).toContain(name);
-		expect(reserved).not.toContain("omp_unused_command_name");
+		expect(reserved).not.toContain("continuum_unused_command_name");
 
 		let calls = 0;
 		const { result, output } = await run(new Shell(), "echo hi; github", {
@@ -146,14 +146,14 @@ describe("Shell session commands", () => {
 		const shell = new Shell();
 		const first = await run(
 			shell,
-			`{ while [ ! -e ${go} ]; do sleep 0.01; done; omp_probe late > ${late} 2>&1; echo "status=$?" >> ${late}; } & printf done`,
-			{ names: ["omp_probe"], handler: async request => ok(`${request.argv.join(",")}\n`) },
+			`{ while [ ! -e ${go} ]; do sleep 0.01; done; continuum_probe late > ${late} 2>&1; echo "status=$?" >> ${late}; } & printf done`,
+			{ names: ["continuum_probe"], handler: async request => ok(`${request.argv.join(",")}\n`) },
 		);
 		expect(first.output).toBe("done");
 
 		const second = await run(
 			shell,
-			`omp_probe 2>/dev/null; echo "fg=$?"; touch ${go}; while ! grep -q status ${late} 2>/dev/null; do sleep 0.01; done; cat ${late}`,
+			`continuum_probe 2>/dev/null; echo "fg=$?"; touch ${go}; while ! grep -q status ${late} 2>/dev/null; do sleep 0.01; done; cat ${late}`,
 		);
 		expect(second.result.exitCode).toBe(0);
 		expect(second.output).toBe("fg=127\nlate\nstatus=0\n");

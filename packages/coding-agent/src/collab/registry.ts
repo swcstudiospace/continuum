@@ -26,12 +26,12 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type } from "@oh-my-pi/omptype";
-import { IpcConnection, IpcServer, ipcEndpoint } from "@oh-my-pi/pi-natives";
-import { getBaseConfigRoot, isEnoent, isFsError } from "@oh-my-pi/pi-utils";
-import { BREAK, each, eachAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type } from "@swcstudio/continuum-schema";
+import { IpcConnection, IpcServer, ipcEndpoint } from "@swcstudio/continuum-natives";
+import { getBaseConfigRoot, isEnoent, isFsError } from "@swcstudio/continuum-utils";
+import { BREAK, each, eachAsync, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
-/** Discovery metadata / IPC protocol version. Mixed omp versions fail safely. */
+/** Discovery metadata / IPC protocol version. Mixed continuum versions fail safely. */
 export const COLLAB_REGISTRY_VERSION = 1;
 
 /** Reject request lines beyond this size; a valid request is <300 bytes. */
@@ -91,7 +91,7 @@ export interface CollabHostSnapshot {
 	 * disappearing from discovery means the process died or became unreachable,
 	 * not that the agent finished.
 	 *
-	 * `null` when the host does not report it (an omp older than this field).
+	 * `null` when the host does not report it (an continuum older than this field).
 	 * Unknown is not idle: a consumer must not read the absence as a session
 	 * that stopped.
 	 */
@@ -131,7 +131,7 @@ export interface CollabRegistryOptions {
 
 export interface CollabPublishOptions extends CollabRegistryOptions {
 	/**
-	 * Identity recorded in the metadata and matched by `omp collab link <id>`.
+	 * Identity recorded in the metadata and matched by `continuum collab link <id>`.
 	 * Defaults to a fresh random ID; a host that rotates rooms passes its
 	 * process-lifetime instance ID so the replacement room keeps the same id.
 	 * The metadata file and endpoint are always named per publication, so a
@@ -159,7 +159,7 @@ export class CollabLinkError extends Error {
 
 /**
  * Discovery metadata directory. Deliberately under the profile-independent
- * config root (`~/.omp/run/collab-hosts`) — unlike the launch broker's
+ * config root (`~/.continuum/run/collab-hosts`) — unlike the launch broker's
  * profile-scoped runtime dir — so hosts started under any profile are
  * discoverable from any other (issue #6099 user story 18).
  */
@@ -349,7 +349,7 @@ function handleConnection(
  * The registry must be a real directory; POSIX also verifies its owner.
  * Both publication and listing check this: listing prunes malformed
  * entries, so following a symlink into an unrelated directory would let a
- * planted link turn `omp collab list` into a deletion tool.
+ * planted link turn `continuum collab list` into a deletion tool.
  */
 async function assertPrivateDir(dir: string): Promise<fs.Stats | null> {
 	const stat = await fs.promises.lstat(dir);
@@ -576,7 +576,7 @@ async function pruneEntry(dir: string, name: string, meta: DiscoveryMetadata | n
 		await fs.promises.rm(path.join(dir, name), { force: true });
 		// Only unlink sockets this registry could have created: beside the
 		// metadata, or at the exact relocated endpoint this entry's publication
-		// derives (under the shared `/tmp/omp-<euid>/`, never another socket there).
+		// derives (under the shared `/tmp/omp-<euid>/`, never another socket there). // rename:keep
 		const ownsEndpoint =
 			meta !== null &&
 			process.platform !== "win32" &&
@@ -610,7 +610,7 @@ async function listEntry(dir: string, name: string, timeoutMs: number): Promise<
 		return null;
 	}
 	if (meta.version !== COLLAB_REGISTRY_VERSION) {
-		// A different omp version owns this entry. Never show it; prune only
+		// A different continuum version owns this entry. Never show it; prune only
 		// once the owning process is gone so newer versions keep their state.
 		if (!pidAlive(meta.pid)) await pruneEntry(dir, name, meta);
 		return null;

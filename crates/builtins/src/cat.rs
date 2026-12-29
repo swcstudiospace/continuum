@@ -13,7 +13,7 @@ use memchr::memchr2;
 use thiserror::Error;
 use uucore::{display::Quotable, fast_inc::fast_inc_one};
 
-use omp_vfs::BlockingFs;
+use continuum_vfs::BlockingFs;
 
 use crate::host::{Host, Utility, format_usage, matches_parser, strip_errno};
 
@@ -419,7 +419,7 @@ fn write_fast<R: Read>(
 	stdout: &mut impl Write,
 ) -> CatResult<()> {
 	let mut buf = [0; 1024 * 64];
-	match omp_continuum::try_unfold(|| -> CatResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+	match continuum_kernel::try_unfold(|| -> CatResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		match handle.reader.read(&mut buf) {
 			Ok(0) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 			Ok(n) => stdout.write_all(&buf[..n])?,
@@ -444,7 +444,7 @@ fn write_lines<R: Read>(
 ) -> CatResult<()> {
 	let mut in_buf = [0; 1024 * 31];
 
-	match omp_continuum::try_unfold(|| -> CatResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+	match continuum_kernel::try_unfold(|| -> CatResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 		let n = match handle.reader.read(&mut in_buf) {
 			Ok(0) => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 			Ok(n) => n,
@@ -453,7 +453,7 @@ fn write_lines<R: Read>(
 		};
 		let in_buf = &in_buf[..n];
 		let mut pos = 0;
-		omp_continuum::try_unfold(|| -> CatResult<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> CatResult<std::ops::ControlFlow<_>> {
 			if !(pos < n) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -555,7 +555,7 @@ fn write_to_end<W: Write>(in_buf: &[u8], writer: &mut W) -> io::Result<usize> {
 
 fn write_tab_to_end<W: Write>(mut in_buf: &[u8], writer: &mut W) -> io::Result<usize> {
 	let mut count = 0;
-	return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 		if let Some(position) = in_buf
 			.iter()
 			.position(|byte| *byte == b'\n' || *byte == b'\t' || *byte == b'\r')
@@ -582,7 +582,7 @@ fn write_nonprint_to_end<W: Write>(
 	tab: &[u8],
 ) -> io::Result<usize> {
 	let mut count = 0;
-	let _ = omp_continuum::try_each(in_buf.iter().copied(), |byte| -> io::Result<std::ops::ControlFlow<_>> {
+	let _ = continuum_kernel::try_each(in_buf.iter().copied(), |byte| -> io::Result<std::ops::ControlFlow<_>> {
 		if byte == b'\n' {
 			return Ok(std::ops::ControlFlow::Break(()));
 		}

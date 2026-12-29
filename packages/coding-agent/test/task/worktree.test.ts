@@ -16,11 +16,11 @@ import {
 	mergeTaskBranches,
 	parseIsolationBackend,
 	type WorktreeBaseline,
-} from "@oh-my-pi/pi-coding-agent/task/worktree";
-import { readRetainedMountBackend } from "@oh-my-pi/pi-coding-agent/task/isolation-ownership";
-import * as natives from "@oh-my-pi/pi-natives";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { removeWithRetries, setWorktreesDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/task/worktree";
+import { readRetainedMountBackend } from "@swcstudio/continuum-coding-agent/task/isolation-ownership";
+import * as natives from "@swcstudio/continuum-natives";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { removeWithRetries, setWorktreesDir } from "@swcstudio/continuum-utils";
 
 const tempDirs: string[] = [];
 const isWindows = process.platform === "win32";
@@ -64,7 +64,7 @@ async function initRepo(dir: string, branch = "main"): Promise<void> {
 }
 
 async function tmp(prefix: string): Promise<string> {
-	const dir = await fs.mkdtemp(path.join(os.tmpdir(), `omp-${prefix}-`));
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), `continuum-${prefix}-`));
 	tempDirs.push(dir);
 	return dir;
 }
@@ -105,15 +105,15 @@ function resolution(...candidates: natives.IsoBackendKind[]) {
 /** Pins the resolver to rcopy and worktrees to a fresh temp dir while `fn` runs. */
 async function withRcopyIsolation(fn: () => Promise<void>): Promise<void> {
 	vi.spyOn(natives, "isoResolve").mockResolvedValue(resolution(natives.IsoBackendKind.Rcopy));
-	const original = process.env.OMP_WORKTREE_DIR;
-	delete process.env.OMP_WORKTREE_DIR;
+	const original = process.env.CONTINUUM_WORKTREE_DIR;
+	delete process.env.CONTINUUM_WORKTREE_DIR;
 	setWorktreesDir(await tmp("worktree-base"));
 	try {
 		await fn();
 	} finally {
 		setWorktreesDir(undefined);
-		if (original === undefined) delete process.env.OMP_WORKTREE_DIR;
-		else process.env.OMP_WORKTREE_DIR = original;
+		if (original === undefined) delete process.env.CONTINUUM_WORKTREE_DIR;
+		else process.env.CONTINUUM_WORKTREE_DIR = original;
 	}
 }
 
@@ -152,7 +152,7 @@ describe("worktree isolation helpers", () => {
 			fellBack: false,
 			fallbackReason: null,
 		});
-		expect((await fs.readdir(mounted)).sort()).toEqual([".omp-retained-backend.json", "m", "upper"]);
+		expect((await fs.readdir(mounted)).sort()).toEqual([".continuum-retained-backend.json", "m", "upper"]);
 		expect(await readRetainedMountBackend(mounted)).toBe(natives.IsoBackendKind.Overlayfs);
 	});
 
@@ -213,7 +213,7 @@ describe("worktree isolation helpers", () => {
 		let initialSha: string;
 
 		beforeAll(async () => {
-			repo = await fs.mkdtemp(path.join(os.tmpdir(), "omp-worktree-"));
+			repo = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-worktree-"));
 			await initRepo(repo);
 			await commitFiles(repo, { "merged.txt": "base version\n", "staged.txt": "base staged\n" }, "initial");
 			initialSha = await runGit(repo, ["rev-parse", "HEAD"]);
@@ -315,7 +315,7 @@ describe("worktree isolation helpers", () => {
 
 					// Task branches stay behind in the shared fixture; their names are unique per test.
 					const taskId = `older-parent-${agentCommits}`;
-					const branchName = `omp/task/${taskId}`;
+					const branchName = `continuum/task/${taskId}`;
 					expect((await commitToBranch(iso, baseline, taskId, "older parent"))?.branchName).toBe(branchName);
 					expect(await runGit(repo, ["diff", "--name-status", baselineSha, branchName])).toBe(expected);
 					if (agentCommits) expect(await runGit(repo, ["show", `${branchName}:merged.txt`])).toBe("agent edit");
@@ -475,8 +475,8 @@ describe("detachGitDir", () => {
 		if (unborn) return;
 		expect(await runGit(iso, ["rev-parse", "HEAD^"])).toBe(baseSha);
 		// The alternates link to the source ODB is intact: the parent can fetch the task branch.
-		await runGit(wt, ["fetch", iso, "feature/a:refs/heads/omp-fetched"]);
-		expect(await runGit(wt, ["rev-parse", "omp-fetched"])).toBe(await runGit(iso, ["rev-parse", "HEAD"]));
+		await runGit(wt, ["fetch", iso, "feature/a:refs/heads/continuum-fetched"]);
+		expect(await runGit(wt, ["rev-parse", "continuum-fetched"])).toBe(await runGit(iso, ["rev-parse", "HEAD"]));
 	});
 
 	// chmod(0) cannot revoke read access on Windows, nor for root.
@@ -666,7 +666,7 @@ describe("applyNestedPatches", () => {
 	let nestedDir: string;
 
 	beforeAll(async () => {
-		fixtureParent = await fs.mkdtemp(path.join(os.tmpdir(), "omp-nested-fixture-"));
+		fixtureParent = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-nested-fixture-"));
 		await initRepo(fixtureParent);
 		await commitFiles(fixtureParent, { ".gitignore": "sub/\n" }, "parent-init");
 		const fixtureNested = path.join(fixtureParent, nestedRel);
@@ -710,7 +710,7 @@ describe("applyNestedPatches", () => {
 		expect(warnings[0]).toContain("could not be auto-restored");
 		expect(warnings[0]).toContain(nestedRel);
 		expect(await runGit(nestedDir, ["log", "-1", "--name-only", "--pretty=format:"])).toBe("file.txt");
-		expect(await runGit(nestedDir, ["stash", "list"])).toContain("omp-isolation-");
+		expect(await runGit(nestedDir, ["stash", "list"])).toContain("continuum-isolation-");
 	});
 
 	it("commits nested edits and renames of spaced pathnames", async () => {
@@ -759,7 +759,7 @@ describe("commitToBranch preserves agent commits", () => {
 	let isolation: string;
 
 	beforeAll(async () => {
-		fixtureRepo = await fs.mkdtemp(path.join(os.tmpdir(), "omp-commit-fixture-"));
+		fixtureRepo = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-commit-fixture-"));
 		await initRepo(fixtureRepo);
 		await commitFiles(fixtureRepo, { [FIXTURE]: withLines({}) }, "add clean test fixture");
 	});
@@ -780,7 +780,7 @@ describe("commitToBranch preserves agent commits", () => {
 	type AiMessage = (diff: string) => Promise<string | null>;
 	async function commitTask(baseline: WorktreeBaseline, taskId: string, aiMessage?: AiMessage): Promise<string> {
 		const result = await commitToBranch(isolation, baseline, taskId, undefined, aiMessage);
-		const branch = `omp/task/${taskId}`;
+		const branch = `continuum/task/${taskId}`;
 		expect(result?.branchName).toBe(branch);
 		expect(result?.baseSha).toBe(baseline.root.headCommit);
 		return branch;
@@ -880,7 +880,7 @@ describe("commitToBranch preserves agent commits", () => {
 		expect(delta.rootPatch).toContain("+LINE5-TASK-EDIT");
 		expect(delta.rootPatch).not.toContain(".beads.gate.lock");
 
-		const patchDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-lock-delta-"));
+		const patchDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-lock-delta-"));
 		tempDirs.push(patchDir);
 		const patchFile = path.join(patchDir, "delta.patch");
 		await fs.writeFile(patchFile, delta.rootPatch);
@@ -899,7 +899,7 @@ describe("commitToBranch preserves agent commits", () => {
 
 		expect(delta.rootPatch).toContain("+pid 3");
 
-		const patchDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-lock-delta-"));
+		const patchDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-lock-delta-"));
 		tempDirs.push(patchDir);
 		const patchFile = path.join(patchDir, "delta.patch");
 		await fs.writeFile(patchFile, delta.rootPatch);
@@ -916,13 +916,13 @@ describe("commitToBranch preserves agent commits", () => {
 		const result = await commitToBranch(isolation, baseline, "modified-lock", undefined);
 
 		expect(result?.rootPatch ?? "").toContain("+pid 3");
-		expect(result?.branchName).toBe("omp/task/modified-lock");
-		expect(await runGit(parent, ["show", "omp/task/modified-lock:.beads.gate.lock"])).toBe("pid 3");
+		expect(result?.branchName).toBe("continuum/task/modified-lock");
+		expect(await runGit(parent, ["show", "continuum/task/modified-lock:.beads.gate.lock"])).toBe("pid 3");
 
 		const merge = await mergeTaskBranches(parent, [
 			{ branchName: result!.branchName!, taskId: "modified-lock", baseSha: result!.baseSha! },
 		]);
-		expect(merge).toEqual({ failed: [], merged: ["omp/task/modified-lock"] });
+		expect(merge).toEqual({ failed: [], merged: ["continuum/task/modified-lock"] });
 	});
 
 	// A lock the isolation held and the task left alone is not the task's change,
@@ -989,7 +989,7 @@ describe("commitToBranch preserves agent commits", () => {
 		expect(delta.rootPatch).toContain("+LINE5-TASK-EDIT");
 		expect(delta.rootPatch).not.toContain("sub/lock.txt");
 
-		const patchDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-lock-delta-"));
+		const patchDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-lock-delta-"));
 		tempDirs.push(patchDir);
 		const patchFile = path.join(patchDir, "delta.patch");
 		await fs.writeFile(patchFile, delta.rootPatch);

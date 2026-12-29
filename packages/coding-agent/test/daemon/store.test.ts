@@ -1,5 +1,5 @@
 /**
- * The daemon store as its consumers see it: the offline reader (`omp ps`
+ * The daemon store as its consumers see it: the offline reader (`continuum ps`
  * without a daemon), env deduplication, and what a daemon restarted after a
  * crash makes of the units the dead one persisted.
  */
@@ -82,7 +82,7 @@ describe.skipIf(process.platform === "win32")("daemon store", () => {
 	}, 30_000);
 
 	it("readStoredUnits returns nothing instead of throwing when no daemon ever created a store", () => {
-		const missing = path.join(os.tmpdir(), `omp-no-daemon-${crypto.randomUUID()}`, "daemon.db");
+		const missing = path.join(os.tmpdir(), `continuum-no-daemon-${crypto.randomUUID()}`, "daemon.db");
 		expect(readStoredUnits(missing)).toEqual([]);
 		expect(fs.existsSync(missing)).toBe(false);
 	});

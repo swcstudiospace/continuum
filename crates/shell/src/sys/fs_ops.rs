@@ -146,7 +146,7 @@ mod xattr {
 
 	/// Size, then fetch; again when it grew in between (`ERANGE`).
 	fn sized(mut call: impl FnMut(&mut [u8]) -> io::Result<usize>) -> io::Result<Vec<u8>> {
-		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			let want = call(&mut [])?;
 			if want == 0 {
 				return Ok(std::ops::ControlFlow::Break(Ok(Vec::new())));
@@ -268,7 +268,7 @@ pub fn user_db(query: &PwQuery) -> io::Result<Vec<PwEntry>> {
 		read: impl FnOnce(&T) -> PwEntry,
 	) -> io::Result<Option<PwEntry>> {
 		let mut size = 1024;
-		let (rc, ent, found, _buf) = omp_continuum::unfold(|| {
+		let (rc, ent, found, _buf) = continuum_kernel::unfold(|| {
 			let mut buf = vec![0 as libc::c_char; size];
 			let mut ent = std::mem::MaybeUninit::<T>::zeroed();
 			let mut found: *mut T = std::ptr::null_mut();
@@ -350,7 +350,7 @@ pub fn user_db(query: &PwQuery) -> io::Result<Vec<PwEntry>> {
 			// is copied out before the next call overwrites it.
 			unsafe {
 				libc::setpwent();
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					let pw = libc::getpwent();
 					if pw.is_null() {
 						return Some(());

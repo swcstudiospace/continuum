@@ -1,12 +1,12 @@
 import * as path from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { hasMultiplexerSession } from "@oh-my-pi/pi-tui/driver/mux/detect";
-import { wrapTmuxPassthrough } from "@oh-my-pi/pi-tui/driver/mux/tmux";
-import { writeTerminalSequence } from "@oh-my-pi/pi-tui/driver/session";
-import { VERSION } from "@oh-my-pi/pi-utils/dirs";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { hasMultiplexerSession } from "@swcstudio/continuum-tui/driver/mux/detect";
+import { wrapTmuxPassthrough } from "@swcstudio/continuum-tui/driver/mux/tmux";
+import { writeTerminalSequence } from "@swcstudio/continuum-tui/driver/session";
+import { VERSION } from "@swcstudio/continuum-utils/dirs";
 import type { ExtensionContext, ExtensionFactory } from "../extensibility/extensions/types";
 import { isSilentAbort, isUserInterruptAbort, SKILL_PROMPT_MESSAGE_TYPE } from "../session/messages";
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const WARP_CLI_AGENT_PROTOCOL_VERSION = 1;
 const WARP_CLI_AGENT_SENTINEL = "warp://cli-agent";
@@ -60,8 +60,8 @@ export function createWarpEventEmitter(options: WarpEventEmitterOptions): WarpEv
 			const body = {
 				...event,
 				v: WARP_CLI_AGENT_PROTOCOL_VERSION,
-				// Warp resolves this via CLIAgent.command_prefix(); OhMyPi is "omp".
-				agent: "omp",
+				// Warp resolves this via CLIAgent.command_prefix(), which knows this agent as "omp". rename:keep
+				agent: "omp", // rename:keep
 				session_id: options.sessionId,
 				cwd,
 				project: path.basename(cwd),

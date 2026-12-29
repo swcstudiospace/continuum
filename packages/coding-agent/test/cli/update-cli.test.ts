@@ -3,8 +3,8 @@ import { $ } from "bun";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { removeWithRetries, setAgentDir, setProjectDir, VERSION } from "@oh-my-pi/pi-utils";
-import { currentBuildHost, OMP_BUILD } from "../../src/cli/build-service";
+import { removeWithRetries, setAgentDir, setProjectDir, VERSION } from "@swcstudio/continuum-utils";
+import { currentBuildHost, CONTINUUM_BUILD } from "../../src/cli/build-service";
 import { fixedNpmRegistry } from "../../src/cli/npm-registry";
 import { getLatestRelease, runUpdateCommand } from "../../src/cli/update-cli";
 import { cfgUpdateChannel } from "../../src/modes/settings";
@@ -48,7 +48,7 @@ describe("runUpdateCommand version source", () => {
 	// `runUpdateCommand` initializes the Settings singleton from project/agent dirs; keep the host config out.
 	beforeEach(async () => {
 		settingsState = beginSettingsTest();
-		const scratch = await makeDir("omp-update-settings-");
+		const scratch = await makeDir("continuum-update-settings-");
 		setProjectDir(scratch);
 		setAgentDir(path.join(scratch, "agent"));
 	});
@@ -65,11 +65,11 @@ describe("runUpdateCommand version source", () => {
 		return dir;
 	}
 
-	/** PATH holds only what the test puts there, so no host brew/mise/bun/npm/omp joins target resolution. */
+	/** PATH holds only what the test puts there, so no host brew/mise/bun/npm/continuum joins target resolution. */
 	async function isolatePath(): Promise<string> {
-		const dir = await makeDir("omp-update-path-");
+		const dir = await makeDir("continuum-update-path-");
 		process.env.PATH = dir;
-		process.env.PI_BUILD_URL = "https://build.test";
+		process.env.CONTINUUM_BUILD_URL = "https://build.test";
 		return dir;
 	}
 
@@ -100,19 +100,19 @@ describe("runUpdateCommand version source", () => {
 	});
 
 	/**
-	 * Installs a standalone `omp` on PATH and a build service offering `version`
-	 * (signed with the test release key), then runs `omp update` with `force`.
+	 * Installs a standalone `continuum` on PATH and a build service offering `version`
+	 * (signed with the test release key), then runs `continuum update` with `force`.
 	 */
 	async function updateStandalone(version: string, force: boolean) {
-		const ompPath = path.join(await isolatePath(), "omp");
-		const installed = "#!/bin/sh\necho omp/1.0.0\n";
-		await Bun.write(ompPath, installed);
-		await fs.chmod(ompPath, 0o755);
-		const next = `#!/bin/sh\necho omp/${version}\n`;
+		const continuumPath = path.join(await isolatePath(), "continuum");
+		const installed = "#!/bin/sh\necho continuum/1.0.0\n";
+		await Bun.write(continuumPath, installed);
+		await fs.chmod(continuumPath, 0o755);
+		const next = `#!/bin/sh\necho continuum/${version}\n`;
 		const host = await currentBuildHost();
 		const check = `https://build.test/api/products/omp/latest/${host.target}?channel=stable&from_version=${VERSION}`;
 		const file = {
-			name: OMP_BUILD.fileName(host, version),
+			name: CONTINUUM_BUILD.fileName(host, version),
 			size: Buffer.byteLength(next),
 			sha256: Bun.SHA256.hash(next, "hex"),
 		};
@@ -120,24 +120,32 @@ describe("runUpdateCommand version source", () => {
 			product: "omp",
 			version,
 			channel: "stable",
-			source: `can1357/oh-my-pi@${"b".repeat(40)}`,
+			source: `swcstudiospace/continuum@${"b".repeat(40)}`,
 			files: [{ ...file, target: host.target }],
 		});
 		const logs = quiet();
 		const requests = stubFetch(url => {
-			if (url === check) return Response.json({ build: { version }, file, download: "https://r2.test/omp" });
+			if (url === check) return Response.json({ build: { version }, file, download: "https://r2.test/continuum" });
 			const manifestFile = signed.get(url);
 			if (manifestFile) return new Response(manifestFile);
-			return url === "https://r2.test/omp" ? new Response(next) : NOT_FOUND();
+			return url === "https://r2.test/continuum" ? new Response(next) : NOT_FOUND();
 		});
-		const trustedKeys = OMP_BUILD.trustedKeys;
-		OMP_BUILD.trustedKeys = [TEST_RELEASE_KEY];
+		const trustedKeys = CONTINUUM_BUILD.trustedKeys;
+		CONTINUUM_BUILD.trustedKeys = [TEST_RELEASE_KEY];
 		try {
 			await runUpdateCommand({ force, check: false });
 		} finally {
-			OMP_BUILD.trustedKeys = trustedKeys;
+			CONTINUUM_BUILD.trustedKeys = trustedKeys;
 		}
-		return { urls: urlsOf(requests), check, signed, installed, next, logs, binary: await Bun.file(ompPath).text() };
+		return {
+			urls: urlsOf(requests),
+			check,
+			signed,
+			installed,
+			next,
+			logs,
+			binary: await Bun.file(continuumPath).text(),
+		};
 	}
 
 	it.skipIf(process.platform === "win32")(
@@ -145,7 +153,7 @@ describe("runUpdateCommand version source", () => {
 		async () => {
 			const run = await updateStandalone("999.0.0", false);
 
-			expect(run.urls).toEqual([run.check, ...run.signed.keys(), "https://r2.test/omp"]);
+			expect(run.urls).toEqual([run.check, ...run.signed.keys(), "https://r2.test/continuum"]);
 			expect(run.binary).toBe(run.next);
 			expect(run.logs.some(line => line.includes("Updated to 999.0.0"))).toBe(true);
 		},
@@ -156,43 +164,43 @@ describe("runUpdateCommand version source", () => {
 		async () => {
 			const run = await updateStandalone("0.0.1", true);
 
-			expect(run.urls).not.toContain("https://r2.test/omp");
+			expect(run.urls).not.toContain("https://r2.test/continuum");
 			expect(run.binary).toBe(run.installed);
 			expect(run.logs.some(line => line.includes("Not downgrading to 0.0.1"))).toBe(true);
 		},
 	);
 
-	// `active` is the tool `mise which omp --plugin` reports. A direct install on PATH
+	// `active` is the tool `mise which continuum --plugin` reports. A direct install on PATH
 	// can belong to another tool than the active one; a shim always runs the active one.
 	it.skipIf(process.platform === "win32").each([
-		["installs/oh-my-pi/latest", "oh-my-pi", "github:can1357/oh-my-pi"],
-		["installs/github-can1357-oh-my-pi/latest", "github:can1357/oh-my-pi", "oh-my-pi"],
+		["installs/continuum/latest", "continuum", "github:swcstudiospace/continuum"],
+		["installs/github-swcstudiospace-continuum/latest", "github:swcstudiospace/continuum", "continuum"],
 		[
-			"installs/npm-oh-my-pi-pi-coding-agent/latest",
-			"npm:@oh-my-pi/pi-coding-agent",
-			"npm:@oh-my-pi/pi-coding-agent",
+			"installs/npm-swcstudio-continuum-coding-agent/latest",
+			"npm:@swcstudio/continuum-coding-agent",
+			"npm:@swcstudio/continuum-coding-agent",
 		],
-		["shims", "oh-my-pi", "oh-my-pi"],
-		["shims", "github:can1357/oh-my-pi", "github:can1357/oh-my-pi"],
-		["shims", "npm:@oh-my-pi/pi-coding-agent", "npm:@oh-my-pi/pi-coding-agent"],
-	])("updates %s/omp through mise using %s (active: %s)", async (dir, tool, active) => {
+		["shims", "continuum", "continuum"],
+		["shims", "github:swcstudiospace/continuum", "github:swcstudiospace/continuum"],
+		["shims", "npm:@swcstudio/continuum-coding-agent", "npm:@swcstudio/continuum-coding-agent"],
+	])("updates %s/continuum through mise using %s (active: %s)", async (dir, tool, active) => {
 		const root = await isolatePath();
 		const bin = path.join(root, dir);
-		const omp = path.join(bin, "omp");
+		const continuum = path.join(bin, "continuum");
 		const mise = path.join(root, "mise");
-		await Bun.write(omp, "#!/bin/sh\necho omp/1.0.0\n");
-		await fs.chmod(omp, 0o755);
+		await Bun.write(continuum, "#!/bin/sh\necho continuum/1.0.0\n");
+		await fs.chmod(continuum, 0o755);
 		await Bun.write(
 			mise,
 			`#!/bin/sh
 case "$*" in
-	"bin-paths oh-my-pi") echo "${root}/installs/oh-my-pi/latest" ;;
-	"bin-paths github:can1357/oh-my-pi") echo "${root}/installs/github-can1357-oh-my-pi/latest" ;;
-	"bin-paths npm:@oh-my-pi/pi-coding-agent") echo "${root}/installs/npm-oh-my-pi-pi-coding-agent/latest" ;;
-	"which omp --plugin") echo "${active}" ;;
+	"bin-paths continuum") echo "${root}/installs/continuum/latest" ;;
+	"bin-paths github:swcstudiospace/continuum") echo "${root}/installs/github-swcstudiospace-continuum/latest" ;;
+	"bin-paths npm:@swcstudio/continuum-coding-agent") echo "${root}/installs/npm-swcstudio-continuum-coding-agent/latest" ;;
+	"which continuum --plugin") echo "${active}" ;;
 	"upgrade --help") echo --before ;;
 	"upgrade ${tool} --bump --before 0s") ;;
-	"install --force ${tool}@999.0.0") printf '#!/bin/sh\\necho omp/999.0.0\\n' > "${omp}" ;;
+	"install --force ${tool}@999.0.0") printf '#!/bin/sh\\necho continuum/999.0.0\\n' > "${continuum}" ;;
 	*) exit 1 ;;
 esac
 `,
@@ -207,7 +215,7 @@ esac
 		const outcome = await runUpdateCommand({ force: true, check: false });
 
 		expect(outcome).toEqual({ kind: "installed", version: "999.0.0" });
-		expect((await $`${omp} --version`.quiet()).text().trim()).toBe("omp/999.0.0");
+		expect((await $`${continuum} --version`.quiet()).text().trim()).toBe("continuum/999.0.0");
 		expect(requests.some(request => request.url.startsWith("https://build.test/"))).toBe(false);
 	});
 
@@ -217,17 +225,17 @@ esac
 		async dir => {
 			const root = await isolatePath();
 			const prefix = path.join(root, "installs/node/26.15.1");
-			const cli = path.join(prefix, "lib/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js");
+			const cli = path.join(prefix, "lib/node_modules/@swcstudio/continuum-coding-agent/dist/cli.js");
 			const mise = path.join(root, "mise");
 			const npm = path.join(prefix, "bin/npm");
 			const calls = path.join(root, "calls");
-			await Bun.write(cli, "#!/bin/sh\necho omp/1.0.0\n");
+			await Bun.write(cli, "#!/bin/sh\necho continuum/1.0.0\n");
 			await Bun.write(
 				npm,
 				`#!/bin/sh
 case "$1" in
 	prefix) echo "${prefix}" ;;
-	install) echo "npm $*" >> "${calls}"; printf '#!/bin/sh\\necho omp/999.0.0\\n' > "${cli}" ;;
+	install) echo "npm $*" >> "${calls}"; printf '#!/bin/sh\\necho continuum/999.0.0\\n' > "${cli}" ;;
 esac
 `,
 			);
@@ -235,8 +243,8 @@ esac
 				mise,
 				`#!/bin/sh
 case "$*" in
-	"which omp") echo "${root}/installs/node/lts/bin/omp" ;;
-	"which omp --plugin") echo node ;;
+	"which continuum") echo "${root}/installs/node/lts/bin/continuum" ;;
+	"which continuum --plugin") echo node ;;
 	"bin-paths node") echo "${root}/installs/node/lts/bin" ;;
 	upgrade*|install*) echo "mise $*" >> "${calls}" ;;
 	*) exit 1 ;;
@@ -245,15 +253,18 @@ esac
 			);
 			await Promise.all([cli, npm, mise].map(file => fs.chmod(file, 0o755)));
 			await fs.symlink("26.15.1", path.join(root, "installs/node/lts"));
-			await fs.symlink("../lib/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js", path.join(prefix, "bin/omp"));
+			await fs.symlink(
+				"../lib/node_modules/@swcstudio/continuum-coding-agent/dist/cli.js",
+				path.join(prefix, "bin/continuum"),
+			);
 			await fs.mkdir(path.join(root, "shims"));
-			await fs.symlink(mise, path.join(root, "shims/omp"));
+			await fs.symlink(mise, path.join(root, "shims/continuum"));
 			await fs.symlink(npm, path.join(root, "shims/npm"));
 			process.env.MISE_DATA_DIR = root;
 			delete process.env.MISE_INSTALLS_DIR;
 			process.env.PATH = [path.join(root, dir), root].join(path.delimiter);
 			const logs = quiet();
-			stubFetch(() => Response.json({ version: "999.0.0", omp: { dist: "npm" } }));
+			stubFetch(() => Response.json({ version: "999.0.0", continuum: { dist: "npm" } }));
 
 			const outcome = await runUpdateCommand({ force: false, check: false });
 
@@ -261,7 +272,7 @@ esac
 			const ran = (await Bun.file(calls).text()).trim().split("\n");
 			expect(ran).toHaveLength(1);
 			expect(ran[0]).toStartWith("npm install -g");
-			expect(ran[0]).toContain("@oh-my-pi/pi-coding-agent@999.0.0");
+			expect(ran[0]).toContain("@swcstudio/continuum-coding-agent@999.0.0");
 			expect(logs.some(line => line.includes(`Updated to 999.0.0 at ${cli}`))).toBe(true);
 		},
 	);
@@ -277,12 +288,12 @@ describe("getLatestRelease on the public registry", () => {
 		});
 	}
 
-	it("follows omp.rename to the new package and resolves version, dist, and names from its manifest", async () => {
+	it("follows continuum.rename to the new package and resolves version, dist, and names from its manifest", async () => {
 		const requests = stubRegistry({
-			"@new/omp": { version: "999.1.0", omp: { dist: "npm" } },
-			"@oh-my-pi/pi-coding-agent": {
+			"@new/continuum": { version: "999.1.0", continuum: { dist: "npm" } },
+			"@swcstudio/continuum-coding-agent": {
 				version: "999.0.0",
-				omp: { dist: "binary", rename: { package: "@new/omp", natives: "@new/natives" } },
+				continuum: { dist: "binary", rename: { package: "@new/continuum", natives: "@new/natives" } },
 			},
 		});
 
@@ -291,23 +302,26 @@ describe("getLatestRelease on the public registry", () => {
 		expect(release).toMatchObject({
 			version: "999.1.0",
 			dist: "npm",
-			packages: { pkg: "@new/omp", natives: "@new/natives" },
+			packages: { pkg: "@new/continuum", natives: "@new/natives" },
 		});
 		expect(urlsOf(requests)).toEqual([
-			"https://registry.npmjs.org/@oh-my-pi%2fpi-coding-agent/latest",
-			"https://registry.npmjs.org/@new%2fomp/latest",
+			"https://registry.npmjs.org/@swcstudio%2fcontinuum-coding-agent/latest",
+			"https://registry.npmjs.org/@new%2fcontinuum/latest",
 		]);
 	});
 
 	it("fetches the canary dist-tag when checking the canary channel", async () => {
-		const requests = stubRegistry({ "@oh-my-pi/pi-coding-agent": { version: "999.0.0-canary.1" } });
+		const requests = stubRegistry({ "@swcstudio/continuum-coding-agent": { version: "999.0.0-canary.1" } });
 		await getLatestRelease({ channel: "canary", registries: npmjs });
-		expect(urlsOf(requests)).toEqual(["https://registry.npmjs.org/@oh-my-pi%2fpi-coding-agent/canary"]);
+		expect(urlsOf(requests)).toEqual(["https://registry.npmjs.org/@swcstudio%2fcontinuum-coding-agent/canary"]);
 	});
 
 	it("ignores a rename pointer that cycles back to an already-visited package", async () => {
 		const requests = stubRegistry({
-			"@oh-my-pi/pi-coding-agent": { version: "999.0.0", omp: { rename: { package: "@oh-my-pi/pi-coding-agent" } } },
+			"@swcstudio/continuum-coding-agent": {
+				version: "999.0.0",
+				continuum: { rename: { package: "@swcstudio/continuum-coding-agent" } },
+			},
 		});
 
 		const release = await getLatestRelease({ registries: npmjs });
@@ -315,14 +329,14 @@ describe("getLatestRelease on the public registry", () => {
 		expect(requests).toHaveLength(1);
 		expect(release).toMatchObject({
 			version: "999.0.0",
-			packages: { pkg: "@oh-my-pi/pi-coding-agent", natives: "@oh-my-pi/pi-natives" },
+			packages: { pkg: "@swcstudio/continuum-coding-agent", natives: "@swcstudio/continuum-natives" },
 		});
 	});
 
 	it("translates Bun's UnsupportedProxyProtocol fetch failure into an actionable CLI message", async () => {
 		stubFetch(() => {
 			throw new Error(
-				'UnsupportedProxyProtocol fetching "https://registry.npmjs.org/@oh-my-pi/pi-coding-agent/latest". ' +
+				'UnsupportedProxyProtocol fetching "https://registry.npmjs.org/@swcstudio/continuum-coding-agent/latest". ' +
 					"For more information, pass `verbose: true` in the second argument to fetch()",
 			);
 		});
@@ -342,12 +356,12 @@ describe("getLatestRelease on the public registry", () => {
 
 describe("getLatestRelease configured registry", () => {
 	const FEED = "https://npm.corp.example/api/npm/feed/";
-	const SHORTCUT = `${FEED}@oh-my-pi%2fpi-coding-agent/latest`;
-	const PACKUMENT = `${FEED}@oh-my-pi%2fpi-coding-agent`;
+	const SHORTCUT = `${FEED}@swcstudio%2fcontinuum-coding-agent/latest`;
+	const PACKUMENT = `${FEED}@swcstudio%2fcontinuum-coding-agent`;
 	const feed = () => ({ url: FEED, source: "/home/u/.npmrc", authorization: "Bearer s3cret" });
 	const packument = (version: string) => ({
 		"dist-tags": { latest: version },
-		versions: { [version]: { version, omp: { dist: "binary" } } },
+		versions: { [version]: { version, continuum: { dist: "binary" } } },
 	});
 
 	it("queries the configured feed with its credentials and reports it for the install pin", async () => {

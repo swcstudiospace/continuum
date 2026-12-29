@@ -81,9 +81,9 @@ export function SpotlightRoute({ active, range }: SpotlightRouteProps) {
 								{experimentStart === null ? (
 									<>
 										Turn it on with <code>spotlight.experiment.enabled</code> in your settings or{" "}
-										<code>PI_SPOTLIGHT_EXPERIMENT=1</code>. Every session then shapes tool output, a random
-										share of results is held out unshaped as the counterfactual, and this page tracks what the
-										cuts save as you work.
+										<code>CONTINUUM_SPOTLIGHT_EXPERIMENT=1</code>. Every session then shapes tool output, a
+										random share of results is held out unshaped as the counterfactual, and this page tracks
+										what the cuts save as you work.
 									</>
 								) : agent === "all" ? (
 									"Try a longer range, or start a session with the experiment enabled."

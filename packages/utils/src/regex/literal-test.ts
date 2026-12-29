@@ -1,5 +1,5 @@
 /** Factor shared code-point prefixes. For existence, a word ending here subsumes its descendants. */
-import { type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 function literalTrie(words: readonly string[][]): string {
 	const branches = new Map<string, string[][]>();

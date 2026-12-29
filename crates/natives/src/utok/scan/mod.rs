@@ -151,7 +151,7 @@ pub(crate) fn punct_end<U: Unit>(units: &[U], pos: usize, trailing_slash: bool) 
 		i += n;
 	}
 	let start = i;
-	omp_continuum::unfold(|| match decode_at(units, i) {
+	continuum_kernel::unfold(|| match decode_at(units, i) {
 		Some((c, n)) => {
 			if cls::is_ws(c) || cls::is_letter(c) || cls::is_number(c) {
 				return Some(());
@@ -164,7 +164,7 @@ pub(crate) fn punct_end<U: Unit>(units: &[U], pos: usize, trailing_slash: bool) 
 	if i == start {
 		return None;
 	}
-	omp_continuum::unfold(|| match decode_at(units, i) {
+	continuum_kernel::unfold(|| match decode_at(units, i) {
 		Some((c, n)) => {
 			if c == '\r' || c == '\n' || (trailing_slash && c == '/') {
 				i += n;
@@ -190,7 +190,7 @@ pub(crate) fn ws_end<U: Unit>(units: &[U], pos: usize) -> Option<usize> {
 	let mut last_nl_end = None;
 	let mut last_len = 0;
 	let mut cps = 0usize;
-	omp_continuum::unfold(|| match decode_at(units, i) {
+	continuum_kernel::unfold(|| match decode_at(units, i) {
 		Some((c, n)) => {
 			if !cls::is_ws(c) {
 				return Some(());

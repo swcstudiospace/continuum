@@ -25,7 +25,7 @@
  */
 
 /** A complete fence line: ≤3 lead spaces, a run of ≥3 backticks/tildes, then an info string. */
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 /** ≤3 lead spaces then a (possibly partial) backtick run and whatever follows it. */

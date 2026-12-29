@@ -1,11 +1,11 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The error banner over the composer: the headline, `Details`/`Less` (unfold the whole message in place) when it
  * has more to show, `Dismiss` when dismissable, and recovery buttons. The terminal draws a red-ruled block.
  */
-import { type JSXNode, nativeRendering, signal } from "@oh-my-pi/pi-tui";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
+import { type JSXNode, nativeRendering, signal } from "@swcstudio/continuum-tui";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
 import "../../styles/panels/error-banner";
 import { ActionButton } from "./common";
 
@@ -35,7 +35,7 @@ export function ErrorBanner(props: ErrorBannerProps): JSXNode {
 	const expanded = signal(false);
 	const banner = (
 		<row
-			role="omp.errorBanner"
+			role="continuum.errorBanner"
 			tone="error"
 			gap="sm"
 			align={() => (expanded() ? "start" : "center")}

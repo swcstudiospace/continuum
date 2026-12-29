@@ -1,12 +1,12 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /**
  * The host the advisor-config corpus was captured with, rebuilt for the pi-tui
  * overlay, and each case's steps by label.
  */
-import type { UsageReport } from "@oh-my-pi/pi-ai";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { createRoot, type Signal, signal, type UiNode } from "@oh-my-pi/pi-tui";
-import { CORPUS_NOW } from "@oh-my-pi/pi-tui/testing/corpus";
+import type { UsageReport } from "@swcstudio/continuum-ai";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { createRoot, type Signal, signal, type UiNode } from "@swcstudio/continuum-tui";
+import { CORPUS_NOW } from "@swcstudio/continuum-tui/testing/corpus";
 import type { WatchdogConfigDoc } from "../../../src/advisor/advisor-config-types";
 import { resolveModelOverride } from "../../../src/config/model-resolver";
 import {
@@ -83,7 +83,7 @@ const mainDoc = (): WatchdogConfigDoc => ({
 
 const userDoc = (): WatchdogConfigDoc => ({
 	advisors: [{ name: "User advisor", model: "ollama/llama-3.1-70b" }],
-	warnings: ["~/.omp/WATCHDOG.yml: advisor x dropped — no model"],
+	warnings: ["~/.continuum/WATCHDOG.yml: advisor x dropped — no model"],
 });
 
 /** A built overlay plus the fixture knobs steps turn. */

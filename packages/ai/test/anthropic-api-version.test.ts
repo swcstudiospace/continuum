@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { streamAnthropic } from "@oh-my-pi/pi-ai/providers/anthropic";
+import { streamAnthropic } from "@swcstudio/continuum-ai/providers/anthropic";
 import { withEnv, withOfficialAnthropicEndpoint } from "./helpers";
 import { captureFetch, modelFixture, userContext } from "./helpers/uai9";
 
@@ -18,7 +18,7 @@ it.each([
 ] as const)(
 	"selects Anthropic API version and supported sampling fields for %s / %s / %s",
 	async (model, apiKey, override, upgraded) => {
-		await withEnv({ PI_ANTHROPIC_API_VERSION: override }, async () => {
+		await withEnv({ CONTINUUM_ANTHROPIC_API_VERSION: override }, async () => {
 			const { fetch, requests } = captureFetch(() =>
 				Response.json({ error: { type: "invalid_request_error", message: "x" } }, { status: 400 }),
 			);

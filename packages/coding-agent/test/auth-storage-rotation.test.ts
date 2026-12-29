@@ -3,12 +3,12 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { scheduler } from "node:timers/promises";
-import { type OAuthCredential, type UsageProvider, resolvedApiKeyBearer, withAuth } from "@oh-my-pi/pi-ai";
-import * as oauth from "@oh-my-pi/pi-ai/oauth";
-import type { OAuthCredentials } from "@oh-my-pi/pi-ai/oauth/types";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { removeSyncWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
+import { type OAuthCredential, type UsageProvider, resolvedApiKeyBearer, withAuth } from "@swcstudio/continuum-ai";
+import * as oauth from "@swcstudio/continuum-ai/oauth";
+import type { OAuthCredentials } from "@swcstudio/continuum-ai/oauth/types";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { removeSyncWithRetries, Snowflake } from "@swcstudio/continuum-utils";
 import { createApiKeyResolver } from "../src/config/api-key-resolver";
 
 const cred = (access: string): OAuthCredential => ({

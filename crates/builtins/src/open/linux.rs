@@ -308,7 +308,7 @@ mod tests {
 /// Tokio runtime and panics when called from inside Tokio contexts).
 ///
 /// Reuses the caller's Tokio runtime via `block_in_place` when running inside a
-/// `MultiThread` runtime (including `omp-shell`'s `spawn_blocking` utilities),
+/// `MultiThread` runtime (including `continuum-shell`'s `spawn_blocking` utilities),
 /// escapes via a bounded scoped thread only on `CurrentThread` runtimes where
 /// `block_in_place` panics, and uses a local `current_thread` runtime outside
 /// Tokio.
@@ -801,7 +801,7 @@ impl<'a> Desktop<'a> {
 	/// `-W`: blocks until every program started has exited; the shell's
 	/// cancellation ends the wait, not the programs.
 	fn wait(mut self, host: &Host) -> i32 {
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			self
 				.children
 				.retain_mut(|child| matches!(child.try_wait(), Ok(None)));

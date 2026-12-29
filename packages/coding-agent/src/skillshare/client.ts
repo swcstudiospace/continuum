@@ -14,12 +14,12 @@ import {
 	type SkillToken,
 	type SkillTokenCreated,
 	type SkillVersionManifest,
-} from "@oh-my-pi/pi-wire/skillshare";
+} from "@swcstudio/continuum-wire/skillshare";
 import { Settings } from "../config/settings";
 import { StencilCredential } from "../stencil/credential";
 
 import { cfgSkillsRegistryUrl } from "../extensibility/settings";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 /** A registry failure: HTTP status plus the server's `{error}` message (or a local auth failure as 401). */
 export class SkillshareError extends Error {

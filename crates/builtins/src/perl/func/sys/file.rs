@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, io, path::PathBuf, rc::Rc, time::{Duration, UNIX_EPOCH}};
 
-use omp_vfs::{DirOptions, FileTime, Metadata, Permissions};
+use continuum_vfs::{DirOptions, FileTime, Metadata, Permissions};
 
 use crate::perl::{
 	ast::{Builtin, Call, Expr, ExprKind, Sigil}, interp::{Cx, Interp, PResult, Ret},
@@ -155,7 +155,7 @@ fn target(interp: &mut Interp<'_>, operand: Operand, op: u8, label: &str) -> PRe
 pub(in crate::perl) fn file_test(interp: &mut Interp<'_>, op: u8, operand: Option<&Expr>) -> PResult<Value> {
 	let mut tests = vec![op];
 	let mut operand = operand;
-	omp_continuum::unfold(|| match operand {
+	continuum_kernel::unfold(|| match operand {
 		Some(Expr { kind: ExprKind::FileTest(op, inner), .. }) => {
 		tests.push(*op);
 		operand = inner.as_deref();
@@ -246,7 +246,7 @@ pub(in crate::perl) fn file_test(interp: &mut Interp<'_>, op: u8, operand: Optio
 
 fn overloaded_file_tests(interp: &mut Interp<'_>, handler: Value, value: Value, tests: Vec<u8>) -> PResult<Value> {
 	let mut result = Value::Undef;
-	let _ = omp_continuum::try_each(tests.into_iter().rev(), |op| -> PResult<std::ops::ControlFlow<_>> {
+	let _ = continuum_kernel::try_each(tests.into_iter().rev(), |op| -> PResult<std::ops::ControlFlow<_>> {
 		let op = Value::bytes(&[op]);
 		result = if let Value::Ref(Ref::Code(cv)) = &handler {
 			interp.call_sub(cv, vec![new_sv(value.clone()), new_sv(op), new_sv(bool_value(false))], Cx::Scalar)?
@@ -446,7 +446,7 @@ fn directory(interp: &mut Interp<'_>, b: Builtin, es: &[Expr], cx: Cx) -> PResul
 			let mut d = dir.borrow_mut();
 			if cx == Cx::List {
 				let mut out = Vec::new();
-				omp_continuum::unfold(|| {
+				continuum_kernel::unfold(|| {
 					match d.read() {
 						Ok(Some(s)) => out.push(Value::Str(s)),
 						Ok(None) => return Some(()),

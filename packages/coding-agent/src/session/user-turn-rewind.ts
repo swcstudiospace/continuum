@@ -1,8 +1,8 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
-import { isFsError, isRecord, logger } from "@oh-my-pi/pi-utils";
-import type { RichText } from "@oh-my-pi/pi-wire";
+import type { ImageContent } from "@swcstudio/continuum-ai";
+import { isFsError, isRecord, logger } from "@swcstudio/continuum-utils";
+import type { RichText } from "@swcstudio/continuum-wire";
 import { type LocalProtocolOptions, resolveLocalUrlToPath } from "../internal-urls/local-protocol";
 import { imageAttachmentSource, tagImageAttachmentSource } from "../utils/image-source";
 import {
@@ -19,7 +19,7 @@ import {
 	transcriptEntryMessage,
 	userTurnDraft,
 } from "./transcript/transcript-entry";
-import { type Break, BREAK, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, eachAsync, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface RewoundUserTurn {
 	parentId: string | null;

@@ -13,11 +13,11 @@ import {
 	sanitizeSkillName,
 	toSkillFrontmatter,
 	writeManagedSkill,
-} from "@oh-my-pi/pi-coding-agent/autolearn/managed-skills";
-import { BUILTIN_SKILLS_SLASH_COMMANDS } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-skills";
-import type { TuiSlashCommandRuntime } from "@oh-my-pi/pi-coding-agent/slash-commands/types";
-import { parseFrontmatter, removeWithRetries } from "@oh-my-pi/pi-utils";
-import { getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils/dirs";
+} from "@swcstudio/continuum-coding-agent/autolearn/managed-skills";
+import { BUILTIN_SKILLS_SLASH_COMMANDS } from "@swcstudio/continuum-coding-agent/slash-commands/builtin-skills";
+import type { TuiSlashCommandRuntime } from "@swcstudio/continuum-coding-agent/slash-commands/types";
+import { parseFrontmatter, removeWithRetries } from "@swcstudio/continuum-utils";
+import { getAgentDir, setAgentDir } from "@swcstudio/continuum-utils/dirs";
 
 describe("managed-skills primitives", () => {
 	let tempHome: string;
@@ -25,9 +25,9 @@ describe("managed-skills primitives", () => {
 
 	beforeEach(async () => {
 		originalAgentDir = getAgentDir();
-		tempHome = await fs.mkdtemp(path.join(os.tmpdir(), "omp-managed-skills-"));
+		tempHome = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-managed-skills-"));
 		spyOn(os, "homedir").mockReturnValue(tempHome);
-		setAgentDir(path.join(tempHome, ".omp", "agent"));
+		setAgentDir(path.join(tempHome, ".continuum", "agent"));
 	});
 
 	afterEach(async () => {

@@ -153,7 +153,7 @@ fn reject_trimmed_component(dir: &OsStr, resolved: &Path) -> io::Result<()> {
 	if operand.starts_with(br"\\?\") || operand.starts_with(br"\??\") {
 		return Ok(());
 	}
-	if omp_vfs::is_virtual_path(resolved) {
+	if continuum_vfs::is_virtual_path(resolved) {
 		return Ok(());
 	}
 	let joined = resolved.as_os_str().as_encoded_bytes();
@@ -161,7 +161,7 @@ fn reject_trimmed_component(dir: &OsStr, resolved: &Path) -> io::Result<()> {
 	if !trimmable(operand) && (verbatim || !trimmable(joined)) {
 		return Ok(());
 	}
-	Err(omp_vfs::invalid_argument())
+	Err(continuum_vfs::invalid_argument())
 }
 
 /// Whether a component of `path` would lose a trailing dot or space to Win32
@@ -183,7 +183,7 @@ fn reject_dot_component(host: &Host, dir: &OsStr) -> io::Result<()> {
 	let trimmed = &bytes[..end];
 	let start = trimmed.iter().rposition(is_separator).map_or(0, |i| i + 1);
 	let refusal = match &trimmed[start..] {
-		b"." => omp_vfs::invalid_argument(),
+		b"." => continuum_vfs::invalid_argument(),
 		b".." => io::Error::new(io::ErrorKind::DirectoryNotEmpty, "Directory not empty"),
 		_ => return Ok(()),
 	};
@@ -195,7 +195,7 @@ fn reject_dot_component(host: &Host, dir: &OsStr) -> io::Result<()> {
 		unsafe { OsStr::from_encoded_bytes_unchecked(&trimmed[..start]) }
 	};
 	if !host.fs().metadata(host.resolve(parent))?.is_dir() {
-		return Err(omp_vfs::not_a_directory());
+		return Err(continuum_vfs::not_a_directory());
 	}
 	Err(refusal)
 }
@@ -245,7 +245,7 @@ fn symlink_with_trailing_slash(host: &Host, dir: &OsStr) -> bool {
 /// GNU `strip_trailing_slashes`: drops trailing `/`s but keeps a lone root.
 fn strip_trailing_slashes(bytes: &[u8]) -> &[u8] {
 	let mut end = bytes.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(end > 1 && bytes[end - 1] == b'/') {
 			return Some(());
 		}
@@ -259,14 +259,14 @@ fn strip_trailing_slashes(bytes: &[u8]) -> &[u8] {
 /// first failure.
 fn remove_parents(host: &mut Host, dir: &OsStr, opts: &Opts) {
 	let mut current = strip_trailing_slashes(dir.as_encoded_bytes());
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		if host.is_cancelled() {
 			return Some(());
 		}
 		let Some(mut slash) = current.iter().rposition(|&b| b == b'/') else {
 			return Some(());
 		};
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(slash > 0 && current[slash] == b'/') {
 				return Some(());
 			}

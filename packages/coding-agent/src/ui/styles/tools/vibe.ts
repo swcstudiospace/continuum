@@ -12,22 +12,22 @@
  *   stage, recent trace (two collapsed, six expanded), current tool, output
  *   tail (one/three), last activity, and the settled outcome in the bottom rail.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { elapsedAt } from "@oh-my-pi/pi-tui/term/painters/elapsed";
-import { spinnerIndex } from "@oh-my-pi/pi-tui/term/painters/spinner";
-import { shimmerTiers } from "@oh-my-pi/pi-tui/term/painters/shimmer";
-import { shimmerText } from "@oh-my-pi/pi-tui/text/shimmer";
-import { truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { formatDuration, isRecord } from "@oh-my-pi/pi-utils";
-import type { TspElapsedProps, TspSpan } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { styledText } from "@swcstudio/continuum-tui/term/painters/layout";
+import { elapsedAt } from "@swcstudio/continuum-tui/term/painters/elapsed";
+import { spinnerIndex } from "@swcstudio/continuum-tui/term/painters/spinner";
+import { shimmerTiers } from "@swcstudio/continuum-tui/term/painters/shimmer";
+import { shimmerText } from "@swcstudio/continuum-tui/text/shimmer";
+import { truncate, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { formatDuration, isRecord } from "@swcstudio/continuum-utils";
+import type { TspElapsedProps, TspSpan } from "@swcstudio/continuum-wire";
 import { oneLine } from "../../tools/agent-common";
 import { nodePlain, nodeStyle, plainText, spansOf } from "./agent-common";
 import { bracketed, isActive, spinnerGlyph } from "./frame";
 import { defineToolLook, isExpanded, type ToolProps, toolProps } from "./look";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /** Longest composer line. */
 const COMPOSER_LINE_MAX = 96;
@@ -99,7 +99,7 @@ function paintLine(node: UiNode, props: ToolProps, term: VibeTerm, cx: PaintCont
 function paintComposer(node: UiNode, props: ToolProps, term: VibeTerm, cx: PaintContext): string[] {
 	const theme = cx.theme;
 	const children = node.children();
-	const composer = children.find(child => (child.props() as { role?: string }).role === "omp.vibe.composer");
+	const composer = children.find(child => (child.props() as { role?: string }).role === "continuum.vibe.composer");
 	const spinner = children.find(child => child.kind === "spinner");
 	const outcome = children.find(child => child !== composer && child.kind === "text");
 	let head: string;

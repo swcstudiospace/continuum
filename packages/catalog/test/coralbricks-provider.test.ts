@@ -1,18 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { fixtureModel, withTempDir } from "./helpers/ucatalog1";
 import * as path from "node:path";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { authPolicyFor } from "@oh-my-pi/pi-catalog/compat/auth";
-import { providerEntry } from "@oh-my-pi/pi-catalog/compat/providers";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
-import { getBundledModels } from "@oh-my-pi/pi-catalog/models";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { authPolicyFor } from "@swcstudio/continuum-catalog/compat/auth";
+import { providerEntry } from "@swcstudio/continuum-catalog/compat/providers";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
+import { resolveProviderModels } from "@swcstudio/continuum-catalog/model-manager";
+import { getBundledModels } from "@swcstudio/continuum-catalog/models";
 import {
 	CORALBRICKS_BASE_URL,
 	coralbricksModelManagerOptions,
-} from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
-import { toModelSpec } from "@oh-my-pi/pi-catalog/provider-models/bundled-references";
-import type { FetchImpl } from "@oh-my-pi/pi-catalog/types";
+} from "@swcstudio/continuum-catalog/provider-models/openai-compat";
+import { toModelSpec } from "@swcstudio/continuum-catalog/provider-models/bundled-references";
+import type { FetchImpl } from "@swcstudio/continuum-catalog/types";
 import { applyGeneratedModelPolicies } from "../scripts/generated-policies";
 
 const DISCOVERY_URL = `${CORALBRICKS_BASE_URL}/models`;

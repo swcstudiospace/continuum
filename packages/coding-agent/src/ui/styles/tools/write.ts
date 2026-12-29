@@ -11,19 +11,19 @@
  * path ⟦persist⟧`), the message quoted behind a rail, receipts on branches,
  * a setting's `previous → value`.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { highlightCode } from "@oh-my-pi/pi-tui/text/highlight";
-import { languageFromPath } from "@oh-my-pi/pi-tui/text/lang";
-import { replaceTabs, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
-import { formatDuration } from "@oh-my-pi/pi-utils";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import { type Block, EMPTY_BLOCK, type PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { highlightCode } from "@swcstudio/continuum-tui/text/highlight";
+import { languageFromPath } from "@swcstudio/continuum-tui/text/lang";
+import { replaceTabs, truncate, visibleWidth, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import type { TspSpan } from "@swcstudio/continuum-wire";
+import { formatDuration } from "@swcstudio/continuum-utils";
 import { nodePlain, nodeStyle } from "./agent-common";
 import { diagnosticsRows, fileLink, sectionDiagnostics, wrapGutterRow } from "./file-common";
 import { bracketed, expandHint, frameInner, frameRows, isActive, spinnerGlyph, statusIcon } from "./frame";
 import { defineToolLook, type ToolProps, toolProps } from "./look";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Lines a collapsed result shows. */
 const PREVIEW_ROWS = 6;
@@ -129,7 +129,7 @@ function paintWrite(node: UiNode, cx: PaintContext): Block {
 	const children = node.children();
 	const lines: string[] = [];
 	if (failed) {
-		const error = children.find(child => (child.props() as { role?: string }).role === "omp.tool.error");
+		const error = children.find(child => (child.props() as { role?: string }).role === "continuum.tool.error");
 		lines.push(errorDetail(theme, error ? nodePlain(error) : ""));
 	} else {
 		const source = children.find(child => child.kind === "code");
@@ -337,12 +337,12 @@ function paintCard(node: UiNode, cx: PaintContext): Block {
 			role?: string;
 			spans?: readonly TspSpan[];
 		};
-		if (child.kind === "list" && childProps.role === "omp.tool.proc.cancelled")
+		if (child.kind === "list" && childProps.role === "continuum.tool.proc.cancelled")
 			rows.push(...cancelledRows(cx, child));
 		else if (child.kind === "list") rows.push(...receiptRows(theme, child, expanded));
-		else if (childProps.role === "omp.tool.proc.preview")
+		else if (childProps.role === "continuum.tool.proc.preview")
 			rows.push(...quoteRows(theme, nodePlain(child), spine, expanded, message ? cx.width : undefined));
-		else if (childProps.role === "omp.tool.error") rows.push(errorDetail(theme, nodePlain(child)));
+		else if (childProps.role === "continuum.tool.error") rows.push(errorDetail(theme, nodePlain(child)));
 		else if (nodeStyle(child) === "muted" && childProps.spans?.length === 1)
 			rows.push(`  ${theme.fg("muted", nodePlain(child))}`);
 		else rows.push(`  ${looseSpans(theme, childProps.spans ?? [])}`);

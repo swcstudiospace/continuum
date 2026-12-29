@@ -9,7 +9,7 @@
  * editor idle window.
  */
 import type { Goal } from "../../tools/details/goal";
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import { renderGuidedGoalInterview } from "../../goals/guided-interview";
 import { cfgGoalContinuationModes, cfgGoalEnabled } from "../../goals/settings";
 import { type GoalModeState, goalContinuationActivity, goalFromModeData } from "../../goals/state";
@@ -22,7 +22,7 @@ import {
 } from "../../slash-commands/helpers/goal";
 import type { AgentSession, AgentSessionEvent } from "../../session/agent-session";
 import type { GoalCommandResult } from "../../slash-commands/types";
-import { returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** `goal.continuationModes` value that enables automatic continuation for RPC hosts. */
 export const RPC_GOAL_CONTINUATION_MODE = "rpc";

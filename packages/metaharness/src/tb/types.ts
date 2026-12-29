@@ -2,7 +2,7 @@
  * Shared contracts for the Harbor-free Terminal-Bench 2.x runner.
  *
  * Each task's published OCI image runs as a hardware-isolated Vibemon microVM
- * (an E2B-compatible sandbox on the vmon cluster driver); omp runs inside that
+ * (an E2B-compatible sandbox on the vmon cluster driver); continuum runs inside that
  * guest over raw RPC stdio carried by a streaming envd process.
  *
  * Module map:
@@ -10,7 +10,7 @@
  * - `vmon.ts` — template/sandbox lifecycle, exec, files, gateway tunnel (E2B SDK)
  * - `oci.ts` — image config (env, workdir) from the registry
  * - `guest-relay.ts` — guest half of the gateway tunnel
- * - `agent.ts` — omp Linux binary build + guest install
+ * - `agent.ts` — continuum Linux binary build + guest install
  * - `trial.ts` — one trial: agent run → verifier → {@link TrialResult}
  * - `store.ts` — SQLite trial/epoch persistence
  * - `cli.ts` — scheduler, continuous epochs, report
@@ -44,7 +44,7 @@ export interface TbTask {
 	category: string;
 }
 
-/** Guest CPU architecture, normalized to omp binary naming. */
+/** Guest CPU architecture, normalized to continuum binary naming. */
 export type GuestArch = "x64" | "arm64";
 
 /** Vibemon cluster driver connection and guest architecture configuration. */
@@ -57,11 +57,11 @@ export interface VmonConfig {
 	arch: GuestArch;
 }
 
-/** Per-run omp configuration installed into every guest. */
+/** Per-run continuum configuration installed into every guest. */
 export interface AgentConfig {
-	/** Tool allowlist passed to omp as `--tools`. */
+	/** Tool allowlist passed to continuum as `--tools`. */
 	tools: string[];
-	/** Extra environment for the omp process only; never reaches the verifier. */
+	/** Extra environment for the continuum process only; never reaches the verifier. */
 	env: Record<string, string>;
 }
 
@@ -96,7 +96,7 @@ export interface TrialResult {
 	error?: string;
 }
 
-/** OpenRouter request-routing suffix applied by omp. */
+/** OpenRouter request-routing suffix applied by continuum. */
 export type OpenRouterVariant = "default" | "nitro" | "floor" | "online" | "exacto";
 
 /**
@@ -106,7 +106,7 @@ export type OpenRouterVariant = "default" | "nitro" | "floor" | "online" | "exac
 export interface ProviderRoutes {
 	/** Auth gateway URL; bench:tb rewrites it per trial to the guest's tunnel endpoint. */
 	url: string;
-	/** Gateway bearer (`omp auth-gateway token`); `"no-auth"` when the gateway runs open. */
+	/** Gateway bearer (`continuum auth-gateway token`); `"no-auth"` when the gateway runs open. */
 	token: string;
 	/** Provider ids routed through the gateway (derived from the model pool). */
 	providers: string[];
@@ -114,7 +114,7 @@ export interface ProviderRoutes {
 	forwarder: ForwarderConfig | null;
 }
 
-/** Host auth-gateway routing written into each bench:tb guest's omp configuration. */
+/** Host auth-gateway routing written into each bench:tb guest's continuum configuration. */
 export interface GatewayConfig extends ProviderRoutes {
 	/** OpenRouter vendor-routing policy; benchmarks default to cheapest-provider `floor`. */
 	openrouterVariant: OpenRouterVariant;
@@ -131,11 +131,11 @@ export interface ForwarderConfig {
 	providers: Record<string, Record<string, unknown>>;
 }
 
-/** Host paths of self-contained omp Linux binaries, keyed by guest architecture. */
+/** Host paths of self-contained continuum Linux binaries, keyed by guest architecture. */
 export interface AgentBinaries {
 	x64?: string;
 	arm64?: string;
-	/** omp package version the binaries were built from (for run provenance). */
+	/** continuum package version the binaries were built from (for run provenance). */
 	version: string;
 }
 

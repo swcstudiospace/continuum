@@ -31,7 +31,7 @@ use crate::desktop::{
 };
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
-const HELPER: &[u8] = include_bytes!(env!("OMP_CAPTURE_DARWIN_HELPER"));
+const HELPER: &[u8] = include_bytes!(env!("CONTINUUM_CAPTURE_DARWIN_HELPER"));
 static MODERN_CAPTURE: LazyLock<bool> = LazyLock::new(|| {
 	NSProcessInfo::processInfo()
 		.operatingSystemVersion()
@@ -186,8 +186,8 @@ struct CaptureClient {
 impl CaptureClient {
 	fn start() -> CoreResult<Self> {
 		control::check()?;
-		let directory = HelperDirectory::create("omp-capture")?;
-		let executable = directory.write("omp-capture-helper", HELPER, 0o700)?;
+		let directory = HelperDirectory::create("continuum-capture")?;
+		let executable = directory.write("continuum-capture-helper", HELPER, 0o700)?;
 		let mut child = Command::new(executable)
 			.stdin(Stdio::piped())
 			.stdout(Stdio::piped())
@@ -253,7 +253,7 @@ impl CaptureClient {
 		self.input.write_all(b"\n").map_err(io_error)?;
 		self.input.flush().map_err(io_error)?;
 		let mut captures = Vec::with_capacity(requests.len());
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			0..requests.len(),
 			|expected_index| -> CoreResult<std::ops::ControlFlow<_>> {
 				let reply = read_header(&mut self.output, &mut self.header, deadline, check)?;
@@ -368,7 +368,7 @@ fn read_header(
 	check: &dyn Fn() -> CoreResult<()>,
 ) -> CoreResult<Reply> {
 	header.clear();
-	match omp_continuum::try_unfold(
+	match continuum_kernel::try_unfold(
 		|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			check_capture_deadline(deadline, check)?;
 			let remaining = 65_537usize.saturating_sub(header.len());
@@ -421,7 +421,7 @@ fn read_pixels(
 	check: &dyn Fn() -> CoreResult<()>,
 ) -> CoreResult<Vec<u8>> {
 	let mut pixels = Vec::with_capacity(length);
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> CoreResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if !(pixels.len() < length) {
 				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));

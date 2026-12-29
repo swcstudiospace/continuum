@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { paintNode } from "@oh-my-pi/pi-tui/term/paint";
-import { corpusEnvironment } from "@oh-my-pi/pi-tui/testing/corpus";
-import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { ThemeSymbols } from "@oh-my-pi/pi-tui/theme/symbols";
+import { paintNode } from "@swcstudio/continuum-tui/term/paint";
+import { corpusEnvironment } from "@swcstudio/continuum-tui/testing/corpus";
+import { stripEscapes } from "@swcstudio/continuum-tui/text/ansi";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import { ThemeSymbols } from "@swcstudio/continuum-tui/theme/symbols";
 import {
 	formatIdleCompactionLabel,
 	isIdleCompactionMarkerInfo,
@@ -90,7 +90,7 @@ describe("idle compaction marker", () => {
 		}
 		await using ui = await nativeShell(ctx.shell);
 		const symbols = currentTheme().symbols;
-		const dividers = ui.surface().main.filter(node => node.p.role === "omp.compaction");
+		const dividers = ui.surface().main.filter(node => node.p.role === "continuum.compaction");
 		expect(dividers).toMatchObject([
 			{
 				p: {
@@ -129,14 +129,14 @@ describe("idle compaction marker", () => {
 			{
 				k: "section",
 				p: {
-					role: "omp.compaction",
+					role: "continuum.compaction",
 					head: [{ t: `${symbols.symbol("icon.compact.shake")} Shaken · 280K → 210K tokens`.trimStart() }],
 				},
 			},
 			{
 				k: "section",
 				p: {
-					role: "omp.compaction",
+					role: "continuum.compaction",
 					head: [
 						{
 							t: `${symbols.symbol("icon.compact.spotlight")} Spotlit · on model switch · 626K → 57K tokens`.trimStart(),

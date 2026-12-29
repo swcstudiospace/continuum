@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
-import { loadExtensions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { loadExtensions } from "@swcstudio/continuum-coding-agent/extensibility/extensions/loader";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 it("remaps plugin imports to the same bundled module instance (#973)", async () => {
 	await using dir = await TempDir.create("pi-scope-aliases-");
@@ -13,14 +13,14 @@ it("remaps plugin imports to the same bundled module instance (#973)", async () 
 	const imports: string[] = [];
 	const checks: string[] = [];
 	const cases = [
-		["@oh-my-pi", "pi-utils", "logger"],
-		["@oh-my-pi", "pi-coding-agent", "isToolCallEventType"],
+		["@oh-my-pi", "pi-utils", "logger"], // rename:keep
+		["@oh-my-pi", "pi-coding-agent", "isToolCallEventType"], // rename:keep
 		["@mariozechner", "pi-coding-agent/extensibility/extensions", "isToolCallEventType"],
 		["@mariozechner", "pi-ai/oauth", "refreshOAuthToken"],
 	] as const;
 	for (const [index, [scope, module, symbol]] of cases.entries()) {
 		const alias = `${scope}/${module}`;
-		const canonical = Bun.resolveSync(`@oh-my-pi/${module}`, import.meta.dir);
+		const canonical = Bun.resolveSync(`@swcstudio/${module.replace(/^pi-/, "continuum-")}`, import.meta.dir);
 		imports.push(`import { ${symbol} as alias${index} } from ${JSON.stringify(alias)};`);
 		imports.push(`import { ${symbol} as bundled${index} } from ${JSON.stringify(canonical)};`);
 		checks.push(

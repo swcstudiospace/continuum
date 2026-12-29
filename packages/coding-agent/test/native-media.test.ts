@@ -3,7 +3,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import * as path from "node:path";
-import { type AgentMessage, Tokenizer } from "@oh-my-pi/pi-agent-core";
+import { type AgentMessage, Tokenizer } from "@swcstudio/continuum-agent-core";
 import type {
 	AudioContent,
 	Context,
@@ -11,21 +11,21 @@ import type {
 	Model,
 	UserContentBlock,
 	VideoReferenceContent,
-} from "@oh-my-pi/pi-ai";
-import { inlineMediaBudget } from "@oh-my-pi/pi-ai/providers/vision-guard";
-import { convertMessages as convertGoogleMessages } from "@oh-my-pi/pi-ai/providers/google-shared";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { convertToLlm, replaceLlmImagesWithText } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { loadProviderMedia } from "@oh-my-pi/pi-coding-agent/session/provider-media";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
-import { generateFileMentionMessages } from "@oh-my-pi/pi-coding-agent/utils/file-mentions";
-import { persistSessionMediaFile, resolveSessionMediaPath } from "@oh-my-pi/pi-coding-agent/utils/media-file";
-import { findMediaBinary, probeVideo, runFfmpeg } from "@oh-my-pi/pi-coding-agent/utils/video";
-import * as audioModule from "@oh-my-pi/pi-coding-agent/utils/audio";
-import * as videoModule from "@oh-my-pi/pi-coding-agent/utils/video";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-ai";
+import { inlineMediaBudget } from "@swcstudio/continuum-ai/providers/vision-guard";
+import { convertMessages as convertGoogleMessages } from "@swcstudio/continuum-ai/providers/google-shared";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { convertToLlm, replaceLlmImagesWithText } from "@swcstudio/continuum-coding-agent/session/messages";
+import { loadProviderMedia } from "@swcstudio/continuum-coding-agent/session/provider-media";
+import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ReadTool } from "@swcstudio/continuum-coding-agent/tools/read";
+import { generateFileMentionMessages } from "@swcstudio/continuum-coding-agent/utils/file-mentions";
+import { persistSessionMediaFile, resolveSessionMediaPath } from "@swcstudio/continuum-coding-agent/utils/media-file";
+import { findMediaBinary, probeVideo, runFfmpeg } from "@swcstudio/continuum-coding-agent/utils/video";
+import * as audioModule from "@swcstudio/continuum-coding-agent/utils/audio";
+import * as videoModule from "@swcstudio/continuum-coding-agent/utils/video";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const gemini: Model = getBundledModel("google", "gemini-3-flash-preview");
 const textModel: Model = { ...gemini, input: ["text", "image"] };

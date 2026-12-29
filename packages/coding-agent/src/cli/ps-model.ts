@@ -1,8 +1,8 @@
-import { formatDuration, SHELL_PROCESS_SELECTOR } from "@oh-my-pi/pi-utils";
-import chalk from "@oh-my-pi/pi-utils/chalk";
+import { formatDuration, SHELL_PROCESS_SELECTOR } from "@swcstudio/continuum-utils";
+import chalk from "@swcstudio/continuum-utils/chalk";
 import { collapseCommand } from "../async/job-manager";
 import type { DaemonState, ProcSpec, UnitScope, UnitSnapshot } from "../daemon/daemon-types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export { collapseCommand };
 

@@ -1,5 +1,5 @@
-import { logger } from "@oh-my-pi/pi-utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { logger } from "@swcstudio/continuum-utils";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Methods are bound arrow fields: upstream Pi's `createEventBus()` returns

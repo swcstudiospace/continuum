@@ -1,10 +1,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { SessionStatusLine } from "@oh-my-pi/pi-coding-agent/modes/interactive/status-line";
-import { quotaFromReports } from "@oh-my-pi/pi-coding-agent/modes/interactive/status-quota";
-import { statusLineHost } from "@oh-my-pi/pi-coding-agent/modes/status-line-host";
-import type { StatusQuota } from "@oh-my-pi/pi-coding-agent/ui/status/facts";
-import { effectiveStatusSettings, segmentView } from "@oh-my-pi/pi-coding-agent/ui/status/segments";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { SessionStatusLine } from "@swcstudio/continuum-coding-agent/modes/interactive/status-line";
+import { quotaFromReports } from "@swcstudio/continuum-coding-agent/modes/interactive/status-quota";
+import { statusLineHost } from "@swcstudio/continuum-coding-agent/modes/status-line-host";
+import type { StatusQuota } from "@swcstudio/continuum-coding-agent/ui/status/facts";
+import { effectiveStatusSettings, segmentView } from "@swcstudio/continuum-coding-agent/ui/status/segments";
 import {
 	disposeStatusLines,
 	flushStatus,

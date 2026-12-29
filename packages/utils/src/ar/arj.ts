@@ -6,7 +6,7 @@ import { decompressLhStatic, dosTimeToMs, MsbBitReader } from "./lzh";
 import { assertArchivePathBytes, assertArchivePathString, normalizeArchiveEntryPath } from "./paths";
 import { type ByteSource, readWholeArchive } from "./source";
 import type { ArchiveIndexEntry, FormatReader, FormatReadOptions, MemberSource } from "./types";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const ARJ_SIGNATURE_0 = 0x60;
 const ARJ_SIGNATURE_1 = 0xea;

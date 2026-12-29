@@ -1,15 +1,15 @@
 /**
  * Tool card chrome + per-tool dispatch. Works in the collab-web app and inside
- * the `<omp-tool-view>` web component embedded in HTML session exports.
+ * the `<continuum-tool-view>` web component embedded in HTML session exports.
  */
-import { INTENT_FIELD, toolIntentLabel } from "@oh-my-pi/pi-wire";
+import { INTENT_FIELD, toolIntentLabel } from "@swcstudio/continuum-wire";
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { resolveToolRenderer } from "./registry";
 import type { ToolRenderHost, ToolRenderProps, ToolResultLike } from "./types";
 import { isRecord, replaceTabs, stripAnsi } from "./util";
 import "./tool-render.css";
-import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forInKeys } from "@swcstudio/continuum-kernel/unfold";
 
 export interface ToolViewProps {
 	name: string;

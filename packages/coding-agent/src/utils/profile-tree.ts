@@ -7,7 +7,7 @@
  */
 
 /** Display node: merged, recursion-flattened mirror of a profile subtree. */
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export interface ProfileNode {
 	/** Merge/recursion identity (demangled symbol, function@call-site, …). */

@@ -4,11 +4,12 @@ import { fetchOpenAICompatibleModels, type OpenAICompatibleModelRecord } from ".
 import type { ModelManagerOptions } from "../model-manager";
 import { getBundledModels } from "../models";
 import type { Api, Model, ModelSpec, RemoteCompactionConfig } from "../types";
+import { PARTNER_USER_AGENT } from "@swcstudio/continuum-utils";
 import { normalizeStencilCloudOrigin, STENCIL_PROVIDER, stencilModelBaseUrl } from "../wire/stencil-cloud";
 import { createReferenceResolver, toModelSpec } from "./bundled-references";
 import { resolveModelCacheProviderId } from "./cache-provider-id";
 import type { ModelManagerConfig } from "./descriptor-types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 const bundledReferences = createReferenceResolver<Api>(new Map());
 
@@ -120,6 +121,7 @@ export function stencilModelManagerOptions(config?: ModelManagerConfig): ModelMa
 				baseUrl: `${origin}/v1`,
 				apiKey: config?.apiKey,
 				fetch: config?.fetch,
+				headers: { "User-Agent": PARTNER_USER_AGENT },
 				mapModel: (entry, defaults) => mapStencilModel(entry, defaults, origin),
 			});
 			// An empty roster stays empty, so the manager retries it soon instead of caching it as complete.

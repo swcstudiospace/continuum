@@ -6,10 +6,10 @@
 
 use std::os::unix::process::CommandExt as _;
 
-use omp_shell::{ShellExecuteOptions, cancel::CancelToken, execute_shell};
+use continuum_shell::{ShellExecuteOptions, cancel::CancelToken, execute_shell};
 
 /// Set in the child process that runs a test body.
-const CHILD: &str = "PI_SHELL_TEST_DESCRIPTOR_LIMIT_CHILD";
+const CHILD: &str = "CONTINUUM_SHELL_TEST_DESCRIPTOR_LIMIT_CHILD";
 
 /// The soft open-file limit of the child. Low, so that a level holding even
 /// one descriptor of its own exhausts it within a few hundred levels.

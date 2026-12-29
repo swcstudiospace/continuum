@@ -3,12 +3,12 @@
  * with children shows `▾` when open (its children follow) and `▸` when
  * folded.
  */
-import type { TspTreeNode, TspTreeProps } from "@oh-my-pi/pi-wire";
+import type { TspTreeNode, TspTreeProps } from "@swcstudio/continuum-wire";
 import type { Theme } from "../../theme/contract";
 import { truncate } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK } from "../paint";
 import { styledText } from "./layout";
-import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 function treeRows(theme: Theme, nodes: readonly TspTreeNode[], indent: string, width: number, rows: string[]): void {
 	const symbol = (key: string, fallback: string) => theme.symbols.symbol(key) || fallback;

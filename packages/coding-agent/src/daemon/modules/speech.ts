@@ -1,12 +1,12 @@
 /**
  * Daemon `speech` module: one warm STT or TTS worker process per
- * `stt:<device>:<dtype>` / `tts:<device>:<dtype>` key, shared by every omp
+ * `stt:<device>:<dtype>` / `tts:<device>:<dtype>` key, shared by every continuum
  * session. The worker speaks the frame protocol of `speech-frames.ts` on
  * stdin/stdout; this module multiplexes client tunnels onto it by namespacing
  * request and stream ids per tunnel, routes replies and audio back to the
  * originating tunnel, and cancels a tunnel's streams when it closes.
  */
-import { logger } from "@oh-my-pi/pi-utils";
+import { logger } from "@swcstudio/continuum-utils";
 import type { DaemonModule, ManagedChild, ModuleTunnel, ModuleUnit } from "../module";
 import type { UnitPolicy } from "../protocol";
 import {
@@ -26,7 +26,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const SPEECH_POLICY: UnitPolicy = {
 	hold: "leases",

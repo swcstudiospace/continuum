@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { ternStencilToken } from "@oh-my-pi/pi-coding-agent/stencil/tern";
+import { ternStencilToken } from "@swcstudio/continuum-coding-agent/stencil/tern";
 import { type FakeAnswer, type FakeDaemon, startFakeDaemon } from "./tools/tern-fake-daemon";
 
 let daemon: FakeDaemon | undefined;

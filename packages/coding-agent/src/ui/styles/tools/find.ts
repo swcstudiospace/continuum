@@ -6,20 +6,20 @@
  * keywords and failures.
  */
 import * as path from "node:path";
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { highlightCode, supportsLanguage } from "@oh-my-pi/pi-tui/text/highlight";
-import { languageFromPath } from "@oh-my-pi/pi-tui/text/lang";
-import { replaceTabs, truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { splitUrlScheme } from "@oh-my-pi/pi-utils";
-import type { TspProgressProps, TspSpan, TspTone } from "@oh-my-pi/pi-wire";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { highlightCode, supportsLanguage } from "@swcstudio/continuum-tui/text/highlight";
+import { languageFromPath } from "@swcstudio/continuum-tui/text/lang";
+import { replaceTabs, truncate, wrap } from "@swcstudio/continuum-tui/text/width";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
+import { splitUrlScheme } from "@swcstudio/continuum-utils";
+import type { TspProgressProps, TspSpan, TspTone } from "@swcstudio/continuum-wire";
 import type { FindTerm } from "../../tools/find";
 import { fileLink, uriLink } from "./file-common";
 import { standaloneErrorRows } from "./frame";
 import { defineToolLook, toolProps } from "./look";
 import { moreItem, pathText, searchGlyph, searchHeadRows, type TreeItem, treeRows } from "./search";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Cells of a hit's score bar. */
 const BAR_CELLS = 6;
@@ -35,7 +35,7 @@ function snippet(theme: Theme, text: string, file: string): string {
 	return lang && supportsLanguage(lang) ? highlightCode(line, lang, theme)[0]! : theme.fg("muted", line);
 }
 
-/** A hit (`omp.tool.find.hit` col) as a tree item; its path and passages link to the file under `cwd`. */
+/** A hit (`continuum.tool.find.hit` col) as a tree item; its path and passages link to the file under `cwd`. */
 function hitItem(cx: PaintContext, hit: UiNode, cwd: string | undefined): TreeItem {
 	const theme = cx.theme;
 	const [row, ...ranges] = hit.children();
@@ -132,7 +132,7 @@ function paintFind(node: UiNode, cx: PaintContext): Block {
 	}
 	const items = node
 		.children()
-		.filter(child => (child.props() as { role?: string }).role === "omp.tool.find.hit")
+		.filter(child => (child.props() as { role?: string }).role === "continuum.tool.find.hit")
 		.map(hit => hitItem(cx, hit, term.cwd));
 	if (term.more) items.push(moreItem(theme, term.more, "hits"));
 	rows.push(...treeRows(theme, items, cx.width));

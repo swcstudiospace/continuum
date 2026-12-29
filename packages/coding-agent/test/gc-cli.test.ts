@@ -4,20 +4,20 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { withStatsSyncLock } from "@oh-my-pi/omp-stats/aggregator";
+import { withStatsSyncLock } from "@swcstudio/continuum-stats/aggregator";
 import {
 	GC_AUTO_COMPRESS_INTERVAL_MS,
 	GC_AUTO_COMPRESS_LOG,
 	scheduleGcAutoCompress,
-} from "@oh-my-pi/pi-coding-agent/cli/gc-auto-compress";
-import { type GcCommandFlags, type GcResult, runGcCommand } from "@oh-my-pi/pi-coding-agent/cli/gc-cli";
-import * as gcCompress from "@oh-my-pi/pi-coding-agent/cli/gc-compress";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
-import { BlobStore, blobStagingPath } from "@oh-my-pi/pi-coding-agent/session/blob-store";
-import * as sessionContext from "@oh-my-pi/pi-coding-agent/session/session-context";
-import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { FileSessionStorage, sessionStagingPath } from "@oh-my-pi/pi-coding-agent/session/session-storage";
+} from "@swcstudio/continuum-coding-agent/cli/gc-auto-compress";
+import { type GcCommandFlags, type GcResult, runGcCommand } from "@swcstudio/continuum-coding-agent/cli/gc-cli";
+import * as gcCompress from "@swcstudio/continuum-coding-agent/cli/gc-compress";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { AgentStorage } from "@swcstudio/continuum-coding-agent/session/agent-storage";
+import { BlobStore, blobStagingPath } from "@swcstudio/continuum-coding-agent/session/blob-store";
+import * as sessionContext from "@swcstudio/continuum-coding-agent/session/session-context";
+import { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { FileSessionStorage, sessionStagingPath } from "@swcstudio/continuum-coding-agent/session/session-storage";
 import {
 	getBlobsDir,
 	getCustomSessionFilesDir,
@@ -27,7 +27,7 @@ import {
 	hashPath,
 	setAgentDir,
 	setProjectDir,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { runCli } from "../src/cli";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "./helpers/settings-test-state";
 
@@ -39,7 +39,7 @@ const originalExitCode = process.exitCode;
 
 beforeEach(async () => {
 	settingsState = beginSettingsTest();
-	root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-gc-"));
+	root = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-gc-"));
 	writes = [];
 	stderrWrites = [];
 	process.exitCode = 0;
@@ -336,8 +336,11 @@ describe("runGcCommand blob sweep", () => {
 		// A relative --session-dir transcript outside the managed roots. GC runs from another cwd, so
 		// resolving the relative path from process.cwd() would miss this transcript and delete its blob.
 		const projectDir = path.join(root, "project");
-		await Bun.write(path.join(getTerminalSessionsDir(root), "tty-1"), `${projectDir}\n.omp-sessions/work.jsonl\n`);
-		await expectSweepScans(path.join(projectDir, ".omp-sessions", "work.jsonl"));
+		await Bun.write(
+			path.join(getTerminalSessionsDir(root), "tty-1"),
+			`${projectDir}\n.continuum-sessions/work.jsonl\n`,
+		);
+		await expectSweepScans(path.join(projectDir, ".continuum-sessions", "work.jsonl"));
 	});
 
 	test("--apply scans an exact extensionless session file after its breadcrumb is overwritten", async () => {
@@ -473,7 +476,7 @@ describe("runGcCommand blob sweep", () => {
 			retainNewestGlobal: 1,
 			retainNewestPerCwd: 1,
 		});
-		await writeConfig(path.join(projectRoot, ".omp"), {
+		await writeConfig(path.join(projectRoot, ".continuum"), {
 			archive: true,
 			coldArchiveAfterDays: 7,
 			retainNewestGlobal: 0,
@@ -1354,11 +1357,11 @@ describe("runGcCommand stale state", () => {
 		const agentDir = path.join(root, "agent");
 		const reportsDir = path.join(root, "reports");
 		const collabDir = path.join(root, "collab");
-		const newestReport = await writeAged(reportsDir, "omp-report-newest.tar.gz", "r", 10);
-		const youngReport = await writeAged(reportsDir, "omp-report-young.tar.gz", "r", 20);
+		const newestReport = await writeAged(reportsDir, "continuum-report-newest.tar.gz", "r", 10);
+		const youngReport = await writeAged(reportsDir, "continuum-report-young.tar.gz", "r", 20);
 		const oldReports = [
-			await writeAged(reportsDir, "omp-report-old.tar.gz", "r", 40),
-			await writeAged(reportsDir, "omp-report-older.tar.gz", "r", 50),
+			await writeAged(reportsDir, "continuum-report-old.tar.gz", "r", 40),
+			await writeAged(reportsDir, "continuum-report-older.tar.gz", "r", 50),
 		];
 		const unrelated = await writeAged(reportsDir, "notes.txt", "keep", 100);
 		const liveReplica = await writeAged(collabDir, "room-live.jsonl", "{}\n", 1);
@@ -1698,7 +1701,7 @@ describe("runGcCommand session compression", () => {
 		expect(await snapshot(file)).toEqual(before);
 	});
 
-	test("omp gc --compress --apply fails when the compression probe cannot run", async () => {
+	test("continuum gc --compress --apply fails when the compression probe cannot run", async () => {
 		// A supported volume, but no sessions directory to hold the probe's scratch dir.
 		spyOn(gcCompress, "compressMethod").mockResolvedValue("ntfs");
 		await runCli(["gc", "--agent-dir", root, "--compress", "--apply"]);

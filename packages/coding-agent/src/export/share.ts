@@ -19,12 +19,12 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentMessage, AgentState } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, UserContentBlock } from "@oh-my-pi/pi-ai";
-import { dropToolCallReasoningDetail } from "@oh-my-pi/pi-ai/providers/openai-completions";
-import { dropReasoningDetailsEnvelopes } from "@oh-my-pi/pi-ai/utils/reasoning-source";
-import { $which, isRecord, logger } from "@oh-my-pi/pi-utils";
-import { DEFAULT_SHARE_URL } from "@oh-my-pi/pi-wire";
+import type { AgentMessage, AgentState } from "@swcstudio/continuum-agent-core";
+import type { AssistantMessage, UserContentBlock } from "@swcstudio/continuum-ai";
+import { dropToolCallReasoningDetail } from "@swcstudio/continuum-ai/providers/openai-completions";
+import { dropReasoningDetailsEnvelopes } from "@swcstudio/continuum-ai/utils/reasoning-source";
+import { $which, isRecord, logger } from "@swcstudio/continuum-utils";
+import { DEFAULT_SHARE_URL } from "@swcstudio/continuum-wire";
 import { $ } from "bun";
 import { obfuscateToolArguments } from "../secrets/message-transform";
 import type { SecretObfuscator } from "../secrets/obfuscator";
@@ -44,7 +44,7 @@ import {
 	returning,
 	unfold,
 	unfoldAsync,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export { DEFAULT_SHARE_URL };
 
@@ -694,7 +694,7 @@ async function tryCreateGist(sealed: Uint8Array): Promise<{ id: string; url: str
 		return null;
 	}
 
-	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-share-"));
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-share-"));
 	try {
 		const file = path.join(dir, GIST_FILENAME);
 		await Bun.write(file, Buffer.from(sealed).toString("base64"));

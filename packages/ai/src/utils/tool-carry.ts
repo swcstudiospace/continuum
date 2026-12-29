@@ -1,6 +1,6 @@
-import { isCatalogEndpointUrl } from "@oh-my-pi/pi-catalog/compat/catalog-endpoint";
+import { isCatalogEndpointUrl } from "@swcstudio/continuum-catalog/compat/catalog-endpoint";
 import type { AssistantMessage, Model } from "../types";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Whether `model` sends Responses `additional_tools` items: the OpenAI Responses API on a host the

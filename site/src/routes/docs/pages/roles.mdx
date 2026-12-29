@@ -34,7 +34,7 @@ Use `/switch` (or `Alt+P`) to change the active model for the current conversati
 /switch @smol
 ```
 
-Press `Ctrl+P` to step forward through your quick-cycle roles (`Shift+Ctrl+P` steps backward). The default cycle is `smol`, `default`, `slow`, skipping any role without an available model. Change the order in `/model` under **Roles**, or in `~/.omp/agent/config.yml`:
+Press `Ctrl+P` to step forward through your quick-cycle roles (`Shift+Ctrl+P` steps backward). The default cycle is `smol`, `default`, `slow`, skipping any role without an available model. Change the order in `/model` under **Roles**, or in `~/.continuum/agent/config.yml`:
 
 ```yaml
 cycleOrder:
@@ -77,7 +77,7 @@ Open `/model` (or press `Alt+M`) and open **Roles** to view both your explicit a
 2. Pick a model from the available catalog (locked providers start `/login`).
 3. Optionally pick a thinking level for that role.
 
-Clear an explicit assignment to return that role to automatic selection. By default, changes save globally to `~/.omp/agent/config.yml`. Set `modelRoleStorage: project` to let the hub ask whether each change should save globally or to the current project's `.omp/config.yml` (roles omitted from the project file inherit the global assignment).
+Clear an explicit assignment to return that role to automatic selection. By default, changes save globally to `~/.continuum/agent/config.yml`. Set `modelRoleStorage: project` to let the hub ask whether each change should save globally or to the current project's `.continuum/config.yml` (roles omitted from the project file inherit the global assignment).
 
 You can also edit `modelRoles` directly in YAML:
 
@@ -106,9 +106,9 @@ CLI flags and environment variables override roles for a single run without chan
 | Target | Flag | Environment variable | Precedence |
 |---|---|---|---|
 | Active session model | `--model <selector>` | — | Launch flag |
-| `smol` | `--smol <selector>` | `PI_SMOL_MODEL` | Flag, then env, then config/auto |
-| `slow` | `--slow <selector>` | `PI_SLOW_MODEL` | Flag, then env, then config/auto |
-| `plan` | `--plan <selector>` | `PI_PLAN_MODEL` | Flag, then env, then config/auto |
+| `smol` | `--smol <selector>` | `CONTINUUM_SMOL_MODEL` | Flag, then env, then config/auto |
+| `slow` | `--slow <selector>` | `CONTINUUM_SLOW_MODEL` | Flag, then env, then config/auto |
+| `plan` | `--plan <selector>` | `CONTINUUM_PLAN_MODEL` | Flag, then env, then config/auto |
 
 ### All built-in roles
 
@@ -164,13 +164,13 @@ To launch one session on a preset without modifying your saved config, pass `--p
 continuum --preset deep "Audit the migration script"
 ```
 
-Preset names must start with a letter and contain only letters, digits, `-`, or `_`. `/modelpreset save` writes to global `~/.omp/agent/config.yml` under `modelPresets`; project configs may also define presets for that repository.
+Preset names must start with a letter and contain only letters, digits, `-`, or `_`. `/modelpreset save` writes to global `~/.continuum/agent/config.yml` under `modelPresets`; project configs may also define presets for that repository.
 
 ## Configure retry fallback chains
 
 Role assignments pick your preferred model. **Retry fallback chains** tell Continuum which model to try next when a request fails or hits a quota limit.
 
-Configure them in `/model` under **Roles** (add fallback rows under a role, or pick **New fallback**), or in `~/.omp/agent/config.yml`:
+Configure them in `/model` under **Roles** (add fallback rows under a role, or pick **New fallback**), or in `~/.continuum/agent/config.yml`:
 
 ```yaml
 retry:
@@ -202,7 +202,7 @@ By default, Continuum switches on any provider error (`retry.fallbackOn: any`) a
 | Setting | Default | What it does |
 |---|---|---|
 | `modelRoles` | `{}` | Map of role names to model selectors, comma lists, or `@role` aliases. |
-| `modelRoleStorage` | `global` | `global` saves hub edits to the active profile; `project` prompts between global and `.omp/config.yml`; `session` keeps role edits and preset switches local to the session. |
+| `modelRoleStorage` | `global` | `global` saves hub edits to the active profile; `project` prompts between global and `.continuum/config.yml`; `session` keeps role edits and preset switches local to the session. |
 | `defaultThinkingLevel` | `high` | Default reasoning effort (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `persistent`, `auto`). |
 | `cycleOrder` | `[smol, default, slow]` | Role order for `Ctrl+P` / `Shift+Ctrl+P`. |
 | `modelPresets` | `{}` | Named snapshots of `modelRoles` and `defaultThinkingLevel`, managed by `/modelpreset`. |
@@ -229,7 +229,7 @@ By default, Continuum switches on any provider error (`retry.fallbackOn: any`) a
 | A fallback chain never triggers | Confirm `retry.modelFallback` is `true`, check `retry.fallbackOn`, verify the key matches the active role or `provider/model-id`, and confirm the fallback provider has valid credentials. |
 | `Unknown model` when switching or launching | Run `continuum models find <name>` to see exact available `provider/model-id` selectors, or `continuum models refresh` for newly released models. |
 | Image inspection reports no vision model | Assign `modelRoles.vision` to a model that supports image input; assigning a text-only model does not enable vision. |
-| Role changes disappear in another repository | Check `modelRoleStorage`. With `project`, assignments saved to `.omp/config.yml` apply only inside that repo. |
+| Role changes disappear in another repository | Check `modelRoleStorage`. With `project`, assignments saved to `.continuum/config.yml` apply only inside that repo. |
 
 ## Related
 

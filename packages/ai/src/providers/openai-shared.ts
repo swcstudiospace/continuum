@@ -1,9 +1,9 @@
-import { toClinePassWireModelId } from "@oh-my-pi/pi-catalog/cline-pass-model-id";
-import { providerEntry } from "@oh-my-pi/pi-catalog/compat/providers";
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { toFirepassWireModelId, toFireworksWireModelId } from "@oh-my-pi/pi-catalog/fireworks-model-id";
-import { minimumSupportedEffort } from "@oh-my-pi/pi-catalog/model-thinking";
-import { calculateCost } from "@oh-my-pi/pi-catalog/models";
+import { toClinePassWireModelId } from "@swcstudio/continuum-catalog/cline-pass-model-id";
+import { providerEntry } from "@swcstudio/continuum-catalog/compat/providers";
+import type { Effort } from "@swcstudio/continuum-catalog/effort";
+import { toFirepassWireModelId, toFireworksWireModelId } from "@swcstudio/continuum-catalog/fireworks-model-id";
+import { minimumSupportedEffort } from "@swcstudio/continuum-catalog/model-thinking";
+import { calculateCost } from "@swcstudio/continuum-catalog/models";
 import type {
 	CatalogPolicyInputs,
 	OpenAICompat,
@@ -14,19 +14,19 @@ import type {
 	ResolvedOpenAIResponsesCompat,
 	ResolvedOpenAISharedCompat,
 	VercelGatewayRouting,
-} from "@oh-my-pi/pi-catalog/types";
-import { parseAlibabaTokenPlanCredential } from "@oh-my-pi/pi-catalog/wire/alibaba-token-plan";
-import { parseOtariCredential } from "@oh-my-pi/pi-catalog/wire/otari";
+} from "@swcstudio/continuum-catalog/types";
+import { parseAlibabaTokenPlanCredential } from "@swcstudio/continuum-catalog/wire/alibaba-token-plan";
+import { parseOtariCredential } from "@swcstudio/continuum-catalog/wire/otari";
 import { resolveXiaomiRequestBaseUrl } from "../registry/oauth/xiaomi";
 import {
 	COREWEAVE_PROJECT_HEADER,
 	coreWeaveProjectHeaders,
 	hasCoreWeaveProjectHeader,
 	removeBlankCoreWeaveProjectHeaders,
-} from "@oh-my-pi/pi-catalog/wire/coreweave";
-import { parseGitHubCopilotApiKey, resolveCopilotTokenBilling } from "@oh-my-pi/pi-catalog/wire/github-copilot";
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
-import { resolveOpenAISamplingParameters } from "@oh-my-pi/pi-catalog/compat/resolve";
+} from "@swcstudio/continuum-catalog/wire/coreweave";
+import { parseGitHubCopilotApiKey, resolveCopilotTokenBilling } from "@swcstudio/continuum-catalog/wire/github-copilot";
+import { resolveCatalogPolicy } from "@swcstudio/continuum-catalog/compat/catalog-policy";
+import { resolveOpenAISamplingParameters } from "@swcstudio/continuum-catalog/compat/resolve";
 import {
 	$env,
 	classifyJsonPrefix,
@@ -38,7 +38,7 @@ import {
 	type ServerSentEvent,
 	stringifyJson,
 	USER_AGENT,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { NO_AUTH_SENTINEL } from "../auth-retry";
 import * as AIError from "../error";
 import { parseToolCallArguments, replayableToolCallArguments } from "../utils/tool-call-arguments";
@@ -179,7 +179,7 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 export interface OpenAIModelIdentity {
 	provider: string;
@@ -430,7 +430,7 @@ export function resolveOpenAIRequestSetup(
 	if (options.defaultBaseUrl !== undefined) {
 		baseUrl = baseUrl ?? ($env.OPENAI_BASE_URL?.trim() || options.defaultBaseUrl);
 	}
-	// Attribute xAI traffic as omp unless a User-Agent is already set.
+	// Attribute xAI traffic as continuum unless a User-Agent is already set.
 	if (model.provider === "xai" || model.provider === "xai-oauth") {
 		setHeaderIfAbsent(headers, "User-Agent", USER_AGENT);
 	}
@@ -2448,7 +2448,7 @@ export function convertResponsesInputContent(
 /**
  * Map freeform custom-tool wire names back to the internal tool name for
  * providers that only accept function_call / function_call_output.
- * Built once per request; `apply_patch` → `edit` is the OMP default.
+ * Built once per request; `apply_patch` → `edit` is the CONTINUUM default.
  */
 function buildCustomToolWireNameMap(tools: readonly Tool[] | undefined): ReadonlyMap<string, string> | undefined {
 	if (!tools?.length) return undefined;

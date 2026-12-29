@@ -5,16 +5,16 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import * as fs from "node:fs";
-import * as vault from "@oh-my-pi/pi-ai/auth/credential-cipher";
-import { SqliteAuthCredentialStore, type StoredAuthCredential } from "@oh-my-pi/pi-ai/auth-storage";
-import { logger, TempDir } from "@oh-my-pi/pi-utils";
+import * as vault from "@swcstudio/continuum-ai/auth/credential-cipher";
+import { SqliteAuthCredentialStore, type StoredAuthCredential } from "@swcstudio/continuum-ai/auth-storage";
+import { logger, TempDir } from "@swcstudio/continuum-utils";
 import { AgentStorage } from "../src/session/agent-storage";
 import { readTableSql } from "./helpers/sqlite-inspect";
 
 let dir: TempDir;
 let dbPath: string;
 beforeEach(() => {
-	dir = TempDir.createSync("omp-auth-salvage-");
+	dir = TempDir.createSync("continuum-auth-salvage-");
 	dbPath = dir.join("agent.db");
 	vi.spyOn(logger, "warn").mockImplementation(() => {});
 });

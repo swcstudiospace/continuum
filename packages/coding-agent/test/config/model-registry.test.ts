@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type Api, AuthStorage, type Model } from "@oh-my-pi/pi-ai";
+import { type Api, AuthStorage, type Model } from "@swcstudio/continuum-ai";
 import {
 	ALIBABA_TOKEN_PLAN_CN_BASE_URL,
 	serializeAlibabaTokenPlanCredential,
-} from "@oh-my-pi/pi-catalog/wire/alibaba-token-plan";
+} from "@swcstudio/continuum-catalog/wire/alibaba-token-plan";
 import { runModelsListing } from "../../src/cli/models-cli";
 import { ModelRegistry } from "../../src/config/model-registry";
 
@@ -42,7 +42,7 @@ describe("ModelRegistry", () => {
 	let authStorage: AuthStorage;
 
 	beforeEach(async () => {
-		tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-reg-"));
+		tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-reg-"));
 		modelsPath = path.join(tmpDir, "models.yaml");
 		authStorage = await AuthStorage.create(":memory:");
 		// An explicit modelsPath keeps the host's models.yaml out; the test runtime stubs #fetch.
@@ -291,7 +291,7 @@ describe("ModelRegistry", () => {
 		await registry.refreshProvider("auth-ext", "online");
 		expect(registry.find("auth-ext", "auth-model")).toBeDefined();
 
-		// Each step runs in a fresh registry, as separate `omp` invocations do.
+		// Each step runs in a fresh registry, as separate `continuum` invocations do.
 		fail = true;
 		const failedRefresh = new ModelRegistry(authStorage, modelsPath);
 		register(failedRefresh);

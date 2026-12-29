@@ -9,8 +9,8 @@
  */
 
 /** Write target for encoded chunks; Bun's `FileSink` in production. */
-import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
-import { BREAK, forInKeys, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { flatMapLazy } from "@swcstudio/continuum-kernel/generate";
+import { BREAK, forInKeys, unfold, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export interface ChunkSink {
 	write(chunk: string): unknown;

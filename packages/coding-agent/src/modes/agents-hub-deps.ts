@@ -1,9 +1,9 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { Model, ServiceTier } from "@oh-my-pi/pi-ai";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import type { Model, ServiceTier } from "@swcstudio/continuum-ai";
 import { shortenPath } from "../utils/render-utils";
-import { isEnoent, prompt } from "@oh-my-pi/pi-utils";
+import { isEnoent, prompt } from "@swcstudio/continuum-utils";
 import { YAML } from "bun";
 import type { EffectiveExtensionRoots } from "../capability/types";
 import { getConfigDirs } from "../config";
@@ -31,7 +31,7 @@ import {
 	cfgTaskPrewalk,
 } from "../task/settings";
 import type { AgentsHubDeps } from "../ui/overlays/pickers/agents-hub";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 function extractAssistantText(messages: AgentMessage[]): string | null {
 	{

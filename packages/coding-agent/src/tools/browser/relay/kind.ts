@@ -1,15 +1,15 @@
 /**
  * Browser relay mode: drive the user's own Chrome tabs through the local CDP
- * relay (sibling `server.ts`/`bridge.ts`), which the omp extension's native
+ * relay (sibling `server.ts`/`bridge.ts`), which the continuum extension's native
  * host serves while Chrome runs (`native-relay.ts`; installed via
- * `omp browser-relay install`). The relay impersonates Chrome's CDP discovery
+ * `continuum browser-relay install`). The relay impersonates Chrome's CDP discovery
  * endpoint, so beyond kind resolution the entire connected-browser machinery
  * (registry, tab supervisor, tab workers) applies unchanged.
  */
 import { discoverRelayEndpoints } from "./discovery";
-import { parseFlag } from "@oh-my-pi/pi-utils";
+import { parseFlag } from "@swcstudio/continuum-utils";
 
-/** Browser kind selecting the omp browser relay. */
+/** Browser kind selecting the continuum browser relay. */
 export interface RelayKind {
 	kind: "relay";
 	cdpUrl: string;
@@ -27,16 +27,16 @@ export function isLoopbackRelayUrl(cdpUrl: string): boolean {
 }
 
 /**
- * Whether the relay is the session's only browser (`PI_BROWSER_RELAY=only`), as for a session the
+ * Whether the relay is the session's only browser (`CONTINUUM_BROWSER_RELAY=only`), as for a session the
  * extension's native host started from Chrome's side panel: every open, a subagent's included, drives the
  * user's Chrome, and no `app` other than `"relay"` is accepted.
  */
 export function isRelayOnly(env: Record<string, string | undefined> = process.env): boolean {
-	return env.PI_BROWSER_RELAY?.trim().toLowerCase() === "only";
+	return env.CONTINUUM_BROWSER_RELAY?.trim().toLowerCase() === "only";
 }
 
 export interface ResolveRelayKindOptions {
-	/** `browser.relay` setting; `PI_BROWSER_RELAY=0|1|only` overrides it. */
+	/** `browser.relay` setting; `CONTINUUM_BROWSER_RELAY=0|1|only` overrides it. */
 	settingEnabled?: boolean;
 	/** `browser.relayUrl` setting; otherwise discovers a local host. */
 	url?: string;
@@ -51,7 +51,7 @@ export function selectRelayKind(
 	options?: ResolveRelayKindOptions | null,
 	env: Record<string, string | undefined> = process.env,
 ): RelayKind | null {
-	if (!isRelayOnly(env) && !parseFlag(env.PI_BROWSER_RELAY, options?.settingEnabled ?? false)) {
+	if (!isRelayOnly(env) && !parseFlag(env.CONTINUUM_BROWSER_RELAY, options?.settingEnabled ?? false)) {
 		return null;
 	}
 	return { kind: "relay", cdpUrl: options?.url?.trim() ?? "" };

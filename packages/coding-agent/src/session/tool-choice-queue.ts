@@ -1,5 +1,5 @@
-import type { ToolChoice } from "@oh-my-pi/pi-ai";
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import type { ToolChoice } from "@swcstudio/continuum-ai";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 // ── Callback types ──────────────────────────────────────────────────────────
 

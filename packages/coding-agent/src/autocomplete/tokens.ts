@@ -1,5 +1,5 @@
 /** Lexical checks shared by the composer and its completion sources. No provider or filesystem access. */
-import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const PATH_DELIMITERS = new Set([" ", "\t", '"', "'", "="]);
 

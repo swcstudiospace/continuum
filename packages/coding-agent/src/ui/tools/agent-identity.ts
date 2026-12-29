@@ -19,12 +19,12 @@
  * come next, farthest from everything taken first; a fixed fallback set
  * fills what remains.
  */
-import { hexToOklch, oklabDistance, oklchCusp, oklchToHex, relativeLuminance } from "@oh-my-pi/pi-utils";
-import { fgSgr } from "@oh-my-pi/pi-tui/theme/color";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import { hexToOklch, oklabDistance, oklchCusp, oklchToHex, relativeLuminance } from "@swcstudio/continuum-utils";
+import { fgSgr } from "@swcstudio/continuum-tui/theme/color";
+import type { Theme } from "@swcstudio/continuum-tui/theme/contract";
 import { type AgentHubRegistry, MAIN_AGENT_ID } from "../../registry/agent-hub-types";
 import { accentAtHue, DARK_MAX_LIGHTNESS, isHueClear, majorThemeHues } from "../theme/accent-hue";
-import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, first, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Palette slots per theme; the seventh subagent reuses the first colour. */
 const SLOTS = 6;
@@ -104,7 +104,7 @@ interface ThemeSurfaces {
 	paletteHex?(slot: number): string | undefined;
 }
 
-const kPalette = Symbol("omp.agent-palette");
+const kPalette = Symbol("continuum.agent-palette");
 
 /** The agent palette of `theme`, resolved once per theme instance. */
 export function agentPalette(theme: Theme): AgentPalette {

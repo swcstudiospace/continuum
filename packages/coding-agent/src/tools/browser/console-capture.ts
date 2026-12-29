@@ -1,8 +1,8 @@
-import { isLocalOrMetadataHost } from "@oh-my-pi/pi-ai/utils/proxy";
-import { toError } from "@oh-my-pi/pi-utils";
+import { isLocalOrMetadataHost } from "@swcstudio/continuum-ai/utils/proxy";
+import { toError } from "@swcstudio/continuum-utils";
 import type { Protocol } from "devtools-protocol";
 import type { CDPSession, ConsoleMessage, HTTPRequest, Page } from "puppeteer-core";
-import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Console levels accepted by the browser console query. */
 export type BrowserConsoleLevel = "log" | "info" | "warn" | "error" | "debug";
@@ -381,7 +381,7 @@ export class PageConsoleCapture {
 	}
 
 	/**
-	 * Detach Runtime before omp navigates the page to a public URL, so none of the new document's scripts run with
+	 * Detach Runtime before continuum navigates the page to a public URL, so none of the new document's scripts run with
 	 * Runtime enabled. Page-initiated navigations are handled from their network request instead.
 	 */
 	async prepareNavigation(url: string): Promise<void> {
@@ -672,7 +672,7 @@ export class PageConsoleCapture {
 
 /** Page-side console capture hook used by the cmux backend. */
 export const CMUX_CONSOLE_CAPTURE_SCRIPT = String.raw`(() => {
-	if (globalThis.__ompConsoleCapture) return true;
+	if (globalThis.__continuumConsoleCapture) return true;
 	const state = { entries: [], nextSeq: 1, dropped: 0 };
 	const push = entry => {
 		state.entries.push({ seq: state.nextSeq++, ts: Date.now(), ...entry });
@@ -712,6 +712,6 @@ export const CMUX_CONSOLE_CAPTURE_SCRIPT = String.raw`(() => {
 		const reason = event.reason;
 		push({ type: "pageerror", level: "error", text: reasonText(reason).slice(0, 16384), stack: reason && reason.stack ? String(reason.stack).slice(0, 32768) : undefined });
 	});
-	globalThis.__ompConsoleCapture = state;
+	globalThis.__continuumConsoleCapture = state;
 	return true;
 })()`;

@@ -383,14 +383,14 @@ fn trim_common_context(hunk: &DiffHunk) -> Option<HunkVariant> {
 	let mut start = 0;
 	let mut old_end = old.len();
 	let mut new_end = new.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(start < old_end && start < new_end && old[start] == new[start]) {
 			return Some(());
 		}
 		start += 1;
 		None
 	});
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(old_end > start && new_end > start && old[old_end - 1] == new[new_end - 1]) {
 			return Some(());
 		}
@@ -449,7 +449,7 @@ fn collapse_repeated_blocks(old: &[String], new: &[String]) -> Option<HunkVarian
 		let mut output = lines.to_vec();
 		let mut changed = false;
 		let mut index = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if index >= output.len() {
 				return Some(());
 			}
@@ -1010,7 +1010,7 @@ fn compute_replacements(
 	let mut replacements = Vec::new();
 	let mut warnings = Vec::new();
 	let mut line_index = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		IntoIterator::into_iter(hunks),
 		|hunk| -> Result<std::ops::ControlFlow<_>, EditError> {
 			if hunk.old_start_line == Some(0) {
@@ -1545,7 +1545,7 @@ fn compute_apply_patch_replacements(
 ) -> Result<Vec<Replacement>, EditError> {
 	let mut replacements = Vec::with_capacity(hunks.len());
 	let mut cursor = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		hunks.iter().enumerate(),
 		|(index, hunk)| -> Result<std::ops::ControlFlow<_>, EditError> {
 			if let Some(hint) = hunk.old_start_line.or(hunk.new_start_line) {
@@ -2093,7 +2093,7 @@ impl ModeEngine for PatchEngine {
 		let mut warnings = Vec::new();
 		let mut move_to = None;
 		let mut use_new_encoding = false;
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			entries.into_iter().enumerate(),
 			|(index, entry)| -> Result<std::ops::ControlFlow<_>, EditError> {
 				let input = entry_input(path, entry, self.first_match)?;

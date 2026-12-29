@@ -1,10 +1,10 @@
 import { expect, it, spyOn } from "bun:test";
-import { KeybindingsManager } from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { commandUsage } from "@oh-my-pi/pi-coding-agent/utils/usage-counter";
+import { KeybindingsManager } from "@swcstudio/continuum-coding-agent/config/keybindings/keybindings";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { InputController } from "@swcstudio/continuum-coding-agent/modes/controllers/input-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import { commandUsage } from "@swcstudio/continuum-coding-agent/utils/usage-counter";
 
 const CWD = "/tmp/input-controller-command-frecency";
 

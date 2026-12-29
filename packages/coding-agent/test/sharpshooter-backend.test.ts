@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { resolveMemoryBackend } from "@oh-my-pi/pi-coding-agent/memory-backend";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import type { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { sharpshooterBackend } from "@oh-my-pi/pi-coding-agent/sharpshooter/backend";
-import { sharpshooterBankDir } from "@oh-my-pi/pi-coding-agent/sharpshooter/paths";
-import { executeAcpBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/acp-builtins";
-import { TempDir } from "@oh-my-pi/pi-utils";
-import type { SlashCommandRuntime } from "@oh-my-pi/pi-coding-agent/slash-commands/types";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { resolveMemoryBackend } from "@swcstudio/continuum-coding-agent/memory-backend";
+import type { AgentSession } from "@swcstudio/continuum-coding-agent/session/agent-session";
+import type { SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import { sharpshooterBackend } from "@swcstudio/continuum-coding-agent/sharpshooter/backend";
+import { sharpshooterBankDir } from "@swcstudio/continuum-coding-agent/sharpshooter/paths";
+import { executeAcpBuiltinSlashCommand } from "@swcstudio/continuum-coding-agent/slash-commands/acp-builtins";
+import { TempDir } from "@swcstudio/continuum-utils";
+import type { SlashCommandRuntime } from "@swcstudio/continuum-coding-agent/slash-commands/types";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -20,7 +20,7 @@ describe("sharpshooter memory backend", () => {
 	});
 
 	it("injects only populated project decision files", async () => {
-		using root = TempDir.createSync("omp-sharpshooter-");
+		using root = TempDir.createSync("continuum-sharpshooter-");
 		const agentDir = root.join("agent");
 		const cwd = root.join("project");
 		await fs.mkdir(cwd, { recursive: true });
@@ -45,7 +45,7 @@ describe("sharpshooter memory backend", () => {
 	});
 
 	it("dispatches ACP queue and sync commands to backend hooks", async () => {
-		using dir = TempDir.createSync("omp-sharpshooter-acp-");
+		using dir = TempDir.createSync("continuum-sharpshooter-acp-");
 		const cwd = dir.path();
 		const settings = Settings.isolated({ "memory.backend": "sharpshooter" });
 		const session = { settings } as AgentSession;

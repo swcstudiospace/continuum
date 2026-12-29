@@ -1,6 +1,6 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { expect, it } from "bun:test";
-import { corpusEnvironment } from "@oh-my-pi/pi-tui/testing/corpus";
+import { corpusEnvironment } from "@swcstudio/continuum-tui/testing/corpus";
 import type { ExtensionDashboardRuntime } from "../../../../src/extensibility/inventory/extension-dashboard";
 import type {
 	MCPConnectionDisplay,
@@ -14,7 +14,7 @@ import { keyFromRaw } from "../harness";
 
 // ─── Fixtures (the corpus builder's inventory) ──────────────────────────────
 
-const src = (provider = "native", providerName = "OMP", level: "user" | "project" | "native" = "user") => ({
+const src = (provider = "native", providerName = "CONTINUUM", level: "user" | "project" | "native" = "user") => ({
 	provider,
 	providerName,
 	level,
@@ -27,8 +27,8 @@ const githubServer = {
 	transport: "stdio",
 	_source: {
 		provider: "native",
-		providerName: "OMP (User)",
-		path: "/home/sf/.omp/agent/mcp.json",
+		providerName: "CONTINUUM (User)",
+		path: "/home/sf/.continuum/agent/mcp.json",
 		level: "user" as const,
 	},
 } satisfies MCPServerDisplay;
@@ -40,7 +40,7 @@ function mcpExt(state: Extension["state"] = "active", name = "github"): Extensio
 		name,
 		displayName: name,
 		path: githubServer._source.path,
-		source: { provider: "native", providerName: "OMP (User)", level: "user" },
+		source: { provider: "native", providerName: "CONTINUUM (User)", level: "user" },
 		state,
 		raw: { ...githubServer, name },
 	};
@@ -117,7 +117,7 @@ function extensions(): Extension[] {
 			name: "alpha",
 			displayName: "alpha",
 			description: longDesc,
-			path: "/home/u/.omp/skills/alpha/SKILL.md",
+			path: "/home/u/.continuum/skills/alpha/SKILL.md",
 			source: src(),
 			state: "active",
 			raw: {
@@ -130,7 +130,7 @@ function extensions(): Extension[] {
 			kind: "skill",
 			name: "beta",
 			displayName: "béta ünïcode 名前",
-			path: "/home/u/.omp/skills/beta/SKILL.md",
+			path: "/home/u/.continuum/skills/beta/SKILL.md",
 			source: src("claude", "Claude Code", "project"),
 			state: "disabled",
 			disabledReason: "item-disabled",
@@ -159,7 +159,7 @@ function extensions(): Extension[] {
 			name: "deploy",
 			displayName: "deploy",
 			description: "Deploy things",
-			path: "/home/u/.omp/commands/deploy.md",
+			path: "/home/u/.continuum/commands/deploy.md",
 			source: src("claude", "Claude Code"),
 			state: "active",
 			raw: { content: "---\nargument-hint: <env>\n---\nDeploy $ARGUMENTS now" },
@@ -170,17 +170,17 @@ function extensions(): Extension[] {
 			name: "gmail_send",
 			displayName: "gmail_send",
 			description: "gmail_send custom tool",
-			path: "/home/u/.omp/tools/gmail_send.ts",
+			path: "/home/u/.continuum/tools/gmail_send.ts",
 			source: src(),
 			state: "active",
-			raw: { name: "gmail_send", path: "/home/u/.omp/tools/gmail_send.ts" },
+			raw: { name: "gmail_send", path: "/home/u/.continuum/tools/gmail_send.ts" },
 		},
 		{
 			id: "hook:pre",
 			kind: "hook",
 			name: "pre",
 			displayName: "pre",
-			path: "/home/u/.omp/hooks/pre.ts",
+			path: "/home/u/.continuum/hooks/pre.ts",
 			source: src(),
 			state: "shadowed",
 			shadowedBy: "claude",
@@ -192,7 +192,7 @@ function extensions(): Extension[] {
 			name: "p",
 			displayName: "p",
 			description: "a prompt",
-			path: "/home/u/.omp/prompts/p.md",
+			path: "/home/u/.continuum/prompts/p.md",
 			source: src(),
 			state: "active",
 			raw: { content: "prompt text\n\tindented" },
@@ -222,7 +222,7 @@ function extensions(): Extension[] {
 			kind: "extension-module",
 			name: "m",
 			displayName: "module m",
-			path: "/home/u/.omp/extensions/m",
+			path: "/home/u/.continuum/extensions/m",
 			trigger: "on load",
 			source: src(),
 			state: "active",
@@ -235,7 +235,7 @@ function extensions(): Extension[] {
 
 function providers(): ExtensionProvider[] {
 	return [
-		{ id: "native", displayName: "OMP", enabled: true },
+		{ id: "native", displayName: "CONTINUUM", enabled: true },
 		{ id: "claude", displayName: "Claude Code", enabled: false },
 	];
 }

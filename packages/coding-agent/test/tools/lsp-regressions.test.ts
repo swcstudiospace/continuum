@@ -3,23 +3,28 @@ import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { arkToWireSchema } from "@oh-my-pi/pi-ai/utils/schema";
-import { validateToolArguments } from "@oh-my-pi/pi-ai/utils/validation";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { preloadPluginRoots } from "@oh-my-pi/pi-coding-agent/discovery/helpers";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { arkToWireSchema } from "@swcstudio/continuum-ai/utils/schema";
+import { validateToolArguments } from "@swcstudio/continuum-ai/utils/validation";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { preloadPluginRoots } from "@swcstudio/continuum-coding-agent/discovery/helpers";
 import { drive, elapse, flush } from "../helpers/fake-clock";
 import { rejectionOf, trackUnhandled } from "../helpers/rejection";
-import { createLspWritethrough, LspTool } from "@oh-my-pi/pi-coding-agent/lsp";
-import * as lspClient from "@oh-my-pi/pi-coding-agent/lsp/client";
-import * as lspConfig from "@oh-my-pi/pi-coding-agent/lsp/config";
-import { configCache, getServersForFile, type LspConfig, loadConfig } from "@oh-my-pi/pi-coding-agent/lsp/config";
-import { waitForDiagnostics } from "@oh-my-pi/pi-coding-agent/lsp/diagnostics";
+import { createLspWritethrough, LspTool } from "@swcstudio/continuum-coding-agent/lsp";
+import * as lspClient from "@swcstudio/continuum-coding-agent/lsp/client";
+import * as lspConfig from "@swcstudio/continuum-coding-agent/lsp/config";
+import {
+	configCache,
+	getServersForFile,
+	type LspConfig,
+	loadConfig,
+} from "@swcstudio/continuum-coding-agent/lsp/config";
+import { waitForDiagnostics } from "@swcstudio/continuum-coding-agent/lsp/diagnostics";
 import {
 	applyTextEditsToString,
 	applyWorkspaceEdit,
 	type ExecutedWorkspaceChange,
-} from "@oh-my-pi/pi-coding-agent/lsp/edits";
+} from "@swcstudio/continuum-coding-agent/lsp/edits";
 import {
 	type CodeAction,
 	type CreateFile,
@@ -33,8 +38,8 @@ import {
 	type SymbolInformation,
 	type TextEdit,
 	type WorkspaceEdit,
-} from "@oh-my-pi/pi-coding-agent/lsp/types";
-import type { LspParams, LspToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/lsp";
+} from "@swcstudio/continuum-coding-agent/lsp/types";
+import type { LspParams, LspToolDetails } from "@swcstudio/continuum-coding-agent/tools/details/lsp";
 import {
 	applyCodeAction,
 	collectGlobMatches,
@@ -45,20 +50,20 @@ import {
 	readLocationContext,
 	resolveDiagnosticTargets,
 	resolveSymbolColumn,
-} from "@oh-my-pi/pi-coding-agent/lsp/utils";
-import { fileToUri, uriToFile } from "@oh-my-pi/pi-coding-agent/lsp/uri";
-import { initTheme } from "@oh-my-pi/pi-coding-agent/ui/theme/service";
-import type { FileChangeReport, ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { ToolAbortError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
-import { clampTimeout } from "@oh-my-pi/pi-coding-agent/tools/tool-timeouts";
-import * as piUtils from "@oh-my-pi/pi-utils";
-import { getPluginsDir, sanitizeText, TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/lsp/utils";
+import { fileToUri, uriToFile } from "@swcstudio/continuum-coding-agent/lsp/uri";
+import { initTheme } from "@swcstudio/continuum-coding-agent/ui/theme/service";
+import type { FileChangeReport, ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ToolAbortError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
+import { clampTimeout } from "@swcstudio/continuum-coding-agent/tools/tool-timeouts";
+import * as piUtils from "@swcstudio/continuum-utils";
+import { getPluginsDir, sanitizeText, TempDir } from "@swcstudio/continuum-utils";
 import type { Subprocess } from "bun";
 import DEFAULTS from "../../src/lsp/defaults.json" with { type: "json" };
 import { ToolCall } from "../../src/ui/transcript/tool-block";
 import { toolCallText, toolText } from "../helpers/tool-text";
-import { getLanguageFromPath } from "@oh-my-pi/pi-coding-agent/utils/lang-from-path";
-import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { getLanguageFromPath } from "@swcstudio/continuum-coding-agent/utils/lang-from-path";
+import { currentTheme, setCurrentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 
 const restoreTheme = currentTheme();
 afterAll(() => setCurrentTheme(restoreTheme));
@@ -501,7 +506,7 @@ function codeActionContexts(server: FakeLspServer): Diagnostic[][] {
 }
 
 /**
- * `loadConfig` walks the user config directories (~/.omp/agent, ~/.pi/agent,
+ * `loadConfig` walks the user config directories (~/.continuum/agent, ~/.pi/agent,
  * ~/.claude), which resolve from os.homedir(). A developer with a real
  * lsp.json there flips loadConfig off its auto-detect path onto the override
  * path, where their rootMarkers replace the packaged ones — so these tests
@@ -513,7 +518,7 @@ let lspOriginalHome: string | undefined;
 
 beforeEach(() => {
 	lspOriginalHome = process.env.HOME;
-	lspHomeOverride = fs.mkdtempSync(path.join(os.tmpdir(), "omp-lsp-test-home-"));
+	lspHomeOverride = fs.mkdtempSync(path.join(os.tmpdir(), "continuum-lsp-test-home-"));
 	process.env.HOME = lspHomeOverride;
 	// Bun's os.homedir() reads the passwd entry rather than $HOME, so the env
 	// var alone does not redirect the config walk.
@@ -533,7 +538,7 @@ let cwd: string;
 
 describe("lsp regressions", () => {
 	beforeEach(() => {
-		tempDir = TempDir.createSync("omp-lsp-");
+		tempDir = TempDir.createSync("continuum-lsp-");
 		cwd = tempDir.path();
 	});
 
@@ -617,8 +622,13 @@ describe("lsp regressions", () => {
 	});
 
 	it("uses a custom server languageId for disk and in-memory document opens", async () => {
-		const server = { command: process.execPath, fileTypes: [".gd"], languageId: "gdscript", rootMarkers: [".omp"] };
-		await Bun.write(path.join(cwd, ".omp", "lsp.json"), JSON.stringify({ servers: { "fake-gd": server } }));
+		const server = {
+			command: process.execPath,
+			fileTypes: [".gd"],
+			languageId: "gdscript",
+			rootMarkers: [".continuum"],
+		};
+		await Bun.write(path.join(cwd, ".continuum", "lsp.json"), JSON.stringify({ servers: { "fake-gd": server } }));
 		const filePath = path.join(cwd, "foo.gd");
 		const unsavedPath = path.join(cwd, "unsaved.gd");
 		await Bun.write(filePath, "extends Node\n");
@@ -751,7 +761,7 @@ describe("lsp regressions", () => {
 
 	it("reopens a document whose close outlived its cancelled opener with the disk text and a fresh use", async () => {
 		const { server, client, stalePath, staleUri } = await staleDocumentClient();
-		const edited = 'export const value = "edited outside omp";\n';
+		const edited = 'export const value = "edited outside continuum";\n';
 		await Bun.write(stalePath, edited);
 		const { controller, opening } = openNewDocument(client);
 		// Starts while the stale document's close is still queued behind the aborted opener.
@@ -1120,7 +1130,7 @@ describe("lsp regressions", () => {
 		const client = await startClient({ fileTypes: ["py"] });
 		await server.waitForReply(9003);
 
-		// Another process keeps writing in the workspace long after omp last used the server.
+		// Another process keeps writing in the workspace long after continuum last used the server.
 		const lastUse = Date.now() - 10 * 60_000;
 		const deadline = Date.now() + 5_000;
 		for (let attempt = 0; ; attempt++) {
@@ -1183,7 +1193,7 @@ describe("lsp regressions", () => {
 	});
 
 	it("answers defined server→client requests with spec no-op results", async () => {
-		// Same failure class as #3029: a defined request needs a spec-shaped reply, not -32601. Headless omp
+		// Same failure class as #3029: a defined request needs a spec-shaped reply, not -32601. Headless continuum
 		// can't surface UI prompts but still owes a defined no-op.
 		const refreshes = ["semanticTokens", "inlayHint", "codeLens", "diagnostic", "inlineValue", "foldingRange"];
 		const requests: Array<{ method: string; params?: unknown; result: unknown }> = [
@@ -1557,7 +1567,7 @@ describe("lsp regressions", () => {
 			}
 		});
 		useServers({ checker: { ...FAKE_TS, fileTypes: ["cpp"] } });
-		// An OMP write saves the file, so the server's first report echoes a version.
+		// An CONTINUUM write saves the file, so the server's first report echoes a version.
 		await createLspWritethrough(cwd, { enableDiagnostics: true })(target, "int value() { return 0; }\n");
 		await Bun.write(target, "int value() { return unknown_identifier; }\n");
 
@@ -2666,7 +2676,7 @@ describe("lsp regressions", () => {
 
 		await runLsp({ action: "references", file, line: 1, symbol: "target" });
 		expect(referenced).toBe("target");
-		// External edit (not via OMP's tools): `target` moves to line 3, where the stale document has `wrong`.
+		// External edit (not via CONTINUUM's tools): `target` moves to line 3, where the stale document has `wrong`.
 		await Bun.write(file, `\n\n${original}`);
 		await runLsp({ action: "references", file, line: 3, symbol: "target" });
 
@@ -2675,7 +2685,7 @@ describe("lsp regressions", () => {
 		expect(referenced).toBe("target");
 	});
 
-	it("syncs open consumers edited outside OMP before references and workspace symbols", async () => {
+	it("syncs open consumers edited outside CONTINUUM before references and workspace symbols", async () => {
 		const definition = path.join(cwd, "target.py");
 		const consumerPath = path.join(cwd, "consumer.py");
 		const other = path.join(cwd, "other.py");
@@ -2710,7 +2720,7 @@ describe("lsp regressions", () => {
 		await runLsp({ action: "references", file: other, line: 1, symbol: "x" });
 		await runLsp({ action: "references", file: definition, line: 1, symbol: "target" });
 
-		// External edits (not through OMP's write/edit tools) move the consumer's call down.
+		// External edits (not through CONTINUUM's write/edit tools) move the consumer's call down.
 		await Bun.write(consumerPath, `\n\n${consumer}`);
 		const symbols = await runLsp({ action: "symbols", file: "*", query: "target" });
 		expect(symbols).toContain("consumer.py:4");
@@ -2728,7 +2738,7 @@ describe("lsp regressions", () => {
 		expect(references).not.toContain("consumer.py:4");
 	});
 
-	it("renames an unopened consumer edited outside OMP at its disk lines, not the server's stale index (#23553)", async () => {
+	it("renames an unopened consumer edited outside CONTINUUM at its disk lines, not the server's stale index (#23553)", async () => {
 		const definition = path.join(cwd, "api.py");
 		const consumerPath = path.join(cwd, "consumer.py");
 		const api = "def record_task():\n    return 1\n";
@@ -2889,7 +2899,7 @@ describe("lsp regressions", () => {
 			expect(folderAdds(server)).toEqual([]);
 		});
 
-		it("watches the files a watchFiles server registers and reports changes made outside omp", async () => {
+		it("watches the files a watchFiles server registers and reports changes made outside continuum", async () => {
 			const { server } = useServer({}, undefined, { watchFiles: true });
 			await references(target(sessionRoot));
 			expect((await server.waitFor("initialize")).params).toMatchObject({
@@ -3272,12 +3282,12 @@ describe("lsp regressions", () => {
 		});
 	});
 
-	it("skips disk reconciliation while an OMP write holds the overlay ahead of disk", async () => {
+	it("skips disk reconciliation while an CONTINUUM write holds the overlay ahead of disk", async () => {
 		const server = fakeServer();
 		const client = await startClient();
 		const filePath = await openDocument(client, "target.ts");
 
-		// An in-flight OMP write has synced the new text to the server, but disk still holds the old bytes.
+		// An in-flight CONTINUUM write has synced the new text to the server, but disk still holds the old bytes.
 		lspClient.beginPendingDiskWrite(filePath);
 		await Bun.write(filePath, "export const value = 2;\n");
 		expect(await lspClient.reconcileFileFromDisk(client, filePath)).toBe(false);
@@ -3708,14 +3718,14 @@ describe("lsp regressions", () => {
 	});
 
 	it("round-trips file URIs containing percent and hash characters", () => {
-		const tricky = path.resolve(os.tmpdir(), "omp uri", "100% #1.ts");
+		const tricky = path.resolve(os.tmpdir(), "continuum uri", "100% #1.ts");
 		const uri = fileToUri(tricky);
 		// Percent-encoded so the server cannot misparse a fragment or escape.
 		expect(uri).not.toContain("#");
 		expect(uri).not.toContain(" ");
 		expect(uriToFile(uri)).toBe(tricky);
 		// Lax servers sending unencoded paths are tolerated.
-		const plain = path.resolve(os.tmpdir(), "omp uri", "plain.ts");
+		const plain = path.resolve(os.tmpdir(), "continuum uri", "plain.ts");
 		expect(uriToFile(fileToUri(plain).replaceAll("%20", " "))).toBe(plain);
 	});
 
@@ -4055,7 +4065,7 @@ describe("lsp regressions", () => {
 		const fallback = path.join(cwd, "bin", command);
 		const server = { ...FAKE_TS, command, rootMarkers: ["package.json"] };
 		await Bun.write(
-			path.join(root, ".omp", "lsp.json"),
+			path.join(root, ".continuum", "lsp.json"),
 			JSON.stringify({
 				servers: {
 					[command]: server,
@@ -4164,7 +4174,7 @@ describe("lsp regressions", () => {
 	});
 
 	it("reload invalidates the per-cwd config cache so a newly written lsp.json is observed (#3546)", async () => {
-		// `getConfig` caches the first `loadConfig` per cwd; creating `.omp/lsp.json` afterwards left the tool
+		// `getConfig` caches the first `loadConfig` per cwd; creating `.continuum/lsp.json` afterwards left the tool
 		// stuck on "No language servers configured". Both `reload *` and a bare `reload` must re-read config.
 		const server = { ...FAKE_TS, resolvedCommand: "/bin/true" };
 		const loadConfigSpy = vi.spyOn(lspConfig, "loadConfig").mockImplementation((): LspConfig => ({
@@ -4265,7 +4275,7 @@ describe("lsp regressions", () => {
 	describe("reload and truthful teardown", () => {
 		for (const scope of ["single-file", "workspace"] as const) {
 			it(`restarts typescript-language-server on ${scope} reload without a configuration change (#19238)`, async () => {
-				const tempDir = TempDir.createSync("omp-lsp-typescript-restart-");
+				const tempDir = TempDir.createSync("continuum-lsp-typescript-restart-");
 				const cwd = tempDir.path();
 				try {
 					const sourcePath = path.join(cwd, "index.ts");
@@ -4478,7 +4488,7 @@ describe("lsp regressions", () => {
 				},
 				{ stderr: "[10:00:00 INF] started\nsimulated LSP crash" },
 			);
-			const tempDir = TempDir.createSync("omp-lsp-stale-client-");
+			const tempDir = TempDir.createSync("continuum-lsp-stale-client-");
 			try {
 				const config: ServerConfig = { command: "fake-lsp", fileTypes: [".ts"], rootMarkers: [] };
 				const client = await lspClient.getOrCreateClient(config, tempDir.path(), 1_000);
@@ -4515,7 +4525,7 @@ describe("lsp regressions", () => {
 					srv.send({ jsonrpc: "2.0", id: message.id, result: [] });
 				}
 			});
-			const tempDir = TempDir.createSync("omp-lsp-tsserver-exit-");
+			const tempDir = TempDir.createSync("continuum-lsp-tsserver-exit-");
 			try {
 				const config: ServerConfig = { command: "typescript-language-server", fileTypes: [".ts"], rootMarkers: [] };
 				const client = await lspClient.getOrCreateClient(config, tempDir.path(), 1_000);

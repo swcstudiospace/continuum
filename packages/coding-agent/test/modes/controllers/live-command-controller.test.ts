@@ -1,18 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { PowerAssertion } from "@oh-my-pi/pi-natives";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ExtensionLiveStartOptions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
-import { LiveSessionController, type LiveSessionControllerOptions } from "@oh-my-pi/pi-coding-agent/live/controller";
-import { LIVE_MODEL, type LiveServerEvent } from "@oh-my-pi/pi-coding-agent/live/protocol";
-import { cfgLiveModel, cfgLiveProvider } from "@oh-my-pi/pi-coding-agent/live/settings";
-import * as liveTransport from "@oh-my-pi/pi-coding-agent/live/transport";
-import type { LiveTransportOptions } from "@oh-my-pi/pi-coding-agent/live/transport";
-import { LiveCommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/live-command-controller";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session-events";
-import { type OverlayHandle, Shell } from "@oh-my-pi/pi-coding-agent/ui/shell/index";
-import { type JSXNode, resolveChildren, signal } from "@oh-my-pi/pi-tui";
+import type { AgentMessage } from "@swcstudio/continuum-agent-core";
+import { PowerAssertion } from "@swcstudio/continuum-natives";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { ExtensionLiveStartOptions } from "@swcstudio/continuum-coding-agent/extensibility/extensions/types";
+import {
+	LiveSessionController,
+	type LiveSessionControllerOptions,
+} from "@swcstudio/continuum-coding-agent/live/controller";
+import { LIVE_MODEL, type LiveServerEvent } from "@swcstudio/continuum-coding-agent/live/protocol";
+import { cfgLiveModel, cfgLiveProvider } from "@swcstudio/continuum-coding-agent/live/settings";
+import * as liveTransport from "@swcstudio/continuum-coding-agent/live/transport";
+import type { LiveTransportOptions } from "@swcstudio/continuum-coding-agent/live/transport";
+import { LiveCommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/live-command-controller";
+import type { InteractiveModeContext } from "@swcstudio/continuum-coding-agent/modes/types";
+import type { AgentSessionEvent } from "@swcstudio/continuum-coding-agent/session/agent-session-events";
+import { type OverlayHandle, Shell } from "@swcstudio/continuum-coding-agent/ui/shell/index";
+import { type JSXNode, resolveChildren, signal } from "@swcstudio/continuum-tui";
 import { keyEvent } from "../../helpers/input-harness";
 
 /** Fake InteractiveModeContext on a real shell, recording every dialog mounted in the composer's place. */

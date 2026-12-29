@@ -4,7 +4,7 @@ const VERSION = "1.0.0";
 
 export async function pluginPackage(dir: string, name: string): Promise<string> {
 	const manifest = path.join(dir, "package.json");
-	await Bun.write(manifest, JSON.stringify({ name, version: VERSION, omp: { extensions: ["ext.ts"] } }));
+	await Bun.write(manifest, JSON.stringify({ name, version: VERSION, continuum: { extensions: ["ext.ts"] } }));
 	return manifest;
 }
 
@@ -17,7 +17,7 @@ export async function declarePlugins(root: string, ...names: string[]): Promise<
 export async function lockPlugins(root: string, ...names: string[]): Promise<void> {
 	const entry = { version: VERSION, enabled: true, enabledFeatures: null };
 	const plugins = Object.fromEntries(names.map(name => [name, entry]));
-	await Bun.write(path.join(root, "omp-plugins.lock.json"), JSON.stringify({ plugins, settings: {} }));
+	await Bun.write(path.join(root, "omp-plugins.lock.json"), JSON.stringify({ plugins, settings: {} })); // rename:keep
 }
 
 export async function installPlugins(root: string, ...names: string[]): Promise<void> {

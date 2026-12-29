@@ -33,7 +33,7 @@
  */
 
 /** A tracked read of a reactive value. */
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export type Accessor<T> = () => T;
 

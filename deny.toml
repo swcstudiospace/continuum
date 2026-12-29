@@ -39,7 +39,7 @@ allow = [
 # (packages/natives/THIRD-PARTY-NOTICES.txt) rather than globally admitting
 # copyleft dependencies.
 exceptions = [
-    # uluru (via omp-vcs → jj-lib → gix → gix-pack) is MPL-2.0: file-level
+    # uluru (via continuum-vcs → jj-lib → gix → gix-pack) is MPL-2.0: file-level
     # copyleft, satisfied by upstream source availability; no obligations
     # attach to our unmodified use.
     { allow = ["MPL-2.0"], crate = "uluru@3.1.0" },
@@ -49,19 +49,19 @@ exceptions = [
     { allow = ["MPL-2.0"], crate = "dtoa-short@0.3.5" },
     # First-party workspace crates. AGPL-3.0-only is admitted for these only,
     # never for dependencies.
-    { allow = ["AGPL-3.0-only"], crate = "omp-ast" },
-    { allow = ["AGPL-3.0-only"], crate = "omp-builtins" },
-    { allow = ["AGPL-3.0-only"], crate = "omp-continuum" },
-    { allow = ["AGPL-3.0-only"], crate = "omp-edit" },
-    { allow = ["AGPL-3.0-only"], crate = "omp-iso" },
-    { allow = ["AGPL-3.0-only"], crate = "omp-natives" },
-    { allow = ["AGPL-3.0-only"], crate = "omp-predict" },
-    { allow = ["AGPL-3.0-only"], crate = "omp-shell" },
-    { allow = ["AGPL-3.0-only"], crate = "omp-vcs" },
-    { allow = ["AGPL-3.0-only"], crate = "omp-vfs" },
-    { allow = ["AGPL-3.0-only"], crate = "omp-voice" },
-    { allow = ["AGPL-3.0-only"], crate = "omp-web" },
-    { allow = ["AGPL-3.0-only"], crate = "omp-xfs" },
+    { allow = ["AGPL-3.0-only"], crate = "continuum-ast" },
+    { allow = ["AGPL-3.0-only"], crate = "continuum-builtins" },
+    { allow = ["AGPL-3.0-only"], crate = "continuum-kernel" },
+    { allow = ["AGPL-3.0-only"], crate = "continuum-edit" },
+    { allow = ["AGPL-3.0-only"], crate = "continuum-iso" },
+    { allow = ["AGPL-3.0-only"], crate = "continuum-natives" },
+    { allow = ["AGPL-3.0-only"], crate = "continuum-predict" },
+    { allow = ["AGPL-3.0-only"], crate = "continuum-shell" },
+    { allow = ["AGPL-3.0-only"], crate = "continuum-vcs" },
+    { allow = ["AGPL-3.0-only"], crate = "continuum-vfs" },
+    { allow = ["AGPL-3.0-only"], crate = "continuum-voice" },
+    { allow = ["AGPL-3.0-only"], crate = "continuum-web" },
+    { allow = ["AGPL-3.0-only"], crate = "continuum-xfs" },
 ]
 
 [sources]

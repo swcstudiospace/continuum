@@ -169,7 +169,7 @@ fn children<'a>(
 	let mut index = parent.children.start;
 	let end = parent.children.end;
 	std::iter::from_fn(move || {
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if index >= end {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -196,7 +196,7 @@ fn text(nodes: &[Node], tag: &Element, omit: Option<&Element>) -> String {
 	let mut out = String::new();
 	let mut index = tag.children.start;
 	let mut space = false;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if index >= tag.children.end {
 			return Some(());
 		}

@@ -50,8 +50,8 @@ mod count_fast {
 		let mut byte_count = 0;
 		// improve throughput from pipe
 		let _ = rustix::pipe::fcntl_setpipe_size(fd, MAX_ROOTLESS_PIPE_SIZE);
-		match omp_continuum::unfold(|| {
-			if omp_vfs::wait_readable(fd.as_fd(), is_cancelled).is_err() {
+		match continuum_kernel::unfold(|| {
+			if continuum_vfs::wait_readable(fd.as_fd(), is_cancelled).is_err() {
 				return Some(std::ops::ControlFlow::Break(Err(byte_count)));
 			}
 			match splice(fd, &pipe_wr, MAX_ROOTLESS_PIPE_SIZE) {
@@ -150,7 +150,7 @@ mod count_fast {
 		}
 	
 		// Fall back on `read`, but without the overhead of counting words and lines.
-		return omp_continuum::unfold(|| {
+		return continuum_kernel::unfold(|| {
 			match handle.read(&mut buffer.data) {
 				Ok(0) => return Some((byte_count, None)),
 				Ok(n) => {
@@ -200,7 +200,7 @@ mod count_fast {
 		let policy = SimdPolicy::detect();
 		let simd_allowed = wc_simd_allowed(policy);
 		const CONTINUATIONS: xutf::UnitSet = xutf::UnitSet::from_ranges(&[0x80..=0xbf]);
-		let failed = omp_continuum::unfold(|| {
+		let failed = continuum_kernel::unfold(|| {
 			match handle.read(buf) {
 				Ok(0) => return Some(None),
 				Ok(n) => {
@@ -242,7 +242,7 @@ mod countable {
 	#[cfg(unix)]
 	use std::os::fd::{AsFd, BorrowedFd};
 
-	use omp_vfs::File;
+	use continuum_vfs::File;
 
 	use crate::host::Stdin;
 
@@ -976,7 +976,7 @@ fn word_count_from_reader_specialized<
 	let mut reader = BufReadDecoder::new(reader.buffered());
 	let mut in_word = false;
 	let mut current_len = 0;
-	let failed = omp_continuum::unfold(|| {
+	let failed = continuum_kernel::unfold(|| {
 		let Some(chunk) = reader.next_strict() else {
 			return Some(None);
 		};
@@ -1401,7 +1401,7 @@ fn print_stats(
 mod tests {
 	use std::io::{Seek, SeekFrom};
 
-	use omp_vfs::BlockingFs;
+	use continuum_vfs::BlockingFs;
 
 	use super::{
 		Wc,

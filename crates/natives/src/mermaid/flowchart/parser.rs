@@ -251,7 +251,7 @@ fn parse_link_style_directive(line: &str) -> Option<Directive<'_>> {
 		cursor.pos()
 	};
 	let mut split = allowed_end;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if split <= body_start {
 				return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -479,13 +479,13 @@ fn parse_text_arrow(text: &str) -> Option<ParsedArrow<'_>> {
 
 	// The first whitespace run is greedy. Backtrack it one character at a time,
 	// then apply the lazy label capture at each position.
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if label_start <= initial_ws_start {
 			return Some(None);
 		}
 		let mut probe = Cursor::new(text);
 		probe.reset(label_start);
-		let found = omp_continuum::unfold(|| {
+		let found = continuum_kernel::unfold(|| {
 			let Some(c) = probe.bump() else {
 				return Some(None);
 			};
@@ -880,7 +880,7 @@ fn parse_edge_line(line: &str, graph: &mut MermaidGraph, stack: &mut [MermaidSub
 		return;
 	};
 
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if remaining.is_empty() {
 			return Some(());
 		}
@@ -922,7 +922,7 @@ fn consume_node_group<'a>(
 	let (first, mut remaining) = consume_node(text, graph, stack)?;
 	let mut ids = vec![first];
 	remaining = remaining.trim();
-	omp_continuum::unfold(|| match remaining.strip_prefix('&') {
+	continuum_kernel::unfold(|| match remaining.strip_prefix('&') {
 		Some(after_ampersand) => {
 			remaining = after_ampersand.trim();
 			let Some((next, rest)) = consume_node(remaining, graph, stack) else {

@@ -1,18 +1,21 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type TextContent, type UserContentBlock, validateToolArguments } from "@oh-my-pi/pi-ai";
-import { createSessionRuntime } from "@oh-my-pi/pi-coding-agent/autoresearch/state";
-import { closeAllAutoresearchStorages, openAutoresearchStorage } from "@oh-my-pi/pi-coding-agent/autoresearch/storage";
-import { createInitExperimentTool } from "@oh-my-pi/pi-coding-agent/autoresearch/tools/init-experiment";
-import { createLogExperimentTool } from "@oh-my-pi/pi-coding-agent/autoresearch/tools/log-experiment";
-import { createRunExperimentTool } from "@oh-my-pi/pi-coding-agent/autoresearch/tools/run-experiment";
-import { createUpdateNotesTool } from "@oh-my-pi/pi-coding-agent/autoresearch/tools/update-notes";
-import type { LogDetails, RunDetails } from "@oh-my-pi/pi-coding-agent/autoresearch/tool-details";
-import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import { type ReadonlySessionManager, SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import * as vcs from "@oh-my-pi/pi-natives/vcs";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { type TextContent, type UserContentBlock, validateToolArguments } from "@swcstudio/continuum-ai";
+import { createSessionRuntime } from "@swcstudio/continuum-coding-agent/autoresearch/state";
+import {
+	closeAllAutoresearchStorages,
+	openAutoresearchStorage,
+} from "@swcstudio/continuum-coding-agent/autoresearch/storage";
+import { createInitExperimentTool } from "@swcstudio/continuum-coding-agent/autoresearch/tools/init-experiment";
+import { createLogExperimentTool } from "@swcstudio/continuum-coding-agent/autoresearch/tools/log-experiment";
+import { createRunExperimentTool } from "@swcstudio/continuum-coding-agent/autoresearch/tools/run-experiment";
+import { createUpdateNotesTool } from "@swcstudio/continuum-coding-agent/autoresearch/tools/update-notes";
+import type { LogDetails, RunDetails } from "@swcstudio/continuum-coding-agent/autoresearch/tool-details";
+import type { ExtensionAPI, ExtensionContext } from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import { type ReadonlySessionManager, SessionManager } from "@swcstudio/continuum-coding-agent/session/session-manager";
+import * as vcs from "@swcstudio/continuum-natives/vcs";
+import { TempDir } from "@swcstudio/continuum-utils";
 import { $ } from "bun";
 
 function text(content: ReadonlyArray<UserContentBlock>): string {
@@ -52,11 +55,11 @@ afterAll(async () => {
 
 beforeEach(() => {
 	dbOverride = TempDir.createSync("pi-autoresearch-db-");
-	process.env.OMP_AUTORESEARCH_DB_DIR = dbOverride.path();
+	process.env.CONTINUUM_AUTORESEARCH_DB_DIR = dbOverride.path();
 });
 
 afterEach(async () => {
-	delete process.env.OMP_AUTORESEARCH_DB_DIR;
+	delete process.env.CONTINUUM_AUTORESEARCH_DB_DIR;
 	closeAllAutoresearchStorages();
 	await Bun.sleep(0);
 	await dbOverride.remove().catch(() => {});
@@ -208,7 +211,7 @@ describe("run_experiment", () => {
 	it("parses METRIC/ASI and stores a run", async () => {
 		const dir = await repo(
 			"main",
-			'echo METRIC runtime_ms=42; echo METRIC memory_mb=12; echo "ASI session=$PI_SESSION_ID"',
+			'echo METRIC runtime_ms=42; echo METRIC memory_mb=12; echo "ASI session=$CONTINUUM_SESSION_ID"',
 		);
 		const t = tools(dir);
 		await t.init({ name: "speed", primary_metric: "runtime_ms", metric_unit: "ms" });

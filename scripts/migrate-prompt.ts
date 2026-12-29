@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 import { compile } from "../packages/utils/src/template";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 type Scope = { name: string; parent?: Scope };
 type Tag = { content: string; start: number; triple: boolean };

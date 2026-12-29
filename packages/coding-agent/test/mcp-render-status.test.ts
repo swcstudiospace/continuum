@@ -1,9 +1,9 @@
 import { beforeAll, describe, expect, it } from "bun:test";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { MCPTool } from "@oh-my-pi/pi-coding-agent/mcp/tool-bridge";
-import type { MCPToolDefinition } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { formatOutputNotice, type OutputMeta } from "@oh-my-pi/pi-coding-agent/tools/output-meta-format";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import { MCPTool } from "@swcstudio/continuum-coding-agent/mcp/tool-bridge";
+import type { MCPToolDefinition } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { formatOutputNotice, type OutputMeta } from "@swcstudio/continuum-coding-agent/tools/output-meta-format";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
 import { toolText } from "./helpers/tool-text";
 import { createMockConnection, createMockTransport } from "./mcp-test-utils";
 

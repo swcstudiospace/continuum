@@ -16,9 +16,9 @@
 //! # Example
 //!
 //! ```ignore
-//! match omp_iso::cow::clone_file(src, dst) {
+//! match continuum_iso::cow::clone_file(src, dst) {
 //!     Ok(()) => {},
-//!     Err(err) if omp_iso::cow::is_unsupported(&err) => drop(std::fs::copy(src, dst)?),
+//!     Err(err) if continuum_iso::cow::is_unsupported(&err) => drop(std::fs::copy(src, dst)?),
 //!     Err(err) => return Err(err),
 //! }
 //! ```
@@ -351,7 +351,7 @@ mod imp {
 		let region_limit = MAX_REGION / cluster * cluster;
 		let end = len.div_ceil(cluster) * cluster;
 		let mut offset = 0;
-		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			if !(offset < end) {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}

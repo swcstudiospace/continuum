@@ -1,10 +1,10 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getLogsDir, isBunTestRuntime, isEnoent, isRecord, logger } from "@oh-my-pi/pi-utils";
+import { getLogsDir, isBunTestRuntime, isEnoent, isRecord, logger } from "@swcstudio/continuum-utils";
 import * as AIError from "../error/flags";
 import type { AssistantMessage } from "../types";
 import { appendRetryAfterHint, errorMessageText, getHeadersFromError } from "./retry-after.js";
-import { type Returned, each, eachAsync, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, eachAsync, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 export type RawHttpRequestDump = {
 	provider: string;

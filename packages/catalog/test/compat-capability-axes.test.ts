@@ -1,17 +1,17 @@
 import { expect, test } from "bun:test";
-import { setRuntimeProviderRule } from "@oh-my-pi/pi-catalog/compat/cascade";
-import { supportsOutputTokenLimit } from "@oh-my-pi/pi-catalog/compat/output-limits";
+import { setRuntimeProviderRule } from "@swcstudio/continuum-catalog/compat/cascade";
+import { supportsOutputTokenLimit } from "@swcstudio/continuum-catalog/compat/output-limits";
 import {
 	assignedHandoffSession,
 	canCacheMidTurnSideTurn,
 	canCacheTurnEndSideTurn,
 	resolveSideTurnCache,
-} from "@oh-my-pi/pi-catalog/compat/side-turn-cache";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { requiresNativeTools, requiresToolFreeHistoryForToolOptOut } from "@oh-my-pi/pi-catalog/compat/tools";
-import { fetchPiNativeModels, toPiNativeModelSpec } from "@oh-my-pi/pi-catalog/discovery/pi-native";
-import { getBundledModel, getBundledModels, type GeneratedProvider } from "@oh-my-pi/pi-catalog/models";
-import type { Model } from "@oh-my-pi/pi-catalog/types";
+} from "@swcstudio/continuum-catalog/compat/side-turn-cache";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { requiresNativeTools, requiresToolFreeHistoryForToolOptOut } from "@swcstudio/continuum-catalog/compat/tools";
+import { fetchPiNativeModels, toPiNativeModelSpec } from "@swcstudio/continuum-catalog/discovery/pi-native";
+import { getBundledModel, getBundledModels, type GeneratedProvider } from "@swcstudio/continuum-catalog/models";
+import type { Model } from "@swcstudio/continuum-catalog/types";
 
 function fixture(provider: GeneratedProvider, predicate?: (candidate: Model) => boolean): Model {
 	const models = getBundledModels(provider);

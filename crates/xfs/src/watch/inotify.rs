@@ -183,7 +183,7 @@ impl State {
 	fn add_tree(&mut self, dir: PathBuf, root: u32, top: bool, announce: bool) -> io::Result<()> {
 		let recursive = self.roots[root as usize].recursive;
 		let mut stack = vec![(dir, top)];
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match stack.pop() {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match stack.pop() {
 			Some((dir, top)) => {
 				let links = if top || self.follow_links {
 					0
@@ -326,7 +326,7 @@ impl State {
 	/// The kernel dropped events: say so for every root, and walk each again
 	/// for the directories whose creation went unreported.
 	fn rescan(&mut self) -> io::Result<()> {
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			0..self.roots.len() as u32,
 			|root| -> io::Result<std::ops::ControlFlow<_>> {
 				let state = &self.roots[root as usize];
@@ -475,7 +475,7 @@ impl State {
 	fn drain(&mut self, buffer: &mut [u32]) -> io::Result<()> {
 		let bytes = mem::size_of_val(buffer);
 		let base = buffer.as_mut_ptr().cast::<u8>();
-		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			// SAFETY: `base` is writable for `bytes` bytes.
 			let read = unsafe { libc::read(self.inotify.as_raw_fd(), base.cast(), bytes) };
 			if read < 0 {
@@ -491,7 +491,7 @@ impl State {
 				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
 			let mut offset = 0;
-			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 				if offset + HEADER_BYTES > read {
 					return Ok(std::ops::ControlFlow::Break(()));
 				}
@@ -526,7 +526,7 @@ impl State {
 		let count = if events { 2 } else { 1 };
 		let timeout = timeout
 			.map_or(-1, |timeout| i32::try_from(timeout.as_millis().max(1)).unwrap_or(i32::MAX));
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			// SAFETY: `fds` holds `count` initialized entries.
 			let ready = unsafe { libc::poll(fds.as_mut_ptr(), count, timeout) };
 			if ready < 0 {
@@ -554,7 +554,7 @@ impl State {
 	fn run(mut self) {
 		let bytes = self.timing.buffer_bytes.unwrap_or(BUFFER_BYTES).max(4096);
 		let mut buffer = vec![0u32; bytes / 4];
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			let recheck = (self.missing > 0).then_some(MISSING_ROOT_RECHECK);
 			match self.wait(true, recheck) {
 				Wake::Stop => return Some(()),
@@ -634,7 +634,7 @@ impl Inotify {
 			emitter,
 			scratch: Vec::new(),
 		};
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 			0..state.roots.len() as u32,
 			|root| -> io::Result<std::ops::ControlFlow<_>> {
 				match state.watch_root(root, false) {
@@ -659,7 +659,7 @@ impl Inotify {
 			return value;
 		}
 		let thread = thread::Builder::new()
-			.name("omp-watch".into())
+			.name("continuum-watch".into())
 			.spawn(move || state.run())?;
 		Ok(Self { stop, thread: Some(thread) })
 	}

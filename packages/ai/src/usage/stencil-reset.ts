@@ -10,9 +10,9 @@
  * `nothing_to_reset`, `plan_inactive`); refusals outside 2xx carry `{ error: { code } }`
  * (`reset_requires_login`, `billing_unavailable`, `invalid_request`).
  */
-import { normalizeStencilCloudOrigin, STENCIL_PROVIDER } from "@oh-my-pi/pi-catalog/wire/stencil-cloud";
-import { CLIENT_IDENTITY } from "@oh-my-pi/pi-utils";
-import { STENCIL_CLIENT_HEADER } from "@oh-my-pi/pi-wire";
+import { normalizeStencilCloudOrigin, STENCIL_PROVIDER } from "@swcstudio/continuum-catalog/wire/stencil-cloud";
+import { CLIENT_IDENTITY, PARTNER_USER_AGENT } from "@swcstudio/continuum-utils";
+import { STENCIL_CLIENT_HEADER } from "@swcstudio/continuum-wire";
 import type { FetchImpl } from "../types";
 import type { UsageReport, UsageResetCredit, UsageResetCredits } from "../usage";
 import { isRecord } from "../utils";
@@ -49,6 +49,7 @@ function headers(auth: StencilResetAuth): Record<string, string> {
 	return {
 		Accept: "application/json",
 		Authorization: `Bearer ${auth.accessToken}`,
+		"User-Agent": PARTNER_USER_AGENT,
 		[STENCIL_CLIENT_HEADER]: CLIENT_IDENTITY,
 	};
 }

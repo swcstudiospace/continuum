@@ -5,8 +5,13 @@
  * atomically, so the two always match.
  */
 import * as fs from "node:fs/promises";
-import { getModelCatalogCachePath, isEnoent, isTestOnRealAgentDir, renameWithRetries } from "@oh-my-pi/pi-utils";
-import * as logger from "@oh-my-pi/pi-utils/logger";
+import {
+	getModelCatalogCachePath,
+	isEnoent,
+	isTestOnRealAgentDir,
+	renameWithRetries,
+} from "@swcstudio/continuum-utils";
+import * as logger from "@swcstudio/continuum-utils/logger";
 
 /** A kept catalog response: its validator and its body as served (zstd or JSON). */
 export interface CatalogCopy {

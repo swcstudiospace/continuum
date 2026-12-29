@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { FileSlashCommand } from "@oh-my-pi/pi-coding-agent/extensibility/slash-commands";
-import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
-import { cfgDoubleEscapeAction } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { vocalizer } from "@oh-my-pi/pi-coding-agent/tts/vocalizer";
-import * as logger from "@oh-my-pi/pi-utils/logger";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { FileSlashCommand } from "@swcstudio/continuum-coding-agent/extensibility/slash-commands";
+import { InputController } from "@swcstudio/continuum-coding-agent/modes/controllers/input-controller";
+import { cfgDoubleEscapeAction } from "@swcstudio/continuum-coding-agent/modes/settings";
+import { USER_INTERRUPT_LABEL } from "@swcstudio/continuum-coding-agent/session/messages";
+import { vocalizer } from "@swcstudio/continuum-coding-agent/tts/vocalizer";
+import * as logger from "@swcstudio/continuum-utils/logger";
 import { createInputContext, type InputContextOptions, pngImage, submitDraft } from "./helpers/tcodingagen16";
 
 const INTERRUPT = { reason: USER_INTERRUPT_LABEL };
@@ -80,7 +80,7 @@ describe("InputController escape behavior", () => {
 			description: "Situation report",
 			content: "Situation report. Focus: $ARGUMENTS",
 			side: true,
-			source: "via OMP User",
+			source: "via CONTINUUM User",
 		};
 		const plain: FileSlashCommand = { ...sitrep, name: "plain", side: undefined };
 		const malformed = "Report {% if focus %} unclosed";

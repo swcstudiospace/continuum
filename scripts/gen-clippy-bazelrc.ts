@@ -20,10 +20,18 @@
  *   bun scripts/gen-clippy-bazelrc.ts --coverage      # coverage only
  *   bun scripts/gen-clippy-bazelrc.ts --root <dir>    # operate on another tree
  */
-import { isEnoent } from "@oh-my-pi/pi-utils/fs-error";
+import { isEnoent } from "@swcstudio/continuum-utils/fs-error";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { type Break, type Returned, BREAK, each, eachAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	returning,
+	unfold,
+} from "@swcstudio/continuum-kernel/unfold";
 
 type LintLevel = "allow" | "warn" | "deny" | "forbid";
 type LintEntry = LintLevel | { level: LintLevel; priority?: number };

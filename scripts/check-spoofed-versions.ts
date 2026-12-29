@@ -14,8 +14,8 @@
  */
 
 import * as path from "node:path";
-import { USER_AGENT } from "@oh-my-pi/pi-utils";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { USER_AGENT } from "@swcstudio/continuum-utils";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 const REPO_ROOT = path.join(import.meta.dir, "..");
 const SEMVER_RE = /(\d+\.\d+\.\d+)/;

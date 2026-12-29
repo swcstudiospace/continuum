@@ -1,10 +1,10 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import * as path from "node:path";
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { refreshStoredManagedMcpOAuthCredential } from "@oh-my-pi/pi-coding-agent/mcp/oauth-credentials";
-import type { MCPStoredOAuthCredential } from "@oh-my-pi/pi-coding-agent/mcp/oauth-flow";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { AuthStorage, SqliteAuthCredentialStore } from "@swcstudio/continuum-ai";
+import { refreshStoredManagedMcpOAuthCredential } from "@swcstudio/continuum-coding-agent/mcp/oauth-credentials";
+import type { MCPStoredOAuthCredential } from "@swcstudio/continuum-coding-agent/mcp/oauth-flow";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 const resource = "https://remote.example.test/mcp";
 const originalScope = "https://hub.example.test/mcp/access_as_user offline_access";
@@ -90,7 +90,7 @@ test.each([
 const cliEntry = path.join(import.meta.dir, "..", "src", "cli.ts");
 
 test("token refreshes and persists a rotating local MCP OAuth grant", async () => {
-	using tempDir = TempDir.createSync("omp-token-mcp-oauth-");
+	using tempDir = TempDir.createSync("continuum-token-mcp-oauth-");
 	const provider = "mcp_oauth:profile:default:https://mcp.example.test/MCP";
 	const dbPath = tempDir.join("agent.db");
 	const { server: tokenServer, requests } = tokenEndpoint();
@@ -107,9 +107,9 @@ test("token refreshes and persists a rotating local MCP OAuth grant", async () =
 			env: {
 				...process.env,
 				NO_COLOR: "1",
-				OMP_AUTH_BROKER_TOKEN: undefined,
-				OMP_AUTH_BROKER_URL: undefined,
-				PI_CODING_AGENT_DIR: tempDir.path(),
+				CONTINUUM_AUTH_BROKER_TOKEN: undefined,
+				CONTINUUM_AUTH_BROKER_URL: undefined,
+				CONTINUUM_CODING_AGENT_DIR: tempDir.path(),
 			},
 			stdout: "pipe",
 			stderr: "pipe",
@@ -145,7 +145,7 @@ test("token refreshes and persists a rotating local MCP OAuth grant", async () =
 }, 30_000);
 
 test("token refuses a managed MCP id scoped to another profile", async () => {
-	using tempDir = TempDir.createSync("omp-token-mcp-oauth-xprofile-");
+	using tempDir = TempDir.createSync("continuum-token-mcp-oauth-xprofile-");
 	// A non-expired row that the fall-through resolver WOULD hand back verbatim.
 	const foreignProvider = "mcp_oauth:profile:work:https://mcp.example.test/mcp";
 	const dbPath = tempDir.join("agent.db");
@@ -165,11 +165,12 @@ test("token refuses a managed MCP id scoped to another profile", async () => {
 		env: {
 			...process.env,
 			NO_COLOR: "1",
-			OMP_AUTH_BROKER_TOKEN: undefined,
-			OMP_AUTH_BROKER_URL: undefined,
-			OMP_PROFILE: undefined,
-			PI_PROFILE: undefined,
-			PI_CODING_AGENT_DIR: tempDir.path(),
+			CONTINUUM_AUTH_BROKER_TOKEN: undefined,
+			CONTINUUM_AUTH_BROKER_URL: undefined,
+			CONTINUUM_PROFILE: undefined,
+			OMP_PROFILE: undefined, // rename:keep
+			PI_PROFILE: undefined, // rename:keep
+			CONTINUUM_CODING_AGENT_DIR: tempDir.path(),
 		},
 		stdout: "pipe",
 		stderr: "pipe",

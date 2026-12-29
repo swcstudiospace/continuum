@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { type AnthropicConversionOptions, convertAnthropicMessages } from "@oh-my-pi/pi-ai/providers/anthropic";
-import type { AssistantMessage, Message, Model, ModelSpec } from "@oh-my-pi/pi-ai/types";
+import { type AnthropicConversionOptions, convertAnthropicMessages } from "@swcstudio/continuum-ai/providers/anthropic";
+import type { AssistantMessage, Message, Model, ModelSpec } from "@swcstudio/continuum-ai/types";
 import { assistantMessage, testModel, toolResultMessage } from "./helpers/uai2";
 
 /**

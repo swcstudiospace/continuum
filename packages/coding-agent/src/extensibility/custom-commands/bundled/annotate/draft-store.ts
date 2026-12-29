@@ -2,13 +2,13 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AnnotationReviewModel } from "../../../../ui/overlays/panels/annotation-review-model";
 import type { AnnotationOverlayDraft, TextReviewSource } from "./annotation-types";
-import { isEnoent, logger, postmortem, toError } from "@oh-my-pi/pi-utils";
+import { isEnoent, logger, postmortem, toError } from "@swcstudio/continuum-utils";
 import { ANNOTATION_DRAFTS_DIR } from "../../../../session/artifacts-dir-entries";
 import type { ReadonlySessionManager } from "../../../../session/session-manager";
 import { writeFileAtomically } from "../../../../utils/atomic-file";
 import { parseReviewDiffSnapshot } from "../review/diff";
 import type { ResolvedReviewTarget } from "../review/target";
-import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { eachAsync } from "@swcstudio/continuum-kernel/unfold";
 
 export type AnnotationDraftSource =
 	| { kind: "text"; source: TextReviewSource }

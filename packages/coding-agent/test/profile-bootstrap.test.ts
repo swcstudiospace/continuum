@@ -5,7 +5,7 @@ import { extractProfileFlags } from "../src/cli/profile-bootstrap";
 
 describe("extractProfileFlags", () => {
 	const profile = ["--profile", "work"];
-	const alias = ["--alias", "omp-work"];
+	const alias = ["--alias", "continuum-work"];
 	const end = ["--", ...profile, ...alias];
 
 	it.each<[string, string[], string[], string?, string?]>([
@@ -16,7 +16,7 @@ describe("extractProfileFlags", () => {
 		["after end-of-options", end, end],
 		["after a subcommand", ["grep", ...profile], ["grep", ...profile]],
 		["before a subcommand", [...profile, "grep", ...profile], ["grep", ...profile], "work"],
-		["explicit launch", ["launch", ...profile, ...alias], ["launch"], "work", "omp-work"],
+		["explicit launch", ["launch", ...profile, ...alias], ["launch"], "work", "continuum-work"],
 		["explicit ACP", ["acp", ...profile], ["acp"], "work"],
 		["subcommand-like text", ["launch", "grep", ...profile], ["launch", "grep"], "work"],
 		["positional launch text", ["hello", "grep", ...profile], ["hello", "grep"], "work"],
@@ -24,7 +24,7 @@ describe("extractProfileFlags", () => {
 		["subcommand-like profile name", ["--profile", "config", "later"], ["later"], "config"],
 		["extension value", ["--ext", "config", ...profile], ["--ext", "config"], "work"],
 		["flag-looking extension successor", ["--ext", ...profile], ["--ext"], "work"],
-		["alias after an extension flag", ["--ext", ...alias], ["--ext"], undefined, "omp-work"],
+		["alias after an extension flag", ["--ext", ...alias], ["--ext"], undefined, "continuum-work"],
 		["end-of-options after an extension flag", ["--ext", ...end], ["--ext", ...end]],
 		["inline extension value", ["--ext=x", ...profile], ["--ext=x"], "work"],
 	])("handles %s", (_case, input, argv, profile = undefined, aliasName = undefined) => {

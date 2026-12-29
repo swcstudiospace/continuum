@@ -401,7 +401,7 @@ fn read_once(
 	buf.clear();
 	buf.resize(max, 0);
 	let mut got = 0;
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		match h.poll_read(tcx, &mut sc.io().input[got..]) {
 			Poll::Ready(Ok(n)) => {
 				got += n;
@@ -461,7 +461,7 @@ fn write_all(
 	};
 	let h = vp.fds.handle(fd);
 	let err =
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Option<FsErr>>, WaitKey> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<Option<FsErr>>, WaitKey> {
 			if done >= data.len() {
 				return Ok(std::ops::ControlFlow::Break(None));
 			}

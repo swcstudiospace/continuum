@@ -2,9 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { RpcClient, RpcCommandError } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-client";
-import type { BtwHistoryRecord } from "@oh-my-pi/pi-coding-agent/session/btw-history";
-import { isRecord, readJsonl, removeWithRetries } from "@oh-my-pi/pi-utils";
+import { RpcClient, RpcCommandError } from "@swcstudio/continuum-coding-agent/modes/rpc/rpc-client";
+import type { BtwHistoryRecord } from "@swcstudio/continuum-coding-agent/session/btw-history";
+import { isRecord, readJsonl, removeWithRetries } from "@swcstudio/continuum-utils";
 
 import { rejectionOf } from "./helpers/rejection";
 
@@ -24,11 +24,11 @@ describe("RPC /btw", () => {
 	});
 
 	async function start(env: Record<string, string> = {}) {
-		directory = await fs.mkdtemp(path.join(os.tmpdir(), "omp-rpc-btw-"));
+		directory = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-rpc-btw-"));
 		const rpc = new RpcClient({
 			command,
 			cwd: directory,
-			env: { PI_CODING_AGENT_DIR: directory, PI_NO_TITLE: "1", ...env },
+			env: { CONTINUUM_CODING_AGENT_DIR: directory, CONTINUUM_NO_TITLE: "1", ...env },
 		});
 		client = rpc;
 		const deltas: string[] = [];
@@ -251,10 +251,10 @@ describe("RPC /btw", () => {
 	);
 
 	test("over raw stdio: the response precedes the turn's frames, and EOF saves a running question", async () => {
-		directory = await fs.mkdtemp(path.join(os.tmpdir(), "omp-rpc-btw-"));
+		directory = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-rpc-btw-"));
 		const child = Bun.spawn(command, {
 			cwd: directory,
-			env: { ...process.env, PI_CODING_AGENT_DIR: directory, PI_NO_TITLE: "1" },
+			env: { ...process.env, CONTINUUM_CODING_AGENT_DIR: directory, CONTINUUM_NO_TITLE: "1" },
 			stdin: "pipe",
 			stdout: "pipe",
 			stderr: "ignore",

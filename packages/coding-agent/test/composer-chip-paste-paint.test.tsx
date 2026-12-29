@@ -1,8 +1,8 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 import { describe, expect, test } from "bun:test";
-import { createRoot, resolveChildren } from "@oh-my-pi/pi-tui";
-import { paintNode, releasePaintCache, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { createRoot, resolveChildren } from "@swcstudio/continuum-tui";
+import { paintNode, releasePaintCache, staticEnvironment } from "@swcstudio/continuum-tui/term/paint";
+import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 import { CHIP_BAND_ROWS, type ChipCardTerm } from "../src/ui/styles/composer/chips";
 
 const env = staticEnvironment(loadThemeSync("dark"));
@@ -12,8 +12,8 @@ function paintPasteChip(content: string): readonly string[] {
 	return createRoot(dispose => {
 		try {
 			const [node] = resolveChildren(
-				<row role="omp.composer.chips">
-					<card role="omp.composer.chip" head={[{ s: "strong", t: "#1" }]} term={term}>
+				<row role="continuum.composer.chips">
+					<card role="continuum.composer.chip" head={[{ s: "strong", t: "#1" }]} term={term}>
 						<text spans={[{ s: "muted", t: content }]} wrap="none" />
 						<text spans={[{ s: "dim", t: "+2 lines" }]} wrap="none" />
 					</card>

@@ -4,16 +4,16 @@
  * header, a code-derived `jti` at sign-in, and the refresh nonce challenge.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import { getAgentDir, isRecord, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
-import { isDefinitiveOAuthFailure, isInvalidatedOAuthTokenError, OAuthError } from "@oh-my-pi/pi-ai/error";
-import { streamGoogleInteractions } from "@oh-my-pi/pi-ai/providers/google-interactions";
+import { getAgentDir, isRecord, setAgentDir, TempDir } from "@swcstudio/continuum-utils";
+import { isDefinitiveOAuthFailure, isInvalidatedOAuthTokenError, OAuthError } from "@swcstudio/continuum-ai/error";
+import { streamGoogleInteractions } from "@swcstudio/continuum-ai/providers/google-interactions";
 import {
 	type DpopKey,
 	type DpopPublicJwk,
 	generateDpopKey,
 	parseDpopPrivateJwk,
 	signDpopProof,
-} from "@oh-my-pi/pi-ai/registry/oauth/dpop";
+} from "@swcstudio/continuum-ai/registry/oauth/dpop";
 import {
 	GOOGLE_TOKEN_URL,
 	GoogleTokenEndpoint,
@@ -21,10 +21,10 @@ import {
 	PER_USER_QUOTA_SCOPE,
 	refreshGoogleAiUltra,
 	signOutGoogleAiUltra,
-} from "@oh-my-pi/pi-ai/registry/oauth/google-ai-ultra";
-import type { OAuthCredentials } from "@oh-my-pi/pi-ai/registry/oauth/types";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { providerAccessOff } from "@oh-my-pi/pi-catalog/compat/auth";
+} from "@swcstudio/continuum-ai/registry/oauth/google-ai-ultra";
+import type { OAuthCredentials } from "@swcstudio/continuum-ai/registry/oauth/types";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
+import { providerAccessOff } from "@swcstudio/continuum-catalog/compat/auth";
 
 interface Proof {
 	header: Record<string, unknown>;
@@ -312,7 +312,7 @@ describe("Google re-consent", () => {
 		})}.sig`;
 	}
 
-	/** One browser sign-in where Google grants `grant`; returns the authorize URL omp opened and the login. */
+	/** One browser sign-in where Google grants `grant`; returns the authorize URL continuum opened and the login. */
 	async function signIn(grant: {
 		scope: string;
 		refresh?: string;

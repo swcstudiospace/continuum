@@ -8,7 +8,7 @@ export interface LocalHostAddon {
 
 /** Resolve the exact filename emitted by the local N-API build. */
 export function resolveLocalHostAddon(host: { readonly platform: string; readonly arch: string }): LocalHostAddon {
-	return { filename: `pi_natives.${host.platform}-${host.arch}.node` };
+	return { filename: `continuum_natives.${host.platform}-${host.arch}.node` };
 }
 
 const ELF_MAGIC = 0x7f454c46;

@@ -1,4 +1,4 @@
-import { type } from "@oh-my-pi/omptype";
+import { type } from "@swcstudio/continuum-schema";
 import { compareRevision, parseRevision } from "../compat/revision";
 import { classifyModel } from "../compat/taxonomy";
 import { Effort } from "../effort";
@@ -7,7 +7,7 @@ import type { FetchImpl, ModelSpec } from "../types";
 import { discoveryFetch, isRecord, parseServiceTierIds } from "../utils";
 import { CODEX_BASE_URL, isOfficialCodexApiUrl, OPENAI_HEADER_VALUES, OPENAI_HEADERS } from "../wire/codex";
 import { getCodexClientVersion } from "../wire/codex-version";
-import { type Returned, each, first, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const OFFICIAL_MODEL_LIST_PATHS = ["/codex/models"] as const;
 const CUSTOM_MODEL_LIST_PATHS = ["/codex/models", "/models"] as const;

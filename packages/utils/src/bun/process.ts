@@ -28,7 +28,7 @@ import type {
 	TCPSocketListener,
 	WhichOptions,
 } from "./types";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const textEncoder = new TextEncoder();
 
@@ -604,7 +604,7 @@ function loadBunJsc(): BunJscModule {
 	return loadBuiltinSync<BunJscModule>("bun:jsc");
 }
 
-const BIGINT_MARKER_KEY = "__ohmy_pi_jsc_bigint__";
+const BIGINT_MARKER_KEY = "__continuum_jsc_bigint__";
 
 /** Pure-JS JSC serialize fallback for tests and non-Bun runtimes. */
 export function fallbackJscSerialize(value: unknown, _options?: { binaryType?: string }): Uint8Array {

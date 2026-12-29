@@ -7,7 +7,7 @@
  * so the samples taken during a block name the code that caused it.
  */
 import { profile, type SamplingProfileStackTraces, samplingProfilerStackTraces, startSamplingProfiler } from "bun:jsc";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 // Exported by bun:jsc at runtime but not yet declared by bun-types.
 declare module "bun:jsc" {
@@ -84,11 +84,11 @@ const SAMPLE_INTERVAL_US = 10_000;
 
 /**
  * The bun:jsc-backed sampler, or null when sampling is disabled: by env
- * `PI_LOOP_SAMPLER=0|false`, or because the process runs under `--cpu-prof`,
+ * `CONTINUUM_LOOP_SAMPLER=0|false`, or because the process runs under `--cpu-prof`,
  * whose profiler and this one would steal each other's samples.
  */
 export function createJscLoopSampler(): LoopSampler | null {
-	const env = Bun.env.PI_LOOP_SAMPLER;
+	const env = Bun.env.CONTINUUM_LOOP_SAMPLER;
 	if (env === "0" || env === "false") return null;
 	{
 		const walked = first(process.execArgv, (arg): Returned<LoopSampler | null> | undefined => {

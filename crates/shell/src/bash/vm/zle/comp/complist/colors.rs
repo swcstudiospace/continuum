@@ -172,7 +172,7 @@ fn filecol(col: Option<&[u8]>) -> Vec<Filecol> {
 /// index of the byte that ended it (`:`, `=` with `multi`, or the end).
 fn getcolval(s: &[u8], mut i: usize, multi: bool) -> (Vec<u8>, usize) {
 	let mut p = Vec::new();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(i < s.len() && s[i] != b':' && (!multi || s[i] != b'=')) {
 			return Some(());
 		}
@@ -248,7 +248,7 @@ fn getcoldef(mc: &mut Listcols, s: &[u8], mut i: usize, opts: &Opts) -> usize {
 	if at(s, i) == b'(' {
 		let mut p = i + 1;
 		let mut l = 0i32;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !(p < s.len() && (s[p] != b')' || l != 0)) {
 				return Some(());
 			}
@@ -272,7 +272,7 @@ fn getcoldef(mc: &mut Listcols, s: &[u8], mut i: usize, opts: &Opts) -> usize {
 			// An extension.
 			i += 1;
 			let n = i;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(i < s.len() && s[i] != b'=') {
 					return Some(());
 				}
@@ -296,7 +296,7 @@ fn getcoldef(mc: &mut Listcols, s: &[u8], mut i: usize, opts: &Opts) -> usize {
 			i += 1;
 			let p = i;
 			let mut nesting = 0i32;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(i < s.len() && (nesting != 0 || s[i] != b'=')) {
 					return Some(());
 				}
@@ -320,7 +320,7 @@ fn getcoldef(mc: &mut Listcols, s: &[u8], mut i: usize, opts: &Opts) -> usize {
 			let pat = &s[p..i];
 			i += 1;
 			let mut cols = Vec::new();
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				let (v, e) = getcolval(s, i, true);
 				if cols.len() < MAX_POS {
 					cols.push(v);
@@ -344,7 +344,7 @@ fn getcoldef(mc: &mut Listcols, s: &[u8], mut i: usize, opts: &Opts) -> usize {
 		_ => {
 			// A file type.
 			let n = i;
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if !(i < s.len() && s[i] != b'=') {
 					return Some(());
 				}
@@ -404,7 +404,7 @@ pub fn getcols_from(s: &[u8], opts: &Opts) -> Listcols {
 	let s = &s[..s.iter().position(|&c| c == 0).unwrap_or(s.len())];
 	let mut mc = Listcols::default();
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= s.len() {
 			return Some(());
 		}

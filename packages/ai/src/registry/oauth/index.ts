@@ -8,13 +8,13 @@ import {
 	providerListedFrom,
 	providerLoginWarning,
 	scheduledDisablesInEffect,
-} from "@oh-my-pi/pi-catalog/compat/auth";
+} from "@swcstudio/continuum-catalog/compat/auth";
 import type { CredentialsApi, OAuthRefreshReason } from "../../auth/types";
 import * as AIError from "../../error";
 import { jwtExpiryMs, NEVER_EXPIRES } from "../engine/common";
 import { getProviderDefinition, PROVIDER_REGISTRY } from "../registry";
 import type { OAuthCredentials, OAuthProviderId, OAuthProviderInfo, OAuthProviderInterface } from "./types";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export * from "./anthropic";
 export * from "./device-code";

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import * as net from "node:net";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import type { Api, Model } from "@oh-my-pi/pi-ai/types";
-import { transportFetch } from "@oh-my-pi/pi-ai/utils/transport-fetch";
-import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import type { Api, Model } from "@swcstudio/continuum-ai/types";
+import { transportFetch } from "@swcstudio/continuum-ai/utils/transport-fetch";
+import { buildModel } from "@swcstudio/continuum-catalog/build";
 
 let server: net.Server | undefined;
 

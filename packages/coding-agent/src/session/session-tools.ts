@@ -8,9 +8,9 @@ import {
 	type WireTools,
 	wireModelKey,
 	wireToolsHash,
-} from "@oh-my-pi/pi-agent-core";
-import { type Model, toolWireSchema } from "@oh-my-pi/pi-ai";
-import { sameActiveTools } from "@oh-my-pi/pi-agent-core/wire-tools";
+} from "@swcstudio/continuum-agent-core";
+import { type Model, toolWireSchema } from "@swcstudio/continuum-ai";
+import { sameActiveTools } from "@swcstudio/continuum-agent-core/wire-tools";
 import {
 	isRecord,
 	logger,
@@ -19,7 +19,7 @@ import {
 	structuredCloneJSON,
 	untilAborted,
 	VERSION,
-} from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-utils";
 import { reset as resetCapabilities } from "../capability";
 import type { EffectiveExtensionRoots } from "../capability/types";
 import type { ModelRegistry } from "../config/model-registry";
@@ -108,7 +108,7 @@ import { resolveToolWireName } from "../utils/tool-wire-name";
 import type { CustomMessage } from "./messages";
 import { SESSION_AGENT_NOTICE_TYPE } from "./queued-messages";
 import type { SessionManager } from "./session-manager";
-import { carriesToolChanges, redefinableTools } from "@oh-my-pi/pi-ai/utils/tool-carry";
+import { carriesToolChanges, redefinableTools } from "@swcstudio/continuum-ai/utils/tool-carry";
 import { cfgApplyToolChangesImmediately } from "./context-settings";
 import { cfgDisabledExtensions, cfgSkills, type SkillsSettings } from "../extensibility/settings";
 import {
@@ -121,7 +121,7 @@ import {
 import type { ModelInstruction } from "./model-instructions";
 import { shouldInlineToolDescriptors } from "../config/inline-tool-descriptors-mode";
 import { matchModelPattern } from "../utils/model-patterns";
-import { resolveDelegationBias } from "@oh-my-pi/pi-catalog/compat/delegation";
+import { resolveDelegationBias } from "@swcstudio/continuum-catalog/compat/delegation";
 import { cfgStartupQuiet } from "../modes/settings";
 import {
 	cfgSecurityEnabled,
@@ -135,7 +135,7 @@ import {
 } from "../tools/settings";
 import type { LocalProtocolOptions } from "../internal-urls";
 import { SPECIAL_TOOL_NAMES, specialToolApplies } from "../tools/special-tools";
-import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * Registered tools a mode may activate mid-session that `active` leaves out, for {@link Agent.setStandbyTools}:
@@ -560,7 +560,7 @@ interface RenderedHead {
 
 /** A committed head as persisted on the branch, so a resumed transcript keeps sending its bytes. */
 export interface PersistedHeadData {
-	/** The omp version that rendered the head; a resume under another version folds it (absent in older entries). */
+	/** The continuum version that rendered the head; a resume under another version folds it (absent in older entries). */
 	readonly version?: string;
 	readonly modelKey: string;
 	readonly systemPrompt: string[];
@@ -2293,7 +2293,7 @@ export class SessionTools {
 
 	/**
 	 * The fold sequence a persisted head counts as folded at: the restart, so a fold needs a forced event
-	 * or a cold cache. A head another omp version rendered (or one without a version) counts as folded
+	 * or a cold cache. A head another continuum version rendered (or one without a version) counts as folded
 	 * before the restart's forced events: an upgrade is a forced event, so it folds at its next use when
 	 * this version renders different bytes, and an identical render keeps its cache.
 	 */

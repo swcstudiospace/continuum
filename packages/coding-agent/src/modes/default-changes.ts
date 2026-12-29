@@ -1,6 +1,6 @@
 /**
  * The history of setting defaults that changed. A user on the defaults moves to the new one
- * silently; after the update, omp asks those whose global config explicitly sets a different value
+ * silently; after the update, continuum asks those whose global config explicitly sets a different value
  * whether to keep it or try the new default, recording each acknowledged default in the machine-local
  * `seen-defaults.json` state file (never dirtying user-tracked `config.yml`).
  *
@@ -12,12 +12,12 @@
  * skipped releases still get accurate copy. `scripts/setting-defaults.ts` (part of `bun check`)
  * fails while an entry is missing or stale.
  */
-import { getSeenDefaultsPath, isEnoent, isRecord, logger } from "@oh-my-pi/pi-utils";
+import { getSeenDefaultsPath, isEnoent, isRecord, logger } from "@swcstudio/continuum-utils";
 import type { AnySetting, Setting } from "../config/registry";
 import type { Settings } from "../config/settings";
 import { cfgCompactionMethodOrder } from "../session/context-settings";
 import { cfgDisplayShimmer, cfgSteeringTarget, cfgThemeDark, cfgThemeLight } from "./settings";
-import { type Break, BREAK, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, eachAsync, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /**
  * What the question tells the user, beyond the setting's name and values. Each is a sentence or two
@@ -26,9 +26,9 @@ import { type Break, BREAK, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unf
 export interface ChangedDefaultCopy {
 	/** What the setting decides. */
 	readonly about: string;
-	/** What omp does under the old default: shown when the user's own value is that one. */
+	/** What continuum does under the old default: shown when the user's own value is that one. */
 	readonly before: string;
-	/** What omp does under the new default. */
+	/** What continuum does under the new default. */
 	readonly now: string;
 	/** Why someone might want the new default. */
 	readonly why: string;
@@ -185,7 +185,7 @@ export function acknowledgeDefaultChange(settings: Settings, setting: AnySetting
 
 /**
  * When `setting` has a tracked default change, mark its current default as seen. Interactive
- * config writers (`/settings`, `omp config set`, `cfg://.../save`) call this so explicitly setting
+ * config writers (`/settings`, `continuum config set`, `cfg://.../save`) call this so explicitly setting
  * a value under the current version does not trigger a prompt on the next startup.
  */
 export function acknowledgeDefaultIfTracked(

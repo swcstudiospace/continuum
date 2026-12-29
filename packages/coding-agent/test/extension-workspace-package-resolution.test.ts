@@ -1,11 +1,11 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import * as path from "node:path";
-import { clearClaudePluginRootsCache } from "@oh-my-pi/pi-coding-agent/discovery/helpers";
+import { clearClaudePluginRootsCache } from "@swcstudio/continuum-coding-agent/discovery/helpers";
 import {
 	__resetLegacyPiResolutionCache,
 	__rewriteLegacyExtensionSourceForTests,
-} from "@oh-my-pi/pi-coding-agent/extensibility/plugins/legacy-pi-compat";
-import { TempDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/extensibility/plugins/legacy-pi-compat";
+import { TempDir } from "@swcstudio/continuum-utils";
 
 afterEach(() => {
 	__resetLegacyPiResolutionCache();
@@ -33,7 +33,7 @@ function useCompiledFallback(): void {
 }
 
 test.each([false, true])("resolves workspace exports unless an installed copy shadows them (%s)", async installed => {
-	await using temp = await TempDir.create("omp-workspace-resolve-");
+	await using temp = await TempDir.create("continuum-workspace-resolve-");
 	const repo = temp.join("plugins", "node_modules", "monorepo-plugin");
 	const member = path.join(repo, "packages", "contracts");
 	const alternate = path.join(repo, "alternate", "contracts");
@@ -63,7 +63,7 @@ test.each([false, true])("resolves workspace exports unless an installed copy sh
 });
 
 test("caches fallback entry points until plugin discovery clears its caches", async () => {
-	await using root = await TempDir.create("omp-legacy-cache-");
+	await using root = await TempDir.create("continuum-legacy-cache-");
 	const importer = await source(root.path(), "extension/src/entry.ts");
 	const dep = root.join("extension", "node_modules", "left-pad");
 	const update = (main: string) => writeJson(path.join(dep, "package.json"), { name: "left-pad", main });

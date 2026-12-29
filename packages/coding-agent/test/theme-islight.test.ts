@@ -2,11 +2,15 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { generateThemeVars } from "@oh-my-pi/pi-coding-agent/export/html";
-import { sessionAccentHex } from "@oh-my-pi/pi-coding-agent/ui/status/accent";
-import { getResolvedThemeColors, getThemeByName, isLightTheme } from "@oh-my-pi/pi-coding-agent/ui/theme/service";
-import { builtinThemes } from "@oh-my-pi/pi-tui/theme/loader";
-import { getAgentDir, getCustomThemesDir, removeWithRetries, setAgentDir } from "@oh-my-pi/pi-utils";
+import { generateThemeVars } from "@swcstudio/continuum-coding-agent/export/html";
+import { sessionAccentHex } from "@swcstudio/continuum-coding-agent/ui/status/accent";
+import {
+	getResolvedThemeColors,
+	getThemeByName,
+	isLightTheme,
+} from "@swcstudio/continuum-coding-agent/ui/theme/service";
+import { builtinThemes } from "@swcstudio/continuum-tui/theme/loader";
+import { getAgentDir, getCustomThemesDir, removeWithRetries, setAgentDir } from "@swcstudio/continuum-utils";
 
 describe("theme lightness", () => {
 	it("classifies built-in themes by their status-line surface", async () => {
@@ -83,9 +87,9 @@ describe("getResolvedThemeColors HTML export defaults", () => {
 		if (tempAgentDir === undefined) return;
 		setAgentDir(originalAgentDir);
 		if (originalAgentDirEnv === undefined) {
-			delete process.env.PI_CODING_AGENT_DIR;
+			delete process.env.CONTINUUM_CODING_AGENT_DIR;
 		} else {
-			process.env.PI_CODING_AGENT_DIR = originalAgentDirEnv;
+			process.env.CONTINUUM_CODING_AGENT_DIR = originalAgentDirEnv;
 		}
 		await removeWithRetries(tempAgentDir);
 		tempAgentDir = undefined;
@@ -93,8 +97,8 @@ describe("getResolvedThemeColors HTML export defaults", () => {
 
 	it("uses light text when a light-status custom theme derives dark export surfaces from userMessageBg", async () => {
 		originalAgentDir = getAgentDir();
-		originalAgentDirEnv = process.env.PI_CODING_AGENT_DIR;
-		tempAgentDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-theme-export-"));
+		originalAgentDirEnv = process.env.CONTINUUM_CODING_AGENT_DIR;
+		tempAgentDir = await fs.mkdtemp(path.join(os.tmpdir(), "continuum-theme-export-"));
 		setAgentDir(tempAgentDir);
 
 		const { export: _ignoredExport, ...themeWithoutExport } = builtinThemes().porcelain;

@@ -15,9 +15,9 @@ import type {
 	RecallResult,
 	RememberFacadeOptions,
 	RememberInput,
-} from "@oh-my-pi/pi-mnemopi";
-import { logger } from "@oh-my-pi/pi-utils";
-import { workerHostEntry } from "@oh-my-pi/pi-utils/worker-host";
+} from "@swcstudio/continuum-mnemopi";
+import { logger } from "@swcstudio/continuum-utils";
+import { workerHostEntry } from "@swcstudio/continuum-utils/worker-host";
 import { MNEMOPI_STORE_WORKER_ARG } from "../cli/worker-selectors";
 import { type RpcFrame, RpcLink, remoteClass } from "../thread/rpc";
 import {
@@ -257,7 +257,7 @@ export class MnemopiBank {
 	}
 }
 
-/** `omp --smoke-test` probe: spawn the store worker through the CLI host, ping, expect `pong`. */
+/** `continuum --smoke-test` probe: spawn the store worker through the CLI host, ping, expect `pong`. */
 export async function smokeTestMnemopiStoreWorker({
 	timeoutMs = SMOKE_TEST_TIMEOUT_MS,
 }: {

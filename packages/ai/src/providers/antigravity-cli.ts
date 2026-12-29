@@ -1,12 +1,12 @@
 /**
- * Antigravity CLI provider: one stateful ACP conversation spans multiple omp
+ * Antigravity CLI provider: one stateful ACP conversation spans multiple continuum
  * stream calls. An MCP request parks at each tool boundary until the next
  * stream call supplies its result. Authentication is staged into an isolated
  * agy credential directory; inference always runs through the official CLI.
  */
 import * as path from "node:path";
-import type { StandardEffort } from "@oh-my-pi/pi-catalog/effort";
-import { logger } from "@oh-my-pi/pi-utils";
+import type { StandardEffort } from "@swcstudio/continuum-catalog/effort";
+import { logger } from "@swcstudio/continuum-utils";
 import * as AIError from "../error";
 import type { Context, Model, ProviderSessionState, StreamFunction, StreamOptions } from "../types";
 import { AssistantMessageEventStream } from "../utils/event-stream";
@@ -15,7 +15,7 @@ import { sweepConversations } from "./antigravity-cli/conversation-store";
 import { agyCredentialKey, agyCredentialVersion, stageAgyCredentials } from "./antigravity-cli/credentials";
 import { AgyHost } from "./antigravity-cli/host";
 import { StepWriter } from "./antigravity-cli/step-writer";
-import { BREAK, first } from "@oh-my-pi/pi-continuum/unfold";
+import { BREAK, first } from "@swcstudio/continuum-kernel/unfold";
 
 /** Per-request settings supported by the ACP transport. */
 export interface AntigravityCliOptions extends StreamOptions {

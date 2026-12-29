@@ -1,9 +1,9 @@
-import { escapeXmlAttribute, escapeXmlText, formatDuration, prompt } from "@oh-my-pi/pi-utils";
+import { escapeXmlAttribute, escapeXmlText, formatDuration, prompt } from "@swcstudio/continuum-utils";
 import waitTailTemplate from "../prompts/tools/wait-tail.md" with { type: "text" };
 import { truncateToWidth } from "../utils/text-width";
 import type { AsyncJob, AsyncJobManagerApi } from "./job-manager";
 import { jobOutputSources, primaryOutputSource } from "./job-output";
-import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, eachAsync, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 export const TAIL_LIMITS = { linesPerJob: 11, linesPerWait: 110, bytesPerWait: 32 * 1024, columns: 240 } as const;
 

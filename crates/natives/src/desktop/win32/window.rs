@@ -568,7 +568,7 @@ pub(super) fn focused_descendant(root: HWND) -> Option<HWND> {
 fn depth_below(ancestor: HWND, descendant: HWND) -> Option<usize> {
 	let mut depth = 0;
 	let mut current = descendant;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(current != ancestor && depth < 64) {
 			return Some(());
 		}
@@ -669,7 +669,7 @@ pub(super) fn uipi_block(hwnd: HWND) -> Option<String> {
 	(target > own).then(|| {
 		format!(
 			"process {pid} runs at {} integrity, above this process's {} integrity, so Windows UIPI \
-			 discards input sent to it; run omp at the same integrity level to drive it",
+			 discards input sent to it; run continuum at the same integrity level to drive it",
 			integrity_name(target),
 			integrity_name(own),
 		)
@@ -681,8 +681,8 @@ pub(super) fn uipi_block(hwnd: HWND) -> Option<String> {
 const UNREADABLE_TARGET_HINT: &str = "the target may run elevated, as another user or service, or \
                                       as a protected or restricted process, and Windows would \
                                       silently discard input it cannot deliver, so no input was \
-                                      sent. Run omp at the target's integrity level and user, or \
-                                      use an accessibility action the app exposes instead";
+                                      sent. Run continuum at the target's integrity level and \
+                                      user, or use an accessibility action the app exposes instead";
 
 /// Mandatory integrity-level RID of `process`, or the failing Win32 call and
 /// its OS error when the token is unreadable.
@@ -810,7 +810,7 @@ pub(super) fn activate(target: HWND) -> CoreResult<bool> {
 /// not an equivalent input destination.
 pub(super) fn wait_for_foreground(target: HWND, timeout: Duration) -> CoreResult<bool> {
 	let deadline = Instant::now() + timeout;
-	return omp_continuum::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
+	return continuum_kernel::try_unfold(|| -> CoreResult<std::ops::ControlFlow<_>> {
 		control::check()?;
 		// SAFETY: GetForegroundWindow has no preconditions.
 		let foreground = unsafe { GetForegroundWindow() };
@@ -908,7 +908,7 @@ pub(super) fn native_button(hwnd: HWND) -> Option<NativeButton> {
 	}
 	let top = root(hwnd);
 	let mut current = hwnd;
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		// SAFETY: IsWindowEnabled only queries the handle.
 		if current.is_null() || unsafe { IsWindowEnabled(current) } == 0 {
 			return Some(Some(NativeButton::Disabled));
@@ -1442,7 +1442,7 @@ pub(super) mod tests {
 	/// Name of a `WinForms`-named subclass of the system button class,
 	/// registered once per process.
 	pub(in crate::desktop::win32) fn winforms_button_class() -> &'static str {
-		const NAME: &str = "WindowsForms10.BUTTON.app.0.omp_test";
+		const NAME: &str = "WindowsForms10.BUTTON.app.0.continuum_test";
 		static REGISTER: std::sync::Once = std::sync::Once::new();
 		REGISTER.call_once(|| {
 			// SAFETY: `class` is a writable WNDCLASSW; Win32 copies the class
@@ -1760,15 +1760,15 @@ public static class Fixture {
 		}));
 		var target = new Button { Content = "Target", ContextMenu = menu };
 		menu.PlacementTarget = target;
-		window = new Window { Title = "omp test: wpf menu", Left = 40, Top = 40, Width = 300, Height = 200, Content = target };
+		window = new Window { Title = "continuum test: wpf menu", Left = 40, Top = 40, Width = 300, Height = 200, Content = target };
 		var press = new Button { Content = "Dialog button" };
 		press.Click += (sender, e) => Say("dialog pressed");
-		var dialog = new Window { Title = "omp test: wpf dialog", ShowActivated = false, Left = 360, Top = 40, Width = 240, Height = 140, Content = press };
+		var dialog = new Window { Title = "continuum test: wpf dialog", ShowActivated = false, Left = 360, Top = 40, Width = 240, Height = 140, Content = press };
 		dialog.SourceInitialized += (sender, e) => {
 			var hwnd = Handle(dialog);
 			SetWindowLong(hwnd, -16, GetWindowLong(hwnd, -16) | unchecked((int)0x80000000));
 		};
-		other = new Window { Title = "omp test: wpf other", ShowActivated = false, Left = 360, Top = 220, Width = 240, Height = 140 };
+		other = new Window { Title = "continuum test: wpf other", ShowActivated = false, Left = 360, Top = 220, Width = 240, Height = 140 };
 		Watch(window, "main");
 		window.SourceInitialized += (sender, e) => HwndSource.FromHwnd(Handle(window)).AddHook(Hook);
 		window.ContentRendered += (sender, e) => {

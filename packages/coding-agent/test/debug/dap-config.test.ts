@@ -3,8 +3,8 @@ import { constants } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Process } from "@oh-my-pi/pi-natives";
-import * as piUtils from "@oh-my-pi/pi-utils";
+import { Process } from "@swcstudio/continuum-natives";
+import * as piUtils from "@swcstudio/continuum-utils";
 import {
 	getAdapterConfigs,
 	type LaunchAdapterSelection,
@@ -16,8 +16,8 @@ import { injectPluginDirRoots } from "../../src/discovery/helpers";
 import { cleanupTempDirs, tempDir } from "../helpers/tcodingagen38";
 
 const ORIGINAL_ENV = {
-	OMP_PLUGIN_DIR: process.env.OMP_PLUGIN_DIR,
-	OMP_MARKETPLACE_DIR: process.env.OMP_MARKETPLACE_DIR,
+	CONTINUUM_PLUGIN_DIR: process.env.CONTINUUM_PLUGIN_DIR,
+	CONTINUUM_MARKETPLACE_DIR: process.env.CONTINUUM_MARKETPLACE_DIR,
 };
 const EXECUTABLE = process.platform === "win32" ? "@echo off\r\n" : "#!/bin/sh\n";
 const GO_MAIN = "package main\n\nfunc main() {}\n";
@@ -25,7 +25,7 @@ const goMod = (module: string) => `module ${module}\n\ngo 1.22\n`;
 
 /** A temp project holding `files`; values equal to `EXECUTABLE` become executable, objects become JSON. */
 async function project(files: Record<string, string | object>): Promise<string> {
-	const cwd = await tempDir("omp-dap-config-");
+	const cwd = await tempDir("continuum-dap-config-");
 	for (const file in files) {
 		const target = path.join(cwd, file);
 		const content = files[file];
@@ -43,7 +43,7 @@ function selectedCommand(selection: LaunchAdapterSelection): string {
 
 afterEach(async () => {
 	vi.restoreAllMocks();
-	for (const key of ["OMP_PLUGIN_DIR", "OMP_MARKETPLACE_DIR"] as const) {
+	for (const key of ["CONTINUUM_PLUGIN_DIR", "CONTINUUM_MARKETPLACE_DIR"] as const) {
 		if (ORIGINAL_ENV[key] === undefined) delete process.env[key];
 		else process.env[key] = ORIGINAL_ENV[key];
 	}
@@ -91,7 +91,7 @@ describe("DAP adapter configuration", () => {
 		const cwd = await project({
 			"build.gradle.kts": "plugins {}\n",
 			"Main.kt": "fun main() {}\n",
-			".omp/dap.yaml": [
+			".continuum/dap.yaml": [
 				"adapters:",
 				"  yaml-kotlin:",
 				"    command: bun",
@@ -132,8 +132,8 @@ describe("DAP adapter configuration", () => {
 				adapters: { "acme-ruby": { command: "ruby-debug-adapter", fileTypes: [".rb"] } },
 			},
 		});
-		process.env.OMP_PLUGIN_DIR = path.join(cwd, "plugins");
-		process.env.OMP_MARKETPLACE_DIR = path.join(cwd, "marketplaces");
+		process.env.CONTINUUM_PLUGIN_DIR = path.join(cwd, "plugins");
+		process.env.CONTINUUM_MARKETPLACE_DIR = path.join(cwd, "marketplaces");
 		await injectPluginDirRoots(cwd, [path.join(cwd, "plugins", "acme-debug")], cwd);
 
 		expect(getAdapterConfigs(cwd)["acme-ruby"]?.command).toBe("ruby-debug-adapter");

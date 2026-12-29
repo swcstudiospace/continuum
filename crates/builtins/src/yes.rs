@@ -126,7 +126,7 @@ fn prepare_buffer(buffer: &mut Vec<u8>) {
 	debug_assert!(line_len > 0, "buffer is not empty since we have newline");
 	let target_size = line_len * (BUF_SIZE / line_len);
 
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(buffer.len() < target_size) {
 			return Some(());
 		}
@@ -145,7 +145,7 @@ enum ExecStop {
 
 /// Writes one prepared batch at a time until output fails or the host is cancelled.
 fn exec(bytes: &[u8], host: &mut Host) -> ExecStop {
-	return omp_continuum::unfold(|| {
+	return continuum_kernel::unfold(|| {
 		// Poll immediately before every batch write. This is the flush boundary of
 		// the batching fast path and keeps abort/timeout latency bounded by a batch.
 		if host.is_cancelled() {

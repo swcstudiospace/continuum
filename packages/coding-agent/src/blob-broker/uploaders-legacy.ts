@@ -12,7 +12,7 @@ import {
 	publication,
 	requireCredential,
 } from "./uploader-runtime";
-import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, forInKeys, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const SUL_UPLOAD_URL = "https://s-ul.eu/api/v1/upload";
 const SUL_DELETE_URL = "https://s-ul.eu/delete.php";
@@ -242,7 +242,7 @@ function createPuushUploader(config: DestinationRuntimeConfig, endpoint: URL): B
 		destination,
 		async upload(request) {
 			try {
-				const body = multipartFile(request, "f", { k: apiKey, z: "omp" });
+				const body = multipartFile(request, "f", { k: apiKey, z: "continuum" });
 				const response = await fetchFor(config)(endpoint, { method: "POST", body });
 				await expectOk(response, destination);
 				const values = (await response.text()).trim().split(",");

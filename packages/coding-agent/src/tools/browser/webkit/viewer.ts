@@ -1,18 +1,18 @@
 /**
- * The window process of omp's WebKit host: the engine's `ABView`, which
+ * The window process of continuum's WebKit host: the engine's `ABView`, which
  * shows the blocks the host presents to it in windows (macOS). The host itself
  * never has a window; a tab gets one when its block is presented to this
  * process's Mach service, and loses it when the presentation stops. The
  * viewer is told about a block on its stdin and reports on its stdout, one
  * JSON object a line: what the user did in a window, as the host's `input`
  * steps, and windows that went away. It exits when its stdin closes, so it
- * never outlives omp.
+ * never outlives continuum.
  */
 import { ToolError } from "../../tool-errors";
-import { isRecord, logger, readLines } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, readLines } from "@swcstudio/continuum-utils";
 import type { Subprocess } from "bun";
 import type { TernInputStep } from "../tern/keys";
-import { forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 /** How long a viewer may take to check in its Mach service and say so. */
 const READY_TIMEOUT_MS = 5_000;
@@ -49,7 +49,7 @@ export class WebKitViewer {
 		} catch (error) {
 			throw new ToolError(`The WebKit browser's window program did not start: ${String(error)}`);
 		}
-		// Windows nobody closed must not hold omp open; the viewer exits with omp's end of its stdin.
+		// Windows nobody closed must not hold continuum open; the viewer exits with continuum's end of its stdin.
 		child.unref();
 		const ready = Promise.withResolvers<string>();
 		const decoder = new TextDecoder();
@@ -116,7 +116,7 @@ export class WebKitViewer {
 
 	/**
 	 * Name `block`'s window before the block is presented. The viewer sizes
-	 * the window for a block at scale 1, which is what omp's tabs are opened
+	 * the window for a block at scale 1, which is what continuum's tabs are opened
 	 * at (a tab's `deviceScaleFactor` only scales its captures).
 	 */
 	show(block: number, title: string): void {

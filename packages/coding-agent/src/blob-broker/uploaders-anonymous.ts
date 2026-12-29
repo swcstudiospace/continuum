@@ -9,7 +9,7 @@ import {
 	optionString,
 	publication,
 } from "./uploader-runtime";
-import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, first, returning } from "@swcstudio/continuum-kernel/unfold";
 
 const CATBOX_UPLOAD_URL = "https://catbox.moe/user/api.php";
 const LITTERBOX_UPLOAD_URL = "https://litterbox.catbox.moe/resources/internals/api.php";

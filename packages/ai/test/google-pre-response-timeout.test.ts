@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { streamGoogle } from "@oh-my-pi/pi-ai/providers/google";
-import type { Context, FetchImpl, Model } from "@oh-my-pi/pi-ai/types";
+import { streamGoogle } from "@swcstudio/continuum-ai/providers/google";
+import type { Context, FetchImpl, Model } from "@swcstudio/continuum-ai/types";
 import { modelFixture, userContext } from "./helpers/uai9";
 
 /**

@@ -48,7 +48,7 @@ fn walk<'a>(
 ) -> impl Iterator<Item = (usize, &'a Node)> {
 	let mut index = range.start;
 	std::iter::from_fn(move || {
-		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 			if index >= range.end {
 				return Some(std::ops::ControlFlow::Continue(()));
 			}
@@ -125,7 +125,7 @@ impl<'a> Tree<'a> {
 		let mut stack: Vec<&Element> = Vec::new();
 		let mut parents = Vec::with_capacity(nodes.len());
 		nodes.iter().enumerate().for_each(|(index, node)| {
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				if stack.last().is_none_or(|tag| tag.children.end > index) {
 					return Some(());
 				}
@@ -168,7 +168,7 @@ impl<'a> Tree<'a> {
 		let mut path = vec![index];
 		let mut topmost = None;
 		let mut child = index;
-		omp_continuum::unfold(|| match self.parent(child) {
+		continuum_kernel::unfold(|| match self.parent(child) {
 			Some(parent) => {
 				path.push(parent);
 				if dropped[parent] {
@@ -230,7 +230,7 @@ fn outermost(
 ) -> Vec<usize> {
 	let mut index = range.start;
 	let mut found = Vec::new();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if index >= range.end {
 			return Some(());
 		}

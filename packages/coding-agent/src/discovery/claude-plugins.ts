@@ -1,14 +1,14 @@
 /**
  * Claude Code Marketplace Plugin Provider
  *
- * Loads Claude Code-format plugins (`.claude-plugin/` layout) installed through OMP's
- * marketplace registries (`~/.omp/plugins/installed_plugins.json`, the project registry)
+ * Loads Claude Code-format plugins (`.claude-plugin/` layout) installed through CONTINUUM's
+ * marketplace registries (`~/.continuum/plugins/installed_plugins.json`, the project registry)
  * or passed via `--plugin-dir`.
  * Priority: 70 (below claude.ts at 80, so project overrides in .claude/ take precedence)
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isRecord, logger, pathIsWithinLexical } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, pathIsWithinLexical } from "@swcstudio/continuum-utils";
 import { registerProvider } from "../capability";
 import { readFile } from "../capability/fs";
 import { type Hook, hookCapability } from "../capability/hook";
@@ -40,7 +40,7 @@ import {
 	firstAsync,
 	forInKeys,
 	returning,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 const PROVIDER_ID = "claude-plugins";
 const DISPLAY_NAME = "Claude Code Marketplace";
@@ -127,7 +127,8 @@ async function readMarketplaceRootManifest(root: ClaudePluginRoot): Promise<Clau
 	const catalogs = await Promise.all(
 		[
 			path.join(root.path, "marketplace.json"),
-			path.join(root.path, ".omp-plugin", "marketplace.json"),
+			path.join(root.path, ".continuum-plugin", "marketplace.json"),
+			path.join(root.path, ".omp-plugin", "marketplace.json"), // rename:keep
 			path.join(root.path, ".claude-plugin", "marketplace.json"),
 		].map(catalogPath => readFile(catalogPath)),
 	);
@@ -304,7 +305,7 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 					}),
 				),
 			);
-			// Claude Code parity: `${CLAUDE_PLUGIN_ROOT}` / `${OMP_PLUGIN_ROOT}`
+			// Claude Code parity: `${CLAUDE_PLUGIN_ROOT}` / `${CONTINUUM_PLUGIN_ROOT}`
 			// resolve in skill Markdown bodies (#20165) — substitute the plugin
 			// install path when the content is loaded, not in bash.
 			return { scanResults: scanResults.map(result => withPluginRoot(result, root.path)), resolveWarnings };
@@ -366,7 +367,7 @@ async function loadSlashCommands(ctx: LoadContext): Promise<LoadResult<SlashComm
 									name: root.plugin ? `${root.plugin}:${cmdName}` : cmdName,
 									path: dir,
 									// Claude Code parity: resolve ${CLAUDE_PLUGIN_ROOT} /
-									// ${OMP_PLUGIN_ROOT} in command Markdown bodies (#20165).
+									// ${CONTINUUM_PLUGIN_ROOT} in command Markdown bodies (#20165).
 									content: substitutePluginRoot(content, root.path),
 									level: root.scope,
 									_source: createSourceMeta(PROVIDER_ID, dir, root.scope, root.origin),
@@ -387,7 +388,7 @@ async function loadSlashCommands(ctx: LoadContext): Promise<LoadResult<SlashComm
 							name: root.plugin ? `${root.plugin}:${cmdName}` : cmdName,
 							path: filePath,
 							// Claude Code parity: resolve ${CLAUDE_PLUGIN_ROOT} /
-							// ${OMP_PLUGIN_ROOT} in command Markdown bodies (#20165).
+							// ${CONTINUUM_PLUGIN_ROOT} in command Markdown bodies (#20165).
 							content: substitutePluginRoot(content, root.path),
 							level: root.scope,
 							_source: source,
@@ -473,7 +474,7 @@ function extractServerMap(obj: Record<string, unknown>): Record<string, unknown>
  * Resolve where a plugin's MCP servers come from, honoring the manifest's
  * `mcpServers` field before the conventional root `.mcp.json`.
  *
- * `.omp-plugin/plugin.json` takes precedence over `.claude-plugin/plugin.json`.
+ * `.continuum-plugin/plugin.json` takes precedence over `.claude-plugin/plugin.json`.
  * The field may be an inline object (the server map itself) or a string path to
  * a config file within the plugin root; a path escaping the root is rejected
  * with a warning. When no manifest declares the field, `<root>/.mcp.json` is the
@@ -483,7 +484,7 @@ async function resolvePluginMCPConfig(root: ClaudePluginRoot): Promise<ResolvedM
 	const fallback = path.join(root.path, ".mcp.json");
 	{
 		const walked1 = await firstAsync(
-			[".omp-plugin", ".claude-plugin"],
+			[".continuum-plugin", ".omp-plugin", ".claude-plugin"], // rename:keep
 			async (manifestDir): Promise<Returned<ResolvedMCPConfig> | undefined> => {
 				const manifestPath = path.join(root.path, manifestDir, "plugin.json");
 				const raw = await readFile(manifestPath);
@@ -556,7 +557,7 @@ async function resolvePluginMCPConfig(root: ClaudePluginRoot): Promise<ResolvedM
  * Split a marketplace stdio env map into final values and legacy values.
  *
  * `${VAR}`/`${VAR:-default}` placeholders (and `${CLAUDE_PLUGIN_ROOT}` /
- * `${OMP_PLUGIN_ROOT}`) are expanded here and recorded as literal keys: the
+ * `${CONTINUUM_PLUGIN_ROOT}`) are expanded here and recorded as literal keys: the
  * result is final package data and must never be reinterpreted later as a
  * bare env name or `!command` (a second resolution would execute expanded
  * values or substitute ambient variables). Values that contained no
@@ -574,12 +575,13 @@ async function resolveMarketplaceEnv(
 	const literalKeys: string[] = [];
 	each(Object.entries(env), ([key, rawValue]) => {
 		// Feed the reserved plugin-root names through extraEnv: expansion then
-		// cannot consume an ambient CLAUDE_PLUGIN_ROOT/OMP_PLUGIN_ROOT, and
+		// cannot consume an ambient CLAUDE_PLUGIN_ROOT/CONTINUUM_PLUGIN_ROOT, and
 		// the registered root inserted as the value is never re-scanned
 		// for `${...}`.
 		const final = expandEnvVarsDeep(rawValue, {
 			CLAUDE_PLUGIN_ROOT: rootPath,
-			OMP_PLUGIN_ROOT: rootPath,
+			CONTINUUM_PLUGIN_ROOT: rootPath,
+			OMP_PLUGIN_ROOT: rootPath, // rename:keep
 		}) as string;
 		if (final !== rawValue) literalKeys.push(key);
 		resolved[key] = final;
@@ -624,7 +626,7 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 				return;
 			}
 			// Two file shapes are supported:
-			//   nested: { "mcpServers": { name: cfg, ... } }   (OMP/Claude Code project shape)
+			//   nested: { "mcpServers": { name: cfg, ... } }   (CONTINUUM/Claude Code project shape)
 			//   flat:   { name: cfg, ... }                      (Claude marketplace plugin shape)
 			if (!isRecord(parsed)) return;
 			servers = extractServerMap(parsed);

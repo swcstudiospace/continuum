@@ -4,7 +4,7 @@
  * the endpoint that stream announces. Handshake-era only; nothing modern
  * speaks it.
  */
-import { isRecord, logger, postmortem, readSseEvents } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, postmortem, readSseEvents } from "@swcstudio/continuum-utils";
 import { MCPTransportError, nonRetryableMCPTransportError, normalizeMCPTransportError } from "../errors";
 import { routeProgressNotification, withProgressToken } from "../progress";
 import { RequestIdAllocator } from "../request-id";
@@ -12,7 +12,7 @@ import type { MCPRequestOptions, MCPTransport } from "../types";
 import type { McpRemoteSpec } from "./contract";
 import { mcpFetch } from "./header-policy";
 import { answerServerRequest, settleJsonRpcResponse } from "./stdio-upstream";
-import { each, forAwait } from "@oh-my-pi/pi-continuum/unfold";
+import { each, forAwait } from "@swcstudio/continuum-kernel/unfold";
 
 interface PendingRequest {
 	resolve(value: unknown): void;

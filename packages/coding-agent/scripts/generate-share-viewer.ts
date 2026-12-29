@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Build the slim share page the omp relay serves at `GET /s/<id>`.
+ * Build the slim share page the continuum relay serves at `GET /s/<id>`.
  * The pinned viewer fetches and decrypts the blob using the URL fragment key.
  */
 import * as path from "node:path";
@@ -14,7 +14,7 @@ if (!outPath) {
 
 const html = getTemplate()
 	.replace("<theme-vars/>", "")
-	.replace("<title>Session Export</title>", "<title>omp session</title>")
+	.replace("<title>Session Export</title>", "<title>continuum session</title>")
 	.replace(
 		'<script id="session-data" type="application/json">{{SESSION_DATA}}</script>',
 		'<script id="session-data" type="application/json" data-source="share"></script>',

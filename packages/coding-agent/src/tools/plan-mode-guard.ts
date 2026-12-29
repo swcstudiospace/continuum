@@ -1,13 +1,13 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEnoent } from "@oh-my-pi/pi-utils";
+import { isEnoent } from "@swcstudio/continuum-utils";
 import { InternalUrlRouter } from "../internal-urls";
 import { sessionResolveContext } from "../internal-urls/context";
 import type { ToolSession } from ".";
 import { unwrapHashlineHeaderPath } from "./hashline-header-path";
 import { resolveToCwd } from "./path-utils";
 import { ToolError } from "./tool-errors";
-import { type Returned, firstAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, firstAsync, returning, unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 
 /** Where a write lands: its deepest existing ancestor realpathed plus the missing tail; `undefined`
  *  through a dangling symlink (the write would follow it somewhere unknowable) or on inspect failure. */

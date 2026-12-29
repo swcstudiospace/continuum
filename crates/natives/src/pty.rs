@@ -22,13 +22,13 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use continuum_shell::output_decode::OutputDecoder;
 use napi::{
 	JsString,
 	bindgen_prelude::*,
 	threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode, UnknownReturnValue},
 };
 use napi_derive::napi;
-use omp_shell::output_decode::OutputDecoder;
 use parking_lot::Mutex;
 
 use crate::{
@@ -632,7 +632,7 @@ mod input_wait {
 			os::unix::fs::{FileExt, MetadataExt},
 		};
 
-		use omp_shell::proctree::Process;
+		use continuum_shell::proctree::Process;
 
 		/// The terminal's foreground process group and the device its slave is.
 		pub struct Foreground {
@@ -797,7 +797,7 @@ mod input_wait {
 						let mut fds = Vec::new();
 						(0u32..).zip(words).for_each(|(index, &word)| {
 							let mut word = libc::c_ulong::from_ne_bytes(word);
-							omp_continuum::unfold(|| {
+							continuum_kernel::unfold(|| {
 								if word == 0 {
 									return Some(());
 								}
@@ -975,7 +975,7 @@ impl OutputGate {
 		}
 		state.paused = true;
 		state.paused_at = sent;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if !state.paused || state.closed {
 				return Some(());
 			}
@@ -995,7 +995,7 @@ impl OutputGate {
 			events:  libc::POLLIN,
 			revents: 0,
 		}];
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			// SAFETY: polls the two valid `pollfd` entries above.
 			if unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) } >= 0 {
 				return Some(std::ops::ControlFlow::Continue(()));
@@ -1011,7 +1011,7 @@ impl OutputGate {
 		}
 		if fds[1].revents != 0 {
 			let mut sink = [0u8; 64];
-			omp_continuum::unfold(|| {
+			continuum_kernel::unfold(|| {
 				// SAFETY: reads into the valid local buffer; the pipe is
 				// nonblocking.
 				if (unsafe { libc::read(wake_fd, sink.as_mut_ptr().cast(), sink.len()) } <= 0) {
@@ -1087,7 +1087,7 @@ fn run_adopted_sync(
 #[cfg(unix)]
 fn wait_pid_exit_code(pid: i32) -> std::io::Result<i32> {
 	let mut status = 0;
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		// SAFETY: blocking waitpid on a specific pid with a valid out pointer.
 		if unsafe { libc::waitpid(pid, &mut status, 0) } == pid {
 			return Some(std::ops::ControlFlow::Continue(()));
@@ -1144,7 +1144,7 @@ fn run_pty_sync(
 	// the terminal's `git` rediscovers the repository from `cwd`, while a
 	// caller-supplied value still wins.
 	let mut env = env::Env::inherited();
-	env.remove(&omp_shell::shell::GIT_REPO_LOCATION_ENV_VARS);
+	env.remove(&continuum_shell::shell::GIT_REPO_LOCATION_ENV_VARS);
 	IntoIterator::into_iter(config.env.iter().flatten()).for_each(|(key, value)| {
 		env.set(key, value);
 	});
@@ -1162,8 +1162,8 @@ fn run_pty_sync(
 
 	#[cfg(unix)]
 	let (master, mut child) = {
-		let size = omp_shell::bash::TtyInfo { rows: config.rows, cols: config.cols };
-		let (master, slave, _) = omp_shell::sys::tty::open_pty(Some(size))
+		let size = continuum_shell::bash::TtyInfo { rows: config.rows, cols: config.cols };
+		let (master, slave, _) = continuum_shell::sys::tty::open_pty(Some(size))
 			.map_err(|err| Error::from_reason(format!("Failed to open PTY: {err}")))?;
 		if ct.heartbeat().is_err() {
 			return Ok(aborted_before_spawn(&ct));
@@ -1306,7 +1306,7 @@ fn drive_pty(
 		// Text bytes handed to the pump, for pause delivery tracking.
 		#[cfg(unix)]
 		let mut sent = 0u64;
-		match omp_continuum::unfold(|| {
+		match continuum_kernel::unfold(|| {
 			#[cfg(unix)]
 			{
 				use std::os::fd::AsRawFd;
@@ -1375,7 +1375,7 @@ fn drive_pty(
 	if let Some(pgid) = master.process_group_leader().filter(|pgid| *pgid > 0) {
 		targets.add_pgid(pgid);
 	}
-	let pinned_child = child_pid.and_then(omp_shell::proctree::Process::from_pid);
+	let pinned_child = child_pid.and_then(continuum_shell::proctree::Process::from_pid);
 	if let Some(process) = &pinned_child {
 		targets.add_process(process.clone());
 	}
@@ -1437,7 +1437,7 @@ fn drive_pty(
 	// for an exit status at `give_up_at`.
 	let mut kill_at: Option<Instant> = None;
 	let mut give_up_at: Option<Instant> = None;
-	let status = omp_continuum::unfold(|| {
+	let status = continuum_kernel::unfold(|| {
 		let next = match kill_at.or(give_up_at) {
 			Some(deadline) => control_rx.recv_deadline(deadline),
 			None => control_rx
@@ -1592,7 +1592,7 @@ fn await_pty_output_drain(
 		return;
 	}
 
-	let end = omp_continuum::unfold(|| {
+	let end = continuum_kernel::unfold(|| {
 		if reader_thread.is_finished() {
 			return Some(Drain::ReaderDone);
 		}

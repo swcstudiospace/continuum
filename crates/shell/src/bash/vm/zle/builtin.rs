@@ -376,7 +376,7 @@ pub fn read_bytes(
 	enough: impl Fn(&[u8]) -> bool,
 ) -> Result<ReadBytes, Need> {
 	let owner = ctx.vp.frames.len();
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		let Some(ed) = super::editor_mut(ctx.vp) else {
 			return Some(Ok(ReadBytes::Got(Vec::new(), true)));
 		};
@@ -489,7 +489,7 @@ fn flags(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let Some(bindk) = bindk else {
 		return done(0);
 	};
-	let _ = omp_continuum::try_each(args, |f| -> Result<std::ops::ControlFlow<()>, Need> {
+	let _ = continuum_kernel::try_each(args, |f| -> Result<std::ops::ControlFlow<()>, Need> {
 		let add = match f.as_slice() {
 			b"yank" => Some(wflags::YANKAFTER),
 			b"yankbefore" => Some(wflags::YANKBEFORE),
@@ -658,7 +658,7 @@ fn call(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut mult: Option<Option<i64>> = None;
 	let mut keymap: Option<BString> = None;
 	if let Some(out) =
-		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Option<R>>, Need> {
+		continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<Option<R>>, Need> {
 			let Some(a) = rest.first() else {
 				return Ok(std::ops::ControlFlow::Break(None));
 			};
@@ -672,7 +672,7 @@ fn call(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			let mut j = 1;
 			let mut consumed_next = false;
 			if let Some(out) =
-				omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Option<R>>, Need> {
+				continuum_kernel::try_unfold(|| -> Result<std::ops::ControlFlow<Option<R>>, Need> {
 					if j >= a.len() {
 						return Ok(std::ops::ControlFlow::Break(None));
 					}

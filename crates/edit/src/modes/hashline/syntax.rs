@@ -6,7 +6,7 @@ use std::{
 	sync::{LazyLock, Mutex},
 };
 
-use omp_ast::{
+use continuum_ast::{
 	SupportLang,
 	block::{
 		BlockRangeOptions, EnclosingBoundaryOptions, LineRange, NodeSpan, enclosing_block_boundaries,
@@ -155,7 +155,7 @@ pub fn syntax_error_spans(path: Option<&str>, text: &str) -> Vec<(u32, u32)> {
 	};
 	let mut spans = Vec::new();
 	let mut stack = vec![tree.root_node()];
-	omp_continuum::unfold(|| match stack.pop() {
+	continuum_kernel::unfold(|| match stack.pop() {
 		Some(node) => {
 			if node.is_error() || node.is_missing() {
 				spans.push((node.start_position().row as u32 + 1, node.end_position().row as u32 + 1));

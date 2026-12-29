@@ -293,9 +293,9 @@ fn diff_main(file_a: &OsStr, file_b: &OsStr, opts: Options<'_>, host: &mut Host)
 /// Replaces a directory operand with `<dir>/<basename of other>` for the GNU
 /// dir-vs-file comparison form.
 fn descend(dir: &Path, other: &Path) -> Result<PathBuf, String> {
-	let base = omp_vfs::file_name(other)
+	let base = continuum_vfs::file_name(other)
 		.ok_or_else(|| format!("cannot compare {} to a directory", other.display()))?;
-	Ok(omp_vfs::child_path(dir, &base))
+	Ok(continuum_vfs::child_path(dir, &base))
 }
 
 fn classify(name: &Path, new_file: bool, host: &Host) -> Result<Operand, String> {
@@ -839,7 +839,7 @@ fn diff_dirs(
 	})?;
 
 	let mut differed = false;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(IntoIterator::into_iter(names), |name| -> Result<std::ops::ControlFlow<_>, String> {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(IntoIterator::into_iter(names), |name| -> Result<std::ops::ControlFlow<_>, String> {
 		if host.is_cancelled() {
 			return Ok(std::ops::ControlFlow::Break(Err("interrupted".to_string())));
 		}
@@ -973,7 +973,7 @@ fn is_binary(bytes: &[u8]) -> bool {
 /// Display path of entry `name` inside the operand directory `dir`. GNU diff
 /// joins with `/`; `Path::join` alone would print `a\sub` on Windows.
 fn child_display(dir: &Path, name: &OsStr) -> PathBuf {
-	let joined = omp_vfs::join_path(dir, Path::new(name));
+	let joined = continuum_vfs::join_path(dir, Path::new(name));
 	forward_slash_display(&joined).unwrap_or(joined)
 }
 

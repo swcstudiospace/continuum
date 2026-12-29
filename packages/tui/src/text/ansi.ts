@@ -7,8 +7,8 @@
  * sequence is not an escape; its bytes stay ordinary text.
  */
 
-import { escapeLength } from "@oh-my-pi/pi-utils/ansi-escape";
-import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { escapeLength } from "@swcstudio/continuum-utils/ansi-escape";
+import { type Break, BREAK, each, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Call `visit` with the start and length of each complete escape sequence in `text`, in order. */
 export function forEachEscape(text: string, visit: (at: number, length: number) => void): void {

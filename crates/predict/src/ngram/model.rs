@@ -137,7 +137,7 @@ impl Session {
 			*self.counts.entry(id).or_default() += 1;
 		});
 		self.prompts.push_back(words);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if self.prompts.len() <= capacity {
 				return Some(());
 			}

@@ -8,15 +8,15 @@
 # (or b"D": the spawner then starts the program itself), and on b"G" runs the
 # program as CPython's own main would (Modules/main.c, Py_RunMain).
 #
-# Every name lives inside `_omp_warm`: the program's `__main__` sees none.
+# Every name lives inside `_continuum_warm`: the program's `__main__` sees none.
 
 
-def _omp_warm():
+def _continuum_warm():
     import sys
 
     main = sys.modules["__main__"]
     pristine = dict(vars(main))
-    pristine.pop("_omp_warm", None)
+    pristine.pop("_continuum_warm", None)
     safe_path = getattr(sys.flags, "safe_path", False) or sys.flags.isolated
     if not safe_path and sys.path[:1] == [""]:
         # `-c` put the spare's directory first; the job's takes its place.
@@ -121,7 +121,7 @@ def _omp_warm():
         env_span = int(fields[48]) - env_at
     if not argv_at or ctypes.string_at(argv_at, span) != b"\0".join(words) + b"\0":
         return
-    pad = b"~OMP_WARM_PAD"
+    pad = b"~CONTINUUM_WARM_PAD"
     strings = ctypes.string_at(env_at, env_span)
     start = (b"\0" + strings).find(b"\0" + pad + b"=")
     end = strings.find(b"\0", start)
@@ -330,8 +330,8 @@ def _omp_warm():
 
     models = (sys.stdin, sys.stdout, sys.stderr)
     ctl = _socket.socket(fileno=3)
-    retitle([b"omp: idle interpreter"])
-    rename(b"omp-spare")
+    retitle([b"continuum: idle interpreter"])
+    rename(b"continuum-spare")
 
     def receive():
         """The job's bytes after the length prefix, its descriptors, and whether any were lost."""
@@ -507,4 +507,4 @@ def _omp_warm():
     job()
 
 
-_omp_warm()
+_continuum_warm()

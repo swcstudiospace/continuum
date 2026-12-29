@@ -3,8 +3,8 @@ import { formatBytes } from "../format";
 import { LRUCache } from "../lru";
 import { ArchiveError } from "./error";
 import { type ArchiveLimits, assertInMemorySize } from "./limits";
-import { iterateAsync } from "@oh-my-pi/pi-continuum/unfold";
-import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
+import { iterateAsync } from "@swcstudio/continuum-kernel/unfold";
+import { emit, end, generateAsync } from "@swcstudio/continuum-kernel/generate";
 
 /**
  * A byte window into an archive — file-backed (lazy, ranged reads) or

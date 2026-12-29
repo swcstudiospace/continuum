@@ -1,6 +1,6 @@
-import { resolveUsedFraction, type UsageLimit, type UsageReport } from "@oh-my-pi/pi-ai";
-import { formatDuration } from "@oh-my-pi/pi-utils";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { resolveUsedFraction, type UsageLimit, type UsageReport } from "@swcstudio/continuum-ai";
+import { formatDuration } from "@swcstudio/continuum-utils";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export const ADVISOR_REVIEW_MODES = ["turn", "agent-end"] as const;
 

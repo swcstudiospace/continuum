@@ -151,7 +151,7 @@ fn result<T>(interp: &mut Interp<'_>, r: io::Result<T>, ok: impl FnOnce(T) -> Re
 /// A handler that returns resumes the read (keeping a partial record), as
 /// PerlIO restarts after EINTR; a handler that dies unwinds from the read.
 fn interruptible<T>(interp: &mut Interp<'_>, io: &Io, mut op: impl FnMut(&mut Handle) -> io::Result<T>) -> PResult<io::Result<T>> {
-	match omp_continuum::unfold(|| {
+	match continuum_kernel::unfold(|| {
 		let deadline = interp.alarm_deadline().map(|at| ReadDeadline { at, cancel: interp.host().cancel_flag() });
 		let armed = deadline.is_some();
 		let r = {
@@ -200,7 +200,7 @@ fn link_path(interp: &mut Interp<'_>, bytes: &[u8]) -> io::Result<PathBuf> {
 	let bytes = os_str(bytes);
 	let path = std::path::Path::new(&*bytes);
 	let cwd = interp.resolve_path(b".");
-	Ok(interp.host().paths().resolve_link(omp_vfs::absolute_path(&cwd, path)))
+	Ok(interp.host().paths().resolve_link(continuum_vfs::absolute_path(&cwd, path)))
 }
 
 fn os_str(bytes: &[u8]) -> std::borrow::Cow<'_, std::ffi::OsStr> {

@@ -1,9 +1,9 @@
-/** @jsxImportSource @oh-my-pi/pi-tui */
+/** @jsxImportSource @swcstudio/continuum-tui */
 /** Views the command controllers mount: report sheets, report bodies, transcript outcome lines, dialogs. */
-import { type JSXNode, type KeyEvent, nativeRendering, type Reactive } from "@oh-my-pi/pi-tui";
-import { styledSpans, unstyledText } from "@oh-my-pi/pi-tui/text/styled-spans";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { TspText } from "@oh-my-pi/pi-wire";
+import { type JSXNode, type KeyEvent, nativeRendering, type Reactive } from "@swcstudio/continuum-tui";
+import { styledSpans, unstyledText } from "@swcstudio/continuum-tui/text/styled-spans";
+import { currentTheme } from "@swcstudio/continuum-tui/theme/runtime";
+import type { TspText } from "@swcstudio/continuum-wire";
 import { BorderedLoader } from "../../ui/overlays/panels/bordered-loader";
 import { ContextViewer, type ContextViewerModel } from "../../ui/overlays/panels/context-viewer";
 import { HotkeysSheet, type HotkeysSheetProps } from "../../ui/overlays/panels/hotkeys-sheet";
@@ -16,7 +16,7 @@ import { AnsiText } from "../../ui/transcript/ansi-text";
 export interface ReportSheetOptions {
 	/** A full-screen page on the terminal's alternate screen; else a centered modal sheet (a native terminal). */
 	readonly page: boolean;
-	/** The sheet's role (Tern styles it by role). Default `omp.overlay.report`. */
+	/** The sheet's role (Tern styles it by role). Default `continuum.overlay.report`. */
 	readonly role?: string;
 	/** The sheet's title. */
 	readonly head?: Reactive<TspText | undefined>;
@@ -27,13 +27,13 @@ export interface ReportSheetOptions {
 /** A focused report sheet around `content`; see {@link ReportSheetOptions}. */
 export function reportSheetView(content: JSXNode, options: ReportSheetOptions): JSXNode {
 	return options.page ? (
-		<overlay key="report" size="full" role="omp.app.screen" onKey={options.onKey}>
+		<overlay key="report" size="full" role="continuum.app.screen" onKey={options.onKey}>
 			{content}
 		</overlay>
 	) : (
 		<overlay
 			key="report"
-			role={options.role ?? "omp.overlay.report"}
+			role={options.role ?? "continuum.overlay.report"}
 			anchor="center"
 			size="lg"
 			modal

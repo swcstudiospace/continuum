@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { type } from "@oh-my-pi/omptype";
-import * as AIError from "@oh-my-pi/pi-ai/error";
-import { transformKiroRequest } from "@oh-my-pi/pi-ai/providers/kiro/transform";
-import type { AssistantMessage, Context, Message, Model, ToolResultMessage } from "@oh-my-pi/pi-ai/types";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
+import { type } from "@swcstudio/continuum-schema";
+import * as AIError from "@swcstudio/continuum-ai/error";
+import { transformKiroRequest } from "@swcstudio/continuum-ai/providers/kiro/transform";
+import type { AssistantMessage, Context, Message, Model, ToolResultMessage } from "@swcstudio/continuum-ai/types";
+import { Effort } from "@swcstudio/continuum-catalog/effort";
 import { assistantMessage } from "./helpers/tai8";
 import { testModel, userMessage as user } from "./helpers/uai7";
 

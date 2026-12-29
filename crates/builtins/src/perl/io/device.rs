@@ -6,7 +6,7 @@ use std::{
 	sync::{Arc, atomic::{AtomicBool, Ordering}},
 };
 
-use omp_vfs::{File, Metadata};
+use continuum_vfs::{File, Metadata};
 
 use crate::{host::{Stdin, StreamWriter}, openfile::{Fd, OpenFile}};
 
@@ -52,7 +52,7 @@ impl Device {
 	/// Wrap a shell fd or pipe end and classify whether reads might block.
 	pub(super) fn descriptor(file: OpenFile, read_cancel: Option<Arc<AtomicBool>>, command: Option<PipeChild>) -> Self {
 		#[cfg(unix)]
-		let poll = read_cancel.is_some() && file.try_borrow_as_fd().is_ok_and(omp_vfs::fd_reads_can_block);
+		let poll = read_cancel.is_some() && file.try_borrow_as_fd().is_ok_and(continuum_vfs::fd_reads_can_block);
 		#[cfg(windows)]
 		let poll = read_cancel.is_some() && matches!(&file, OpenFile::File(file) if crate::openfile::is_pipe(file));
 		#[cfg(not(any(unix, windows)))]
@@ -76,13 +76,13 @@ impl Device {
 			let cancelled = || deadline.cancel.load(Ordering::Relaxed);
 			let due = || std::time::Instant::now() >= deadline.at;
 			let waited = self.with_fd(|fd| {
-				if !omp_vfs::fd_reads_can_block(fd) {
+				if !continuum_vfs::fd_reads_can_block(fd) {
 					return Ok(());
 				}
-				omp_vfs::wait_readable(fd, || cancelled() || due())
+				continuum_vfs::wait_readable(fd, || cancelled() || due())
 			});
 			match waited {
-				Err(_) if cancelled() => Err(omp_vfs::cancelled()),
+				Err(_) if cancelled() => Err(continuum_vfs::cancelled()),
 				Err(_) if due() => Err(super::alarm_error()),
 				// No pollable descriptor or a failed poll: the read reports the real result.
 				_ => Ok(()),
@@ -113,7 +113,7 @@ impl Device {
 			// cancellable writes come back in pipe-sized pieces, so keep going.
 			Self::Descriptor { .. } => {
 				let mut done = 0;
-				if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 					if !(done < bytes.len()) {
 						return Some(std::ops::ControlFlow::Continue(()));
 					}
@@ -257,15 +257,15 @@ impl Read for Device {
 				if let Some(flag) = read_cancel {
 					let cancelled = || flag.load(Ordering::Relaxed);
 					if cancelled() {
-						return Err(omp_vfs::cancelled());
+						return Err(continuum_vfs::cancelled());
 					}
 					#[cfg(unix)]
 					if *poll {
-						omp_vfs::wait_readable(file.try_borrow_as_fd()?, cancelled)?;
+						continuum_vfs::wait_readable(file.try_borrow_as_fd()?, cancelled)?;
 					}
 					#[cfg(windows)]
 					if *poll && let OpenFile::File(file) = &*file {
-						omp_vfs::wait_pipe_readable(file, cancelled)?;
+						continuum_vfs::wait_pipe_readable(file, cancelled)?;
 					}
 				}
 				file.read(buf)
@@ -295,7 +295,7 @@ impl Write for Device {
 			Self::Descriptor { file, read_cancel, poll, .. } => {
 				let (cancel, poll) = (read_cancel.as_deref(), *poll);
 				let mut rest = buf;
-				if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 					if !(!rest.is_empty()) {
 						return Some(std::ops::ControlFlow::Continue(()));
 					}
@@ -338,9 +338,9 @@ fn write_descriptor(file: &mut OpenFile, cancel: Option<&AtomicBool>, poll: bool
 	#[cfg(unix)]
 	if poll && let Some(cancel) = cancel && !nonblocking(file) {
 		use nix::poll::{PollFd, PollFlags, PollTimeout};
-		return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+		return continuum_kernel::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			if cancel.load(Ordering::Relaxed) {
-				return Ok(std::ops::ControlFlow::Break(Err(omp_vfs::cancelled())));
+				return Ok(std::ops::ControlFlow::Break(Err(continuum_vfs::cancelled())));
 			}
 			let ready = {
 				let mut fds = [PollFd::new(file.try_borrow_as_fd()?, PollFlags::POLLOUT)];

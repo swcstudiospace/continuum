@@ -8,11 +8,11 @@
  *
  * Reads {@link ReadTerm} (and the `md` child of a Markdown read).
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
-import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { displayLines } from "@oh-my-pi/pi-tui/text/sanitize";
-import { replaceTabs, wrap } from "@oh-my-pi/pi-tui/text/width";
-import { sanitizeText } from "@oh-my-pi/pi-utils";
+import type { UiNode } from "@swcstudio/continuum-tui";
+import type { Block, PaintContext } from "@swcstudio/continuum-tui/term/paint";
+import { displayLines } from "@swcstudio/continuum-tui/text/sanitize";
+import { replaceTabs, wrap } from "@swcstudio/continuum-tui/text/width";
+import { sanitizeText } from "@swcstudio/continuum-utils";
 import type { ReadTerm } from "../../tools/read";
 import { codeCellRows, markdownCellRows } from "./code-cell";
 import { fileLink } from "./file-common";

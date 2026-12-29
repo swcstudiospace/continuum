@@ -2,7 +2,7 @@
 
 # SDK Examples
 
-Programmatic usage of the coding agent (`@oh-my-pi/pi-coding-agent`) via `createAgentSession()`.
+Programmatic usage of the coding agent (`@swcstudio/continuum-coding-agent`) via `createAgentSession()`.
 
 ## Examples
 
@@ -32,8 +32,8 @@ bun examples/sdk/01-minimal.ts
 ## Quick Reference
 
 ```typescript
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import {
 	AuthStorage,
 	createAgentSession,
@@ -41,7 +41,7 @@ import {
 	discoverAuthStorage,
 	ModelRegistry,
 	SessionManager,
-} from "@oh-my-pi/pi-coding-agent";
+} from "@swcstudio/continuum-coding-agent";
 
 // Auth and models setup
 const authStorage = await discoverAuthStorage();
@@ -134,7 +134,7 @@ await resolveTool.execute("call-1", {
 | `authStorage`              | `discoverAuthStorage()`       | Credential storage                         |
 | `modelRegistry`            | From `<agentDir>/models.yml`  | Model registry                             |
 | `cwd`                      | `process.cwd()`               | Working directory                          |
-| `agentDir`                 | `~/.omp/agent`                | Config directory                           |
+| `agentDir`                 | `~/.continuum/agent`                | Config directory                           |
 | `model`                    | From settings/first available | Model to use                               |
 | `thinkingLevel`            | From settings/"off"           | off, low, medium, high                     |
 | `systemPrompt`             | Discovered                    | Strings or `(default) => modified strings` |

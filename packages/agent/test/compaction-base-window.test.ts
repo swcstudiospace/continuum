@@ -3,9 +3,9 @@ import {
 	type CompactionSettings,
 	prepareCompaction,
 	resolveThresholdTokens,
-} from "@oh-my-pi/pi-agent-core/compaction/compaction";
-import type { SessionEntry } from "@oh-my-pi/pi-agent-core/compaction/entries";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+} from "@swcstudio/continuum-agent-core/compaction/compaction";
+import type { SessionEntry } from "@swcstudio/continuum-agent-core/compaction/entries";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { textReply } from "./helpers/tagent2";
 
 const base: CompactionSettings = { enabled: true, thresholdPercent: -1, thresholdTokens: -1, keepRecentTokens: 20000 };

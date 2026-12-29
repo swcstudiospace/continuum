@@ -8,7 +8,7 @@ import {
 	DEFAULT_CELL_ATTRIBUTES,
 	sharedBlankCell,
 } from "./buffer";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Construction options supported by the headless virtual terminal. */
 export interface TerminalOptions {

@@ -14,15 +14,15 @@
  * Every view reads it reactively through {@link ModelHubState.version}; the
  * terminal look is `styles/pickers/model-hub`, the native tree `model-hub.tsx`.
  */
-import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { Model } from "@oh-my-pi/pi-ai";
-import { getOAuthProviders } from "@oh-my-pi/pi-ai/oauth";
-import { providerEntry } from "@oh-my-pi/pi-catalog/compat/providers";
-import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
-import { MODEL_KINDS, type ModelKind, modelKind } from "@oh-my-pi/pi-catalog/types";
-import { batch, type KeyEvent, nativeRendering, signal } from "@oh-my-pi/pi-tui";
-import { errorMessage } from "@oh-my-pi/pi-utils";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import { ThinkingLevel } from "@swcstudio/continuum-agent-core";
+import type { Model } from "@swcstudio/continuum-ai";
+import { getOAuthProviders } from "@swcstudio/continuum-ai/oauth";
+import { providerEntry } from "@swcstudio/continuum-catalog/compat/providers";
+import { getSupportedEfforts } from "@swcstudio/continuum-catalog/model-thinking";
+import { MODEL_KINDS, type ModelKind, modelKind } from "@swcstudio/continuum-catalog/types";
+import { batch, type KeyEvent, nativeRendering, signal } from "@swcstudio/continuum-tui";
+import { errorMessage } from "@swcstudio/continuum-utils";
+import type { TspSpan } from "@swcstudio/continuum-wire";
 import { isValidModelPresetName } from "../../../config/model-presets";
 import { formatModelSelectorValue, parseModelString, splitUpstreamRouting } from "../../../config/model-selector";
 import { configuredProviderIconValue, ternLogo } from "../../../config/provider-icons";
@@ -31,7 +31,7 @@ import {
 	providerDisplayName,
 	providerManageUrl,
 	providerRequiredScope,
-} from "@oh-my-pi/pi-catalog/compat/auth";
+} from "@swcstudio/continuum-catalog/compat/auth";
 import {
 	buildSessionModelScope,
 	CHAT_MODEL_ROLE_IDS,
@@ -67,8 +67,8 @@ import {
 	forInKeys,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
-import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+} from "@swcstudio/continuum-kernel/unfold";
+import { emit, end, generate } from "@swcstudio/continuum-kernel/generate";
 
 /** A Roles-view row: a role, a model/wildcard chain header, a chain entry, or a "+ New …" row. */
 export type RolesRow =

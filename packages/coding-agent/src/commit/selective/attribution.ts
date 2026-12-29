@@ -19,7 +19,7 @@
  * const committed = fromLines(buildContent(attribution, new Set(attribution.ops.filter(op => status[op.id] === "own").map(op => op.id))));
  * ```
  */
-import { type DiffRun, diffLineRunsWithin } from "@oh-my-pi/pi-natives";
+import { type DiffRun, diffLineRunsWithin } from "@swcstudio/continuum-natives";
 import {
 	type Break,
 	type Returned,
@@ -29,7 +29,7 @@ import {
 	iterate,
 	returning,
 	unfold,
-} from "@oh-my-pi/pi-continuum/unfold";
+} from "@swcstudio/continuum-kernel/unfold";
 
 /** Lines already in the file (relative to HEAD) before its first recorded edit. */
 export const PRE = "~pre";

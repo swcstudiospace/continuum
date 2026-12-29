@@ -282,7 +282,7 @@ fn unit_suffix(bytes: u64, unit: Unit) -> String {
 	let base: u128 = if unit.base_1024 { 1024 } else { 1000 };
 	let mut exponent = 0;
 	let mut power: u128 = 1;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(power < u128::from(bytes) && exponent < LETTERS.len()) {
 			return Some(());
 		}

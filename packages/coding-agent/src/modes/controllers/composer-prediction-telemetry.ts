@@ -38,12 +38,12 @@ export type PredictionOutcome = "offered" | "skipped" | "stale" | "cancelled" | 
 /** What became of a shown prediction: one of its alternatives inserted with Tab/Right, or retired without that. */
 export type PredictionResolution = { result: "accepted"; rank: number } | { result: "ignored" };
 
-const METER_NAME = "@oh-my-pi/pi-coding-agent/composer-prediction";
-const OUTCOME = "omp.composer.prediction.outcome";
-const RESULT = "omp.composer.prediction.result";
-const MODEL = "omp.composer.prediction.model";
-const CHOICES = "omp.composer.prediction.choices";
-const RANK = "omp.composer.prediction.rank";
+const METER_NAME = "@swcstudio/continuum-coding-agent/composer-prediction";
+const OUTCOME = "continuum.composer.prediction.outcome";
+const RESULT = "continuum.composer.prediction.result";
+const MODEL = "continuum.composer.prediction.model";
+const CHOICES = "continuum.composer.prediction.choices";
+const RANK = "continuum.composer.prediction.rank";
 
 class PredictionInstruments {
 	readonly requests: Counter<Attributes>;
@@ -54,24 +54,24 @@ class PredictionInstruments {
 
 	constructor(provider: MeterProvider) {
 		const meter = provider.getMeter(METER_NAME);
-		this.requests = meter.createCounter("omp.composer.prediction.requests", {
+		this.requests = meter.createCounter("continuum.composer.prediction.requests", {
 			description: "Composer prediction requests, by how they settled.",
 			unit: "{request}",
 		});
-		this.duration = meter.createHistogram("omp.composer.prediction.duration", {
+		this.duration = meter.createHistogram("continuum.composer.prediction.duration", {
 			description: "Time from a prediction request to its settlement.",
 			unit: "ms",
 			advice: { explicitBucketBoundaries: [250, 500, 1000, 2000, 3000, 5000, 8000, 12000, 15000, 20000] },
 		});
-		this.shown = meter.createCounter("omp.composer.prediction.shown", {
+		this.shown = meter.createCounter("continuum.composer.prediction.shown", {
 			description: "Offered predictions the composer painted, counted on first display.",
 			unit: "{prediction}",
 		});
-		this.resolved = meter.createCounter("omp.composer.prediction.resolved", {
+		this.resolved = meter.createCounter("continuum.composer.prediction.resolved", {
 			description: "Shown predictions, by whether the user inserted them.",
 			unit: "{prediction}",
 		});
-		this.acceptDelay = meter.createHistogram("omp.composer.prediction.accept.delay", {
+		this.acceptDelay = meter.createHistogram("continuum.composer.prediction.accept.delay", {
 			description: "Time from a prediction first being displayed to the user inserting it.",
 			unit: "ms",
 			advice: { explicitBucketBoundaries: [500, 1000, 2000, 5000, 10000, 30000, 60000, 300000, 1800000] },

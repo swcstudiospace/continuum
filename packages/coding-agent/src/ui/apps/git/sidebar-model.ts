@@ -8,15 +8,15 @@
  * and generating are {@link SidebarAction}s the host carries out, after which
  * it calls {@link SidebarModel.reconcile} with the refreshed state.
  */
-import { batch, computed, type KeyEvent, type Signal, signal, type TextEdit, untrack } from "@oh-my-pi/pi-tui";
-import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
+import { batch, computed, type KeyEvent, type Signal, signal, type TextEdit, untrack } from "@swcstudio/continuum-tui";
+import { replaceTabs } from "@swcstudio/continuum-tui/text/width";
 import type { GitCommitMessage, SidebarAction } from "../../../cli/git-tui/model/sidebar";
 import type { ChangedFile, GitViewState, HeadCommit } from "../../../cli/git-tui/model/state";
 import { applyEdit } from "../../overlays/panels/common";
 import { editLine, type LineState } from "../../overlays/settings/line-edit";
 import { caretLine, EMPTY_LINE, editMultiline, lineAt } from "./text-edit";
 import { type FileEntry, pathEntries, treeEntries } from "./tree";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Summary length the counter counts down from. */
 export const SUMMARY_LIMIT = 72;
@@ -50,7 +50,7 @@ export type SidebarTarget =
 const control = (kind: ControlKind): SidebarTarget => ({ kind, key: kind });
 const sectionTarget = (area: SectionArea): SidebarTarget => ({ kind: "section", key: `section:${area}`, area });
 
-/** One terminal row of the sidebar (styled by the `omp.app.git.side` look). */
+/** One terminal row of the sidebar (styled by the `continuum.app.git.side` look). */
 export type SidebarRow =
 	| { readonly kind: "title"; readonly total: number; readonly branch: string | null }
 	| { readonly kind: "toggle"; readonly style: ViewStyle; readonly left: number }

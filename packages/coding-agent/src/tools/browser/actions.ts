@@ -1,6 +1,6 @@
-import { type } from "@oh-my-pi/omptype";
-import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import { isRecord, logger, untilAborted } from "@oh-my-pi/pi-utils";
+import { type } from "@swcstudio/continuum-schema";
+import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
+import { isRecord, logger, untilAborted } from "@swcstudio/continuum-utils";
 import type { EvalPreludeCallInfo, EvalPreludeContext } from "../../eval/preludes";
 import type { ToolSession } from "../../sdk";
 import { AgentRegistry } from "../../registry/agent-registry";
@@ -81,7 +81,15 @@ import {
 	selectBrowserKind,
 	URL_SCHEME,
 } from "./select-kind";
-import { type Break, type Returned, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_TAB_NAME = "main";
 const BROWSER_RUN_SCOPE: readonly string[] = ["tab", "page", "browser", "wait", "assert"];
@@ -403,13 +411,13 @@ function puppeteerViewport(viewport: EmulationViewport): Viewport {
  * cannot host it, and saying so in the result:
  * - A Tern PiP (not forced with `app: "tern"`) that Tern cannot show — no
  *   window, an unsupported platform, a refused or failed connection — goes to
- *   omp's own browser, as an open outside Tern would. Adopting a Tern block
+ *   continuum's own browser, as an open outside Tern would. Adopting a Tern block
  *   (`target`) never falls back: no other browser has that page.
- * - omp's WebKit host (not forced with `app: "webkit"`) that cannot start,
+ * - continuum's WebKit host (not forced with `app: "webkit"`) that cannot start,
  *   cannot open its first tab, or could not be downloaded
  *   ({@link installWebKitForOpen}) goes to managed Chromium.
  * - A cmux surface (always an automatic choice) that fails to open goes to
- *   omp's own browser.
+ *   continuum's own browser.
  *
  * A tab that already fell back keeps its browser.
  */
@@ -450,7 +458,7 @@ async function openBrowser(
 		const chromium = chromiumKind(params, session);
 		if (browserKey(existing.browser.kind) === browserKey(chromium)) kind = chromium;
 	}
-	// The relays this open may use, discovered once: one per Chrome profile running the omp extension.
+	// The relays this open may use, discovered once: one per Chrome profile running the continuum extension.
 	const relays =
 		resolved.kind === "relay" &&
 		((existingKind?.kind === "relay" && existingKind.cdpUrl !== resolved.cdpUrl) || params.target)
@@ -553,12 +561,12 @@ async function openBrowser(
 const failedWebKitUpdates = new Set<string>();
 
 /**
- * Download omp's WebKit engine into its default location
+ * Download continuum's WebKit engine into its default location
  * ({@link webKitEngineToInstall}) before an open that needs it. A missing
  * engine is downloaded for an open with `app: "webkit"`, or one that otherwise
  * ends at managed Chromium (headless, or visible where released engines ship a
  * viewer) while Chromium itself would first be downloaded: with no browser
- * installed, omp's own engine comes before Chrome for Testing. An installed
+ * installed, continuum's own engine comes before Chrome for Testing. An installed
  * engine is updated to ABKit's newest build before an open that would run it,
  * checked once per process. Like Chrome's download, it runs before the open's
  * deadline starts.
@@ -572,7 +580,7 @@ async function installWebKitForOpen(
 	params: BrowserParams,
 	signal?: AbortSignal,
 ): Promise<string | undefined> {
-	// The relay is the only browser: nothing omp runs itself needs installing (an explicit app throws at resolve).
+	// The relay is the only browser: nothing continuum runs itself needs installing (an explicit app throws at resolve).
 	if (isRelayOnly()) return undefined;
 	const explicit = params.app === "webkit";
 	const pending = await webKitEngineToInstall({
@@ -589,7 +597,7 @@ async function installWebKitForOpen(
 		} catch (error) {
 			if (signal?.aborted) throw error;
 			failedWebKitUpdates.add(engineDir);
-			logger.warn("Could not update omp's WebKit engine; running the installed one", {
+			logger.warn("Could not update continuum's WebKit engine; running the installed one", {
 				engineDir,
 				error: error instanceof Error ? error.message : String(error),
 			});
@@ -1018,7 +1026,7 @@ function boundRelayUrl(params: BrowserParams, session: ToolSession, relay: Relay
 
 /**
  * The pages `target` can adopt from the relays an open looks in. One relay lists its Chrome pages as before; with
- * several (one per Chrome profile running the omp extension) each is listed under its URL and every page carries
+ * several (one per Chrome profile running the continuum extension) each is listed under its URL and every page carries
  * its `relay`, since the default relay alone hides the other profiles' pages.
  */
 async function listRelayPages(

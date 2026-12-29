@@ -333,7 +333,7 @@ pub fn ztcp(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	let mut connected = None;
 	let mut last_err = None;
 	let _ =
-		omp_continuum::try_each(addrs, |ip| -> Result<std::ops::ControlFlow<()>, super::Need> {
+		continuum_kernel::try_each(addrs, |ip| -> Result<std::ops::ControlFlow<()>, super::Need> {
 			let addr = SocketAddr::new(ip, port);
 			match fd_probe(ctx, FdProbe::Connect { addr: SockAddr::Inet(addr), slot: slot(targetfd) })?
 			{

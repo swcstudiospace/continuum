@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { convertAnthropicMessages, streamAnthropic } from "@oh-my-pi/pi-ai/providers/anthropic";
-import type { Message } from "@oh-my-pi/pi-ai/types";
-import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { convertAnthropicMessages, streamAnthropic } from "@swcstudio/continuum-ai/providers/anthropic";
+import type { Message } from "@swcstudio/continuum-ai/types";
+import { getBundledModel } from "@swcstudio/continuum-catalog/models";
 import { messageEnd, messageStart, mockRequest, sayHiContext, thinkingBlock } from "./helpers/tai10-anthropic";
 import { assistantMessage, testModel } from "./helpers/uai2";
 

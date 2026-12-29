@@ -1,28 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "bun:test";
 import * as path from "node:path";
-import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
-import { importRoomKey } from "@oh-my-pi/pi-coding-agent/collab/crypto";
-import { COLLAB_PROTO, type CollabFrame, parseCollabLink } from "@oh-my-pi/pi-coding-agent/collab/protocol";
-import * as registry from "@oh-my-pi/pi-coding-agent/collab/registry";
-import { CollabSocket } from "@oh-my-pi/pi-coding-agent/collab/relay-client";
-import { KeybindingsManager } from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import * as pluginHelpers from "@oh-my-pi/pi-coding-agent/discovery/helpers";
-import { clearOmpExtensionCliRoots } from "@oh-my-pi/pi-coding-agent/discovery/omp-extension-roots";
-import { runRootCommand } from "@oh-my-pi/pi-coding-agent/main";
-import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
-import { beginStartupComposer } from "@oh-my-pi/pi-coding-agent/modes/startup-composer";
+import { parseArgs } from "@swcstudio/continuum-coding-agent/cli/args";
+import { importRoomKey } from "@swcstudio/continuum-coding-agent/collab/crypto";
+import { COLLAB_PROTO, type CollabFrame, parseCollabLink } from "@swcstudio/continuum-coding-agent/collab/protocol";
+import * as registry from "@swcstudio/continuum-coding-agent/collab/registry";
+import { CollabSocket } from "@swcstudio/continuum-coding-agent/collab/relay-client";
+import { KeybindingsManager } from "@swcstudio/continuum-coding-agent/config/keybindings/keybindings";
+import { ModelRegistry } from "@swcstudio/continuum-coding-agent/config/model-registry";
+import { resetSettingsForTest, Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import * as pluginHelpers from "@swcstudio/continuum-coding-agent/discovery/helpers";
+import { clearContinuumExtensionCliRoots } from "@swcstudio/continuum-coding-agent/discovery/continuum-extension-roots";
+import { runRootCommand } from "@swcstudio/continuum-coding-agent/main";
+import { InteractiveMode } from "@swcstudio/continuum-coding-agent/modes/interactive-mode";
+import { beginStartupComposer } from "@swcstudio/continuum-coding-agent/modes/startup-composer";
 import {
 	applyStartupComposerPreferences,
 	type ComposerLease,
 	stopPendingStartupComposer,
 	takeStartupComposerLease,
-} from "@oh-my-pi/pi-coding-agent/modes/startup-frame";
-import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
-import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
-import { memoryTerminal } from "@oh-my-pi/pi-tui/testing/memory-terminal";
-import { getProjectDir, isInteractiveHost, setInteractiveHost, setProjectDir } from "@oh-my-pi/pi-utils";
+} from "@swcstudio/continuum-coding-agent/modes/startup-frame";
+import { AgentLifecycleManager } from "@swcstudio/continuum-coding-agent/registry/agent-lifecycle";
+import { AuthStorage } from "@swcstudio/continuum-coding-agent/session/auth-storage";
+import { memoryTerminal } from "@swcstudio/continuum-tui/testing/memory-terminal";
+import { getProjectDir, isInteractiveHost, setInteractiveHost, setProjectDir } from "@swcstudio/continuum-utils";
 import type { StartupPreferences } from "../src/modes/interactive/startup-cache";
 import type { StatusPrediction } from "../src/modes/interactive/status-prediction";
 import { initTheme } from "../src/ui/theme/service";
@@ -44,7 +44,7 @@ import {
 	cfgTuiResizeScrollback,
 	cfgTuiScreen,
 	cfgTuiVimMode,
-} from "@oh-my-pi/pi-coding-agent/modes/settings";
+} from "@swcstudio/continuum-coding-agent/modes/settings";
 
 let savedInteractiveHost: boolean;
 beforeEach(() => {
@@ -53,7 +53,7 @@ beforeEach(() => {
 
 // `runRootCommand` registers the CLI's extension roots (`--no-extensions` → explicit-only) process-wide.
 afterEach(() => {
-	clearOmpExtensionCliRoots();
+	clearContinuumExtensionCliRoots();
 	setInteractiveHost(savedInteractiveHost);
 });
 
@@ -67,10 +67,10 @@ describe("guarded prepaint shutdown", () => {
 				process.execPath,
 				"-e",
 				`import * as fs from "node:fs";
-				import { withHostGuard, ExtensionExitError } from "@oh-my-pi/pi-coding-agent/extensibility/utils";
-				import { beginStartupComposer } from "@oh-my-pi/pi-coding-agent/modes/startup-composer";
-				import { takeStartupComposerLease } from "@oh-my-pi/pi-coding-agent/modes/startup-frame";
-				import { memoryTerminal } from "@oh-my-pi/pi-tui/testing/memory-terminal";
+				import { withHostGuard, ExtensionExitError } from "@swcstudio/continuum-coding-agent/extensibility/utils";
+				import { beginStartupComposer } from "@swcstudio/continuum-coding-agent/modes/startup-composer";
+				import { takeStartupComposerLease } from "@swcstudio/continuum-coding-agent/modes/startup-frame";
+				import { memoryTerminal } from "@swcstudio/continuum-tui/testing/memory-terminal";
 				const term = memoryTerminal({ columns: 80, rows: 24 });
 				beginStartupComposer({ driver: term.options, cache: false });
 				await takeStartupComposerLease().ready;
@@ -326,7 +326,7 @@ describe("startup prepaint frame", () => {
 		term = createModeTerminal({ columns: options.columns ?? 100, rows: options.rows ?? 32 });
 		exit = vi.fn();
 		beginStartupComposer({
-			driver: options.tern ? { ...term.memory.options, env: { PI_TUI_NATIVE: "1" } } : term.memory.options,
+			driver: options.tern ? { ...term.memory.options, env: { CONTINUUM_TUI_NATIVE: "1" } } : term.memory.options,
 			version: options.version ?? "test",
 			cache: false,
 			exit,
@@ -443,7 +443,7 @@ describe("startup prepaint frame", () => {
 
 		await mode.init({ suppressWelcomeIntro: true });
 
-		// The `omp "prompt"` launch shape: the CLI message is dispatched after
+		// The `continuum "prompt"` launch shape: the CLI message is dispatched after
 		// init and its first turn is still in flight when the user types. The
 		// input loop has not reached getUserInput yet.
 		prompt.mockReturnValueOnce(turn.promise);
@@ -488,7 +488,7 @@ describe("startup prepaint frame", () => {
 		const visible = term.screen().filter(row => row.includes("line-"));
 		expect(visible.length).toBeGreaterThan(0);
 		expect(visible.length).toBeLessThanOrEqual(4);
-		expect(screen()).not.toContain("Starting OMP");
+		expect(screen()).not.toContain("Starting CONTINUUM");
 	});
 
 	it("clears a startup draft on Ctrl+C, then exits on the next before the mode takes over", async () => {
@@ -534,7 +534,7 @@ describe("startup prepaint frame", () => {
 		// The prepaint's speculative version; InteractiveMode's is authoritative.
 		const lease = await prepaint({ columns: 80, rows: 32, version: "9.9.8", preferences: { quiet: false } });
 		await term.waitFor(rows => rows.some(row => row.includes("v9.9.8")));
-		expect(screen()).not.toContain("Starting OMP");
+		expect(screen()).not.toContain("Starting CONTINUUM");
 		const prepaintComposerRow = term.screen().findLastIndex(row => row.trim() !== "");
 		lease.frame.welcome.version.set("9.9.8-predicted");
 		await term.waitFor(rows => rows.some(row => row.includes("v9.9.8-predicted")));

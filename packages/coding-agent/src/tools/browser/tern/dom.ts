@@ -4,17 +4,17 @@
  * between the tab API's shapes and the protocol's. The engine only reads: nothing is evaluated, injected or stamped in
  * the page, and every action stays trusted `input`.
  */
-import { errorMessage, isRecord } from "@oh-my-pi/pi-utils";
+import { errorMessage, isRecord } from "@swcstudio/continuum-utils";
 import { ToolError } from "../../tool-errors";
 import { parseRoleSelector, type RoleQuery } from "../query-handlers";
 import type { Observation, ObservationEntry } from "../tab-protocol";
 import { INTERACTIVE_ROLES } from "./page-kit";
 import type { TernSelector } from "./selectors";
 import { TernError } from "./wire";
-import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { type Break, BREAK, each, forInKeys, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 /** Attribute the page kit stamps handle tokens on; the bridge between kit elements and engine refs. */
-export const HANDLE_ATTRIBUTE = "data-omp-tern-handle";
+export const HANDLE_ATTRIBUTE = "data-continuum-tern-handle";
 
 /** An engine node: valid while the node lives in its web process, never reused (a dead ref reads as `detached`). */
 export type DomRef = string;

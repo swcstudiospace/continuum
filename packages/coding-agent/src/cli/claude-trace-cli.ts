@@ -9,11 +9,11 @@ import * as net from "node:net";
 import * as path from "node:path";
 import * as tls from "node:tls";
 import * as zlib from "node:zlib";
-import { classifyModel } from "@oh-my-pi/pi-catalog/identity";
-import { PtySession } from "@oh-my-pi/pi-natives";
-import { errorMessage } from "@oh-my-pi/pi-utils";
-import xterm from "@oh-my-pi/pi-utils/vterm";
-import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { classifyModel } from "@swcstudio/continuum-catalog/identity";
+import { PtySession } from "@swcstudio/continuum-natives";
+import { errorMessage } from "@swcstudio/continuum-utils";
+import xterm from "@swcstudio/continuum-utils/vterm";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@swcstudio/continuum-kernel/unfold";
 
 const DEFAULT_PROXY_HOST = "127.0.0.1";
 const DEFAULT_PROXY_PORT = 8080;

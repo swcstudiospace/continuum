@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { hasKnownNativeToolCalls } from "@oh-my-pi/pi-catalog/compat/native-tool-calls";
-import { getBundledModels, getBundledProviders } from "@oh-my-pi/pi-catalog/models";
-import type { Model } from "@oh-my-pi/pi-catalog/types";
+import { hasKnownNativeToolCalls } from "@swcstudio/continuum-catalog/compat/native-tool-calls";
+import { getBundledModels, getBundledProviders } from "@swcstudio/continuum-catalog/models";
+import type { Model } from "@swcstudio/continuum-catalog/types";
 
 const models = (provider: string) =>
 	getBundledModels(provider as Parameters<typeof getBundledModels>[0]) as readonly Model[];

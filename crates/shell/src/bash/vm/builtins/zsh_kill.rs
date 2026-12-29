@@ -61,7 +61,7 @@ fn zstrtol(s: &[u8]) -> (i64, usize) {
 		i += 1;
 	}
 	let mut v: u64 = 0;
-	omp_continuum::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
+	continuum_kernel::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
 		Some(&c) => {
 			v = v.wrapping_mul(10).wrapping_add(u64::from(c - b'0'));
 			i += 1;

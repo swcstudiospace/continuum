@@ -10,7 +10,7 @@ const runnerPath = path.resolve(import.meta.dir, "../../../src/eval/py/runner.py
 const probe = `
 import importlib.util, os, threading, time
 
-spec = importlib.util.spec_from_file_location("omp_runner", ${JSON.stringify(runnerPath)})
+spec = importlib.util.spec_from_file_location("continuum_runner", ${JSON.stringify(runnerPath)})
 runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 

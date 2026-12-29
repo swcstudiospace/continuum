@@ -59,7 +59,7 @@ pub fn is_html_mime(mime: &str) -> bool {
 /// (documentation alternates open with a JSON comment).
 fn without_leading_comments(text: &str, trim_start: fn(&str) -> &str) -> &str {
 	let mut rest = trim_start(text);
-	omp_continuum::unfold(|| match rest.strip_prefix("<!--") {
+	continuum_kernel::unfold(|| match rest.strip_prefix("<!--") {
 		Some(comment) => {
 			let Some(end) = comment.find("-->") else {
 				return Some(());
@@ -109,7 +109,7 @@ fn wrapper_tag_end(line: &str, start: usize) -> Option<usize> {
 	if !bytes.get(i).is_some_and(u8::is_ascii_alphabetic) {
 		return None;
 	}
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if !(bytes
 			.get(i)
 			.is_some_and(|&b| b.is_ascii_alphanumeric() || b == b'-'))
@@ -135,7 +135,7 @@ fn wrapper_tag_end(line: &str, start: usize) -> Option<usize> {
 		return None;
 	}
 	let mut quote = None;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match bytes.get(i) {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| match bytes.get(i) {
 		Some(&b) => {
 			match (quote, b) {
 				(None, b'"' | b'\'') => quote = Some(b),
@@ -171,7 +171,7 @@ fn strip_wrapper_tags(text: &str) -> Option<String> {
 		let bytes = line.as_bytes();
 		let mut kept = String::with_capacity(line.len());
 		let (mut from, mut i, mut tags) = (0, 0, false);
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= bytes.len() {
 				return Some(());
 			}
@@ -263,7 +263,7 @@ fn for_each_line(text: &str, mut each: impl FnMut(&str, bool)) {
 fn next_markdoc_tag(line: &str, from: usize) -> Option<(usize, usize)> {
 	let bytes = line.as_bytes();
 	let mut i = from;
-	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<(usize, usize)>> {
+	continuum_kernel::try_unfold(|| -> Option<std::ops::ControlFlow<(usize, usize)>> {
 		if i >= bytes.len() {
 			return None;
 		}
@@ -305,7 +305,7 @@ fn is_markdoc(text: &str) -> bool {
 			return;
 		}
 		let mut from = 0;
-		let _ = omp_continuum::unfold(|| match next_markdoc_tag(line, from) {
+		let _ = continuum_kernel::unfold(|| match next_markdoc_tag(line, from) {
 			Some((start, end)) => {
 				let inner = line[start + 2..end - 2].trim();
 				if inner.starts_with('/') || inner.ends_with('/') {
@@ -333,7 +333,7 @@ fn strip_markdoc(text: &str) -> String {
 		let mut kept = String::with_capacity(line.len());
 		let mut from = 0;
 		let mut tags = false;
-		omp_continuum::unfold(|| match next_markdoc_tag(line, from) {
+		continuum_kernel::unfold(|| match next_markdoc_tag(line, from) {
 			Some((start, end)) => {
 				kept.push_str(&line[from..start]);
 				from = end;

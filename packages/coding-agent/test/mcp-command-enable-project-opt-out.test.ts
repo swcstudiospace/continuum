@@ -1,8 +1,8 @@
 import { describe, expect, test, vi } from "bun:test";
-import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { MCPServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import { MCPCommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/mcp-command-controller";
-import { getMCPConfigPath } from "@oh-my-pi/pi-utils";
+import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
+import type { MCPServerConfig } from "@swcstudio/continuum-coding-agent/mcp/types";
+import { MCPCommandController } from "@swcstudio/continuum-coding-agent/modes/controllers/mcp-command-controller";
+import { getMCPConfigPath } from "@swcstudio/continuum-utils";
 import { freshAuthStorage, useMcpTestEnv, userConfigPath, writeMcpConfig } from "./helpers/halve-mcp-command";
 import { createInteractiveModeContext, createMcpManagerStub } from "./helpers/interactive-mode-context";
 

@@ -2,8 +2,8 @@ import type {
 	ExtensionActions,
 	ExtensionContextActions,
 	ExtensionRunner,
-} from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
-import type { CreateAgentSessionOptions } from "@oh-my-pi/pi-coding-agent/sdk";
+} from "@swcstudio/continuum-coding-agent/extensibility/extensions";
+import type { CreateAgentSessionOptions } from "@swcstudio/continuum-coding-agent/sdk";
 
 /** Options that switch off every ambient discovery source (extensions, skills, context, MCP, LSP, Python). */
 export function bareSessionOptions(): CreateAgentSessionOptions {

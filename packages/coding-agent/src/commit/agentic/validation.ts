@@ -3,7 +3,7 @@ import { stripTypePrefix } from "../../commit/conventional/markdown";
 import { isPastTenseFirstWord } from "../../commit/conventional/validation";
 import type { CommitType, ConventionalDetail } from "../../commit/types";
 import { normalizeUnicode } from "../../edit/normalize";
-import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { each } from "@swcstudio/continuum-kernel/unfold";
 
 export const SUMMARY_MAX_CHARS = 72;
 export const MAX_DETAIL_ITEMS = 6;

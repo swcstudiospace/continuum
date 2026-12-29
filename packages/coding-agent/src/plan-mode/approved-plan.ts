@@ -1,6 +1,6 @@
 import { InternalUrlRouter } from "../internal-urls/router";
 import { ToolError } from "../tools/tool-errors";
-import { type Returned, each, first, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
+import { type Returned, each, first, firstAsync, returning } from "@swcstudio/continuum-kernel/unfold";
 
 /** Shape forwarded from the plan-proposal handler to InteractiveMode's
  *  approval popup. Populated by the `propose` tool when the agent

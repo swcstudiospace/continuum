@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
-import { DapSessionManager } from "@oh-my-pi/pi-coding-agent/dap/session";
-import type { DapResolvedAdapter } from "@oh-my-pi/pi-coding-agent/dap/types";
-import { type ChildProcess, ptree } from "@oh-my-pi/pi-utils";
+import { DapSessionManager } from "@swcstudio/continuum-coding-agent/dap/session";
+import type { DapResolvedAdapter } from "@swcstudio/continuum-coding-agent/dap/types";
+import { type ChildProcess, ptree } from "@swcstudio/continuum-utils";
 import { FakeDapClient, type FakeDapOptions, stubDapClients } from "../helpers/tcodingagen38";
 
 const TEST_ADAPTER: DapResolvedAdapter = {

@@ -627,7 +627,7 @@ impl<'e, 'c> Expander<'e, 'c> {
 		let mut out = Vec::with_capacity(src.len() + 8);
 		let mut last = 0;
 		let mut i = 0;
-		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
 			if i >= src.len() {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -717,7 +717,7 @@ impl<'e, 'c> Expander<'e, 'c> {
 		let mut out = Vec::new();
 		let mut last = 0;
 		let mut i = 0;
-		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
 			if i >= text.len() {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -883,7 +883,7 @@ impl<'e, 'c> Expander<'e, 'c> {
 		let mut done = 0;
 		let mut cand = at.first;
 		let mut j = 0;
-		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
 			if j >= b.len() {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -1849,7 +1849,7 @@ impl<'e, 'c> Expander<'e, 'c> {
 		out: &mut Vec<CompoundElem>,
 	) -> X<()> {
 		let mut i = 0;
-		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
 			if i >= elems.len() {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -2012,7 +2012,7 @@ impl<'e, 'c> Expander<'e, 'c> {
 		let amp = state::option(&mut self.k.root, self.cx.store, self.vp, OptId::PatsubReplacement)?;
 		let mut out = Vec::with_capacity(marked.len());
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= marked.len() {
 				return Some(());
 			}
@@ -2051,7 +2051,7 @@ impl<'e, 'c> Expander<'e, 'c> {
 			});
 		};
 		let mut i = 0;
-		omp_continuum::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
+		continuum_kernel::try_unfold(|| -> X<std::ops::ControlFlow<_>> {
 			if i >= text.len() {
 				return Ok(std::ops::ControlFlow::Break(()));
 			}
@@ -3043,7 +3043,7 @@ fn push_quoted_subscript(out: &mut Vec<u8>, value: &[u8]) {
 /// The index of the `` ` `` closing a command substitution whose text
 /// starts at `i`.
 fn skip_backquote(s: &[u8], mut i: usize) -> Option<usize> {
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		match s.get(i) {
 			None => return Some(None),
 			Some(b'\\') => i += 2,
@@ -3057,7 +3057,7 @@ fn skip_backquote(s: &[u8], mut i: usize) -> Option<usize> {
 /// The index of the `"` closing a double-quoted string whose text starts
 /// at `i` (bash `skip_double_quoted`).
 fn skip_dquoted(s: &[u8], mut i: usize) -> Option<usize> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if i >= s.len() {
 				return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -3087,7 +3087,7 @@ fn skip_dquoted(s: &[u8], mut i: usize) -> Option<usize> {
 /// substitutions skipped); `None` when unterminated.
 fn skip_pair(s: &[u8], mut i: usize, open: u8, close: u8) -> Option<usize> {
 	let mut depth = 1usize;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_unfold(
 		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
 			if i >= s.len() {
 				return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
@@ -3132,7 +3132,7 @@ fn subscript_as_arith_text(sub: &[u8]) -> Vec<u8> {
 	let special = |c: u8| matches!(c, b'$' | b'`' | b'"' | b'\\');
 	let mut out = Vec::with_capacity(sub.len() + 8);
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= sub.len() {
 			return Some(());
 		}
@@ -3232,7 +3232,7 @@ fn trim(text: &[u8], pat: &Pattern, suffix: bool, longest: bool) -> BString {
 /// a literal `&`, `\\` a backslash, any other `\x` stays `\x`.
 fn replacement(rep: &[u8], matched: &[u8], out: &mut Vec<u8>) {
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= rep.len() {
 			return Some(());
 		}
@@ -3298,7 +3298,7 @@ fn replace(
 	// bash `match_pattern` with `MATCH_ANY`: leftmost-longest matches; an
 	// empty one is skipped by one character.
 	let mut i = 0;
-	omp_continuum::unfold(|| {
+	continuum_kernel::unfold(|| {
 		if i >= len {
 			return Some(());
 		}
@@ -3461,7 +3461,7 @@ fn ifs_has(ifs: &[u8], c: &[u8], wide: bool) -> bool {
 		return ifs.contains(&c[0]);
 	}
 	let mut j = 0;
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::unfold(|| {
 		if j >= ifs.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -3571,7 +3571,7 @@ fn ere_quote(marked: &[u8]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(marked.len() * 2);
 	let (mut cclass, mut equiv, mut collsym) = (false, false, false);
 	let mut i = 0;
-	if omp_continuum::unfold(|| {
+	if continuum_kernel::unfold(|| {
 		if i >= marked.len() {
 			return Some(std::ops::ControlFlow::Continue(()));
 		}
@@ -3611,7 +3611,7 @@ fn ere_quote(marked: &[u8]) -> Vec<u8> {
 			ch = at(j);
 			j += 1;
 		}
-		let closed = match omp_continuum::unfold(|| {
+		let closed = match continuum_kernel::unfold(|| {
 			let Some(c) = ch else {
 				return Some(std::ops::ControlFlow::Break(()));
 			};
@@ -3812,7 +3812,7 @@ impl Fields<'_> {
 		// Whitespace ended the current field; the next text starts a new one.
 		let mut pending = false;
 		let mut i = 0;
-		omp_continuum::unfold(|| {
+		continuum_kernel::unfold(|| {
 			if i >= value.len() {
 				return Some(());
 			}
@@ -4216,7 +4216,7 @@ fn func_binds(
 	vp: &Vproc,
 	name: &[u8],
 ) -> Result<bool, StoreError> {
-	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+	if let std::ops::ControlFlow::Break(value) = continuum_kernel::try_each(
 		0..state::scope_count(root, vp),
 		|i| -> Result<std::ops::ControlFlow<_>, StoreError> {
 			if state::scope_func(store, vp, i)?.is_some() && state::scope_binds(store, vp, i, name)? {
