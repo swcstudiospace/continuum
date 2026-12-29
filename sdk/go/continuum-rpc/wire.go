@@ -2886,7 +2886,7 @@ type SessionState struct {
 	ContextUsage *ContextUsage    `json:"contextUsage,omitempty"`
 	// Current goal mode; null when the session has no goal.
 	Goal *GoalModeState `json:"goal"`
-	// Loop mode; null when off. `/loop` switches it.
+	// Loop mode; null when off. `/continuum loop` switches it.
 	Loop *LoopState `json:"loop"`
 }
 

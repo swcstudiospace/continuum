@@ -31,7 +31,7 @@ const TIME_UNITS_MS = new Map<string, number>([
 ]);
 
 const LOOP_USAGE =
-	"Usage: /loop [count|duration] [--while|--until '<command>'] [prompt]. Examples: /loop 10, /loop 10m, /loop 20 --until 'bun test' fix the failing tests.";
+	"Usage: /continuum loop [count|duration] [--while|--until '<command>'] [prompt]. Examples: /continuum loop 10, /continuum loop 10m, /continuum loop 20 --until 'bun test' fix the failing tests.";
 
 /**
  * Flag → `until` polarity. `--while` continues while the command succeeds;
@@ -128,7 +128,7 @@ function takeLoopCondition(input: string): { condition?: LoopConditionConfig; re
 			const name = /^(--[a-z][a-z-]*)(?=[\s=]|$)/.exec(rest)?.[1];
 			const until = name === undefined ? undefined : CONDITION_FLAGS[name];
 			if (name === undefined || until === undefined) {
-				return returning(`Unknown /loop flag ${name ?? rest.split(/\s+/, 1)[0]}. ${LOOP_USAGE}`);
+				return returning(`Unknown /continuum loop flag ${name ?? rest.split(/\s+/, 1)[0]}. ${LOOP_USAGE}`);
 			}
 			if (condition) return returning("Use only one of --while or --until.");
 
@@ -138,7 +138,7 @@ function takeLoopCondition(input: string): { condition?: LoopConditionConfig; re
 			if (value === "unterminated") return returning(`${name} has an unterminated quote.`);
 			if (value === undefined || !value.value.trim() || valueText.trim().startsWith("-")) {
 				return returning(
-					`${name} needs a shell command. Quote it when it contains spaces: /loop ${name} 'bun test'.`,
+					`${name} needs a shell command. Quote it when it contains spaces: /continuum loop ${name} 'bun test'.`,
 				);
 			}
 			condition = { command: value.value.trim(), until };

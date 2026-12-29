@@ -221,7 +221,7 @@ export const stateDefs = {
 		dumpTools: absentAs("ToolDescriptor[]", []),
 		"contextUsage?": "ContextUsage",
 		goal: absentAs(doc("GoalModeState | null", "Current goal mode; null when the session has no goal."), null),
-		loop: absentAs(doc("LoopState | null", "Loop mode; null when off. `/loop` switches it."), null),
+		loop: absentAs(doc("LoopState | null", "Loop mode; null when off. `/continuum loop` switches it."), null),
 	},
 
 	PublishedShellJob: {

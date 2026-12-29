@@ -3074,7 +3074,7 @@
 							"type": "null"
 						}
 					],
-					"description": "Loop mode; null when off. `/loop` switches it.",
+					"description": "Loop mode; null when off. `/continuum loop` switches it.",
 					"default": null
 				}
 			},

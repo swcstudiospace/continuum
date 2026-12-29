@@ -11,11 +11,11 @@ import { executeBuiltinSlashCommand } from "@swcstudio/continuum-coding-agent/sl
 test.each([
 	["10min", undefined, true],
 	["10m fix the tests", "fix the tests", "fix the tests"],
-] as const)("forwards the full /loop residual %s", async (residual, prompt, result) => {
+] as const)("forwards the full /continuum loop residual %s", async (residual, prompt, result) => {
 	const handleLoopCommand = vi.fn(async (_args?: string) => prompt);
 	const clearDraft = vi.fn();
 	const runtime = { ctx: { handleLoopCommand, composer: { clearDraft } } } as unknown as BuiltinSlashCommandRuntime;
-	expect(await executeBuiltinSlashCommand(`/loop ${residual}`, runtime)).toBe(result);
+	expect(await executeBuiltinSlashCommand(`/continuum loop ${residual}`, runtime)).toBe(result);
 	expect(handleLoopCommand).toHaveBeenCalledWith(residual);
 	if (prompt) expect(clearDraft).toHaveBeenCalledWith({ recall: false });
 });
@@ -53,7 +53,7 @@ describe("loop parsing", () => {
 
 	test.each([
 		["0", "Loop count must be a positive integer."],
-		["-1", "Usage: /loop"],
+		["-1", "Usage: /continuum loop"],
 		["10fortnights", "Loop duration unit must be seconds, minutes, or hours."],
 		["--until --while 'bun test'", "needs a shell command"],
 		["--until -f GO", "needs a shell command"],
@@ -61,10 +61,10 @@ describe("loop parsing", () => {
 		["--until ''", "needs a shell command"],
 		["--until 'bun test", "--until has an unterminated quote."],
 		["--until 'a' --while 'b'", "Use only one of --while or --until."],
-		["--untl 'bun test'", "Unknown /loop flag --untl"],
-		["--until-ish 'bun test'", "Unknown /loop flag --until-ish"],
-		["--until123 fix", "Unknown /loop flag --until123"],
-		["--until, keep going", "Unknown /loop flag --until,"],
+		["--untl 'bun test'", "Unknown /continuum loop flag --untl"],
+		["--until-ish 'bun test'", "Unknown /continuum loop flag --until-ish"],
+		["--until123 fix", "Unknown /continuum loop flag --until123"],
+		["--until, keep going", "Unknown /continuum loop flag --until,"],
 	] as const)("rejects %s", (args, error) => {
 		expect(parseLoopArgs(args)).toContain(error);
 	});

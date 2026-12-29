@@ -51,7 +51,7 @@ import {
 	lookupBuiltinSlashCommand,
 } from "../../slash-commands/builtin-registry";
 import { restoreDetachedDraft } from "../../slash-commands/helpers/draft";
-import { parseSlashCommand } from "../../slash-commands/helpers/parse";
+import { parseSlashCommand, parseSubcommand } from "../../slash-commands/helpers/parse";
 import { parseConfiguredThinkingLevel } from "../../thinking/levels";
 import { isTinyLocalModelKey } from "../../tiny/models";
 import { tinyTitleClient } from "../../tiny/title-client";
@@ -475,7 +475,7 @@ export class InputController {
 	/**
 	 * Whether typed input becomes the loop prompt: only while an enabled loop has none (fresh, or
 	 * paused, which clears it). Once captured, the prompt belongs to the loop; typed input steers
-	 * once and `/loop <prompt>` replaces it (#7348).
+	 * once and `/continuum loop <prompt>` replaces it (#7348).
 	 */
 	#capturesLoopPrompt(): boolean {
 		return this.ctx.loopModeEnabled && !this.ctx.loopPrompt;
@@ -1937,7 +1937,12 @@ export class InputController {
 			} finally {
 				hooksDone.resolve();
 			}
-			const submittedMode = parseSlashCommand(text)?.name;
+			const submittedCommand = parseSlashCommand(text);
+			const submittedMode = submittedCommand?.name;
+			// `/continuum loop …` is loop mode's entry (the retired `/loop`): the body it hands
+			// back arms the loop at the streaming/compaction sites below, as a `/loop` body did.
+			const submittedLoop =
+				submittedCommand?.name === "continuum" && parseSubcommand(submittedCommand.args).verb === "loop";
 			const draftDetached = submittedMode !== undefined && DETACHED_DRAFT_COMMANDS.has(submittedMode);
 
 			if (!text && !hasInputImages && !richText?.length) return;
@@ -1984,7 +1989,7 @@ export class InputController {
 					return;
 				}
 				// A returned string is the remaining prompt; history keeps the original
-				// slash command so Up Arrow recalls "/loop 10 fix bug", not "fix bug".
+				// slash command so Up Arrow recalls "/continuum loop 10 fix bug", not "fix bug".
 				const remaining = this.#settleSlashCommand(text, slashResult, richText);
 				if (remaining === undefined) return;
 				if (remaining !== text) {
@@ -2107,12 +2112,12 @@ export class InputController {
 			if (this.ctx.session.isCompacting) {
 				const images = inputImages && inputImages.length > 0 ? [...inputImages] : undefined;
 				this.ctx.queueCompactionMessage(text, "steer", images, { richText });
-				// An inline `/loop` body queued here arms the loop only when it is
+				// An inline `/continuum loop` body queued here arms the loop only when it is
 				// an actual model prompt. Skill/bash/python bodies never reach this
 				// branch, but an extension-command body would otherwise be retained
 				// as loopPrompt while the drain executes it locally — and idle
 				// submissions never arm commands.
-				if (submittedMode === "loop" && !this.#isLocalExtensionCommand(text)) this.ctx.setLoopPrompt(text);
+				if (submittedLoop && !this.#isLocalExtensionCommand(text)) this.ctx.setLoopPrompt(text);
 				return;
 			}
 
@@ -2139,7 +2144,7 @@ export class InputController {
 				// `steeringTarget: aside`: a plain message goes to the run's /btw side conversation, which
 				// answers without interrupting and steers the agent only with what it must act on. It is held
 				// briefly first: a second Enter steers it, as does a message no side turn took.
-				if (doubleEnter && submittedMode !== "loop" && canBeAside()) {
+				if (doubleEnter && !submittedLoop && canBeAside()) {
 					const sessionId = this.ctx.sessionManager.getSessionId();
 					const spanMessage: BtwSpanMessage = {
 						question: richTextToLlmText(richText ?? text, { obfuscator: this.ctx.session.obfuscator }),
@@ -2186,7 +2191,7 @@ export class InputController {
 					images,
 					inputImageLinks,
 					forwarded => {
-						if (submittedMode === "loop" && forwarded) this.ctx.setLoopPrompt(text);
+						if (submittedLoop && forwarded) this.ctx.setLoopPrompt(text);
 					},
 					undefined,
 					inputAudios,

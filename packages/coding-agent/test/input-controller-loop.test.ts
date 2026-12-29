@@ -23,7 +23,7 @@ function createLoopContext(options: {
 			queueCompactionMessage: vi.fn(),
 			onInputCallback: options.onInput ? vi.fn() : undefined,
 			// Mirror handleLoopCommand: enabling loop mode hands the inline body back to the dispatcher.
-			handleLoopCommand: vi.fn(async (args: string) => args.replace(/^(?:\/loop )?\d+ /, "")),
+			handleLoopCommand: vi.fn(async (args: string) => args.replace(/^(?:\/continuum loop )?\d+ /, "")),
 		},
 		session: {
 			isStreaming: options.streaming ?? false,
@@ -69,26 +69,26 @@ describe("loop mode interjections", () => {
 			false,
 		],
 		[
-			"records an inline /loop prompt while streaming",
+			"records an inline /continuum loop prompt while streaming",
 			{ streaming: true },
-			"/loop 3 inline loop body",
+			"/continuum loop 3 inline loop body",
 			"ok",
 			"inline loop body",
 			false,
 		],
 		[
-			"records an inline /loop prompt queued during compaction",
+			"records an inline /continuum loop prompt queued during compaction",
 			{ compacting: true },
-			"/loop 3 compact loop body",
+			"/continuum loop 3 compact loop body",
 			"ok",
 			"compact loop body",
 			false,
 		],
-		["does not arm a local-command inline body", {}, "/loop 3 !echo hi", "ok", ORIGINAL, false],
+		["does not arm a local-command inline body", {}, "/continuum loop 3 !echo hi", "ok", ORIGINAL, false],
 		[
 			"does not arm a compacted local-command body",
 			{ compacting: true, extCommand: "ext-cmd" },
-			"/loop 3 /ext-cmd args",
+			"/continuum loop 3 /ext-cmd args",
 			"ok",
 			ORIGINAL,
 			false,
@@ -96,7 +96,7 @@ describe("loop mode interjections", () => {
 		[
 			"leaves the loop untouched when a streamed body is consumed locally",
 			{ streaming: true },
-			"/loop 3 /void-cmd",
+			"/continuum loop 3 /void-cmd",
 			"local",
 			ORIGINAL,
 			false,
@@ -120,7 +120,7 @@ describe("loop mode interjections", () => {
 		[
 			"keeps the prior body when a streamed inline body is rejected",
 			{ streaming: true },
-			"/loop 3 new body",
+			"/continuum loop 3 new body",
 			"reject",
 			ORIGINAL,
 			false,
@@ -141,8 +141,8 @@ describe("loop mode interjections", () => {
 		await t.controller.waitForSubmissionDispatches();
 
 		expect(t.ctx.loopPrompt).toBe(loopPrompt);
-		const body = input.replace(/^\/loop \d+ /, "");
-		// A direct (non-/loop) idle submission is recorded before dispatch; others only once they start.
+		const body = input.replace(/^\/continuum loop \d+ /, "");
+		// A direct (non-/continuum loop) idle submission is recorded before dispatch; others only once they start.
 		const recorded: [string][] = loopPrompt !== ORIGINAL ? [[loopPrompt ?? body]] : [];
 		expect(t.setLoopPrompt.mock.calls).toEqual(recorded);
 		expect(t.pauseLoop).toHaveBeenCalledTimes(paused ? 1 : 0);

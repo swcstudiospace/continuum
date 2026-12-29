@@ -3465,7 +3465,7 @@ pub struct SessionState {
 	/// Current goal mode; null when the session has no goal.
 	#[serde(default = "default_session_state_goal")]
 	pub goal: Option<GoalModeState>,
-	/// Loop mode; null when off. `/loop` switches it.
+	/// Loop mode; null when off. `/continuum loop` switches it.
 	#[serde(default = "default_session_state_loop")]
 	pub r#loop: Option<LoopState>,
 }

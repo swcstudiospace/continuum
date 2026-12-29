@@ -110,7 +110,7 @@ export interface SlashCommandRuntime {
 	notifyConfigChanged?: (options?: { handledBySessionEvent?: boolean }) => Promise<void> | void;
 	/** Enter or leave the host's plan mode; absent where the host has no plan mode. */
 	setPlanMode?: (enabled: boolean) => Promise<void>;
-	/** Run `/loop` with its raw arguments; absent where the host runs no loops. */
+	/** Run `/continuum loop` with its raw arguments; absent where the host runs no loops. */
 	runLoopCommand?: (args: string) => LoopCommandResult;
 	/** Run `/goal` with its raw arguments; absent where the host has no goal controller. Refusals throw. */
 	runGoalCommand?: (args: string) => Promise<GoalCommandResult>;
@@ -118,7 +118,7 @@ export interface SlashCommandRuntime {
 	startGuidedGoal?: (initial: string) => Promise<string>;
 }
 
-/** Outcome of `/loop` in a host that runs loops: a refusal, or a status line and/or the prompt that starts the loop. */
+/** Outcome of `/continuum loop` in a host that runs loops: a refusal, or a status line and/or the prompt that starts the loop. */
 export type LoopCommandResult = { error: string } | { message?: string; prompt?: string };
 /** Outcome of `/goal` in a host with a goal controller: a status line and/or the prompt that starts the goal's first turn. */
 export type GoalCommandResult = { message?: string; prompt?: string };
@@ -167,7 +167,7 @@ export interface SlashCommandSpec extends BuiltinSlashCommand {
 }
 
 /** Text-mode host features a builtin can depend on (see {@link SlashCommandSpec.hostFeature}). */
-export type SlashCommandHostFeature = "plan" | "loop" | "goal";
+export type SlashCommandHostFeature = "plan" | "goal";
 
 /** Result returned by `executeAcpBuiltinSlashCommand`. */
 export type AcpBuiltinSlashCommandResult =
